@@ -800,7 +800,10 @@ public final class ItemDoctorService implements Listener {
 
         private void inspectDroppedItem(Item itemEntity) {
             try {
-                if (!itemEntity.isValid()) return;
+                if (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                        itemEntity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
                 ItemStack item = itemEntity.getItemStack();
                 boolean changed = traversalExecutor == null
                         ? doctor.inspectItem(item, report.isRepairMode(), report)
