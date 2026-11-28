@@ -364,20 +364,26 @@ public final class ItemDoctorService implements Listener {
             if (!(entity instanceof InventoryHolder) && !(entity instanceof Item)) {
                 continue;
             }
-            var scheduler = Slimefun.getSchedulerService();
-            if (scheduler.isOwnedByCurrentRegion(entity)) {
-                repairChunkEntity(entity, report);
-            } else {
-                scheduler.runFor(entity, () -> repairChunkEntity(entity, report));
+            try {
+                var scheduler = Slimefun.getSchedulerService();
+                if (scheduler.isOwnedByCurrentRegion(entity)) {
+                    repairChunkEntity(entity, report);
+                } else {
+                    scheduler.runFor(entity, () -> repairChunkEntity(entity, report));
+                }
+            } catch (RuntimeException | LinkageError ex) {
+                report.failure();
+                plugin.getLogger().log(Level.WARNING, "Item doctor could not dispatch entity repair.", ex);
             }
         }
     }
 
     private void repairChunkEntity(Entity entity, ItemDoctorReport report) {
-        if (shuttingDown || !entity.isValid()) {
-            return;
-        }
         try {
+            if (shuttingDown || !DoctorPhysicalInventoryAccess.canInspectEntity(
+                    entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                return;
+            }
             Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
             if (inventory != null) {
                 repairAutomatic(report, inventory);
@@ -743,10 +749,11 @@ public final class ItemDoctorService implements Listener {
         }
 
         private void collectEntityInventory(Entity entity) {
-            if (!entity.isValid()) {
-                return;
-            }
             try {
+                if (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                        entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
                 Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
                 if (inventory != null) {
                     addInventory(inventory, null, entity, null);
@@ -763,7 +770,10 @@ public final class ItemDoctorService implements Listener {
             }
             try {
                 Entity ownerEntity = target.ownerEntity();
-                if (ownerEntity != null && DoctorPhysicalInventoryAccess.hasAttachedLootTable(ownerEntity)) {
+                if (ownerEntity != null
+                        && (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                                        ownerEntity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)
+                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(ownerEntity))) {
                     return;
                 }
                 Location owner = target.ownerLocation();

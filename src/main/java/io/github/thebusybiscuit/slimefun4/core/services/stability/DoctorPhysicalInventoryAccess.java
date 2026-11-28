@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Chest;
@@ -27,6 +28,11 @@ final class DoctorPhysicalInventoryAccess {
             return null;
         }
         return state instanceof Chest chest ? chest.getBlockInventory() : holder.getInventory();
+    }
+
+    /** Check region ownership before querying the entity's live validity. */
+    static boolean canInspectEntity(Entity entity, Predicate<Entity> ownsEntity) {
+        return ownsEntity.test(entity) && entity.isValid();
     }
 
     /** Call only on the entity's owning thread; never materialize unopened entity loot. */
