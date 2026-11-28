@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.loot.LootTable;
@@ -33,6 +34,16 @@ class TestDoctorPhysicalInventoryAccess {
         assertSame(inventory, DoctorPhysicalInventoryAccess.getEntityInventory(entity(null, inventory, reads)));
         assertEquals(1, reads.get());
         assertNull(DoctorPhysicalInventoryAccess.getEntityInventory(proxy(Entity.class)));
+    }
+
+    @Test
+    void traversalOnlySchedulesInventoryHoldersAndDroppedItemsWithoutReadingEntityState() {
+        assertFalse(DoctorPhysicalInventoryAccess.isEntityTraversalTarget(proxy(Entity.class)));
+        assertTrue(DoctorPhysicalInventoryAccess.isEntityTraversalTarget(proxy(Item.class)));
+        AtomicInteger reads = new AtomicInteger();
+        assertTrue(DoctorPhysicalInventoryAccess.isEntityTraversalTarget(
+                entity(proxy(LootTable.class), proxy(Inventory.class), reads)));
+        assertEquals(0, reads.get());
     }
 
     @Test

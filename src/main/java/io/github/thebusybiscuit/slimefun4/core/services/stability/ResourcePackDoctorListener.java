@@ -137,7 +137,9 @@ final class ResourcePackDoctorListener implements Listener {
                                 + blockState.getY() + ":" + blockState.getZ());
             }
             for (Entity entity : chunk.getEntities()) {
-                Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+                if (DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
+                    Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+                }
             }
         });
     }

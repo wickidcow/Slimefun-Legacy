@@ -361,7 +361,7 @@ public final class ItemDoctorService implements Listener {
             }
         }
         for (Entity entity : chunk.getEntities()) {
-            if (!(entity instanceof InventoryHolder) && !(entity instanceof Item)) {
+            if (!DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
                 continue;
             }
             try {
