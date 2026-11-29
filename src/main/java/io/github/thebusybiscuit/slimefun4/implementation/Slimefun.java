@@ -335,7 +335,7 @@ public final class Slimefun extends JavaPlugin implements SlimefunAddon, ICompat
             return;
         }
 
-        getLogger().info("Maintained by wickidcow | Report issues: " + getBugTrackerURL());
+        getLogger().info("✦ ⚙ Loading Slimefun Legacy... ✦ | Maintained by wickidcow | Report issues: " + getBugTrackerURL());
 
         try {
             platformCompatibilityService.initialize(getServer());
