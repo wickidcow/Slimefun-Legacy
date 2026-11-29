@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from compile_addon_paper_26_3 import stage_maintained_jeg
+from compile_addon_paper_26_3 import MAVEN_INSTALL_GOAL, stage_maintained_jeg
 
 from check_addon_binary_linkage import (
     LinkageResult,
@@ -293,7 +293,7 @@ def install_maven_jar(
             "mvn",
             "-B",
             "-Dmaven.wagon.http.retryHandler.count=3",
-            "install:install-file",
+            MAVEN_INSTALL_GOAL,
             f"-Dfile={jar}",
             "-DgroupId=com.github.slimefun",
             "-DartifactId=Slimefun",
@@ -356,7 +356,7 @@ def build_project(
                 return BuildResult(
                     label,
                     install_code,
-                    ["mvn", "install:install-file"],
+                    ["mvn", MAVEN_INSTALL_GOAL],
                     log_path.name,
                     True,
                     None,
