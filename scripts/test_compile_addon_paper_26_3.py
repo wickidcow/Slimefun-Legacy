@@ -191,6 +191,31 @@ def test_legacy_runtime_builder_uses_pinned_goal_and_fails_closed() -> None:
         assert failing.call_count == 1
 
 
+def test_shared_runtime_install_uses_exact_pinned_goal() -> None:
+    import compare_addon_slimefun_compatibility_base as shared
+
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        candidate = root / "candidate.jar"
+        log = io.StringIO()
+        with patch.object(shared, "stream_maven_command", return_value=17) as run:
+            result = shared.install_maven_jar(
+                project=root, jar=candidate, version="Legacy-Runtime-CI",
+                env={}, log=log
+            )
+        assert result == 17
+        assert run.call_count == 1
+        command = run.call_args.args[0]
+        assert command[:4] == [
+            "mvn", "-B", "-Dmaven.wagon.http.retryHandler.count=3",
+            "org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file",
+        ]
+        assert f"-Dfile={candidate}" in command
+        assert "-Dversion=Legacy-Runtime-CI" in command
+        assert "-DgeneratePom=true" in command
+        assert run.call_args.kwargs["cwd"] == root
+
+
 def test_maven_property_rewrite() -> None:
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw)
@@ -555,6 +580,7 @@ def main() -> int:
     test_maven_retry_backoff_remains_fail_closed()
     test_pinned_candidate_install_avoids_plugin_prefix_resolution()
     test_legacy_runtime_builder_uses_pinned_goal_and_fails_closed()
+    test_shared_runtime_install_uses_exact_pinned_goal()
     test_maven_property_rewrite()
     test_maven_rewrites_legacy_fork_coordinate()
     test_maven_injects_missing_direct_dependencies()
