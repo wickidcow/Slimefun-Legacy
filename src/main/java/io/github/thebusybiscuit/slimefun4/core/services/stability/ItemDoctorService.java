@@ -43,6 +43,7 @@ import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 
 /** Automatic and operator-triggered repair service for localized item and placed-block metadata. */
@@ -360,20 +361,41 @@ public final class ItemDoctorService implements Listener {
             }
         }
         for (Entity entity : chunk.getEntities()) {
+            if (!DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
+                continue;
+            }
+            try {
+                var scheduler = Slimefun.getSchedulerService();
+                if (scheduler.isOwnedByCurrentRegion(entity)) {
+                    repairChunkEntity(entity, report);
+                } else {
+                    scheduler.runFor(entity, () -> repairChunkEntity(entity, report));
+                }
+            } catch (RuntimeException | LinkageError ex) {
+                report.failure();
+                plugin.getLogger().log(Level.WARNING, "Item doctor could not dispatch entity repair.", ex);
+            }
+        }
+    }
+
+    private void repairChunkEntity(Entity entity, ItemDoctorReport report) {
+        try {
+            if (shuttingDown || !DoctorPhysicalInventoryAccess.canInspectEntity(
+                    entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                return;
+            }
             Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
-            if (inventory != null && seen.add(inventory)) {
+            if (inventory != null) {
                 repairAutomatic(report, inventory);
             } else if (entity instanceof Item itemEntity) {
-                try {
-                    ItemStack item = itemEntity.getItemStack();
-                    if (doctor.inspectItem(item, true, report)) {
-                        itemEntity.setItemStack(item);
-                    }
-                } catch (RuntimeException ex) {
-                    report.failure();
-                    plugin.getLogger().log(Level.WARNING, "Item doctor could not repair a dropped item.", ex);
+                ItemStack item = itemEntity.getItemStack();
+                if (doctor.inspectItem(item, true, report)) {
+                    itemEntity.setItemStack(item);
                 }
             }
+        } catch (RuntimeException ex) {
+            report.failure();
+            plugin.getLogger().log(Level.WARNING, "Item doctor could not repair an entity inventory or item.", ex);
         }
     }
 
@@ -408,6 +430,7 @@ public final class ItemDoctorService implements Listener {
         private final Queue<Player> players = new ConcurrentLinkedQueue<>();
         private final Queue<InventoryTarget> inventories = new ConcurrentLinkedQueue<>();
         private final Queue<Item> droppedItems = new ConcurrentLinkedQueue<>();
+        private final Queue<Entity> inventoryEntities = new ConcurrentLinkedQueue<>();
         private final Queue<SlimefunChunkData> slimefunChunks = new ConcurrentLinkedQueue<>();
         private final Queue<SlimefunUniversalData> universalData = new ConcurrentLinkedQueue<>();
         private final Queue<Chunk> physicalChunks = new ConcurrentLinkedQueue<>();
@@ -452,9 +475,8 @@ public final class ItemDoctorService implements Listener {
                 }
             }
             for (Entity entity : chunk.getEntities()) {
-                Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
-                if (inventory != null) {
-                    addInventory(inventory, null, entity, null);
+                if (entity instanceof InventoryHolder) {
+                    inventoryEntities.add(entity);
                 } else if (entity instanceof Item itemEntity) {
                     droppedItems.add(itemEntity);
                 }
@@ -600,6 +622,12 @@ public final class ItemDoctorService implements Listener {
                     continue;
                 }
 
+                Entity inventoryEntity = inventoryEntities.poll();
+                if (inventoryEntity != null) {
+                    dispatchFor(inventoryEntity, () -> collectEntityInventory(inventoryEntity));
+                    continue;
+                }
+
                 Item itemEntity = droppedItems.poll();
                 if (itemEntity != null) {
                     dispatchFor(itemEntity, () -> inspectDroppedItem(itemEntity));
@@ -707,6 +735,7 @@ public final class ItemDoctorService implements Listener {
             if (pendingOwnedWork.get() != 0
                     || !players.isEmpty()
                     || !inventories.isEmpty()
+                    || !inventoryEntities.isEmpty()
                     || !droppedItems.isEmpty()
                     || !slimefunChunks.isEmpty()
                     || !universalData.isEmpty()
@@ -719,13 +748,32 @@ public final class ItemDoctorService implements Listener {
             finishIfReady();
         }
 
+        private void collectEntityInventory(Entity entity) {
+            try {
+                if (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                        entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
+                Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
+                if (inventory != null) {
+                    addInventory(inventory, null, entity, null);
+                }
+            } catch (RuntimeException ex) {
+                report.failure();
+                plugin.getLogger().log(Level.WARNING, "Item doctor could not obtain an owned entity inventory.", ex);
+            }
+        }
+
         private void inspectInventoryTarget(InventoryTarget target) {
             synchronized (inventoryTargets) {
                 inventoryTargets.remove(target.inventory());
             }
             try {
                 Entity ownerEntity = target.ownerEntity();
-                if (ownerEntity != null && DoctorPhysicalInventoryAccess.hasAttachedLootTable(ownerEntity)) {
+                if (ownerEntity != null
+                        && (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                                        ownerEntity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)
+                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(ownerEntity))) {
                     return;
                 }
                 Location owner = target.ownerLocation();
@@ -752,7 +800,10 @@ public final class ItemDoctorService implements Listener {
 
         private void inspectDroppedItem(Item itemEntity) {
             try {
-                if (!itemEntity.isValid()) return;
+                if (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                        itemEntity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
                 ItemStack item = itemEntity.getItemStack();
                 boolean changed = traversalExecutor == null
                         ? doctor.inspectItem(item, report.isRepairMode(), report)
