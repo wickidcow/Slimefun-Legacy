@@ -1,9 +1,11 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Chest;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.loot.Lootable;
@@ -27,6 +29,16 @@ final class DoctorPhysicalInventoryAccess {
             return null;
         }
         return state instanceof Chest chest ? chest.getBlockInventory() : holder.getInventory();
+    }
+
+    /** Only physical inventories and dropped items require chunk traversal work. */
+    static boolean isEntityTraversalTarget(Entity entity) {
+        return entity instanceof InventoryHolder || entity instanceof Item;
+    }
+
+    /** Check region ownership before querying the entity's live validity. */
+    static boolean canInspectEntity(Entity entity, Predicate<Entity> ownsEntity) {
+        return ownsEntity.test(entity) && entity.isValid();
     }
 
     /** Call only on the entity's owning thread; never materialize unopened entity loot. */

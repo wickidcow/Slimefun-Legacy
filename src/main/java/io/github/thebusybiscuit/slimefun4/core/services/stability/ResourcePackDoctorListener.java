@@ -137,7 +137,9 @@ final class ResourcePackDoctorListener implements Listener {
                                 + blockState.getY() + ":" + blockState.getZ());
             }
             for (Entity entity : chunk.getEntities()) {
-                Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+                if (DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
+                    Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+                }
             }
         });
     }
@@ -215,6 +217,10 @@ final class ResourcePackDoctorListener implements Listener {
     }
 
     private void inspectEntity(Entity entity) {
+        if (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+            return;
+        }
         Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
         if (inventory != null) {
             this.inventory(inventory, "entity:" + String.valueOf(entity.getUniqueId()));
