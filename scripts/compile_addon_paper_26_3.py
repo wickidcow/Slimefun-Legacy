@@ -554,7 +554,17 @@ gradle.projectsEvaluated {
     allprojects { p ->
         // A failing mirror must not intercept these modules and their parent POM before the
         // addon's declared provider repositories. Keep all other routing intact.
+        def declaredPlaceholderProvider = p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).any { repository ->
+            'repo.extendedclip.com'.equalsIgnoreCase(repository.url?.host)
+        }
         p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).each { repository ->
+            // Ryken already declares the official PlaceholderAPI provider.
+            // Do not let an unavailable CodeMC mirror intercept that one module.
+            if (declaredPlaceholderProvider && 'repo.codemc.org'.equalsIgnoreCase(repository.url?.host)) {
+                repository.content {
+                    excludeModule('me.clip', 'placeholderapi')
+                }
+            }
             if ('repo.minebench.de'.equalsIgnoreCase(repository.url?.host)) {
                 repository.content {
                     excludeModule('me.clip', 'placeholderapi')
