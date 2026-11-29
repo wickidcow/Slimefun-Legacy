@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
+from compile_addon_paper_26_3 import stage_maintained_jeg
+
 from check_addon_binary_linkage import (
     LinkageResult,
     analyze_linkage,
@@ -390,6 +392,7 @@ def build_project(
                 str(output_jar) if output_jar else None,
             )
 
+        jeg_jar = stage_maintained_jeg(project, report_dir, env, log)
         init_script = write_gradle_init_script(project)
         env["SLIMEFUN_COMPATIBILITY_JAR"] = str(jar)
         wrapper = project / "gradlew"
@@ -415,6 +418,8 @@ def build_project(
                 str(init_script),
             ]
 
+        if jeg_jar is not None:
+            command.append(f"-PjegJar={jeg_jar}")
         exit_code = stream_command(command, cwd=project, env=env, log=log)
         output_jar = find_built_addon_jar(project) if exit_code == 0 else None
         return BuildResult(
