@@ -327,6 +327,51 @@ def test_ephemeral_wrapper_timeout_keeps_source_distribution_pin() -> None:
         assert not probe.prepare_ephemeral_gradle_wrapper_timeout(root)
 
 
+def test_maintained_jeg_staging_is_exact_and_fail_closed() -> None:
+    import hashlib
+
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        project = root / "addon"
+        project.mkdir()
+        report = root / "report"
+        build = project / "build.gradle.kts"
+        build.write_text('dependencies {}', encoding="utf-8")
+        env = {}
+        log = io.StringIO()
+        with patch.object(probe.urllib.request, "urlopen", side_effect=AssertionError("Unrelated addon must not download JEG")):
+            assert probe.stage_maintained_jeg(project, report, env, log) is None
+        build.write_text('providers.environmentVariable("JEG_JAR")\\ncompileOnly("' + probe.JEG_COORDINATE + '")', encoding="utf-8")
+        payload = b"fixture released JEG bytes"
+        with patch.object(probe, "JEG_SIZE", len(payload)), patch.object(
+            probe, "JEG_SHA256", hashlib.sha256(payload).hexdigest()
+        ), patch.object(probe.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as download:
+            staged = probe.stage_maintained_jeg(project, report, env, log)
+            assert staged.read_bytes() == payload
+            assert env["JEG_JAR"] == str(staged)
+            assert download.call_count == 1
+            assert download.call_args.args[0].full_url == probe.JEG_URL
+            assert probe.stage_maintained_jeg(project, report, env, log) == staged
+            assert download.call_count == 1
+            # Wrong bytes, including same-length tampering, are never accepted.
+            staged.write_bytes(b"x" * len(payload))
+            try:
+                probe.stage_maintained_jeg(project, report, {}, log)
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("Corrupt cached JEG must fail closed")
+            staged.unlink()
+            with patch.object(probe.urllib.request, "urlopen", return_value=io.BytesIO(b"x" * len(payload))):
+                try:
+                    probe.stage_maintained_jeg(project, report, {}, log)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("Corrupt downloaded JEG must fail closed")
+            assert not staged.exists()
+
+
 def test_gradle_init_script_guards_both_stacks() -> None:
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw)
@@ -500,6 +545,7 @@ def main() -> int:
     test_maven_injects_missing_direct_dependencies()
     test_shell_wrapper_normalization()
     test_ephemeral_wrapper_timeout_keeps_source_distribution_pin()
+    test_maintained_jeg_staging_is_exact_and_fail_closed()
     test_gradle_init_script_guards_both_stacks()
     result = unittest.TextTestRunner(verbosity=2).run(
         unittest.defaultTestLoader.loadTestsFromTestCase(GradleMinebenchRoutingTest))
