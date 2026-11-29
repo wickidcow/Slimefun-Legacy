@@ -558,9 +558,20 @@ gradle.projectsEvaluated {
             'repo.extendedclip.com'.equalsIgnoreCase(repository.url?.host)
         }
         p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).each { repository ->
+            // CodeMC's documented public Maven endpoint is repo.codemc.io.
+            // Migrate only the old public endpoint, retaining repository filters
+            // and all requested coordinates (including parent POMs).
+            def address = repository.url
+            if ('repo.codemc.org'.equalsIgnoreCase(address?.host) &&
+                address.path in ['/repository/maven-public', '/repository/maven-public/'] &&
+                address.scheme in ['http', 'https'] && address.port == -1 &&
+                address.userInfo == null && address.query == null && address.fragment == null) {
+                repository.url = new URI(address.scheme, 'repo.codemc.io', address.path, null)
+            }
             // Ryken already declares the official PlaceholderAPI provider.
-            // Do not let an unavailable CodeMC mirror intercept that one module.
-            if (declaredPlaceholderProvider && 'repo.codemc.org'.equalsIgnoreCase(repository.url?.host)) {
+            // Do not let CodeMC intercept that one module.
+            if (declaredPlaceholderProvider &&
+                ['repo.codemc.org', 'repo.codemc.io'].any { it.equalsIgnoreCase(repository.url?.host) }) {
                 repository.content {
                     excludeModule('me.clip', 'placeholderapi')
                 }
