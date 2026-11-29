@@ -422,6 +422,9 @@ class GradleMinebenchRoutingTest(unittest.TestCase):
                 if host == "repo.minebench.de" and (group, artifact) in target_modules:
                     self.send_error(503, "Controlled unavailable mirror")
                     return
+                if host == "repo.codemc.org" and (group, artifact) == ("me.clip", "placeholderapi"):
+                    self.send_error(503, "Controlled unavailable CodeMC mirror")
+                    return
                 if parts[-1].endswith(".pom"):
                     if (group, artifact) == ("de.tr7zw", "item-nbt-api-plugin"):
                         # The real published plugin POM inherits this parent.
@@ -460,6 +463,7 @@ class GradleMinebenchRoutingTest(unittest.TestCase):
 repositories.clear()
 def repositoryUrls = [
     'http://repo.minebench.de/', 'http://repo.minebench.de/second/',
+    'http://repo.codemc.org/', 'http://repo.extendedclip.com/',
     'http://declared-provider.invalid/', 'http://repo.minebench.de.unrelated.invalid/'
 ]
 repositoryUrls.each { address ->
@@ -468,7 +472,8 @@ repositoryUrls.each { address ->
 configurations { routed; lookalike; unrelated }
 def requested = [
     'me.clip:placeholderapi:2.11.6', 'de.tr7zw:item-nbt-api-plugin:2.15.1',
-    'me.clip:other-module:7', 'de.tr7zw:other-module:8', 'other.group:placeholderapi:9'
+    'me.clip:other-module:7', 'de.tr7zw:other-module:8', 'other.group:placeholderapi:9',
+    'example.codemc:unrelated:1'
 ]
 dependencies {
     requested.each { routed it }
@@ -477,11 +482,18 @@ dependencies {
 }
 repositories.each { repository ->
     repository.content {
-        if (repository.url.host == 'repo.minebench.de.unrelated.invalid') {
+        if (repository.url.host == 'repo.codemc.org') {
+            includeModule('me.clip', 'placeholderapi')
+            includeModule('example.codemc', 'unrelated')
+            excludeVersion('me.clip', 'placeholderapi', '2.11.7')
+        } else if (repository.url.host == 'repo.extendedclip.com') {
+            includeVersion('me.clip', 'placeholderapi', '2.11.6')
+        } else if (repository.url.host == 'repo.minebench.de.unrelated.invalid') {
             includeVersion('me.clip', 'placeholderapi', '2.11.7')
         } else if (repository.url.host == 'declared-provider.invalid') {
             excludeVersion('me.clip', 'placeholderapi', '2.11.7')
         } else {
+            excludeModule('example.codemc', 'unrelated')
             excludeVersion('me.clip', 'placeholderapi', '2.11.7')
             excludeVersion('de.tr7zw', 'item-nbt-api-plugin', '2.15.2')
         }
@@ -524,7 +536,10 @@ tasks.register('verifyRouting') {
         self.assertTrue({("declared-provider.invalid", "de.tr7zw", "item-nbt-parent", "2.15.1"),
                          ("declared-provider.invalid", "de.tr7zw", "item-nbt-parent", "2.15.2")}
                         .issubset(pom_requests), pom_requests)
-        self.assertTrue({("declared-provider.invalid", "me.clip", "placeholderapi", "2.11.6"),
+        self.assertFalse(any(host == "repo.codemc.org" and (group, artifact) == ("me.clip", "placeholderapi")
+                             for host, group, artifact, _, _ in requests), requests)
+        self.assertTrue({("repo.extendedclip.com", "me.clip", "placeholderapi", "2.11.6"),
+                         ("repo.codemc.org", "example.codemc", "unrelated", "1"),
                          ("declared-provider.invalid", "de.tr7zw", "item-nbt-api-plugin", "2.15.1"),
                          ("repo.minebench.de", "me.clip", "other-module", "7"),
                          ("repo.minebench.de", "de.tr7zw", "other-module", "8"),
