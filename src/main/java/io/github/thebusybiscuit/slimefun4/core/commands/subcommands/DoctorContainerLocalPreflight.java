@@ -1,6 +1,8 @@
 package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.function.Function;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.Container;
@@ -34,6 +36,25 @@ final class DoctorContainerLocalPreflight {
     };
 
     private DoctorContainerLocalPreflight() {}
+
+    /** Read only loaded, region-owned neighboring blocks; never load a chunk. */
+    static Result inspectAdjacentHoppers(Location location) {
+        if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)) {
+            return Result.NEIGHBOR_UNAVAILABLE;
+        }
+        var world = location.getWorld();
+        return inspectAdjacentHoppers(face -> {
+            Location neighbor = location.clone().add(face.getModX(), face.getModY(), face.getModZ());
+            if (neighbor.getBlockY() < world.getMinHeight() || neighbor.getBlockY() >= world.getMaxHeight()) {
+                return Material.AIR;
+            }
+            if (!world.isChunkLoaded(neighbor.getBlockX() >> 4, neighbor.getBlockZ() >> 4)
+                    || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(neighbor)) {
+                return null;
+            }
+            return neighbor.getBlock().getType();
+        });
+    }
 
     /** A null observation means the neighbor could not be checked safely. */
     static Result inspectAdjacentHoppers(Function<BlockFace, Material> materialAt) {

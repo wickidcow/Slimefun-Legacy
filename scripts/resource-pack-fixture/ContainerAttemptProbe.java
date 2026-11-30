@@ -43,6 +43,7 @@ final class ContainerAttemptProbe {
         }
         var contents = ((org.bukkit.block.Chest) block.getState()).getBlockInventory();
         require(contents.getSize() == 27, "Single-use probe requires one physical chest");
+        verifyNativeHopperGuard(block, contents, restart);
         ItemStack typed = ItemStack.deserializeBytes(oldBytes);
         typed.setAmount(9);
         typed.editMeta(meta -> meta.getPersistentDataContainer().set(
@@ -158,6 +159,39 @@ final class ContainerAttemptProbe {
      * guard still reports their attached table on an independent JVM boot.
      * Never call getInventory, getBlockInventory or populateLoot on these blocks.
      */
+    private static void verifyNativeHopperGuard(org.bukkit.block.Block target, Inventory contents,
+            boolean restart) throws Exception {
+        Class<?> preflight = Class.forName(
+                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerLocalPreflight");
+        Method guard = method(preflight, "inspectAdjacentHoppers", org.bukkit.Location.class);
+        byte[][] before = stock(contents);
+        var location = target.getLocation();
+        require("LOCAL_CHECKS_ONLY".equals(guard.invoke(null, location).toString()),
+                "Unobstructed native hopper preflight refused");
+        for (var face : new org.bukkit.block.BlockFace[] {
+                org.bukkit.block.BlockFace.UP, org.bukkit.block.BlockFace.DOWN,
+                org.bukkit.block.BlockFace.NORTH, org.bukkit.block.BlockFace.SOUTH,
+                org.bukkit.block.BlockFace.EAST, org.bukkit.block.BlockFace.WEST}) {
+            var neighbor = target.getRelative(face);
+            require(Bukkit.isOwnedByCurrentRegion(neighbor), "Hopper fixture outside owning region");
+            require(neighbor.getType().isAir(), "Disposable hopper fixture location already occupied");
+            var original = neighbor.getBlockData();
+            try {
+                neighbor.setType(Material.HOPPER, false);
+                require("ADJACENT_HOPPER".equals(guard.invoke(null, location).toString()),
+                        "Native neighbor adapter missed hopper at " + face);
+                require(Arrays.deepEquals(before, stock(contents)), "Hopper preflight changed target stock");
+            } finally {
+                neighbor.setBlockData(original, false);
+            }
+        }
+        require("LOCAL_CHECKS_ONLY".equals(guard.invoke(null, location).toString()),
+                "Hopper preflight did not recover after fixture removal");
+        require(Arrays.deepEquals(before, stock(contents)), "Native hopper probe changed target stock");
+        Bukkit.getLogger().info(restart
+                ? "SFL_ADJACENT_HOPPER_GUARD_RESTART_PASS" : "SFL_ADJACENT_HOPPER_GUARD_SEED_PASS");
+    }
+
     private static void verifyAttachedLootGuard(boolean restart) throws Exception {
         Class<?> preflight = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerLocalPreflight");
