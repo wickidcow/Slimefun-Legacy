@@ -375,3 +375,84 @@ jobs:
           name: paper-candidate-addon-compile-${{ matrix.slug }}
           path: build/paper-26.3-addon-compile/${{ matrix.slug }}/
           if-no-files-found: warn
+
+  # Temporary source-only diagnostic for #671. Remove this job before merge.
+  # The required historical matrix above remains mandatory and unmodified.
+  diagnose-updated-addon-sources:
+    name: Source-only dependency diagnostic - ${{ matrix.repository }}
+    needs: [detect-paper-api, build-core-candidate]
+    if: ${{ github.event_name == 'pull_request' && github.head_ref == 'chore/wickidcow-maintainer-issue-banner' && needs.detect-paper-api.outputs.probe_mode == 'paper-26.3' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - repository: wickidcow/SF_NetworksExp
+            slug: networks
+            source_commit: 9757e25a9e7f63588c7d94813dd02323bf3054d9
+          - repository: wickidcow/SF_DankTech2
+            slug: danktech2
+            source_commit: d5b14f377d56d93a486984497f50fca66234ca4d
+          - repository: wickidcow/SF_CrystamaeHistoria
+            slug: crystamaehistoria
+            source_commit: a1f5822eb42505a3477000bb71c520261617d590
+          - repository: wickidcow/SF_SoulJars
+            slug: souljars
+            source_commit: 8334f2f4801c5160f384ab62e718767ded8c4e4b
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: preflight-tools
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install checksum-pinned Maven 3.10.2
+        run: bash preflight-tools/scripts/install_maven_3_10.sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: paper-candidate-slimefun-core
+          path: build/core
+      - name: Verify exact merged addon source and compile only
+        env:
+          ADDON_REPOSITORY: ${{ matrix.repository }}
+          ADDON_SOURCE_COMMIT: ${{ matrix.source_commit }}
+          PAPER_API_VERSION: ${{ needs.detect-paper-api.outputs.probe_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ADDON_REPOSITORY" =~ ^wickidcow/SF_[A-Za-z0-9]+$ ]]
+          [[ "$ADDON_SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git init addon
+          git -C addon remote add origin "https://github.com/${ADDON_REPOSITORY}.git"
+          git -C addon fetch --no-tags --depth 1 origin "$ADDON_SOURCE_COMMIT"
+          git -C addon checkout --detach "$ADDON_SOURCE_COMMIT"
+          test "$(git -C addon rev-parse HEAD)" = "$ADDON_SOURCE_COMMIT"
+          mapfile -t jars < <(find build/core -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar')
+          test "${#jars[@]}" -eq 1
+          test -s "${jars[0]}"
+          mkdir -p diagnostic
+          {
+            echo "scope=source-only-not-distributable"
+            echo "core_commit=$(git -C preflight-tools rev-parse HEAD)"
+            echo "addon_repository=$ADDON_REPOSITORY"
+            echo "addon_commit=$ADDON_SOURCE_COMMIT"
+            echo "paper_api=$PAPER_API_VERSION"
+            sha256sum "${jars[0]}"
+          } | tee diagnostic/inputs.txt
+          python3 preflight-tools/scripts/compile_addon_paper_26_3.py \
+            addon "${jars[0]}" "$PAPER_API_VERSION" --report-dir diagnostic/compile
+      - name: Retain source-only diagnostic reports (no release JARs)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: source-only-dependency-diagnostic-${{ matrix.slug }}
+          path: |
+            diagnostic/inputs.txt
+            diagnostic/compile/compile.log
+            diagnostic/compile/summary.md
+            diagnostic/compile/*.json
+          if-no-files-found: warn
