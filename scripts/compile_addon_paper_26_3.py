@@ -19,11 +19,13 @@ CI runs this against an ephemeral clone; the addon repository is never edited.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import stat
 import subprocess
 import sys
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -552,7 +554,28 @@ gradle.projectsEvaluated {
     allprojects { p ->
         // A failing mirror must not intercept these modules and their parent POM before the
         // addon's declared provider repositories. Keep all other routing intact.
+        def declaredPlaceholderProvider = p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).any { repository ->
+            'repo.extendedclip.com'.equalsIgnoreCase(repository.url?.host)
+        }
         p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).each { repository ->
+            // CodeMC's documented public Maven endpoint is repo.codemc.io.
+            // Migrate only the old public endpoint, retaining repository filters
+            // and all requested coordinates (including parent POMs).
+            def address = repository.url
+            if ('repo.codemc.org'.equalsIgnoreCase(address?.host) &&
+                address.path in ['/repository/maven-public', '/repository/maven-public/'] &&
+                address.scheme in ['http', 'https'] && address.port == -1 &&
+                address.userInfo == null && address.query == null && address.fragment == null) {
+                repository.url = new URI(address.scheme, 'repo.codemc.io', address.path, null)
+            }
+            // Ryken already declares the official PlaceholderAPI provider.
+            // Do not let CodeMC intercept that one module.
+            if (declaredPlaceholderProvider &&
+                ['repo.codemc.org', 'repo.codemc.io'].any { it.equalsIgnoreCase(repository.url?.host) }) {
+                repository.content {
+                    excludeModule('me.clip', 'placeholderapi')
+                }
+            }
             if ('repo.minebench.de'.equalsIgnoreCase(repository.url?.host)) {
                 repository.content {
                     excludeModule('me.clip', 'placeholderapi')
@@ -612,6 +635,41 @@ def install_slimefun_candidate(project: Path, jar: Path, env: dict[str, str], lo
         env=env,
         log=log,
     )
+
+
+
+# Networks declares this precise released compile-only API and provides a local
+# JEG_JAR override. Stage the canonical bytes instead of letting unrelated Maven
+# repositories intercept the release-only coordinate. Never substitute a version.
+JEG_COORDINATE = "com.github.wickidcow.release:SF_JustEnoughGuide:2.1.67"
+JEG_URL = "https://github.com/wickidcow/SF_JustEnoughGuide/releases/download/v2.1.67/SF_JustEnoughGuide2.1.67.jar"
+JEG_SHA256 = "8456be1a05715f38536f217ad2136aff18e38b6e9591a41c9814e89d0576253a"
+JEG_SIZE = 1764037
+
+
+def stage_maintained_jeg(project: Path, report_dir: Path, env: dict[str, str], log: TextIO) -> Path | None:
+    build_file = project / "build.gradle.kts"
+    if not build_file.is_file():
+        return None
+    source = build_file.read_text(encoding="utf-8")
+    if JEG_COORDINATE not in source or 'environmentVariable("JEG_JAR")' not in source:
+        return None
+
+    destination = (report_dir / "dependencies" / "SF_JustEnoughGuide2.1.67.jar").resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        data = destination.read_bytes()
+    else:
+        request = urllib.request.Request(JEG_URL, headers={"User-Agent": "Slimefun-Legacy-CI"})
+        with urllib.request.urlopen(request, timeout=90) as response:
+            data = response.read(JEG_SIZE + 1)
+    if len(data) != JEG_SIZE or hashlib.sha256(data).hexdigest() != JEG_SHA256:
+        raise RuntimeError("Maintained JEG 2.1.67 release asset size or SHA-256 mismatch")
+    if not destination.exists():
+        destination.write_bytes(data)
+    env["JEG_JAR"] = str(destination)
+    log.write(f"Verified maintained JEG release: {JEG_SHA256} {destination}\\n")
+    return destination
 
 
 def build_project(
@@ -677,6 +735,7 @@ def build_project(
                     "package",
                 ]
         else:
+            jeg_jar = stage_maintained_jeg(project, report_dir, env, log)
             init_script = write_gradle_init_script(project)
             wrapper = project / "gradlew"
             if wrapper.is_file():
@@ -707,6 +766,8 @@ def build_project(
         if build_system == "maven":
             exit_code = stream_maven_command(command, cwd=project, env=env, log=log)
         else:
+            if jeg_jar is not None:
+                command.append(f"-PjegJar={jeg_jar}")
             exit_code = stream_command(command, cwd=project, env=env, log=log)
         status = PASS if exit_code == 0 else COMPILE_FAILED
         return BuildResult(
