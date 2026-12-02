@@ -306,6 +306,21 @@
       "repository": "wickidcow/SF_SlimeTinkerIE2",
       "target_version": "2.0.8",
       "reason": "Folia implementation and native verification are in progress; retain immutable published 2.0.7 until a verified distinct release exists."
+    },
+    {
+      "repository": "wickidcow/SF_AlchimiaVitae",
+      "target_version": "1.0.7",
+      "reason": "Maintained support-route correction requires an enabled issue tracker and a verified distinct release; retain immutable published 1.0.6 until both prerequisites are complete."
+    },
+    {
+      "repository": "wickidcow/SF_BetterChests",
+      "target_version": "1.0.5",
+      "reason": "Maintained support-route correction requires an enabled issue tracker and a verified distinct release; retain immutable published 1.0.4 until both prerequisites are complete."
+    },
+    {
+      "repository": "wickidcow/SF_RelicsOfCthonia",
+      "target_version": "2.0.5",
+      "reason": "Maintained support-route correction requires an enabled issue tracker and a verified distinct release; retain immutable published 2.0.4 until both prerequisites are complete."
     }
   ]
 }

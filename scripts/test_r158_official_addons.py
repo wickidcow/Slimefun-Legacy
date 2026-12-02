@@ -39,13 +39,30 @@ class R158ProvenanceTest(unittest.TestCase):
         before = {row["repository"]: row["source_commit"] for row in historical["addons"]}
         self.assertEqual(44, sum(row["source_commit"] != before[row["repository"]] for row in rows))
         self.assertEqual(157, historical["bundle_revision"])
-        self.assertEqual(["wickidcow/SF_SlimeTinkerIE2"],
-                         [row["repository"] for row in self.lock["pending_addon_updates"]])
+        self.assertEqual({
+            "wickidcow/SF_SlimeTinkerIE2": "2.0.8",
+            "wickidcow/SF_AlchimiaVitae": "1.0.7",
+            "wickidcow/SF_BetterChests": "1.0.5",
+            "wickidcow/SF_RelicsOfCthonia": "2.0.5",
+        }, {row["repository"]: row["target_version"]
+            for row in self.lock["pending_addon_updates"]})
         with self.assertRaisesRegex(ValueError, "incomplete"):
             official.validate_local(self.matrix, self.lock, require_complete=True)
         source = (official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json").read_bytes()
         self.assertEqual("4406954468379fe8f1f3ae2d2806b09475694fe0",
                          hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest())
+
+    def test_completing_tinker_alone_cannot_clear_support_release_blockers(self):
+        matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+        remaining = [row for row in lock["pending_addon_updates"]
+                     if row["repository"] != "wickidcow/SF_SlimeTinkerIE2"]
+        matrix["pending_addon_updates"] = remaining
+        lock["pending_addon_updates"] = remaining
+        official.validate_local(matrix, lock)
+        with self.assertRaisesRegex(ValueError, "incomplete") as error:
+            official.validate_local(matrix, lock, require_complete=True)
+        for row in remaining:
+            self.assertIn(row["repository"], str(error.exception))
 
     def test_source_release_identity_and_pending_substitutions_fail_closed(self):
         mutations = [
