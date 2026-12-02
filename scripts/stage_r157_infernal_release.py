@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replace a source-verified Infernal Expansion rebuild with the exact official v1.1.0 JAR."""
+"""Replace a source-verified Infernal Expansion rebuild with the exact official v1.1.2 JAR."""
 from __future__ import annotations
 
 import argparse
@@ -44,10 +44,10 @@ def validate_lock(lock: dict, matrix: dict) -> dict:
         raise ValueError("Infernal release lock belongs to another bundle revision")
     if (
         lock.get("repository") != "wickidcow/SF_InfernalExpansion"
-        or lock.get("tag") != "v1.1.0"
-        or lock.get("asset") != "SF_InfernalExpansion1.1.0.jar"
+        or lock.get("tag") != "v1.1.2"
+        or lock.get("asset") != "SF_InfernalExpansion1.1.2.jar"
         or lock.get("plugin_name") != "InfernalExpansion"
-        or lock.get("plugin_version") != "1.1.0"
+        or lock.get("plugin_version") != "1.1.2"
         or lock.get("api_version") != "1.21.11"
         or lock.get("java_class_major") != 65
         or type(lock.get("bytes")) is not int

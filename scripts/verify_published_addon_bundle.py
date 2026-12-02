@@ -70,16 +70,16 @@ def verify_r156_official_records(manifest: dict, release_lock: dict, read_jar) -
 
 
 def verify_r157_infernal_records(manifest: dict, lock: dict, read_jar) -> None:
-    """The v1.1.0 Infernal JAR must be the exact released, SHA-256 pinned bytes."""
+    """The v1.1.2 Infernal JAR must be the exact released, SHA-256 pinned bytes."""
     if manifest.get("bundle_revision") != 157:
         return
     if (lock.get("schema") != 1 or lock.get("bundle_revision") != 157
             or lock.get("repository") != "wickidcow/SF_InfernalExpansion"
-            or lock.get("tag") != "v1.1.0"
-            or lock.get("asset") != "SF_InfernalExpansion1.1.0.jar"
-            or lock.get("source_commit") != "06e32ea6d551c9961a50c993602d4e84cf8edcbe"
-            or lock.get("sha256") != "02f3f315e6b8cce4bd7411876faac8150b9c2c0524a9669df4b0296f8ab619a2"
-            or lock.get("bytes") != 42236):
+            or lock.get("tag") != "v1.1.2"
+            or lock.get("asset") != "SF_InfernalExpansion1.1.2.jar"
+            or lock.get("source_commit") != "e199eafde4c4adec1c0081158bb2016b4ab675db"
+            or lock.get("sha256") != "62d734d24194bd5f096a145ca355152e7e734aa9e3dff192d1711b7d67b720f8"
+            or lock.get("bytes") != 43303):
         raise ValueError("Unexpected official Infernal Expansion release lock")
     records = [r for r in manifest.get("addons", [])
                if r.get("repository") == lock["repository"]]
@@ -96,7 +96,7 @@ def verify_r157_infernal_records(manifest: dict, lock: dict, read_jar) -> None:
     }
     if (rec.get("commit") != lock["source_commit"]
             or rec.get("jar") != lock["asset"]
-            or rec.get("version") != "1.1.0"
+            or rec.get("version") != "1.1.2"
             or rec.get("distributable_api") != "1.21.11-R0.1-SNAPSHOT"
             or rec.get("secondary_platforms") != []
             or rec.get("published_artifact") != receipt
@@ -115,7 +115,7 @@ def verify_r157_infernal_records(manifest: dict, lock: dict, read_jar) -> None:
         raise ValueError("Infernal Expansion must distribute Java 21 bytecode")
     if not all(
         re.search(rf"(?mi)^\s*{re.escape(key)}:\s*['\"]?{re.escape(value)}['\"]?\s*$", descriptor)
-        for key, value in (("name", "InfernalExpansion"), ("version", "1.1.0"), ("api-version", "1.21.11"))
+        for key, value in (("name", "InfernalExpansion"), ("version", "1.1.2"), ("api-version", "1.21.11"))
     ):
         raise ValueError("Infernal Expansion official plugin descriptor mismatch")
 

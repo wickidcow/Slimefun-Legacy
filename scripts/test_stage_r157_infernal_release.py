@@ -18,14 +18,14 @@ from scripts.stage_r157_infernal_release import (
 )
 
 REPO = "wickidcow/SF_InfernalExpansion"
-SOURCE = "06e32ea6d551c9961a50c993602d4e84cf8edcbe"
-JAR = "SF_InfernalExpansion1.1.0.jar"
+SOURCE = "e199eafde4c4adec1c0081158bb2016b4ab675db"
+JAR = "SF_InfernalExpansion1.1.2.jar"
 
 
 def create_jar(extra: bytes = b"", major: int = 65) -> bytes:
     stream = BytesIO()
     with zipfile.ZipFile(stream, "w") as out:
-        out.writestr("plugin.yml", "name: InfernalExpansion\nversion: 1.1.0\napi-version: '1.21.11'\n")
+        out.writestr("plugin.yml", "name: InfernalExpansion\nversion: 1.1.2\napi-version: '1.21.11'\n")
         out.writestr("ga/kirzu/infernalexpansion/InfernalExpansion.class", bytes.fromhex("cafebabe0000") + major.to_bytes(2, "big") + extra)
     return stream.getvalue()
 
@@ -47,7 +47,7 @@ class InfernalReleaseStagingTests(unittest.TestCase):
         self.jar.write_bytes(self.source)
         self.row = {
             "repository": REPO, "slug": SLUG, "commit": SOURCE,
-            "jar": JAR, "version": "1.1.0", "artifact_base": "InfernalExpansion",
+            "jar": JAR, "version": "1.1.2", "artifact_base": "InfernalExpansion",
             "sha256": hashlib.sha256(self.source).hexdigest(),
             "distributable_api": "1.21.11-R0.1-SNAPSHOT",
             "secondary_platforms": [],
@@ -60,9 +60,9 @@ class InfernalReleaseStagingTests(unittest.TestCase):
         }
         self.lock = {
             "schema": 1, "bundle_revision": 157, "repository": REPO,
-            "tag": "v1.1.0", "source_commit": SOURCE, "asset": JAR,
+            "tag": "v1.1.2", "source_commit": SOURCE, "asset": JAR,
             "bytes": len(self.raw), "sha256": hashlib.sha256(self.raw).hexdigest(),
-            "plugin_name": "InfernalExpansion", "plugin_version": "1.1.0",
+            "plugin_name": "InfernalExpansion", "plugin_version": "1.1.2",
             "api_version": "1.21.11", "java_class_major": 65,
         }
 

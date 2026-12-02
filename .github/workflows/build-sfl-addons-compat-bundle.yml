@@ -656,11 +656,11 @@ jobs:
           PIN="$(python3 -c "import json;print(json.load(open('compatibility/r157-infernal-expansion-release.json'))['source_commit'])")"
           test "$(gh api repos/wickidcow/SF_InfernalExpansion/releases/tags/v1.1.0 --jq .target_commitish)" = "$PIN"
           mkdir -p official-infernal
-          gh release download v1.1.0 --repo wickidcow/SF_InfernalExpansion --pattern SF_InfernalExpansion1.1.0.jar --dir official-infernal
+          gh release download v1.1.2 --repo wickidcow/SF_InfernalExpansion --pattern SF_InfernalExpansion1.1.2.jar --dir official-infernal
           python3 -m unittest scripts.test_stage_r157_infernal_release -v
-          python3 -m scripts.stage_r157_infernal_release --jars collected/jars --metadata collected/metadata --official official-infernal/SF_InfernalExpansion1.1.0.jar
-          python3 -m scripts.stage_r157_infernal_release --jars collected/jars --metadata collected/metadata --official official-infernal/SF_InfernalExpansion1.1.0.jar --verify-only
-          python3 scripts/verify_addon_bytecode.py collected/jars/SF_InfernalExpansion1.1.0.jar --expected-java 21
+          python3 -m scripts.stage_r157_infernal_release --jars collected/jars --metadata collected/metadata --official official-infernal/SF_InfernalExpansion1.1.2.jar
+          python3 -m scripts.stage_r157_infernal_release --jars collected/jars --metadata collected/metadata --official official-infernal/SF_InfernalExpansion1.1.2.jar --verify-only
+          python3 scripts/verify_addon_bytecode.py collected/jars/SF_InfernalExpansion1.1.2.jar --expected-java 21
       - name: Stage checksum-pinned official FluffyMachines 26.2.24 release JAR
         env:
           GH_TOKEN: ${{ github.token }}

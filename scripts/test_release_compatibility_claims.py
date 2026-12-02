@@ -166,8 +166,10 @@ class CompatibilityClaimsTest(unittest.TestCase):
                          selected["wickidcow/SF_CrystamaeHistoria"])
         self.assertEqual("1fff7080cb8bcd00eeb1555f433cc0bf8e99c172",
                          selected["wickidcow/SF_Galactifun"])
-        self.assertEqual("06e32ea6d551c9961a50c993602d4e84cf8edcbe",
+        self.assertEqual("e199eafde4c4adec1c0081158bb2016b4ab675db",
                          selected["wickidcow/SF_InfernalExpansion"])
+        self.assertEqual("d214818e181eea9dc9fd170aced5cca683f98225",
+                         selected["wickidcow/SF_RykenSlimeCustomizer"])
         self.assertNotIn("wickidcow/SF_BuildingStaff", selected)
 
 
