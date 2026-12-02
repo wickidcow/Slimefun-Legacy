@@ -1,0 +1,267 @@
+"""Reject source, release, artifact, bytecode and pending-release drift for r158."""
+from copy import deepcopy
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from scripts import r158_official_addons as official
+from scripts import stage_r158_official_addons as staging
+from scripts.verify_published_addon_bundle import validate_bundle
+from scripts.runtime.paired_addon_storage.run_probe import validate_jar
+
+
+def fake_jar(row, marker, major=65):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr(row["descriptor"],
+            f"name: {row['plugin_name']}\nversion: '{row['plugin_version']}'\n"
+            f"main: {row['main_class']}\napi-version: '{row['api_version']}'\n"
+            f"folia-supported: {str(row['folia_declared']).lower()}\n")
+        archive.writestr(row["main_class"].replace(".", "/") + ".class",
+                        bytes.fromhex("cafebabe0000") + major.to_bytes(2, "big"))
+        archive.writestr("META-INF/build-marker", marker + "x" * 1000)
+    return output.getvalue()
+
+
+class R158ProvenanceTest(unittest.TestCase):
+    def setUp(self):
+        self.matrix = json.loads(official.MATRIX.read_text())
+        self.lock = json.loads(official.LOCK.read_text())
+
+    def test_all45_sources_are_official_and44_advance_without_historical_mutation(self):
+        rows = official.validate_local(self.matrix, self.lock)
+        historical = json.loads((official.ROOT / "scripts/fixtures/r157-addon-release-matrix.json").read_text())
+        before = {row["repository"]: row["source_commit"] for row in historical["addons"]}
+        self.assertEqual(44, sum(row["source_commit"] != before[row["repository"]] for row in rows))
+        self.assertEqual(157, historical["bundle_revision"])
+        self.assertEqual(["wickidcow/SF_SlimeTinkerIE2"],
+                         [row["repository"] for row in self.lock["pending_addon_updates"]])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            official.validate_local(self.matrix, self.lock, require_complete=True)
+        source = (official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json").read_bytes()
+        self.assertEqual("4406954468379fe8f1f3ae2d2806b09475694fe0",
+                         hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest())
+
+    def test_source_release_identity_and_pending_substitutions_fail_closed(self):
+        mutations = [
+            ("source_commit", "0" * 40), ("source_tree", "bad"), ("release_id", 0),
+            ("asset_id", -1), ("bytes", True), ("sha256", "abc"),
+            ("tag", "v0.0.0"), ("asset", "../unsafe.jar"), ("jar", "old.jar"),
+            ("api_version", "26.3"), ("plugin_version", "1.0-SNAPSHOT"),
+        ]
+        for field, value in mutations:
+            with self.subTest(field=field):
+                changed = deepcopy(self.lock)
+                changed["releases"][0][field] = value
+                with self.assertRaises(ValueError):
+                    official.validate_local(self.matrix, changed)
+        for mode in ("missing", "duplicate", "pending", "revision"):
+            with self.subTest(mode=mode):
+                changed = deepcopy(self.lock)
+                if mode == "missing": changed["releases"].pop()
+                if mode == "duplicate": changed["releases"][1] = changed["releases"][0]
+                if mode == "pending": changed["pending_addon_updates"] = []
+                if mode == "revision": changed["bundle_revision"] = 157
+                with self.assertRaises(ValueError):
+                    official.validate_local(self.matrix, changed)
+
+    def test_exact_tag_and_tree_are_required_even_for_branch_named_release_target(self):
+        row = next(row for row in self.lock["releases"] if row["release_target"] == "main")
+        prefix = "https://api.github.com/repos/" + row["repository"]
+        ref = {"object": {"sha": row["source_commit"], "type": "commit",
+                          "url": prefix + "/git/commits/" + row["source_commit"]}}
+        commit = {"sha": row["source_commit"], "tree": {"sha": row["source_tree"]}}
+        release = {"id": row["release_id"], "tag_name": row["tag"], "target_commitish": "main",
+                   "draft": False, "prerelease": False, "assets": [{"id": row["asset_id"],
+                   "name": row["asset"], "size": row["bytes"], "digest": "sha256:" + row["sha256"],
+                   "state": "uploaded", "browser_download_url": official.receipt(row)["url"]}]}
+        def get_json(url):
+            if "/git/ref/" in url: return ref
+            if "/git/commits/" in url: return commit
+            return release
+        official.verify_remote_metadata(row, get_json)
+        for target, key, value in ((ref["object"], "sha", "0" * 40), (commit["tree"], "sha", "0" * 40),
+                                   (release, "id", 1), (release, "draft", True), (release, "prerelease", True),
+                                   (release["assets"][0], "id", 1), (release["assets"][0], "digest", "sha256:" + "0" * 64)):
+            original = target[key]
+            target[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                official.verify_remote_metadata(row, get_json)
+            target[key] = original
+
+    def test_rehashed_incompatible_bytecode_and_descriptor_are_still_rejected(self):
+        row = deepcopy(self.lock["releases"][0])
+        blob = fake_jar(row, "too-new", major=69)
+        row.update(bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest())
+        with self.assertRaisesRegex(ValueError, "Java 21"):
+            official.verify_binary(blob, row)
+        blob = fake_jar(row, "wrong-declaration")
+        row.update(bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest(), folia_declared=True)
+        with self.assertRaisesRegex(ValueError, "Folia declaration"):
+            official.verify_binary(blob, row)
+
+    def test_workflow_keeps_pair_gates_and_checks_all_official_bytes_before_packaging(self):
+        text = (official.ROOT / ".github/workflows/build-sfl-addons-compat-bundle.yml").read_text()
+        source = text.index('export SOURCE_BUILD_SHA256=')
+        pair = text.index('python3 tools/scripts/stage_published_pair.py --addon')
+        stage = text.index('python3 -m scripts.stage_r158_official_addons --jars collected/jars --metadata collected/metadata\n')
+        verify = text.index('python3 -m scripts.stage_r158_official_addons --jars collected/jars --metadata collected/metadata --verify-only')
+        package = text.index('(cd bundle && zip -9 -q "../${BUNDLE_NAME}" ./*)')
+        final = text.index('python3 scripts/verify_published_addon_bundle.py "$BUNDLE_NAME"')
+        self.assertTrue(source < pair < stage < verify < package < final)
+        release = (official.ROOT / ".github/workflows/reproducible-release.yml").read_text()
+        self.assertIn('"dist/${CANONICAL_ADDON_BUNDLE}" --require-complete', release)
+        self.assertIn('scripts.test_native_storage_probe_contracts', text)
+        self.assertIn('scripts.test_black_market_probe_contracts', text)
+
+
+class R158StagingTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.jars, self.meta = self.root / "jars", self.root / "metadata"
+        self.jars.mkdir(); self.meta.mkdir()
+        self.matrix, self.lock = json.loads(official.MATRIX.read_text()), json.loads(official.LOCK.read_text())
+        self.pair = deepcopy(staging.load_release_lock())
+        self.raw = {}
+        for pin in self.lock["releases"]:
+            raw, compiled = fake_jar(pin, "official"), fake_jar(pin, "new-source-build")
+            pin.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+            self.raw[pin["repository"]] = raw
+            rec = {"repository": pin["repository"], "slug": pin["slug"], "commit": pin["source_commit"],
+                   "version": pin["plugin_version"], "jar": pin["jar"], "artifact_base": pin["artifact_base"],
+                   "sha256": hashlib.sha256(compiled).hexdigest(),
+                   "distributable_api": "26.3.build.253-stable", "secondary_platforms": ["Folia", "Leaf"]}
+            jar = self.jars / pin["jar"]
+            jar.write_bytes(compiled)
+            if pin["repository"] in official.PAIR_REPOSITORIES:
+                key = "networks" if pin["slug"] == "networksexp" else "ie2"
+                self.pair["addons"][key]["published_artifact"].update(bytes=len(raw), sha256=pin["sha256"])
+                jar.write_bytes(raw)
+                rec["source_build_sha256"] = rec["sha256"]
+                rec["sha256"] = pin["sha256"]
+                rec["published_artifact"] = {"repository": pin["repository"], "source": pin["source_commit"],
+                    "url": official.receipt(pin)["url"], **validate_jar(jar, pin["plugin_name"], pin["plugin_version"])}
+            (self.meta / (pin["slug"] + ".json")).write_text(json.dumps(rec))
+        patcher = patch.object(staging, "load_release_lock", return_value=self.pair)
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def snapshot(self):
+        return {str(p.relative_to(self.root)): p.read_bytes()
+                for p in self.root.rglob("*") if p.is_file()}
+
+    def stage(self):
+        staging.stage(self.jars, self.meta, self.matrix, self.lock, self.raw)
+
+    def manifest(self):
+        return {"bundle_revision": 158, "pending_addon_updates": self.lock["pending_addon_updates"],
+                "eligible_for_release": False,
+                "addons": [json.loads(p.read_text()) for p in sorted(self.meta.glob("*.json"))]}
+
+    def test_all45_exact_official_jars_and_independent_source_hashes_roundtrip(self):
+        self.stage()
+        staging.verify_staged(self.jars, self.meta, self.matrix, self.lock)
+        for pin in self.lock["releases"]:
+            rec = json.loads((self.meta / (pin["slug"] + ".json")).read_text())
+            self.assertEqual(self.raw[pin["repository"]], (self.jars / pin["jar"]).read_bytes())
+            self.assertEqual(official.receipt(pin), rec["published_artifact"])
+            self.assertNotEqual(rec["sha256"], rec["source_build_sha256"])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            official.verify_records(self.manifest(), self.lock, lambda name: (self.jars / name).read_bytes(), True)
+
+    def test_bad_last_official_binary_does_not_replace_any_source(self):
+        before = self.snapshot()
+        self.raw[self.lock["releases"][-1]["repository"]] += b"changed"
+        with self.assertRaises(ValueError): self.stage()
+        self.assertEqual(before, self.snapshot())
+
+    def test_bad_last_source_receipt_does_not_replace_any_source(self):
+        pin = self.lock["releases"][-1]
+        path = self.meta / (pin["slug"] + ".json")
+        rec = json.loads(path.read_text()); rec["commit"] = "0" * 40
+        path.write_text(json.dumps(rec)); before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "Source build identity"): self.stage()
+        self.assertEqual(before, self.snapshot())
+
+    def test_pair_source_checksum_and_independent_receipt_remain_mandatory(self):
+        path = self.meta / "networksexp.json"
+        rec = json.loads(path.read_text()); del rec["source_build_sha256"]
+        path.write_text(json.dumps(rec)); before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "storage-pair receipt"): self.stage()
+        self.assertEqual(before, self.snapshot())
+
+    def test_final_archive_gate_rejects_rebuilt_bytes_and_forged_provenance(self):
+        self.stage(); manifest = self.manifest()
+        read = lambda name: (self.jars / name).read_bytes()
+        official.verify_records(manifest, self.lock, read)
+        for field, value in (("source_build_sha256", ""), ("commit", "0" * 40),
+                             ("published_artifact", {}), ("folia_declared", "false")):
+            changed = deepcopy(manifest); changed["addons"][0][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                official.verify_records(changed, self.lock, read)
+        pin = self.lock["releases"][0]
+        (self.jars / pin["jar"]).write_bytes(fake_jar(pin, "same-version-rebuilt"))
+        with self.assertRaisesRegex(ValueError, "immutable pin"):
+            official.verify_records(manifest, self.lock, read)
+
+    def test_complete_zip_entrypoint_preserves_pending_release_rejection(self):
+        self.stage()
+        manifest = self.manifest()
+        manifest["compatibility"] = self.matrix["compatibility"]
+        lock = self.root / "test-lock.json"
+        lock.write_text(json.dumps(self.lock))
+        bundle = self.root / "candidate.zip"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
+            for jar in self.jars.glob("*.jar"):
+                archive.write(jar, jar.name)
+        with patch.object(official, "LOCK", lock):
+            self.assertEqual(45, validate_bundle(bundle)["addon_count"])
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                validate_bundle(bundle, require_complete=True)
+        manifest["bundle_revision"] = 155
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
+            for jar in self.jars.glob("*.jar"):
+                archive.write(jar, jar.name)
+        with self.assertRaisesRegex(ValueError, "current source matrix"):
+            validate_bundle(bundle, require_complete=True)
+
+    def test_prior_fluffy_targets_and_independent_pair_receipt_remain_required(self):
+        self.stage()
+        manifest = self.manifest()
+        for repo, field, value in (("wickidcow/SF_FluffyMachines", "secondary_platforms", []),
+                                   ("wickidcow/SF_FluffyMachines", "distributable_api", ""),
+                                   ("wickidcow/SF_NetworksExp", "storage_pair_receipt", {}),
+                                   ("wickidcow/SF_InfinityExpansion2", "storage_pair_receipt", {})):
+            changed = deepcopy(manifest)
+            next(row for row in changed["addons"] if row["repository"] == repo)[field] = value
+            with self.subTest(repo=repo, field=field), self.assertRaises(ValueError):
+                official.verify_records(changed, self.lock, lambda name: (self.jars / name).read_bytes())
+
+    def test_extra_jar_is_rejected_before_any_source_replacement(self):
+        (self.jars / "unexpected.jar").write_bytes(b"unexpected")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "set differs"):
+            self.stage()
+        self.assertEqual(before, self.snapshot())
+
+    def test_symlink_and_extra_jar_refused(self):
+        pin = self.lock["releases"][0]; jar = self.jars / pin["jar"]
+        external = self.root / "external.jar"; external.write_bytes(jar.read_bytes())
+        jar.unlink(); jar.symlink_to(external)
+        with self.assertRaisesRegex(ValueError, "missing"): self.stage()
+        jar.unlink(); jar.write_bytes(external.read_bytes()); external.unlink()
+        self.stage(); (self.jars / "unexpected.jar").write_bytes(b"unexpected")
+        with self.assertRaisesRegex(ValueError, "set differs"):
+            staging.verify_staged(self.jars, self.meta, self.matrix, self.lock)
+
+
+if __name__ == "__main__":
+    unittest.main()

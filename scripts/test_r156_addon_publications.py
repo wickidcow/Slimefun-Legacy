@@ -8,7 +8,7 @@ from scripts.verify_r156_addon_publications import EXPECTED, LOCK, MATRIX, valid
 class OfficialReleaseProvenanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
+        cls.matrix = json.loads((MATRIX.parents[1] / "scripts/fixtures/r157-addon-release-matrix.json").read_text(encoding="utf-8"))
         cls.lock = json.loads(LOCK.read_text(encoding="utf-8"))
 
     def test_exact_published_tag_sources_are_pinned(self):

@@ -62,6 +62,8 @@ class CompatibilityClaimsTest(unittest.TestCase):
 
 
     def test_maintained_repin_is_exact_and_preserves_native_pairs(self):
+        # Preserve the immutable v82/r157 acceptance contract as a historical fixture.
+        self.matrix = json.loads((ROOT / "scripts/fixtures/r157-addon-release-matrix.json").read_text())
         # Reviewed r157 source selection: preserve historical native storage
         # fixtures and immutable published Networks/IE2 artifact locks. The
         # candidate matrix intentionally advances beyond those release sources.
@@ -106,6 +108,8 @@ class CompatibilityClaimsTest(unittest.TestCase):
 
 
     def test_v81_baseline_remains_documented_while_v82_selects_distinct_official_releases(self):
+        # Preserve the immutable v82/r157 acceptance contract as a historical fixture.
+        self.matrix = json.loads((ROOT / "scripts/fixtures/r157-addon-release-matrix.json").read_text())
         # These are immutable historical official v81 source-tag commits, NOT
         # mutable master/HEAD snapshots. Never overwrite v81 tag or assets.
         # The v82 candidate may select only separately verified, new releases.
@@ -139,6 +143,8 @@ class CompatibilityClaimsTest(unittest.TestCase):
                     self.assertNotEqual(old_source, next_source)
 
     def test_v82_retains_other_r156_merged_release_sources(self):
+        # Preserve the immutable v82/r157 acceptance contract as a historical fixture.
+        self.matrix = json.loads((ROOT / "scripts/fixtures/r157-addon-release-matrix.json").read_text())
         # FlowerPower / ExtraHeads and unchanged r156 addon pins remain
         # reviewed sources; four replacements are distinct published
         # post-v81 tags. Historical storage fixture pins remain immutable.

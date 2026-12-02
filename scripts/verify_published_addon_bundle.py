@@ -172,7 +172,7 @@ def verify_r157_fluffymachines_records(manifest: dict, lock: dict, read_jar) -> 
         raise ValueError("FluffyMachines official plugin descriptor mismatch")
 
 
-def validate_bundle(path: Path) -> dict:
+def validate_bundle(path: Path, require_complete: bool = False) -> dict:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)):
@@ -185,6 +185,11 @@ def validate_bundle(path: Path) -> dict:
         if bad is not None:
             raise ValueError(f"Corrupt archive member: {bad}")
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
+        if require_complete:
+            source_file = Path(__file__).resolve().parents[1] / "compatibility/sfl-addon-release-matrix.json"
+            source = json.loads(source_file.read_text(encoding="utf-8"))
+            if manifest.get("bundle_revision") != source.get("bundle_revision"):
+                raise ValueError("Release bundle revision must match the current source matrix")
         records = manifest.get("addons", [])
         if not isinstance(records, list) or not records:
             raise ValueError("Published manifest contains no addon records")
@@ -213,7 +218,7 @@ def validate_bundle(path: Path) -> dict:
                     raise ValueError(f"Corrupt or ambiguous plugin JAR: {name}")
                 if not any(d in members for d in ("plugin.yml", "paper-plugin.yml", "paper-plugin.yaml")):
                     raise ValueError(f"Plugin descriptor missing: {name}")
-        if manifest.get("bundle_revision", 0) >= 156:
+        if manifest.get("bundle_revision") in (156, 157):
             lock_file = Path(__file__).resolve().parents[1] / "compatibility/r156-official-addon-releases.json"
             verify_r156_official_records(manifest, json.loads(lock_file.read_text(encoding="utf-8")), archive.read)
         if manifest.get("bundle_revision") == 157:
@@ -221,6 +226,12 @@ def validate_bundle(path: Path) -> dict:
             verify_r157_infernal_records(manifest, json.loads(infernal_lock.read_text(encoding="utf-8")), archive.read)
             fluffy_lock = Path(__file__).resolve().parents[1] / "compatibility/r157-fluffymachines-release.json"
             verify_r157_fluffymachines_records(manifest, json.loads(fluffy_lock.read_text(encoding="utf-8")), archive.read)
+        if manifest.get("bundle_revision") == 158:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from scripts.r158_official_addons import LOCK, verify_records
+            verify_records(manifest, json.loads(LOCK.read_text(encoding="utf-8")), archive.read, require_complete)
+        elif manifest.get("bundle_revision", 0) > 158:
+            raise ValueError("Unreviewed future addon bundle revision")
         actual = {name for name in names if name.endswith(".jar")}
         if actual != expected:
             raise ValueError(f"Addon JAR set mismatch: extra={sorted(actual - expected)}, missing={sorted(expected - actual)}")
@@ -231,9 +242,11 @@ def validate_bundle(path: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
+    parser.add_argument("--require-complete", action="store_true",
+                        help="Require the current coordinated revision with no unfinished addon updates")
     args = parser.parse_args(argv)
     try:
-        result = validate_bundle(args.bundle)
+        result = validate_bundle(args.bundle, args.require_complete)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile) as exc:
         print(f"Published addon bundle validation failed: {exc}", file=sys.stderr)
         return 1
