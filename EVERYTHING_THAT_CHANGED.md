@@ -1,3 +1,17 @@
+# Slimefun Legacy 4.1.83 candidate — Folia work continued
+
+**Unpublished candidate.** v4.1.82 remains the latest published release and the exact release-blocking baseline. v4.1.83 retains immutable historical tags, assets, saved-item identities and storage readers.
+
+- **Doctor live observations:** extend the default-off, read-only monitor of online players' 36 ordinary storage slots with separately enabled recently accessed loaded containers, newly spawned drops and accessed real Slimefun machine menus. Operator/console `start`, `status` and `stop` controls share bounded owner scheduling and aggregate counters. Monitoring preserves item bytes and machine persistence, avoids loot materialization and chunk loading, and does not repair items or migrate QuickShop definitions.
+- **Coordinated r158 archive:** all 45 source pins advance from historical r157 to separately published addon artifacts, while every source still compiles against the candidate core. Official SlimeTinker 2.0.8, AlchimiaVitae 1.0.7, BetterChests 1.0.5 and RelicsOfCthonia 2.0.5 complete both pending-update lists. Ryken 3.1.13 and InfernalExpansion 1.1.2 remain included; earlier published releases and historical fixtures are unchanged.
+- **Maintained support:** preserve original creator credits and corrected support routes. All 45 maintained addon issue trackers were verified enabled on 2026-12-02; see the [support checkpoint](https://github.com/wickidcow/Slimefun-Legacy/issues/672#issuecomment-7351476717). These support changes do not establish Folia gameplay or production storage migration.
+- **Release integrity:** preserve current/historical storage-pair evidence, native conservation/restart probes, full-stack checks, raw-core reproducibility and complete-lock checks. Add exact-final-master Paper/Folia monitor evidence with two real clients, all four source types, raw phase logs, persisted baselines and a normal two-JVM restart; its tested core must match the release JAR byte for byte. This observation scope does not certify every producer, addon, crash-recovery path or production shop, and the 45-addon archive is not universally Folia-certified.
+- **Release metadata:** select the exact requested title, **Folia work continued**, for v4.1.83. Version metadata and passing PR checks do not publish a release.
+
+See [v4.1.83 candidate notes](docs/releases/4.1.83.md) for scope, remaining exact-source release gates, the four required assets and upgrade guidance. Production AlbionMC old-world and shop migrations remain **UNTESTED** until independently staged.
+
+---
+
 # Slimefun Legacy 4.1.74 — Energy Reliability & Coordinated r135 Addons
 
 **Published October 14, 2026.** [Download Slimefun Legacy 4.1.74](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.74) with one Java-21-bytecode core JAR, the matching 45-addon ZIP and an optional separately verified resource pack. Previous [4.1.73/r134](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.73) remains available for rollback.

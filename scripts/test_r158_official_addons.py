@@ -28,24 +28,72 @@ def fake_jar(row, marker, major=65):
     return output.getvalue()
 
 
+def pending_updates_fixture():
+    """Keep unfinished-release regressions explicit after the real lock completes."""
+    return [{"repository": repository, "target_version": "99.0.0",
+             "reason": "Synthetic future publication remains incomplete."}
+            for repository in ("wickidcow/SF_SlimeTinkerIE2", "wickidcow/SF_AlchimiaVitae",
+                               "wickidcow/SF_BetterChests", "wickidcow/SF_RelicsOfCthonia")]
+
+
 class R158ProvenanceTest(unittest.TestCase):
     def setUp(self):
         self.matrix = json.loads(official.MATRIX.read_text())
         self.lock = json.loads(official.LOCK.read_text())
 
-    def test_all45_sources_are_official_and44_advance_without_historical_mutation(self):
-        rows = official.validate_local(self.matrix, self.lock)
+    def test_all45_official_sources_advance_and_complete_without_historical_mutation(self):
+        rows = official.validate_local(self.matrix, self.lock, require_complete=True)
         historical = json.loads((official.ROOT / "scripts/fixtures/r157-addon-release-matrix.json").read_text())
         before = {row["repository"]: row["source_commit"] for row in historical["addons"]}
-        self.assertEqual(44, sum(row["source_commit"] != before[row["repository"]] for row in rows))
+        self.assertEqual(45, sum(row["source_commit"] != before[row["repository"]] for row in rows))
         self.assertEqual(157, historical["bundle_revision"])
-        self.assertEqual(["wickidcow/SF_SlimeTinkerIE2"],
-                         [row["repository"] for row in self.lock["pending_addon_updates"]])
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            official.validate_local(self.matrix, self.lock, require_complete=True)
+        self.assertEqual([], self.matrix["pending_addon_updates"])
+        self.assertEqual([], self.lock["pending_addon_updates"])
+        successors = {row["repository"] for row in pending_updates_fixture()}
+        self.assertEqual({
+            "wickidcow/SF_SlimeTinkerIE2": "2.0.8",
+            "wickidcow/SF_AlchimiaVitae": "1.0.7",
+            "wickidcow/SF_BetterChests": "1.0.5",
+            "wickidcow/SF_RelicsOfCthonia": "2.0.5",
+        }, {row["repository"]: row["plugin_version"] for row in rows if row["repository"] in successors})
         source = (official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json").read_bytes()
         self.assertEqual("4406954468379fe8f1f3ae2d2806b09475694fe0",
                          hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest())
+
+    def test_completing_tinker_alone_cannot_clear_support_release_blockers(self):
+        matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+        pending = pending_updates_fixture()
+        self.assertEqual(4, len(pending))
+        remaining = [row for row in pending
+                     if row["repository"] != "wickidcow/SF_SlimeTinkerIE2"]
+        self.assertEqual(3, len(remaining))
+        matrix["pending_addon_updates"] = remaining
+        lock["pending_addon_updates"] = deepcopy(remaining)
+        official.validate_local(matrix, lock)
+        with self.assertRaisesRegex(ValueError, "incomplete") as error:
+            official.validate_local(matrix, lock, require_complete=True)
+        for row in remaining:
+            self.assertIn(row["repository"], str(error.exception))
+
+    def test_each_unfinished_successor_blocks_release_even_with_complete_official_bytes(self):
+        for pending in pending_updates_fixture():
+            with self.subTest(repository=pending["repository"]):
+                matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+                matrix["pending_addon_updates"] = [pending]
+                lock["pending_addon_updates"] = [deepcopy(pending)]
+                official.validate_local(matrix, lock)
+                with self.assertRaisesRegex(ValueError, "incomplete") as error:
+                    official.validate_local(matrix, lock, require_complete=True)
+                self.assertIn(pending["repository"], str(error.exception))
+
+    def test_pending_lists_must_match_in_both_directions(self):
+        for side in ("matrix", "lock"):
+            with self.subTest(side=side):
+                matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+                changed = matrix if side == "matrix" else lock
+                changed["pending_addon_updates"] = pending_updates_fixture()
+                with self.assertRaisesRegex(ValueError, "explicit and consistent"):
+                    official.validate_local(matrix, lock, require_complete=True)
 
     def test_source_release_identity_and_pending_substitutions_fail_closed(self):
         mutations = [
@@ -65,7 +113,7 @@ class R158ProvenanceTest(unittest.TestCase):
                 changed = deepcopy(self.lock)
                 if mode == "missing": changed["releases"].pop()
                 if mode == "duplicate": changed["releases"][1] = changed["releases"][0]
-                if mode == "pending": changed["pending_addon_updates"] = []
+                if mode == "pending": changed["pending_addon_updates"] = pending_updates_fixture()
                 if mode == "revision": changed["bundle_revision"] = 157
                 with self.assertRaises(ValueError):
                     official.validate_local(self.matrix, changed)
@@ -160,8 +208,8 @@ class R158StagingTest(unittest.TestCase):
         staging.stage(self.jars, self.meta, self.matrix, self.lock, self.raw)
 
     def manifest(self):
-        return {"bundle_revision": 158, "pending_addon_updates": self.lock["pending_addon_updates"],
-                "eligible_for_release": False,
+        return {"bundle_revision": 158, "pending_addon_updates": deepcopy(self.lock["pending_addon_updates"]),
+                "eligible_for_release": not self.lock["pending_addon_updates"],
                 "addons": [json.loads(p.read_text()) for p in sorted(self.meta.glob("*.json"))]}
 
     def test_all45_exact_official_jars_and_independent_source_hashes_roundtrip(self):
@@ -172,8 +220,7 @@ class R158StagingTest(unittest.TestCase):
             self.assertEqual(self.raw[pin["repository"]], (self.jars / pin["jar"]).read_bytes())
             self.assertEqual(official.receipt(pin), rec["published_artifact"])
             self.assertNotEqual(rec["sha256"], rec["source_build_sha256"])
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            official.verify_records(self.manifest(), self.lock, lambda name: (self.jars / name).read_bytes(), True)
+        official.verify_records(self.manifest(), self.lock, lambda name: (self.jars / name).read_bytes(), True)
 
     def test_bad_last_official_binary_does_not_replace_any_source(self):
         before = self.snapshot()
@@ -210,7 +257,7 @@ class R158StagingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "immutable pin"):
             official.verify_records(manifest, self.lock, read)
 
-    def test_complete_zip_entrypoint_preserves_pending_release_rejection(self):
+    def test_complete_zip_entrypoint_accepts_completed_lock_and_rejects_old_revision(self):
         self.stage()
         manifest = self.manifest()
         manifest["compatibility"] = self.matrix["compatibility"]
@@ -223,8 +270,7 @@ class R158StagingTest(unittest.TestCase):
                 archive.write(jar, jar.name)
         with patch.object(official, "LOCK", lock):
             self.assertEqual(45, validate_bundle(bundle)["addon_count"])
-            with self.assertRaisesRegex(ValueError, "incomplete"):
-                validate_bundle(bundle, require_complete=True)
+            self.assertEqual(45, validate_bundle(bundle, require_complete=True)["addon_count"])
         manifest["bundle_revision"] = 155
         with zipfile.ZipFile(bundle, "w") as archive:
             archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
@@ -232,6 +278,38 @@ class R158StagingTest(unittest.TestCase):
                 archive.write(jar, jar.name)
         with self.assertRaisesRegex(ValueError, "current source matrix"):
             validate_bundle(bundle, require_complete=True)
+
+    def test_zip_entrypoint_rejects_synthetic_pending_and_mismatched_snapshots(self):
+        self.stage()
+        original = self.manifest()
+        original["compatibility"] = self.matrix["compatibility"]
+        pending = pending_updates_fixture()
+        lock = self.root / "test-lock.json"
+        bundle = self.root / "candidate.zip"
+        scenarios = (
+            (pending, pending, False, True, "incomplete"),
+            ([], pending, True, True, "explicit and consistent"),
+            (pending, [], False, True, "explicit and consistent"),
+            (pending, pending, True, False, "release-ineligible"),
+            ([], [], False, True, "release-ineligible"),
+        )
+        for manifest_pending, lock_pending, eligible, require_complete, error in scenarios:
+            with self.subTest(manifest_pending=len(manifest_pending), lock_pending=len(lock_pending),
+                              eligible=eligible, require_complete=require_complete):
+                manifest, changed_lock = deepcopy(original), deepcopy(self.lock)
+                manifest["pending_addon_updates"] = deepcopy(manifest_pending)
+                manifest["eligible_for_release"] = eligible
+                changed_lock["pending_addon_updates"] = deepcopy(lock_pending)
+                lock.write_text(json.dumps(changed_lock))
+                with zipfile.ZipFile(bundle, "w") as archive:
+                    archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
+                    for jar in self.jars.glob("*.jar"):
+                        archive.write(jar, jar.name)
+                with patch.object(official, "LOCK", lock):
+                    if manifest_pending == lock_pending and manifest_pending and not eligible:
+                        self.assertEqual(45, validate_bundle(bundle)["addon_count"])
+                    with self.assertRaisesRegex(ValueError, error):
+                        validate_bundle(bundle, require_complete=require_complete)
 
     def test_prior_fluffy_targets_and_independent_pair_receipt_remain_required(self):
         self.stage()

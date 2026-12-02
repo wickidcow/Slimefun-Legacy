@@ -6,6 +6,9 @@ Every release-triggering push must also generate exact-source canonical bundle
 and native recovery evidence, or the release check cannot succeed.
 """
 from pathlib import Path
+import os
+import subprocess
+import textwrap
 import unittest
 
 
@@ -141,6 +144,28 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
             if "**" not in name:
                 with self.subTest(path=name):
                     self.assertTrue((ROOT / name).is_file(), name)
+
+    def test_exact_v83_title_and_default_names_without_running_publication(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        # Execute only title selection, never the guarded publication commands.
+        start = source.index('          TITLE="')
+        end = source.index('          test "$GITHUB_REF"', start)
+        selection = textwrap.dedent(source[start:end])
+        for version, expected in (
+            ("4.1.83", "Folia work continued"),
+            ("4.1.82", "Slimefun Legacy 4.1.82"),
+            ("4.1.84", "Slimefun Legacy 4.1.84"),
+            ("4.1.83-SNAPSHOT", "Slimefun Legacy 4.1.83-SNAPSHOT"),
+        ):
+            with self.subTest(version=version):
+                result = subprocess.run(
+                    ["bash", "-euc", selection + '\nprintf "%s" "$TITLE"'],
+                    env={**os.environ, "LEGACY_ARTIFACT_VERSION": version},
+                    text=True, capture_output=True, check=True,
+                )
+                self.assertEqual(expected, result.stdout)
+                self.assertEqual("", result.stderr)
+        self.assertIn('--notes-file "$NOTES_FILE" --title "$TITLE"', source)
 
 
 if __name__ == "__main__":
