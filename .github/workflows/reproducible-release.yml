@@ -441,6 +441,9 @@ jobs:
           GEYSER_RESOURCE_PACK="dist/${CANONICAL_GEYSER_PACK}"
           NOTES_FILE="docs/releases/${LEGACY_ARTIFACT_VERSION}.md"
           TITLE="Slimefun Legacy ${LEGACY_ARTIFACT_VERSION}"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.83" ]]; then
+            TITLE="Folia work continued"
+          fi
           test "$GITHUB_REF" = refs/heads/master
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
           test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
