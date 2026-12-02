@@ -56,6 +56,7 @@ public final class ItemDoctorService implements Listener {
     private final ResourcePackDoctorService resourcePackDoctor;
     private final ItemPresentationDoctor doctor = new ItemPresentationDoctor();
     private final BlockPresentationDoctor blockDoctor = new BlockPresentationDoctor();
+    private final LiveItemIdentityMonitor liveIdentityMonitor = new LiveItemIdentityMonitor();
     private final ItemDoctorReport automaticReport = new ItemDoctorReport(true);
     private final AtomicBoolean serverRunActive = new AtomicBoolean();
     private volatile ItemDoctorReport currentReport;
@@ -71,6 +72,9 @@ public final class ItemDoctorService implements Listener {
     public void register() {
         Bukkit.getPluginManager().registerEvents(this, plugin);
         resourcePackDoctor.register();
+        if (Slimefun.getCfg().getBoolean("stability.item-doctor.live-identity-monitor.enabled")) {
+            startLiveIdentityMonitor();
+        }
         if (isEnabled()) {
             plugin.getLogger().info("Slimefun item doctor is enabled for safe English presentation repair.");
         } else {
@@ -86,8 +90,22 @@ public final class ItemDoctorService implements Listener {
         return serverRunActive.get();
     }
 
+    /** Read-only online storage observations; independent of presentation repair settings. */
+    public @Nonnull LiveItemIdentityMonitor getLiveIdentityMonitor() {
+        return liveIdentityMonitor;
+    }
+
+    public boolean startLiveIdentityMonitor() {
+        if (shuttingDown) {
+            return false;
+        }
+        int configured = Slimefun.getCfg().getInt("stability.item-doctor.live-identity-monitor.slots-per-slice");
+        return liveIdentityMonitor.start(configured < 1 ? 4 : Math.min(8, configured));
+    }
+
     public void shutdown() {
         shuttingDown = true;
+        liveIdentityMonitor.stop();
         resourcePackDoctor.shutdown();
         ServerRun run = activeRun;
         if (run != null) {
@@ -380,8 +398,9 @@ public final class ItemDoctorService implements Listener {
 
     private void repairChunkEntity(Entity entity, ItemDoctorReport report) {
         try {
-            if (shuttingDown || !DoctorPhysicalInventoryAccess.canInspectEntity(
-                    entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+            if (shuttingDown
+                    || !DoctorPhysicalInventoryAccess.canInspectEntity(
+                            entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
                 return;
             }
             Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
@@ -780,9 +799,11 @@ public final class ItemDoctorService implements Listener {
                 // Physical tile inventories can wait in the bounded queue.
                 // Recheck loot metadata on the owning region before reading
                 // slots; do not load a chunk to complete an old scan target.
-                if (owner != null && target.saveAction() == null
+                if (owner != null
+                        && target.saveAction() == null
                         && (!owner.getWorld().isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4)
-                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(owner.getBlock().getState()))) {
+                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(
+                                        owner.getBlock().getState()))) {
                     return;
                 }
                 boolean changed = traversalExecutor == null

@@ -168,3 +168,11 @@ stability:
     # Number of top-level inventories or dropped items processed per server tick
     # during /slimefun doctor scan or repair confirm.
     inventories-per-tick: 12
+    # Optional continuous READ-ONLY identity observations, independent of the repair options above.
+    # Samples online players' 36 ordinary storage slots on their owning entity scheduler.
+    # No repair, chest/machine/shop scan, chunk loading, or item data is saved by this monitor.
+    live-identity-monitor:
+      enabled: false
+      # 1-8 slots in a single server-wide slice every four ticks. Checks elapsed time between slots.
+      # One native item serialization cannot be preempted; this is not a hard millisecond watchdog.
+      slots-per-slice: 4
