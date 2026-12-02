@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 import zipfile
@@ -68,6 +69,23 @@ class InfernalReleaseStagingTests(unittest.TestCase):
 
     def write_meta(self):
         self.meta.write_text(json.dumps(self.row), encoding="utf-8")
+
+    def test_workflow_release_lookup_and_download_match_checked_in_lock(self):
+        root = Path(__file__).resolve().parents[1]
+        lock = json.loads((root / "compatibility/r157-infernal-expansion-release.json").read_text())
+        workflow = (root / ".github/workflows/build-sfl-addons-compat-bundle.yml").read_text()
+        section = workflow.split("- name: Stage checksum-pinned published Infernal Expansion", 1)[1].split("      - name:", 1)[0]
+        lookup = re.search(r"repos/wickidcow/SF_InfernalExpansion/releases/tags/(\S+)", section)
+        download = re.search(r"gh release download (\S+) --repo wickidcow/SF_InfernalExpansion --pattern (\S+)", section)
+        self.assertIsNotNone(lookup)
+        self.assertIsNotNone(download)
+        self.assertEqual(lock["tag"], lookup.group(1))
+        self.assertEqual(lock["tag"], download.group(1))
+        self.assertEqual(lock["asset"], download.group(2))
+        self.assertEqual([lock["asset"], lock["asset"]], re.findall(r"--official official-infernal/(\S+)", section))
+        self.assertIn("['source_commit']", section)
+        self.assertIn('--jq .target_commitish)" = "$PIN"', section)
+        self.assertIn("python3 scripts/verify_addon_bytecode.py collected/jars/" + lock["asset"] + " --expected-java 21", section)
 
     def test_source_build_is_replaced_with_exact_official_bytes(self):
         staged = stage(self.jars, self.metadata, self.official, self.lock, self.matrix, False)
