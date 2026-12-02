@@ -12,6 +12,13 @@ on:
     branches:
       - master
     paths:
+      - '.github/workflows/native-live-identity-monitor.yml'
+      - 'scripts/runtime/live_identity_monitor/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_live_identity_monitor_probe.py'
+      - 'scripts/verify_release_live_monitor_evidence.py'
+      - 'scripts/test_release_live_monitor_evidence.py'
+      - 'scripts/test_collect_release_runtime_evidence.py'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
@@ -110,6 +117,9 @@ jobs:
         run: python3 -m unittest scripts.test_java_only_release_scope -v
       - name: Verify unchanged optional resource ZIP policy
         run: python3 -m unittest scripts.test_verify_next_release_geyser_carry -v
+
+      - name: Verify native live monitor release evidence controls
+        run: python3 -m unittest scripts.test_release_live_monitor_evidence -v
 
       - name: First clean release build
         shell: bash
@@ -301,6 +311,7 @@ jobs:
           }
           require_complete native-entity-retirement.yml push 'Native entity and paired-storage regression'
           require_complete paper-26.3-full-stack.yml workflow_run 'Paper/Purpur full-stack regression'
+          require_complete native-live-identity-monitor.yml push 'Native live identity monitor'
 
       - name: Require runtime evidence for the exact release files
         id: runtime_evidence

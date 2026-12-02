@@ -60,12 +60,12 @@
     {
       "repository": "wickidcow/SF_AlchimiaVitae",
       "slug": "alchimiavitae",
-      "source_commit": "8786f7e56a4ffdef32a95bcf701a851c505bbd95"
+      "source_commit": "c3165e2a8a08f8ca65d1e2e3662973a60faab3fe"
     },
     {
       "repository": "wickidcow/SF_BetterChests",
       "slug": "betterchests",
-      "source_commit": "6b670806ab7f59a61b6e6779d8eccd368ec74017"
+      "source_commit": "d9cd7f22b3a6eb1e2cb05395c3458e927453849e"
     },
     {
       "repository": "wickidcow/SF_BetterFarming",
@@ -225,7 +225,7 @@
     {
       "repository": "wickidcow/SF_RelicsOfCthonia",
       "slug": "relicsofcthonia",
-      "source_commit": "6aded3e95d1983ecd7cc98399004db5a781bc65a"
+      "source_commit": "5b8382a332b811d47b66814d4001f297274ef852"
     },
     {
       "repository": "wickidcow/SF_RykenSlimeCustomizer",
@@ -262,7 +262,7 @@
       "repository": "wickidcow/SF_SlimeTinkerIE2",
       "slug": "slimetinkerie2",
       "artifact_base": "SlimeTinker",
-      "source_commit": "bfb072fedb9f9135a27a93483d69da2bcdfb927a"
+      "source_commit": "3fd20d42cdf506f1cab298331e2389fbe8616712"
     },
     {
       "repository": "wickidcow/SF_SlimyTreeTaps",
@@ -301,26 +301,5 @@
     "wickidcow/SF_ExtraTools",
     "wickidcow/SF_WorldTaste"
   ],
-  "pending_addon_updates": [
-    {
-      "repository": "wickidcow/SF_SlimeTinkerIE2",
-      "target_version": "2.0.8",
-      "reason": "Folia implementation and native verification are in progress; retain immutable published 2.0.7 until a verified distinct release exists."
-    },
-    {
-      "repository": "wickidcow/SF_AlchimiaVitae",
-      "target_version": "1.0.7",
-      "reason": "Maintained support-route correction requires an enabled issue tracker and a verified distinct release; retain immutable published 1.0.6 until both prerequisites are complete."
-    },
-    {
-      "repository": "wickidcow/SF_BetterChests",
-      "target_version": "1.0.5",
-      "reason": "Maintained support-route correction requires an enabled issue tracker and a verified distinct release; retain immutable published 1.0.4 until both prerequisites are complete."
-    },
-    {
-      "repository": "wickidcow/SF_RelicsOfCthonia",
-      "target_version": "2.0.5",
-      "reason": "Maintained support-route correction requires an enabled issue tracker and a verified distinct release; retain immutable published 2.0.4 until both prerequisites are complete."
-    }
-  ]
+  "pending_addon_updates": []
 }

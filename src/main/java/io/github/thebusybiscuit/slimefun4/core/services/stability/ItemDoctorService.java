@@ -9,8 +9,10 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunUniversalD
 import com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEvent;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.LiveItemIdentityMonitor.Source;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -39,9 +41,11 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.ItemSpawnEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -57,6 +61,10 @@ public final class ItemDoctorService implements Listener {
     private final ItemPresentationDoctor doctor = new ItemPresentationDoctor();
     private final BlockPresentationDoctor blockDoctor = new BlockPresentationDoctor();
     private final LiveItemIdentityMonitor liveIdentityMonitor = new LiveItemIdentityMonitor();
+    private final LiveItemIdentitySourceAccess liveIdentitySources = new LiveItemIdentitySourceAccess(
+            liveIdentityMonitor,
+            Slimefun::getSchedulerService,
+            () -> Slimefun.getDatabaseManager().getBlockDataController());
     private final ItemDoctorReport automaticReport = new ItemDoctorReport(true);
     private final AtomicBoolean serverRunActive = new AtomicBoolean();
     private volatile ItemDoctorReport currentReport;
@@ -90,7 +98,7 @@ public final class ItemDoctorService implements Listener {
         return serverRunActive.get();
     }
 
-    /** Read-only online storage observations; independent of presentation repair settings. */
+    /** Read-only opted-in source observations; independent of presentation repair settings. */
     public @Nonnull LiveItemIdentityMonitor getLiveIdentityMonitor() {
         return liveIdentityMonitor;
     }
@@ -100,7 +108,18 @@ public final class ItemDoctorService implements Listener {
             return false;
         }
         int configured = Slimefun.getCfg().getInt("stability.item-doctor.live-identity-monitor.slots-per-slice");
-        return liveIdentityMonitor.start(configured < 1 ? 4 : Math.min(8, configured));
+        EnumSet<Source> sources = EnumSet.of(Source.PLAYER_STORAGE);
+        String prefix = "stability.item-doctor.live-identity-monitor.sources.";
+        if (Slimefun.getCfg().getBoolean(prefix + "accessed-containers")) {
+            sources.add(Source.ACCESSED_CONTAINER);
+        }
+        if (Slimefun.getCfg().getBoolean(prefix + "dropped-items")) {
+            sources.add(Source.DROPPED_ITEM);
+        }
+        if (Slimefun.getCfg().getBoolean(prefix + "machine-menus")) {
+            sources.add(Source.MACHINE_MENU);
+        }
+        return liveIdentityMonitor.start(configured < 1 ? 4 : Math.min(8, configured), sources);
     }
 
     public void shutdown() {
@@ -245,6 +264,26 @@ public final class ItemDoctorService implements Listener {
                             }
                         },
                         20L);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMonitorInventoryOpen(InventoryOpenEvent event) {
+        if (!shuttingDown) {
+            liveIdentitySources.opened(event);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMonitorItemSpawn(ItemSpawnEvent event) {
+        if (!shuttingDown) {
+            liveIdentitySources.spawned(event.getEntity());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onMonitorChunkUnload(ChunkUnloadEvent event) {
+        liveIdentityMonitor.invalidateChunk(
+                event.getWorld(), event.getChunk().getX(), event.getChunk().getZ());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -398,8 +437,9 @@ public final class ItemDoctorService implements Listener {
 
     private void repairChunkEntity(Entity entity, ItemDoctorReport report) {
         try {
-            if (shuttingDown || !DoctorPhysicalInventoryAccess.canInspectEntity(
-                    entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+            if (shuttingDown
+                    || !DoctorPhysicalInventoryAccess.canInspectEntity(
+                            entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
                 return;
             }
             Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
@@ -798,9 +838,11 @@ public final class ItemDoctorService implements Listener {
                 // Physical tile inventories can wait in the bounded queue.
                 // Recheck loot metadata on the owning region before reading
                 // slots; do not load a chunk to complete an old scan target.
-                if (owner != null && target.saveAction() == null
+                if (owner != null
+                        && target.saveAction() == null
                         && (!owner.getWorld().isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4)
-                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(owner.getBlock().getState()))) {
+                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(
+                                        owner.getBlock().getState()))) {
                     return;
                 }
                 boolean changed = traversalExecutor == null

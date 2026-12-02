@@ -314,7 +314,8 @@ class ArtifactControls(unittest.TestCase):
 
 class CollectorCommandControls(unittest.TestCase):
     def execute(self, *, native_error=None, full_stack_error=None, native_status="PASS_EXACT_RELEASE_NATIVE_PAIR",
-                full_stack_status="PASS", change_release_file=False):
+                full_stack_status="PASS", live_monitor_error=None,
+                live_monitor_status="PASS_EXACT_RELEASE_LIVE_MONITOR", change_release_file=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             core, bundle = root / "core.jar", root / "bundle.zip"
@@ -336,29 +337,41 @@ class CollectorCommandControls(unittest.TestCase):
                     core.write_bytes(b"different-release-core")
                 return {"status": full_stack_status}
 
+            def live_monitor_check(*args):
+                if live_monitor_error:
+                    raise live_monitor_error
+                return {"status": live_monitor_status}
+
             arguments = ["collector", "--repository", collector.REPOSITORY, "--source", SOURCE,
                          "--bundle-run", "17", "--core", str(core), "--bundle", str(bundle),
                          "--output", str(output)]
             with patch("sys.argv", arguments), patch.object(collector, "github_json", return_value=bundle_run), \
                     patch.object(collector, "collect_workflow", return_value=({}, {}, {})) as collect, \
-                    patch.object(collector, "require_unchanged"), \
+                    patch.object(collector, "require_unchanged") as unchanged, \
                     patch("scripts.verify_release_runtime_evidence.verify_native_evidence", side_effect=native_check), \
                     patch("scripts.verify_release_full_stack_evidence.verify_full_stack_evidence",
-                          side_effect=full_stack_check), patch("builtins.print"):
+                          side_effect=full_stack_check), \
+                    patch("scripts.verify_release_live_monitor_evidence.verify_live_monitor_evidence",
+                          side_effect=live_monitor_check), patch("builtins.print"):
                 error = None
                 try:
                     code = collector.main()
                 except ValueError as failure:
                     code, error = None, str(failure)
+            if code == 0:
+                self.assertEqual([collector.NATIVE_WORKFLOW, collector.FULL_STACK_WORKFLOW,
+                                  collector.LIVE_MONITOR_WORKFLOW],
+                                 [call.args[2] for call in unchanged.call_args_list])
             return code, error, json.loads((output / "release-runtime-evidence.json").read_text()), collect.call_count
 
-    def test_command_requires_both_acceptances_and_preserves_the_result(self):
+    def test_command_requires_all_three_acceptances_and_preserves_the_result(self):
         code, error, receipt, calls = self.execute()
         self.assertEqual(0, code)
         self.assertIsNone(error)
         self.assertEqual("PASS", receipt["status"])
         self.assertFalse(receipt["publication_authorization"])
-        self.assertEqual(2, calls)
+        self.assertEqual(3, calls)
+        self.assertEqual("PASS_EXACT_RELEASE_LIVE_MONITOR", receipt["live_monitor"]["status"])
 
     def test_native_failure_stops_before_full_stack_and_preserves_failure(self):
         for arguments in [{"native_error": ValueError("wrong tested pair")}, {"native_status": "FAIL"}]:
@@ -384,6 +397,16 @@ class CollectorCommandControls(unittest.TestCase):
         self.assertIsNone(code)
         self.assertIn("Release files changed", error)
         self.assertEqual("FAIL", receipt["status"])
+
+    def test_live_monitor_failure_cannot_be_hidden_by_other_runtime_success(self):
+        for arguments in [{"live_monitor_error": ValueError("wrong observed core")},
+                          {"live_monitor_status": "FAIL"}]:
+            with self.subTest(arguments=list(arguments)):
+                code, error, receipt, calls = self.execute(**arguments)
+                self.assertIsNone(code)
+                self.assertIsNotNone(error)
+                self.assertEqual("FAIL", receipt["status"])
+                self.assertEqual(3, calls)
 
 
 class ReleaseDispatchControls(unittest.TestCase):
@@ -573,7 +596,8 @@ class ReleaseDispatchControls(unittest.TestCase):
 
     def test_validation_dispatch_keeps_every_java_release_check(self):
         checks = [
-            "Verify Slimefun Legacy invariants", "First clean release build",
+            "Verify Slimefun Legacy invariants", "Verify native live monitor release evidence controls",
+            "First clean release build",
             "Second clean release build", "Require byte-for-byte reproducibility",
             "Require exact-source validated canonical addon bundle",
             "Await exact-source native and full-stack runtime results",
@@ -593,6 +617,9 @@ class ReleaseDispatchControls(unittest.TestCase):
         native = self.steps["Await exact-source native and full-stack runtime results"]
         self.assertIn("require_complete native-entity-retirement.yml push", native)
         self.assertIn("require_complete paper-26.3-full-stack.yml workflow_run", native)
+        self.assertIn("require_complete native-live-identity-monitor.yml push", native)
+        self.assertIn("scripts.test_release_live_monitor_evidence -v",
+                      self.steps["Verify native live monitor release evidence controls"])
         positions = [self.workflow.index("      - name: " + name) for name in checks]
         self.assertEqual(sorted(positions), positions)
         self.assertLess(positions[-1], self.workflow.index(

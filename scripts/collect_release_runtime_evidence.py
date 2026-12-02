@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 REPOSITORY = "wickidcow/Slimefun-Legacy"
 NATIVE_WORKFLOW = ".github/workflows/native-entity-retirement.yml"
 FULL_STACK_WORKFLOW = ".github/workflows/paper-26.3-full-stack.yml"
+LIVE_MONITOR_WORKFLOW = ".github/workflows/native-live-identity-monitor.yml"
 BUNDLE_WORKFLOW = ".github/workflows/build-sfl-addons-compat-bundle.yml"
 NATIVE_ARTIFACT_JOBS = {
     "paired-storage-inputs": "Build fixed paired storage test inputs",
@@ -35,6 +36,11 @@ NATIVE_ARTIFACT_JOBS = {
 FULL_STACK_ARTIFACT_JOBS = {
     "full-stack-core": "Build universal candidate against 26.3",
     "full-stack-addon-bundle": "Fetch exact addon bundle under test",
+}
+LIVE_MONITOR_ARTIFACT_JOBS = {
+    "live-identity-monitor-core": "Build exact-source live monitor candidate",
+    "native-live-monitor-Paper-26.3": "Native live monitor on Paper 26.3 build 145",
+    "native-live-monitor-Folia-26.3": "Native live monitor on Folia 26.3 build 30",
 }
 RUN_FIELDS = (
     "id", "path", "workflow_id", "event", "head_branch", "head_sha", "status",
@@ -327,9 +333,11 @@ def main() -> int:
         if __package__:
             from .verify_release_runtime_evidence import verify_native_evidence
             from .verify_release_full_stack_evidence import verify_full_stack_evidence
+            from .verify_release_live_monitor_evidence import verify_live_monitor_evidence
         else:
             from verify_release_runtime_evidence import verify_native_evidence
             from verify_release_full_stack_evidence import verify_full_stack_evidence
+            from verify_release_live_monitor_evidence import verify_live_monitor_evidence
 
         bundle = github_json(f"repos/{args.repository}/actions/runs/{args.bundle_run}")
         validate_run(bundle, args.repository, args.source, BUNDLE_WORKFLOW,
@@ -351,17 +359,25 @@ def main() -> int:
         )
         require(summary["full_stack"].get("status") == "PASS",
                 "Full-stack evidence did not accept the exact release files")
+        live_monitor = collect_workflow(args.repository, args.source, LIVE_MONITOR_WORKFLOW,
+                                       {"push", "workflow_dispatch"}, LIVE_MONITOR_ARTIFACT_JOBS,
+                                       args.output / "live-monitor")
+        summary["live_monitor"] = verify_live_monitor_evidence(args.output, args.core, args.source)
+        require(summary["live_monitor"].get("status") == "PASS_EXACT_RELEASE_LIVE_MONITOR",
+                "Native monitor evidence did not accept the exact release core")
         require_unchanged(args.repository, args.source, NATIVE_WORKFLOW,
                           {"push", "workflow_dispatch"}, native, NATIVE_ARTIFACT_JOBS)
         require_unchanged(args.repository, args.source, FULL_STACK_WORKFLOW,
                           {"workflow_run"}, full_stack, FULL_STACK_ARTIFACT_JOBS)
+        require_unchanged(args.repository, args.source, LIVE_MONITOR_WORKFLOW,
+                          {"push", "workflow_dispatch"}, live_monitor, LIVE_MONITOR_ARTIFACT_JOBS)
         require(run_snapshot(github_json(f"repos/{args.repository}/actions/runs/{args.bundle_run}"))
                 == run_snapshot(bundle), "Canonical bundle run changed during release verification")
         require(summary["release_inputs"]
                 == {"core": file_identity(args.core), "bundle": file_identity(args.bundle)},
                 "Release files changed during runtime evidence verification")
         summary["status"] = "PASS"
-        print("Verified exact release core and addon bytes against native and full-stack evidence")
+        print("Verified exact release core and addon bytes against native pair, full-stack and live monitor evidence")
         return 0
     finally:
         write_json(args.output / "release-runtime-evidence.json", summary)
