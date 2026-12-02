@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/reproducible-release.yml"
 BUNDLE = ROOT / ".github/workflows/build-sfl-addons-compat-bundle.yml"
 NATIVE = ROOT / ".github/workflows/native-entity-retirement.yml"
+LIVE_MONITOR = ROOT / ".github/workflows/native-live-identity-monitor.yml"
 RELEASE_INPUTS = (
     ".github/workflows/build-sfl-addons-compat-bundle.yml",
     "scripts/compile_addon_paper_26_3.py",
@@ -47,6 +48,13 @@ RELEASE_INPUTS = (
     "scripts/test_current_native_pair_lock.py",
     "scripts/verify_release_resource_pack.py",
     "scripts/verify_sfl_release_assets.py",
+    ".github/workflows/native-live-identity-monitor.yml",
+    "scripts/runtime/live_identity_monitor/**",
+    "scripts/runtime/entity_retirement/run_probe.py",
+    "scripts/test_live_identity_monitor_probe.py",
+    "scripts/verify_release_live_monitor_evidence.py",
+    "scripts/test_release_live_monitor_evidence.py",
+    "scripts/test_collect_release_runtime_evidence.py",
 )
 
 
@@ -87,7 +95,7 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertTrue(covered_by(release, item), item)
 
     def test_each_release_push_generates_bundle_and_native_evidence(self):
-        for workflow in (BUNDLE, NATIVE):
+        for workflow in (BUNDLE, NATIVE, LIVE_MONITOR):
             source = workflow.read_text(encoding="utf-8")
             for event in ("push", "pull_request"):
                 paths = event_paths(source, event)

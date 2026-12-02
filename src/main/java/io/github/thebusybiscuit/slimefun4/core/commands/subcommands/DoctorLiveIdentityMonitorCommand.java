@@ -1,8 +1,11 @@
 package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
 import io.github.thebusybiscuit.slimefun4.core.services.stability.LiveItemIdentityMonitor.Observation;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.LiveItemIdentityMonitor.Source;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.command.CommandSender;
 
@@ -25,7 +28,7 @@ final class DoctorLiveIdentityMonitorCommand {
         switch (args[4].toLowerCase(Locale.ROOT)) {
             case "start" -> {
                 if (doctor.startLiveIdentityMonitor()) {
-                    send(sender, "&aStarted read-only online storage monitoring. No items will be repaired.");
+                    send(sender, "&aStarted read-only identity monitoring for the configured sources. No repairs.");
                 } else {
                     send(sender, "&eMonitor is already running or scheduling is unavailable.");
                 }
@@ -71,10 +74,51 @@ final class DoctorLiveIdentityMonitorCommand {
                 sender,
                 "&7Unavailable player passes: &e" + snapshot.unavailablePlayers() + " &8| &7Scheduling failures: &e"
                         + snapshot.schedulingFailures());
+        var sources = monitor.sourceSnapshot();
+        for (Source source : Source.values()) {
+            if (!sources.enabledSources().contains(source)) {
+                continue;
+            }
+            var stats = sources.sources().get(source);
+            send(
+                    sender,
+                    "&7" + sourceLabel(source) + ": &e" + stats.completedPasses()
+                            + " passes &8| &7Retained: &e" + stats.retainedTargets()
+                            + " &8| &7Unavailable: &e" + stats.unavailableTargets()
+                            + " &8| &7Capacity refusals: &e" + stats.capacityRejections()
+                            + " &8| &7Expired: &e" + stats.expiredTargets()
+                            + " &8| &7Schedule failures: &e" + stats.schedulingFailures());
+        }
+        send(sender, "&7Registered item observations (up to 8 shown): &e" + top(sources.registeredItems()));
+        send(sender, "&7Registered addon observations (up to 8 shown): &e" + top(sources.registeredAddons()));
+        send(
+                sender,
+                "&7Observations outside retained label capacity: &e" + sources.itemsOutsideCapacity() + " item / "
+                        + sources.addonsOutsideCapacity() + " addon");
         send(
                 sender,
                 "&8Counts are repeated observations, not unique items or repair approval. "
-                        + "Only online ordinary player storage is sampled; no chest, shop or machine changes.");
+                        + "Addon labels identify current registrations, not historical producers. No item or shop writes.");
+    }
+
+    private static String sourceLabel(Source source) {
+        return switch (source) {
+            case PLAYER_STORAGE -> "Online player storage";
+            case ACCESSED_CONTAINER -> "Accessed containers";
+            case DROPPED_ITEM -> "Observed drops";
+            case MACHINE_MENU -> "Accessed machine menus";
+        };
+    }
+
+    private static String top(Map<String, Long> counts) {
+        if (counts.isEmpty()) {
+            return "none";
+        }
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .limit(8)
+                .map(entry -> entry.getKey() + "=" + entry.getValue())
+                .collect(Collectors.joining(", "));
     }
 
     private static void send(CommandSender sender, String text) {

@@ -3,6 +3,12 @@ name: Native Entity Retirement Regression
 on:
   pull_request:
     paths:
+      - '.github/workflows/native-live-identity-monitor.yml'
+      - 'scripts/runtime/live_identity_monitor/**'
+      - 'scripts/test_live_identity_monitor_probe.py'
+      - 'scripts/verify_release_live_monitor_evidence.py'
+      - 'scripts/test_release_live_monitor_evidence.py'
+      - 'scripts/test_collect_release_runtime_evidence.py'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
@@ -47,6 +53,12 @@ on:
   push:
     branches: [master]
     paths:
+      - '.github/workflows/native-live-identity-monitor.yml'
+      - 'scripts/runtime/live_identity_monitor/**'
+      - 'scripts/test_live_identity_monitor_probe.py'
+      - 'scripts/verify_release_live_monitor_evidence.py'
+      - 'scripts/test_release_live_monitor_evidence.py'
+      - 'scripts/test_collect_release_runtime_evidence.py'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
