@@ -271,8 +271,9 @@ public final class ItemPresentationDoctor {
             }
             ItemMeta presentationMeta = presentationItem.getItemMeta();
             ItemMeta finalMeta = originalMeta.clone();
-            finalMeta.displayName(presentationMeta.displayName());
-            finalMeta.lore(presentationMeta.lore());
+            finalMeta.displayName(preserveExactComponent(
+                    presentationMeta.displayName(), originalMeta.displayName(), canonicalMeta.displayName()));
+            finalMeta.lore(preserveExactLore(presentationMeta.lore(), originalMeta.lore(), canonicalMeta.lore()));
             // Retain the existing legacy-lore recovery behavior for missing
             // dynamic markers, but never overwrite a pre-existing typed value.
             if (stateCaptured && state.safelyRestorable && state.charge != null) {
@@ -518,6 +519,44 @@ public final class ItemPresentationDoctor {
         return lore == null
                 ? null
                 : lore.stream().map(LEGACY_SECTION::serialize).toList();
+    }
+
+    /**
+     * Legacy text is used only to decide which lines may be translated. Retain
+     * complete existing components for unchanged text, and complete registered
+     * components for an eligible translation, instead of flattening their trees.
+     */
+    private static @Nullable Component preserveExactComponent(
+            @Nullable Component repaired, @Nullable Component original, @Nullable Component canonical) {
+        String repairedText = repaired == null ? null : LEGACY_SECTION.serialize(repaired);
+        if (Objects.equals(repairedText, original == null ? null : LEGACY_SECTION.serialize(original))) {
+            return original;
+        }
+        if (Objects.equals(repairedText, canonical == null ? null : LEGACY_SECTION.serialize(canonical))) {
+            return canonical;
+        }
+        // Dynamic state or a humanized missing-template name has no exact known
+        // component source. Keep the already-validated restoration result.
+        return repaired;
+    }
+
+    private static @Nullable List<Component> preserveExactLore(
+            @Nullable List<Component> repaired,
+            @Nullable List<Component> original,
+            @Nullable List<Component> canonical) {
+        if (repaired == null) {
+            return null;
+        }
+        List<Component> result = new ArrayList<>(repaired.size());
+        for (int i = 0; i < repaired.size(); i++) {
+            // The translation merge preserves existing line positions. Do not
+            // match a same-text line from another slot: it may carry addon data.
+            result.add(preserveExactComponent(
+                    repaired.get(i),
+                    original != null && i < original.size() ? original.get(i) : null,
+                    canonical != null && i < canonical.size() ? canonical.get(i) : null));
+        }
+        return result;
     }
 
     private static void setLegacyName(@Nonnull ItemMeta meta, @Nullable String value) {

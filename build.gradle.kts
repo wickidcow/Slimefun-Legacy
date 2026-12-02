@@ -1,5 +1,6 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import com.gorylenko.GitPropertiesPluginExtension
+import groovy.json.JsonSlurper
 import org.gradle.api.artifacts.ExternalModuleDependency
 import org.gradle.api.attributes.java.TargetJvmVersion
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -47,6 +48,87 @@ abstract class WriteCompatibilityCompileClasspath : DefaultTask() {
                 .joinToString(separator = System.lineSeparator(), postfix = System.lineSeparator())
         )
     }
+}
+
+/** Derive runtime support routing from the same reviewed identities used by the addon packager. */
+abstract class GenerateMaintainedAddonSupportMetadata : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceMatrix: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val officialReleaseLock: RegularFileProperty
+
+    @get:OutputFile
+    abstract val outputFile: RegularFileProperty
+
+    @TaskAction
+    fun generate() {
+        val parser = JsonSlurper()
+        val matrix = parser.parse(sourceMatrix.get().asFile, "UTF-8") as? Map<*, *>
+            ?: error("The addon source matrix must be an object")
+        val lock = parser.parse(officialReleaseLock.get().asFile, "UTF-8") as? Map<*, *>
+            ?: error("The official addon release lock must be an object")
+        val matrixRevision = matrix["bundle_revision"]
+        val lockRevision = lock["bundle_revision"]
+        require(matrix["schema"] == 1 && lock["schema"] == 1
+            && matrixRevision is Int && matrixRevision > 0 && lockRevision is Int && lockRevision > 0) {
+            "The addon support catalogue requires valid source and release-lock schemas/revisions"
+        }
+        val sources = matrix["addons"] as? List<*> ?: error("The source matrix has no addons")
+        val releases = lock["releases"] as? List<*> ?: error("The release lock has no releases")
+        val sourceByRepository = sources.associate { value ->
+            val row = value as? Map<*, *> ?: error("Invalid addon source row")
+            val repository = row["repository"] as? String ?: error("Missing addon source repository")
+            val sourceCommit = row["source_commit"] as? String ?: error("Missing addon source commit")
+            require(Regex("wickidcow/(?:SF_[A-Za-z0-9_]+|WorldEditSlimefun)").matches(repository)
+                && Regex("[0-9a-f]{40}").matches(sourceCommit)) { "Invalid addon source identity: $repository" }
+            repository to sourceCommit
+        }
+        require(sourceByRepository.size == sources.size) { "Duplicate addon source repository" }
+        val repositories = mutableSetOf<String>()
+        val identities = mutableSetOf<List<String>>()
+        val rows = releases.mapNotNull { value ->
+            val row = value as? Map<*, *> ?: error("Invalid official addon release row")
+            fun field(key: String) = row[key] as? String ?: error("Missing addon support field: $key")
+            val repository = field("repository")
+            val pluginName = field("plugin_name")
+            val mainClass = field("main_class")
+            val pluginVersion = field("plugin_version")
+            val sourceCommit = field("source_commit")
+            require(Regex("wickidcow/(?:SF_[A-Za-z0-9_]+|WorldEditSlimefun)").matches(repository)
+                && Regex("[A-Za-z0-9_.-]+").matches(pluginName)
+                && Regex("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*").matches(mainClass)
+                && Regex("[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}").matches(pluginVersion)
+                && Regex("[0-9a-f]{40}").matches(sourceCommit)) {
+                "Invalid addon support identity: $repository"
+            }
+            require(repositories.add(repository)
+                && identities.add(listOf(pluginName, mainClass, pluginVersion))) {
+                "Duplicate addon support repository or descriptor identity: $repository"
+            }
+            // Core development can precede publication of an addon source pin. Omit unmatched records;
+            // release completeness remains the packager's gate, not a prerequisite for compiling core.
+            if (sourceByRepository[repository] == sourceCommit) {
+                listOf(pluginName, mainClass, pluginVersion, repository).joinToString("|")
+            } else {
+                null
+            }
+        }.sorted()
+        val output = outputFile.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText("# Generated from the canonical source and official release locks.\n"
+            + "schema=1\n" + rows.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+    }
+}
+
+val generateMaintainedAddonSupportMetadata = tasks.register<GenerateMaintainedAddonSupportMetadata>(
+    "generateMaintainedAddonSupportMetadata"
+) {
+    sourceMatrix.set(layout.projectDirectory.file("compatibility/sfl-addon-release-matrix.json"))
+    officialReleaseLock.set(layout.projectDirectory.file("compatibility/r158-official-addon-releases.json"))
+    outputFile.set(layout.buildDirectory.file("generated/addon-support/maintained-addon-support.txt"))
 }
 
 tasks.register<WriteCompatibilityCompileClasspath>("writeCompatibilityCompileClasspath") {
@@ -227,6 +309,9 @@ tasks.named<ProcessResources>("processResources") {
     val pluginVersion = buildVersion
     inputs.property("version", pluginVersion)
     from("compatibility/release-baselines.json") {
+        into("compatibility")
+    }
+    from(generateMaintainedAddonSupportMetadata.flatMap { it.outputFile }) {
         into("compatibility")
     }
     filesMatching("plugin.yml") {

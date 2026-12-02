@@ -2,6 +2,8 @@ package io.github.wickidcow.validation;
 
 import com.google.gson.GsonBuilder;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemPresentationDoctor;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
@@ -10,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
@@ -96,6 +99,7 @@ final class ItemIdentityProbe {
 
     static void verify(Path folder, boolean restart) throws Exception {
         verifyRegisteredPresentationAudit(folder, restart);
+        verifyTranslationComponents(folder, restart);
         ItemStack reference = fixture();
         if (restart) {
             ItemStack persisted = ItemStack.deserializeBytes(Files.readAllBytes(folder.resolve("identity-item.bin")));
@@ -205,6 +209,104 @@ final class ItemIdentityProbe {
                 "minecraft", Bukkit.getMinecraftVersion(), "server_version", Bukkit.getVersion(), "items", items);
         Files.writeString(folder.resolve("identity-registry.json"),
                 new GsonBuilder().setPrettyPrinting().create().toJson(registry));
+    }
+
+    /** Actual Doctor translation repair on detached native stacks, with independent second-JVM readback. */
+    private static void verifyTranslationComponents(Path folder, boolean restart) throws Exception {
+        SlimefunItem registered = SlimefunItem.getById("CARBONADO");
+        require(registered != null, "translation component fixture missing CARBONADO");
+        byte[] templateBytes = registered.getItem().serializeAsBytes();
+        ItemStack template = ItemStack.deserializeBytes(templateBytes);
+        var canonicalLore = template.getItemMeta().lore();
+        require(canonicalLore != null && !canonicalLore.isEmpty(), "translation fixture requires canonical lore");
+        Path evidence = folder.resolve("identity-translation-components");
+        Files.createDirectories(evidence);
+        var doctor = new ItemPresentationDoctor();
+
+        if (!restart) {
+            ItemStack translated = ItemStack.deserializeBytes(templateBytes);
+            translated.setAmount(37);
+            translated.editMeta(meta -> {
+                meta.displayName(Component.text("旧版黑钻石"));
+                meta.lore(canonicalLore.stream().map(line -> Component.text("旧版说明")).toList());
+            });
+            byte[] originalBytes = translated.serializeAsBytes();
+            var scan = new ItemDoctorReport(false);
+            require(!doctor.inspectItem(translated, false, scan)
+                            && scan.getFailures() == 0
+                            && Arrays.equals(originalBytes, translated.serializeAsBytes()),
+                    "translation component scan mutated native item");
+            var repair = new ItemDoctorReport(true);
+            require(doctor.inspectItem(translated, true, repair)
+                            && repair.getFailures() == 0 && repair.getRepairedStacks() == 1,
+                    "translation component native repair failed");
+            require(translated.getAmount() == 37 && translated.isSimilar(template),
+                    "translated native item does not stack with exact current template");
+            require(translated.getItemMeta().displayName().equals(template.getItemMeta().displayName())
+                            && translated.getItemMeta().lore().equals(canonicalLore),
+                    "translation repair flattened exact native canonical components");
+            Files.write(evidence.resolve("original-static.bin"), originalBytes);
+            Files.write(evidence.resolve("repaired-static.bin"), translated.serializeAsBytes());
+
+            ItemStack mixed = ItemStack.deserializeBytes(originalBytes);
+            mixed.editMeta(meta -> {
+                var lines = new java.util.ArrayList<>(meta.lore());
+                lines.add(Component.text("Existing English note", TextColor.color(0x1257A3))
+                        .insertion("existing-native-insertion")
+                        .append(Component.text(" with nested detail").decorate(TextDecoration.BOLD)));
+                meta.lore(lines);
+                meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 57319L);
+            });
+            byte[] mixedOriginal = mixed.serializeAsBytes();
+            Component retained = mixed.getItemMeta().lore().getLast();
+            var mixedRepair = new ItemDoctorReport(true);
+            require(doctor.inspectItem(mixed, true, mixedRepair) && mixedRepair.getFailures() == 0,
+                    "mixed native translation repair failed");
+            require(retained.equals(mixed.getItemMeta().lore().getLast()),
+                    "translation repair changed unrelated native English component");
+            ItemStack originalMixed = ItemStack.deserializeBytes(mixedOriginal);
+            var expectedMeta = originalMixed.getItemMeta();
+            expectedMeta.displayName(mixed.getItemMeta().displayName());
+            expectedMeta.lore(mixed.getItemMeta().lore());
+            originalMixed.setItemMeta(expectedMeta);
+            require(originalMixed.equals(mixed) && mixed.getAmount() == 37,
+                    "mixed translation repair changed protected native metadata or quantity");
+            Files.write(evidence.resolve("original-mixed.bin"), mixedOriginal);
+            Files.write(evidence.resolve("repaired-mixed.bin"), mixed.serializeAsBytes());
+        }
+
+        byte[] originalStatic = Files.readAllBytes(evidence.resolve("original-static.bin"));
+        byte[] repairedStatic = Files.readAllBytes(evidence.resolve("repaired-static.bin"));
+        byte[] originalMixed = Files.readAllBytes(evidence.resolve("original-mixed.bin"));
+        byte[] repairedMixed = Files.readAllBytes(evidence.resolve("repaired-mixed.bin"));
+        ItemStack original = ItemStack.deserializeBytes(originalStatic);
+        ItemStack repaired = ItemStack.deserializeBytes(repairedStatic);
+        require(!original.isSimilar(template) && original.getAmount() == 37
+                        && repaired.isSimilar(template) && repaired.getAmount() == 37,
+                "persisted translation component identity or quantity changed");
+        var inventory = Bukkit.createInventory(null, 9);
+        ItemStack fresh = template.clone();
+        fresh.setAmount(27);
+        require(inventory.addItem(repaired.clone(), fresh).isEmpty()
+                        && inventory.getItem(0).getAmount() == 64 && inventory.getItem(1) == null,
+                "native repaired translation did not merge 37+27 into 64");
+        ItemStack mixedBefore = ItemStack.deserializeBytes(originalMixed);
+        ItemStack mixedAfter = ItemStack.deserializeBytes(repairedMixed);
+        require(mixedBefore.getItemMeta().lore().getLast().equals(mixedAfter.getItemMeta().lore().getLast())
+                        && Long.valueOf(57319L).equals(mixedAfter.getItemMeta()
+                                .getPersistentDataContainer().get(OWNER, PersistentDataType.LONG))
+                        && mixedAfter.getAmount() == 37 && !mixedAfter.isSimilar(template),
+                "persisted translation changed English components or typed ownership");
+        require(!doctor.inspectItem(repaired, true, new ItemDoctorReport(true))
+                        && !doctor.inspectItem(mixedAfter, true, new ItemDoctorReport(true))
+                        && Arrays.equals(repairedStatic, repaired.serializeAsBytes())
+                        && Arrays.equals(repairedMixed, mixedAfter.serializeAsBytes()),
+                "repeated translation repair changed already repaired native bytes");
+        require(Arrays.equals(templateBytes, registered.getItem().serializeAsBytes())
+                        && Arrays.equals(originalStatic, Files.readAllBytes(evidence.resolve("original-static.bin")))
+                        && Arrays.equals(originalMixed, Files.readAllBytes(evidence.resolve("original-mixed.bin"))),
+                "translation verification changed registered template or original evidence");
+        Bukkit.getLogger().info("IDENTITY_TRANSLATION_COMPONENTS_" + (restart ? "RESTART" : "SEED") + "_PASS");
     }
 
 

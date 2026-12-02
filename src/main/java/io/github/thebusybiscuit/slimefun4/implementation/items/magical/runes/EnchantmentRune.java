@@ -1,7 +1,5 @@
 package io.github.thebusybiscuit.slimefun4.implementation.items.magical.runes;
 
-import io.papermc.paper.registry.RegistryAccess;
-import io.papermc.paper.registry.RegistryKey;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
@@ -10,6 +8,9 @@ import io.github.thebusybiscuit.slimefun4.core.handlers.ItemDropHandler;
 import io.github.thebusybiscuit.slimefun4.core.services.sounds.SoundEffect;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.SimpleSlimefunItem;
+import io.github.thebusybiscuit.slimefun4.utils.ThreadUtils;
+import io.papermc.paper.registry.RegistryAccess;
+import io.papermc.paper.registry.RegistryKey;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -21,8 +22,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Location;
-import org.bukkit.Particle;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.SoundCategory;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Entity;
@@ -119,7 +120,7 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
             List<Enchantment> potentialEnchantments = applicableEnchantments.get(itemStack.getType());
 
             if (potentialEnchantments == null) {
-                Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.fail", true);
+                sendMessage(p, "messages.enchantment-rune.fail");
                 return;
             } else {
                 potentialEnchantments = new ArrayList<>(potentialEnchantments);
@@ -129,7 +130,7 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
 
             // Fixes #2878 - Respect enchantability config setting.
             if (slimefunItem != null && !slimefunItem.isEnchantable()) {
-                Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.fail", true);
+                sendMessage(p, "messages.enchantment-rune.fail");
                 return;
             }
 
@@ -140,7 +141,7 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
             removeIllegalEnchantments(itemStack, potentialEnchantments);
 
             if (potentialEnchantments.isEmpty()) {
-                Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.no-enchantment", true);
+                sendMessage(p, "messages.enchantment-rune.no-enchantment");
                 return;
             }
 
@@ -152,12 +153,9 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
                 // This lightning is just an effect, it deals no damage.
                 l.getWorld().strikeLightningEffect(l);
 
-                Slimefun.runSyncAt(
-                        l,
-                        () -> commitEnchantment(p, rune, item, enchantment, level, l),
-                        10L);
+                Slimefun.runSyncAt(l, () -> commitEnchantment(p, rune, item, enchantment, level, l), 10L);
             } else {
-                Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.fail", true);
+                sendMessage(p, "messages.enchantment-rune.fail");
             }
         }
     }
@@ -165,20 +163,30 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
     @ParametersAreNonnullByDefault
     private void commitEnchantment(
             Player p, Item rune, Item item, Enchantment enchantment, int level, Location location) {
+        // The delayed location callback owns the ritual site, but either item may have moved to another region.
+        // Leave both entities untouched unless their current owners are this thread as well.
+        if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(rune)
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(item)) {
+            return;
+        }
+
         // Re-read both entities at commit time. They may have merged, been modified or been picked up during the delay.
         if (!rune.isValid() || !item.isValid()) {
+            return;
+        }
+        if (!isItem(rune.getItemStack())) {
             return;
         }
 
         ItemStack liveTarget = item.getItemStack();
         if (liveTarget.getAmount() != 1 || !canApplyEnchantment(liveTarget, enchantment)) {
-            Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.fail", true);
+            sendMessage(p, "messages.enchantment-rune.fail");
             return;
         }
 
         SlimefunItem liveSlimefunItem = SlimefunItem.getByItem(liveTarget);
         if (liveSlimefunItem != null && !liveSlimefunItem.isEnchantable()) {
-            Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.fail", true);
+            sendMessage(p, "messages.enchantment-rune.fail");
             return;
         }
 
@@ -187,7 +195,7 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
             enchanted.addEnchantment(enchantment, level);
         } catch (RuntimeException x) {
             error("An Exception occurred while committing an Enchantment Rune", x);
-            Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.fail", true);
+            sendMessage(p, "messages.enchantment-rune.fail");
             return;
         }
 
@@ -198,7 +206,13 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
         location.getWorld().spawnParticle(Particle.ENCHANTED_HIT, location, 1);
         SoundEffect.ENCHANTMENT_RUNE_ADD_ENCHANT_SOUND.playAt(location, SoundCategory.PLAYERS);
         location.getWorld().dropItemNaturally(location, enchanted);
-        Slimefun.getLocalization().sendMessage(p, "messages.enchantment-rune.success", true);
+        sendMessage(p, "messages.enchantment-rune.success");
+    }
+
+    private void sendMessage(@Nonnull Player player, @Nonnull String key) {
+        // Resolving a player's language reads their persistent data, so follow the player's current region.
+        ThreadUtils.getEntityThreadExecutor(player)
+                .execute(() -> Slimefun.getLocalization().sendMessage(player, key, true));
     }
 
     private boolean canApplyEnchantment(@Nonnull ItemStack target, @Nonnull Enchantment enchantment) {
@@ -255,7 +269,7 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
     }
 
     private boolean findCompatibleItem(@Nonnull Entity n) {
-        if (n instanceof Item item) {
+        if (n instanceof Item item && Slimefun.getSchedulerService().isOwnedByCurrentRegion(item)) {
             return !isItem(item.getItemStack());
         }
 

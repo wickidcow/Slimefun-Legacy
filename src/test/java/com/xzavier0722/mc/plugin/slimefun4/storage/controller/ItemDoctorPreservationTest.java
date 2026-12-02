@@ -20,6 +20,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Material;
@@ -207,6 +210,63 @@ class ItemDoctorPreservationTest {
         var report = new ItemDoctorReport(true);
         assertFalse(doctor.inspectItem(item, true, report));
         assertComplete(original, item);
+        assertEquals(0, report.getFailures());
+    }
+
+    @Test
+    void translatedStaticItemUsesExactRegisteredComponentsAndCanStack() {
+        var definition = new CanonicalItem("DOCTOR_COMPONENT_STACK", Material.SUGAR);
+        var template = definition.getItem();
+        var canonical = template.getItemMeta();
+        canonical.displayName(Component.empty()
+                .decoration(TextDecoration.ITALIC, false)
+                .append(Component.text("English", TextColor.color(0x9182B4)))
+                .append(Component.text(" powder", NamedTextColor.AQUA)));
+        canonical.lore(List.of(
+                Component.empty()
+                        .decoration(TextDecoration.ITALIC, false)
+                        .append(Component.text("Static description", NamedTextColor.GRAY)),
+                Component.text("Second description").insertion("canonical insertion")));
+        template.setItemMeta(canonical);
+        register(definition);
+        ItemStack originalTemplate = template.clone();
+        ItemStack item = new ItemStack(template);
+        item.setAmount(37);
+        var oldMeta = item.getItemMeta();
+        oldMeta.displayName(Component.text("旧物品"));
+        oldMeta.lore(List.of(Component.text("旧说明"), Component.text("第二说明")));
+        item.setItemMeta(oldMeta);
+        ItemStack original = item.clone();
+        var report = new ItemDoctorReport(true);
+
+        assertTrue(doctor.inspectItem(item, true, report));
+        assertEquals(canonical.displayName(), item.getItemMeta().displayName());
+        assertEquals(canonical.lore(), item.getItemMeta().lore());
+        assertTrue(item.isSimilar(template), "Translated static items must match the current stack template");
+        assertProtectedMetadata(original, item);
+        assertComplete(originalTemplate, template);
+        assertEquals(37, item.getAmount());
+        assertEquals(0, report.getFailures());
+    }
+
+    @Test
+    void repairingTranslatedLorePreservesUntouchedEnglishComponentExactly() {
+        var definition = new CanonicalItem("DOCTOR_COMPONENT_KEEP", Material.SUGAR);
+        register(definition);
+        ItemStack item = new ItemStack(definition.getItem());
+        Component retained = Component.empty()
+                .append(Component.text("Existing English lore", TextColor.color(0x9172B4)))
+                .insertion("private addon presentation marker");
+        var oldMeta = item.getItemMeta();
+        oldMeta.lore(List.of(Component.text("旧说明"), retained));
+        item.setItemMeta(oldMeta);
+        ItemStack original = item.clone();
+        var report = new ItemDoctorReport(true);
+
+        assertTrue(doctor.inspectItem(item, true, report));
+        assertEquals(retained, item.getItemMeta().lore().get(1));
+        assertEquals(original.getItemMeta().displayName(), item.getItemMeta().displayName());
+        assertProtectedMetadata(original, item);
         assertEquals(0, report.getFailures());
     }
 

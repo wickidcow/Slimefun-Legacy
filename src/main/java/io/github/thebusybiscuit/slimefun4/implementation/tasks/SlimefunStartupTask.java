@@ -1,9 +1,11 @@
 package io.github.thebusybiscuit.slimefun4.implementation.tasks;
 
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.services.compatibility.MaintainedAddonSupportReporter;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.TeleporterListener;
 import io.github.thebusybiscuit.slimefun4.implementation.setup.PostSetup;
+import java.util.Arrays;
 import javax.annotation.Nonnull;
 import org.bukkit.Bukkit;
 import org.bukkit.event.Listener;
@@ -20,6 +22,7 @@ public class SlimefunStartupTask implements Runnable {
 
     private final Slimefun plugin;
     private final Runnable runnable;
+    private final MaintainedAddonSupportReporter supportReporter;
 
     /**
      * This initializes our {@link SlimefunStartupTask} for the given {@link Slimefun}.
@@ -32,6 +35,8 @@ public class SlimefunStartupTask implements Runnable {
     public SlimefunStartupTask(@Nonnull Slimefun plugin, @Nonnull Runnable runnable) {
         this.plugin = plugin;
         this.runnable = runnable;
+        this.supportReporter =
+                MaintainedAddonSupportReporter.load(plugin.getClass().getClassLoader(), plugin.getLogger());
     }
 
     @Override
@@ -40,6 +45,8 @@ public class SlimefunStartupTask implements Runnable {
 
         // Load all items
         PostSetup.loadItems();
+        supportReporter.report(
+                Arrays.asList(plugin.getServer().getPluginManager().getPlugins()));
 
         // Load all worlds
         Slimefun.getWorldSettingsService().load(Bukkit.getWorlds());
