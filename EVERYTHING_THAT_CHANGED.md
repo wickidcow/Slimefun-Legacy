@@ -1,3 +1,16 @@
+# Slimefun Legacy 4.1.83 candidate — Folia work continued
+
+**Unpublished candidate.** v4.1.82 remains the latest published release and the exact release-blocking baseline. v4.1.83 retains immutable historical tags, assets, saved-item identities and storage readers.
+
+- **Doctor live observations:** merged the default-off, read-only monitor of online players' 36 ordinary storage slots. Operator/console `start`, `status` and `stop` controls use bounded player-owned scheduling and aggregate counters. This does not automatically repair items, scan chests or migrate QuickShop data.
+- **Coordinated r158 archive:** pin all 45 separately published addon artifacts by source, release, asset and checksum, while still compiling every pinned source against the candidate core. Published Ryken 3.1.13 and InfernalExpansion 1.1.2 are included. SlimeTinker 2.0.8 and the AlchimiaVitae, BetterChests and Relics support-route successors remain pending prerequisites.
+- **Release integrity:** preserve current and historical storage-pair evidence, native conservation/restart probes, full-stack checks, raw-core reproducibility and complete-lock checks. Folia descriptor declarations remain distinct from actual native admission; the 45-addon archive is not universally Folia-certified.
+- **Release metadata:** select the exact requested title, **Folia work continued**, for v4.1.83. Version metadata and passing PR checks do not publish a release.
+
+See [v4.1.83 candidate notes](docs/releases/4.1.83.md) for scope, pending release work, the four required assets and upgrade guidance. Production AlbionMC old-world and shop migrations remain **UNTESTED** until independently staged.
+
+---
+
 # Slimefun Legacy 4.1.74 — Energy Reliability & Coordinated r135 Addons
 
 **Published October 14, 2026.** [Download Slimefun Legacy 4.1.74](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.74) with one Java-21-bytecode core JAR, the matching 45-addon ZIP and an optional separately verified resource pack. Previous [4.1.73/r134](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.73) remains available for rollback.
