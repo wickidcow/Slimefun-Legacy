@@ -25,6 +25,11 @@ on:
       - '.github/workflows/reproducible-release.yml'
       - 'scripts/runtime_download.sh'
       - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r158-official-addon-releases.json'
+      - 'scripts/r158_official_addons.py'
+      - 'scripts/stage_r158_official_addons.py'
+      - 'scripts/test_r158_official_addons.py'
+      - 'scripts/fixtures/r157-addon-release-matrix.json'
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
@@ -254,7 +259,7 @@ jobs:
           mkdir -p build/release-verification
           python3 -m unittest discover -s scripts -p 'test_verify_published_addon_bundle.py' -v
           python3 -m unittest scripts.test_actions_release_trigger_policy -v
-          python3 scripts/verify_published_addon_bundle.py "dist/${CANONICAL_ADDON_BUNDLE}" \
+          python3 scripts/verify_published_addon_bundle.py "dist/${CANONICAL_ADDON_BUNDLE}" --require-complete \
             > build/release-verification/published-addon-validation.json
           python3 - <<'PY'
           import json

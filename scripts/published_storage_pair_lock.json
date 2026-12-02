@@ -6,28 +6,28 @@
   "addons": {
     "networks": {
       "repository": "wickidcow/SF_NetworksExp",
-      "source": "97453ab06f9ff86baf180498406500e172c9facb",
-      "tree": "9b46e489506e55f7ec2729b57fd44863f4a56351",
+      "source": "9757e25a9e7f63588c7d94813dd02323bf3054d9",
+      "tree": "eb8595f2fbcf8d1a02a10f5122b91d41ece7f260",
       "plugin": "Networks",
-      "version": "1.0.66",
-      "jar": "build/libs/SF_Networks1.0.66.jar",
+      "version": "1.0.68",
+      "jar": "build/libs/SF_Networks1.0.68.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.66/SF_Networks1.0.66.jar",
-        "bytes": 1685021,
-        "sha256": "1769bdb6fc941c4c01d893bb0c3f0f2288598403c2c86b0368a16dffe2acc215"
+        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.68/SF_Networks1.0.68.jar",
+        "bytes": 1685177,
+        "sha256": "04284122540edffd9dbc3f204e568cbef6584254a897ab8b70aaed997de040d6"
       }
     },
     "ie2": {
       "repository": "wickidcow/SF_InfinityExpansion2",
-      "source": "d75a2ad8f7fcb32cfe7d2f28c0da60b1341af7e6",
-      "tree": "4ac71755ddeb984de4135234539b6b287d69aff6",
+      "source": "5ef7e82dc745f0e27bfc33717ab55e012e9ce567",
+      "tree": "911eaf65760499dc5b24a601a9d01acf9f39156d",
       "plugin": "InfinityExpansion2",
-      "version": "2.0.22",
-      "jar": "build/libs/SF_InfinityExpansion2.0.22.jar",
+      "version": "2.0.23",
+      "jar": "build/libs/SF_InfinityExpansion2.0.23.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.22/SF_InfinityExpansion2.0.22.jar",
-        "bytes": 1798759,
-        "sha256": "7f313cfb1ec61c3a500ee7baf517e0c5a94565726890368fa262b7704e82a736"
+        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.23/SF_InfinityExpansion2.0.23.jar",
+        "bytes": 1798848,
+        "sha256": "afab1658978fb2e77290d754589bb6eef9602eb151e542b91743f32a56ad0094"
       }
     }
   }

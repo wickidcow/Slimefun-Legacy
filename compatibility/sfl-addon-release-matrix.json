@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 157,
+  "bundle_revision": 158,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -60,203 +60,203 @@
     {
       "repository": "wickidcow/SF_AlchimiaVitae",
       "slug": "alchimiavitae",
-      "source_commit": "f684b1c0b62cd4118db8eb3a536a042d5007c284"
+      "source_commit": "8786f7e56a4ffdef32a95bcf701a851c505bbd95"
     },
     {
       "repository": "wickidcow/SF_BetterChests",
       "slug": "betterchests",
-      "source_commit": "e80e395ca331bad234fd5733eb106da3b5656545"
+      "source_commit": "6b670806ab7f59a61b6e6779d8eccd368ec74017"
     },
     {
       "repository": "wickidcow/SF_BetterFarming",
       "slug": "betterfarming",
-      "source_commit": "ba363e64d6401c89e3bd9c765bac273e0fa8b40a"
+      "source_commit": "dc44d1f69cf521ff7709965553e31697db7ccbc5"
     },
     {
       "repository": "wickidcow/SF_CultivationLegacy",
       "slug": "cultivationlegacy",
       "artifact_base": "Cultivation",
-      "source_commit": "ab97e9d1a89a57bfca3801fce7cef75020fd9bf0"
+      "source_commit": "6bdc39f15566b82452f7495bb87882b5ce94a428"
     },
     {
       "repository": "wickidcow/SF_CrystamaeHistoria",
       "slug": "crystamaehistoria",
-      "source_commit": "0eb00ea7516be822a3b50b9872400d9892996b8e"
+      "source_commit": "e4b994c39c3dd8256072c838a35757047bcd0e8a"
     },
     {
       "repository": "wickidcow/SF_DankTech2",
       "slug": "danktech2",
-      "source_commit": "d718633ab28c312360e90dd43aeb3a9f25dc3c2e"
+      "source_commit": "6246c4ce65e78eaa4a98d100644dca21b4181ef8"
     },
     {
       "repository": "wickidcow/SF_DracFun2",
       "slug": "dracfunreborn",
       "artifact_base": "DracFunReborn",
-      "source_commit": "080aad927cb0f24d3c3a294a2683c35528ddb032"
+      "source_commit": "216baa32db51736d9dd50971411b48541c311c6b"
     },
     {
       "repository": "wickidcow/SF_DynaTech",
       "slug": "dynatech",
-      "source_commit": "f4289dbbd61fcc93ae8c6bcfde5b9e3892d371bc"
+      "source_commit": "7bef7a5a91da11e6315cbfe029f67d277c475854"
     },
     {
       "repository": "wickidcow/SF_ElectricSpawners",
       "slug": "electricspawners",
-      "source_commit": "d28daba4fa77d7c927fc2716207c837602edd9cc"
+      "source_commit": "9262fdac735538cc764f36a93d8990e1588d3495"
     },
     {
       "repository": "wickidcow/SF_ExoticGarden",
       "slug": "exoticgarden",
-      "source_commit": "3bd282d2a951d883d1dc222e53e35e7fc4e0a6f2"
+      "source_commit": "d3bde734c7587e296756f1010a446bef905e3587"
     },
     {
       "repository": "wickidcow/SF_ExtraHeads",
       "slug": "extraheads",
-      "source_commit": "b1e8a1f11692b44d359eec863f3be5be0f061516"
+      "source_commit": "c98677f3365765bd50dcf68bbceebe97a415c438"
     },
     {
       "repository": "wickidcow/SF_FastMachines",
       "slug": "fastmachines",
-      "source_commit": "ef56249ca0add00f15d1d5527e310bf5de4811e9"
+      "source_commit": "fb99cd4280af0839d750cb83312160133e04acb9"
     },
     {
       "repository": "wickidcow/SF_FinalTECH",
       "slug": "finaltech",
-      "source_commit": "746b35a4c27d2ca496d6ca55b7e0b8c92d9dc087"
+      "source_commit": "cfd78995a061339a7f9160d9f6056440706737ae"
     },
     {
       "repository": "wickidcow/SF_FlowerPower",
       "slug": "flowerpower",
-      "source_commit": "d8c3f2c8ec66b7c08e0ceb8b23f710f020b5c36f"
+      "source_commit": "47b945d8eec24675504e6efaddee6364465211c3"
     },
     {
       "repository": "wickidcow/SF_FluffyMachines",
       "slug": "fluffymachines",
-      "source_commit": "7d6f363d55b96e5a043ea20627f68b208a48e448"
+      "source_commit": "8a285969beca91be916a6693eecca0c3a0958c7d"
     },
     {
       "repository": "wickidcow/SF_FNAmplifications",
       "slug": "fnamplifications",
-      "source_commit": "017ee6a2008e618201ccb1a114b42aa9a7296be9"
+      "source_commit": "ab3742c2b02487e928944224265b9e375f37d693"
     },
     {
       "repository": "wickidcow/SF_FoxyMachines",
       "slug": "foxymachines",
-      "source_commit": "d9d76b29bea65b6ee55b7abfa3bacdc17bcbd4e7"
+      "source_commit": "2fbb5d2bfe1bb31a791a0e647a0d04d835e40e3b"
     },
     {
       "repository": "wickidcow/SF_Galactifun",
       "slug": "galactifun",
-      "source_commit": "1fff7080cb8bcd00eeb1555f433cc0bf8e99c172"
+      "source_commit": "62029a120f4c5088067d04d06a052f861c56f608"
     },
     {
       "repository": "wickidcow/SF_Gastronomicon",
       "slug": "gastronomicon",
-      "source_commit": "547b88916e35f34b683ea61361700ab300a81a72"
+      "source_commit": "6e10ac801c928c7d6a0618a0aed7a9e39517bb15"
     },
     {
       "repository": "wickidcow/SF_GeneticChickEngineering",
       "slug": "geneticchickengineering",
-      "source_commit": "5ce3c185c343d128f2b0ba033e908c56cebd5bb0"
+      "source_commit": "66a8a4571dfbd195d41af55a1af9e8a566a094b3"
     },
     {
       "repository": "wickidcow/SF_HotbarPets",
       "slug": "hotbarpets",
-      "source_commit": "54c802438a6819e6f3b0eea411e675a3eb0855dc"
+      "source_commit": "e0c54bf74fce25b5885fd61c7fa8c004f4610692"
     },
     {
       "repository": "wickidcow/SF_IDreamOfEasy",
       "slug": "idreamofeasy",
-      "source_commit": "91090c398ece30dbf90ddde6124a7f1faf0f05bb"
+      "source_commit": "da51753bc9aca3339f38bb8b5e5cec89bb7f455b"
     },
     {
       "repository": "wickidcow/SF_InfernalExpansion",
       "slug": "infernalexpansion",
-      "source_commit": "06e32ea6d551c9961a50c993602d4e84cf8edcbe"
+      "source_commit": "e199eafde4c4adec1c0081158bb2016b4ab675db"
     },
     {
       "repository": "wickidcow/SF_InfinityExpansion2",
       "slug": "infinityexpansion2",
       "artifact_base": "InfinityExpansion",
-      "source_commit": "d75a2ad8f7fcb32cfe7d2f28c0da60b1341af7e6"
+      "source_commit": "5ef7e82dc745f0e27bfc33717ab55e012e9ce567"
     },
     {
       "repository": "wickidcow/SF_LiteXpansion",
       "slug": "litexpansion",
-      "source_commit": "4dc69e1ba835b897e2fa38b9eb54bcbcee644abf"
+      "source_commit": "53bbcee2eb4bccecf0a0e07360e53f383b78e169"
     },
     {
       "repository": "wickidcow/SF_LuckyBlocks",
       "slug": "luckyblocks",
-      "source_commit": "9038919c7f8c9c143fec373230ca5847c326729f"
+      "source_commit": "e0e2dacbba0017d6fa7759789ba79ab53f120979"
     },
     {
       "repository": "wickidcow/SF_JustEnoughGuide",
       "slug": "justenoughguide",
       "artifact_base": "JustEnoughGuide",
-      "source_commit": "a05fda6c5ce3310fa339ebe0f2f00801197e6d9b"
+      "source_commit": "86a4182aeeba0e6bb361b86b62b90a168466e5bf"
     },
     {
       "repository": "wickidcow/SF_MagicExpansion",
       "slug": "magicexpansion",
-      "source_commit": "1eb30acb5e52b9c7d8a78850fef9a308dda5245e"
+      "source_commit": "c0f24273e2a5a6c59830994aed52fcf776cb024e"
     },
     {
       "repository": "wickidcow/SF_MilitaryArsenal",
       "slug": "militaryarsenal",
-      "source_commit": "4f9d366e65be68b106c124f7dade2e78a5569490"
+      "source_commit": "2377a9123a7a29c483226dea2a550697eea30176"
     },
     {
       "repository": "wickidcow/SF_MobCapturer",
       "slug": "mobcapturer",
-      "source_commit": "34e7f85233007f7d93036aa92f0fd53ff463f1c4"
+      "source_commit": "53117cf0f056bfb9c4eee855dbdd87e5fd2798aa"
     },
     {
       "repository": "wickidcow/SF_MobDrops",
       "slug": "mobdrops",
-      "source_commit": "8943594f006a443ce8a77113f76709c871d03697"
+      "source_commit": "6b6459ae3b1c5a8a17f1d1a9e561f5fec9607d9f"
     },
     {
       "repository": "wickidcow/SF_NetworksExp",
       "slug": "networksexp",
       "artifact_base": "Networks",
-      "source_commit": "97453ab06f9ff86baf180498406500e172c9facb"
+      "source_commit": "9757e25a9e7f63588c7d94813dd02323bf3054d9"
     },
     {
       "repository": "wickidcow/SF_RelicsOfCthonia",
       "slug": "relicsofcthonia",
-      "source_commit": "8fabd949d68ba0385a9de7050ce3a82ddf3b4425"
+      "source_commit": "6aded3e95d1983ecd7cc98399004db5a781bc65a"
     },
     {
       "repository": "wickidcow/SF_RykenSlimeCustomizer",
       "slug": "rykenslimecustomizer",
-      "source_commit": "e62b10423a64d1940ee4bc87947e2ff42b0ee3df"
+      "source_commit": "173ad115f5aca58e75815c7995d229e88533920c"
     },
     {
       "repository": "wickidcow/SF_SlimeEasy",
       "slug": "slimeeasy",
-      "source_commit": "40e052a98a484bddd107d9a8564a7fbaf0da0b62"
+      "source_commit": "2c57b19ac9a8c25ec814a63521552f2e6ea74fe9"
     },
     {
       "repository": "wickidcow/SF_SlimefunAdvancements",
       "slug": "slimefunadvancements",
-      "source_commit": "0dc1c98dda87803b9be65d2a97d6c328079473f0"
+      "source_commit": "0f22a7e6658c4a76c1d1e700eacd043356ba5074"
     },
     {
       "repository": "wickidcow/SF_SlimefunWarfare",
       "slug": "slimefunwarfare",
-      "source_commit": "2a6ef2801e212720b623d8db3b668be9b9f3f450"
+      "source_commit": "6a91d4c19403b538addb3271e3bb755d537fb353"
     },
     {
       "repository": "wickidcow/SF_SlimeGlue",
       "slug": "slimeglue",
-      "source_commit": "c3b024944c6520ef1f4ba51c21f02606fffd39a6"
+      "source_commit": "6894f4f65e3278cff9119b387bc65a412106fd0a"
     },
     {
       "repository": "wickidcow/SF_SlimeHUD",
       "slug": "slimehud",
       "artifact_base": "SlimeHUD",
-      "source_commit": "cb3479646fe8be343cbb55f122cf0e45b1cbc201"
+      "source_commit": "a28774d98eff147ac37bee21df3f317d117b873b"
     },
     {
       "repository": "wickidcow/SF_SlimeTinkerIE2",
@@ -267,28 +267,28 @@
     {
       "repository": "wickidcow/SF_SlimyTreeTaps",
       "slug": "slimytreetaps",
-      "source_commit": "ac1680260503ae7ba8070797069923f983d080c6"
+      "source_commit": "5e58ad653fab9e162cea469cbf86255182522356"
     },
     {
       "repository": "wickidcow/SF_SMG",
       "slug": "smg",
-      "source_commit": "014a7e55a832255e6dd7fc4677b05480624a0fd7"
+      "source_commit": "350a2bb663c9ecefdb1f889b077e791bd2ad977b"
     },
     {
       "repository": "wickidcow/SF_SoulJars",
       "slug": "souljars",
-      "source_commit": "8fbd6befc477bbbf9970afc79e538c6b1f028cd3"
+      "source_commit": "2109570cf0b0bcebe3d5548f480807bfa2091577"
     },
     {
       "repository": "wickidcow/SF_Supreme",
       "slug": "supreme",
-      "source_commit": "f03ed0c75f1df16aa484d25bf3a1b8bcd20d9b7c"
+      "source_commit": "88f423b1e4df9673b4be46d4f71401b76257fcbf"
     },
     {
       "repository": "wickidcow/WorldEditSlimefun",
       "slug": "worldeditslimefun",
       "artifact_base": "SFWorldEdit",
-      "source_commit": "c1d4d98d4a2796debb9d01055a5011d793f69aea"
+      "source_commit": "6a2d7daa1805eccd7980785711e258d694cac037"
     }
   ],
   "excluded_from_bundle": {
@@ -300,5 +300,12 @@
   "excluded_archived": [
     "wickidcow/SF_ExtraTools",
     "wickidcow/SF_WorldTaste"
+  ],
+  "pending_addon_updates": [
+    {
+      "repository": "wickidcow/SF_SlimeTinkerIE2",
+      "target_version": "2.0.8",
+      "reason": "Folia implementation and native verification are in progress; retain immutable published 2.0.7 until a verified distinct release exists."
+    }
   ]
 }
