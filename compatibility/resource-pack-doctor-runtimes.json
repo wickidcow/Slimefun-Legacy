@@ -38,6 +38,13 @@
       "folia": true,
       "url": "https://fill-data.papermc.io/v1/objects/128a634192261cd38bb4a5dc54075018a0f896fd6c6f529e37dca6e99e32b3b3/folia-26.2-7.jar",
       "sha256": "128a634192261cd38bb4a5dc54075018a0f896fd6c6f529e37dca6e99e32b3b3"
+    },
+    {
+      "label": "folia-26.3-30",
+      "java": "25",
+      "folia": true,
+      "url": "https://fill-data.papermc.io/v1/objects/a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab/folia-26.3-30.jar",
+      "sha256": "a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab"
     }
   ]
 }
