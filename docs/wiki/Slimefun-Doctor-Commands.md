@@ -302,6 +302,18 @@ public commit. Contact project maintainers privately for old-world acceptance
 if needed. The original old item should remain saved in an untouched full
 offline backup even after evidence capture.
 
+#### Continuous read-only online inventory monitoring
+
+`/sf doctor identity live monitor start|status|stop` lets an operator (including
+the server console) run bounded observations of online players' 36 ordinary
+storage slots. It is disabled by default, runs each slice on the player's owning
+scheduler, and never repairs items. Counts are repeated observations, not unique
+items or permission to migrate them. The report distinguishes matching stacks,
+presentation-only candidates, blank-lore differences, other differences, unknown
+IDs and unavailable comparisons. See the [live identity monitor guide](../doctor-live-identity-monitor.md)
+for startup configuration, the 128-player capacity and per-slice limits. Chest,
+shop, machine, offline, equipment and ender-chest contents remain outside this monitor.
+
 #### Live player-inventory compatibility batches (v4.1.82 candidate)
 
 The initial **live update** mechanism operates on a currently online operator's

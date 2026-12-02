@@ -33,6 +33,10 @@ final class DoctorIdentityCommand {
             return;
         }
         if (args.length > 2 && args[2].equalsIgnoreCase("live")) {
+            if (args.length > 3 && args[3].equalsIgnoreCase("monitor")) {
+                DoctorLiveIdentityMonitorCommand.run(sender, args);
+                return;
+            }
             DoctorLiveItemUpdate.run(plugin, sender, args);
             return;
         }

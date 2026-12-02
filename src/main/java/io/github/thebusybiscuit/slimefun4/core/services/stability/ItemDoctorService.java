@@ -56,6 +56,7 @@ public final class ItemDoctorService implements Listener {
     private final ResourcePackDoctorService resourcePackDoctor;
     private final ItemPresentationDoctor doctor = new ItemPresentationDoctor();
     private final BlockPresentationDoctor blockDoctor = new BlockPresentationDoctor();
+    private final LiveItemIdentityMonitor liveIdentityMonitor = new LiveItemIdentityMonitor();
     private final ItemDoctorReport automaticReport = new ItemDoctorReport(true);
     private final AtomicBoolean serverRunActive = new AtomicBoolean();
     private volatile ItemDoctorReport currentReport;
@@ -71,6 +72,9 @@ public final class ItemDoctorService implements Listener {
     public void register() {
         Bukkit.getPluginManager().registerEvents(this, plugin);
         resourcePackDoctor.register();
+        if (Slimefun.getCfg().getBoolean("stability.item-doctor.live-identity-monitor.enabled")) {
+            startLiveIdentityMonitor();
+        }
         if (isEnabled()) {
             plugin.getLogger().info("Slimefun item doctor is enabled for safe English presentation repair.");
         } else {
@@ -86,8 +90,22 @@ public final class ItemDoctorService implements Listener {
         return serverRunActive.get();
     }
 
+    /** Read-only online storage observations; independent of presentation repair settings. */
+    public @Nonnull LiveItemIdentityMonitor getLiveIdentityMonitor() {
+        return liveIdentityMonitor;
+    }
+
+    public boolean startLiveIdentityMonitor() {
+        if (shuttingDown) {
+            return false;
+        }
+        int configured = Slimefun.getCfg().getInt("stability.item-doctor.live-identity-monitor.slots-per-slice");
+        return liveIdentityMonitor.start(configured < 1 ? 4 : Math.min(8, configured));
+    }
+
     public void shutdown() {
         shuttingDown = true;
+        liveIdentityMonitor.stop();
         resourcePackDoctor.shutdown();
         ServerRun run = activeRun;
         if (run != null) {

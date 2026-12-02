@@ -40,6 +40,22 @@ class SlimefunTabCompleter implements TabCompleter {
 
     @Nullable @Override
     public List<String> onTabComplete(CommandSender sender, Command cmd, String label, String[] args) {
+        if (args.length >= 3 && args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("identity")) {
+            if (!sender.hasPermission("slimefun.command.doctor")) {
+                return Collections.emptyList();
+            }
+            if (args.length == 3) {
+                return createReturnList(List.of("compare", "repair", "export", "live"), args[2]);
+            }
+            if (sender.isOp() && args[2].equalsIgnoreCase("live")) {
+                if (args.length == 4) {
+                    return createReturnList(List.of("monitor", "scan", "confirm", "cancel", "scan-container"), args[3]);
+                }
+                if (args.length == 5 && args[3].equalsIgnoreCase("monitor")) {
+                    return createReturnList(List.of("start", "status", "stop"), args[4]);
+                }
+            }
+        }
         if (args.length > 1 && args[0].equalsIgnoreCase("admin")) {
             if (!sender.hasPermission("slimefun.command.admin") && !(sender instanceof ConsoleCommandSender)) {
                 return Collections.emptyList();
@@ -107,6 +123,7 @@ class SlimefunTabCompleter implements TabCompleter {
                                 "registry",
                                 "chunks",
                                 "hand",
+                                "identity",
                                 "inventory",
                                 "scan",
                                 "item-models",
