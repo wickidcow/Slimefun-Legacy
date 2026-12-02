@@ -11,6 +11,7 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.SimpleSlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.items.magical.SoulboundItem;
 import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
+import io.github.thebusybiscuit.slimefun4.utils.ThreadUtils;
 import java.util.Collection;
 import java.util.Optional;
 import javax.annotation.Nonnull;
@@ -80,22 +81,32 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
 
                 Slimefun.runSyncAt(l, () -> commitSoulbound(p, rune, item, l), 10L);
             } else {
-                Slimefun.getLocalization().sendMessage(p, "messages.soulbound-rune.fail", true);
+                sendMessage(p, "messages.soulbound-rune.fail");
             }
         }
     }
 
     @ParametersAreNonnullByDefault
     private void commitSoulbound(Player p, Item rune, Item item, Location location) {
+        // The delayed location callback owns the ritual site, but either item may have moved to another region.
+        // Leave both entities untouched unless their current owners are this thread as well.
+        if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(rune)
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(item)) {
+            return;
+        }
+
         // Re-read the live target after the ritual delay. It may have merged or changed in the meantime.
         if (!rune.isValid() || !item.isValid()) {
-            Slimefun.getLocalization().sendMessage(p, "messages.soulbound-rune.fail", true);
+            sendMessage(p, "messages.soulbound-rune.fail");
+            return;
+        }
+        if (!isItem(rune.getItemStack())) {
             return;
         }
 
         ItemStack liveTarget = item.getItemStack();
         if (liveTarget.getAmount() != 1 || SlimefunUtils.isSoulbound(liveTarget) || isItem(liveTarget)) {
-            Slimefun.getLocalization().sendMessage(p, "messages.soulbound-rune.fail", true);
+            sendMessage(p, "messages.soulbound-rune.fail");
             return;
         }
 
@@ -104,7 +115,7 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
             SlimefunUtils.setSoulbound(soulbound, true);
         } catch (RuntimeException x) {
             error("An Exception occurred while committing a Soulbound Rune", x);
-            Slimefun.getLocalization().sendMessage(p, "messages.soulbound-rune.fail", true);
+            sendMessage(p, "messages.soulbound-rune.fail");
             return;
         }
 
@@ -115,7 +126,13 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
         location.getWorld().createExplosion(location, 0);
         SoundEffect.SOULBOUND_RUNE_RITUAL_SOUND.playAt(location, SoundCategory.PLAYERS);
         location.getWorld().dropItemNaturally(location, soulbound);
-        Slimefun.getLocalization().sendMessage(p, "messages.soulbound-rune.success", true);
+        sendMessage(p, "messages.soulbound-rune.success");
+    }
+
+    private void sendMessage(@Nonnull Player player, @Nonnull String key) {
+        // Resolving a player's language reads their persistent data, so follow the player's current region.
+        ThreadUtils.getEntityThreadExecutor(player)
+                .execute(() -> Slimefun.getLocalization().sendMessage(player, key, true));
     }
 
     private void consumeOneRune(@Nonnull Item rune) {
@@ -140,7 +157,7 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
      * @return Whether this {@link Entity} is compatible
      */
     private boolean findCompatibleItem(@Nonnull Entity entity) {
-        if (entity instanceof Item item) {
+        if (entity instanceof Item item && Slimefun.getSchedulerService().isOwnedByCurrentRegion(item)) {
             return item.getPickupDelay() <= 0
                     && !SlimefunUtils.isSoulbound(item.getItemStack())
                     && !isItem(item.getItemStack());

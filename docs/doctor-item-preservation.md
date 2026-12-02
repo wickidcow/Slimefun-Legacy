@@ -16,6 +16,32 @@ Original PDC values, backpack/owner identity, stack amount, damage, enchantments
 
 The existing orphan-name configuration remains honored. Unknown addon lore/identity is not guessed by this correction. Already-English items are not rebuilt. Dedicated resource-pack cleanup, provider-specific fingerprinted migrations and incomplete-inventory recovery remain separate operations; see [the owner workflow](doctor-inventory-recovery.md).
 
+## Preserve component identity during translation repair
+
+The v4.1.83 candidate also preserves the complete Adventure components used by
+eligible translation repairs. The previous legacy-text round trip could flatten
+registered lore trees and discard insertion metadata, leaving a translated static
+item different from its registered stacking template. Repairing one translated
+line could also rewrite a neighboring English component that the text merge had
+intended to leave untouched.
+
+Doctor still uses its existing translation and dynamic-state eligibility rules.
+At the final presentation commit, a name or same-slot lore line whose serialized
+text is unchanged retains the exact original component. An eligible replacement
+matching the registered text receives that slot's complete registered component.
+Changed dynamic text keeps the validated restoration result. Components from
+different lore slots are never substituted merely because their text matches.
+Typed PDC, amount, identity, ownership and the registered template remain unchanged.
+
+Two executable regressions in `ItemDoctorPreservationTest` failed against the
+unchanged production code and pass with this correction. They check a translated
+static stack with nested/RGB/insertion components for exact registered presentation,
+Bukkit `isSimilar` stacking eligibility and retained quantity, and separately check
+that repairing CJK lore preserves a neighboring English component exactly. All
+twelve existing preservation cases pass alongside them. These local MockBukkit
+fixtures are synthetic; they do not certify all older addon versions or authorize
+automatic storage, shop or world migration.
+
 ## Actual pre-promotion validation
 
 Run `36756298646` passed the real Java 25/Gradle build and complete source invariants after reproducing the original defect. Downloaded JUnit XML, archive digest and the two formatted source blob hashes were checked independently. Their Java tokens match the reviewed correction/tests, excluding comments and import formatting.

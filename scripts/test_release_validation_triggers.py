@@ -6,6 +6,7 @@ Every release-triggering push must also generate exact-source canonical bundle
 and native recovery evidence, or the release check cannot succeed.
 """
 from pathlib import Path
+import json
 import os
 import subprocess
 import textwrap
@@ -17,6 +18,30 @@ WORKFLOW = ROOT / ".github/workflows/reproducible-release.yml"
 BUNDLE = ROOT / ".github/workflows/build-sfl-addons-compat-bundle.yml"
 NATIVE = ROOT / ".github/workflows/native-entity-retirement.yml"
 LIVE_MONITOR = ROOT / ".github/workflows/native-live-identity-monitor.yml"
+API = ROOT / ".github/workflows/api-compatibility.yml"
+FOLIA_ADMISSION = ROOT / ".github/workflows/folia-26.3-addon-admission.yml"
+CORE_BUILD_INPUTS = (
+    "src/**",
+    "build.gradle.kts",
+    "gradle/**",
+    "gradle.properties",
+)
+API_INPUTS = CORE_BUILD_INPUTS + (
+    "settings.gradle.kts",
+    "gradlew",
+    "gradlew.bat",
+    "compatibility/release-baselines.json",
+    "scripts/read_release_baselines.py",
+    "scripts/write_api_surface.py",
+    "scripts/check_api_compatibility.py",
+    "scripts/test_release_validation_triggers.py",
+    ".github/workflows/api-compatibility.yml",
+)
+FOLIA_ADMISSION_INPUTS = CORE_BUILD_INPUTS + (
+    "compatibility/sfl-addon-release-matrix.json",
+    "compatibility/r158-official-addon-releases.json",
+    "scripts/test_release_validation_triggers.py",
+)
 RELEASE_INPUTS = (
     ".github/workflows/build-sfl-addons-compat-bundle.yml",
     "scripts/compile_addon_paper_26_3.py",
@@ -121,6 +146,52 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
             with self.subTest(workflow=name):
                 paths = event_paths((ROOT / ".github/workflows" / name).read_text(), "push")
                 self.assertTrue(covered_by(paths, ".github/workflows/reproducible-release.yml"))
+
+    def test_core_and_official_addon_changes_start_folia_admission(self):
+        source = FOLIA_ADMISSION.read_text(encoding="utf-8")
+        for event in ("pull_request", "push"):
+            paths = event_paths(source, event)
+            for item in FOLIA_ADMISSION_INPUTS:
+                with self.subTest(event=event, item=item):
+                    self.assertTrue(covered_by(paths, item),
+                                    f"Folia admission {event} does not cover {item}")
+
+    def test_api_source_build_and_baseline_changes_run_on_final_master(self):
+        paths = event_paths(API.read_text(encoding="utf-8"), "push")
+        for item in API_INPUTS:
+            with self.subTest(item=item):
+                self.assertTrue(covered_by(paths, item),
+                                f"Public API master push does not cover {item}")
+
+    def test_missing_core_push_path_cannot_reuse_pr_admission_evidence(self):
+        source = FOLIA_ADMISSION.read_text(encoding="utf-8")
+        before_push, push = source.split("  push:", 1)
+        mutated = before_push + "  push:" + push.replace("      - 'src/**'\n", "", 1)
+        self.assertTrue(covered_by(event_paths(source, "push"), "src/main/java/Example.java"))
+        self.assertFalse(covered_by(event_paths(mutated, "push"), "src/main/java/Example.java"))
+        self.assertTrue(covered_by(event_paths(mutated, "pull_request"), "src/main/java/Example.java"))
+
+    def test_doctor_covers_current_folia_without_replacing_previous_line(self):
+        matrix = json.loads((ROOT / "compatibility/resource-pack-doctor-runtimes.json").read_text())
+        rows = matrix["runtimes"]
+        self.assertEqual(len(rows), len({row["label"] for row in rows}))
+        for version in ("26.2", "26.3"):
+            lanes = [row for row in rows if row["label"].startswith(f"folia-{version}-")]
+            with self.subTest(version=version):
+                self.assertEqual(1, len(lanes), f"Missing or ambiguous Folia {version} Doctor lane")
+                lane = lanes[0]
+                self.assertIs(lane.get("folia"), True)
+                self.assertEqual("25", lane["java"])
+                self.assertRegex(lane["sha256"], r"^[0-9a-f]{64}$")
+                self.assertEqual(
+                    f"https://fill-data.papermc.io/v1/objects/{lane['sha256']}/{lane['label']}.jar",
+                    lane["url"],
+                )
+                if version == "26.3":
+                    # The connected-player dependency currently speaks only 26.2.
+                    self.assertFalse(lane.get("connected_players", False))
+                else:
+                    self.assertIs(lane.get("connected_players"), True)
 
     def test_missing_push_path_is_not_hidden_by_a_pull_request_trigger(self):
         source = BUNDLE.read_text(encoding="utf-8")

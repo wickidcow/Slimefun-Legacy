@@ -6,6 +6,19 @@ on:
     branches: [master]
     paths:
       - '.github/workflows/reproducible-release.yml'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'settings.gradle.kts'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'compatibility/release-baselines.json'
+      - 'scripts/read_release_baselines.py'
+      - 'scripts/write_api_surface.py'
+      - 'scripts/check_api_compatibility.py'
+      - 'scripts/test_release_validation_triggers.py'
+      - '.github/workflows/api-compatibility.yml'
   workflow_dispatch:
 
 permissions:

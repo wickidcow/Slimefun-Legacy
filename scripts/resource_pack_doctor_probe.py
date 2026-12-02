@@ -365,6 +365,13 @@ def main() -> None:
                 raise RuntimeError("Registered audit per-addon partition lost items")
             return data
         audit_seed = require_registry_style_audit(1, "seed")
+        def require_translation_component_marker(number, suffix):
+            marker = "IDENTITY_TRANSLATION_COMPONENTS_" + suffix + "_PASS"
+            output = (root / f"console-{number}.log").read_text(encoding="utf-8", errors="replace")
+            if output.count(marker) != 1:
+                raise RuntimeError(f"Missing or duplicate native translation component marker: {marker}")
+
+        require_translation_component_marker(1, "SEED")
         # An overall native identity PASS is not enough: explicitly require
         # this physical-chest preservation fixture on each runtime and boot.
         # Keep these redacted PASS markers independent of private item receipts.
@@ -423,6 +430,7 @@ def main() -> None:
         process, log = boot(2)
         probe(process, 2, "identity-restart")
         audit_restart = require_registry_style_audit(2, "restart")
+        require_translation_component_marker(2, "RESTART")
         if (audit_seed["registered_count"] != audit_restart["registered_count"]
                 or [(row["item_id"], row["addon"]) for row in audit_seed["items"]]
                 != [(row["item_id"], row["addon"]) for row in audit_restart["items"]]):

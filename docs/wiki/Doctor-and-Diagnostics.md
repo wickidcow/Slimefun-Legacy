@@ -199,6 +199,12 @@ Never treat “0 repaired” as proof that a scan failed; a clean server may sim
 A completed `/sf doctor scan` ends with a **Slimefun Doctor Next Steps** section. It translates each finding into
 the command that owns that repair lane instead of implying that `/sf doctor repair confirm` fixes everything.
 
+The legacy-ID correlation section follows complete explicitly declared alias chains,
+such as `OLD -> MIDDLE -> CURRENT`, before checking whether the final item is registered.
+A missing final target or an invalid cycle is never reported ready merely because an
+intermediate item exists. This correlation is read-only: it does not change stored IDs,
+register replacement items or authorize a migration from an undeclared historical hint.
+
 Examples include:
 
 - safe core name/lore repair → `/sf doctor repair confirm`;
