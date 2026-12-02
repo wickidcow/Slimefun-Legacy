@@ -398,9 +398,8 @@ public final class ItemDoctorService implements Listener {
 
     private void repairChunkEntity(Entity entity, ItemDoctorReport report) {
         try {
-            if (shuttingDown
-                    || !DoctorPhysicalInventoryAccess.canInspectEntity(
-                            entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+            if (shuttingDown || !DoctorPhysicalInventoryAccess.canInspectEntity(
+                    entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
                 return;
             }
             Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
@@ -799,11 +798,9 @@ public final class ItemDoctorService implements Listener {
                 // Physical tile inventories can wait in the bounded queue.
                 // Recheck loot metadata on the owning region before reading
                 // slots; do not load a chunk to complete an old scan target.
-                if (owner != null
-                        && target.saveAction() == null
+                if (owner != null && target.saveAction() == null
                         && (!owner.getWorld().isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4)
-                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(
-                                        owner.getBlock().getState()))) {
+                                || DoctorPhysicalInventoryAccess.hasAttachedLootTable(owner.getBlock().getState()))) {
                     return;
                 }
                 boolean changed = traversalExecutor == null
