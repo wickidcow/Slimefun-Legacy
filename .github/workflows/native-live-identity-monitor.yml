@@ -1,0 +1,225 @@
+name: Native Live Identity Monitor
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/build-sfl-addons-compat-bundle.yml'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/test_compile_addon_paper_26_3.py'
+      - 'scripts/test_release_candidate_metadata.py'
+      - 'scripts/test_release_validation_triggers.py'
+      - 'scripts/verify_published_addon_bundle.py'
+      - 'scripts/test_verify_published_addon_bundle.py'
+      - 'scripts/test_actions_release_trigger_policy.py'
+      - 'docs/releases/**'
+      - '.github/workflows/reproducible-release.yml'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r158-official-addon-releases.json'
+      - 'scripts/r158_official_addons.py'
+      - 'scripts/stage_r158_official_addons.py'
+      - 'scripts/test_r158_official_addons.py'
+      - 'scripts/fixtures/r157-addon-release-matrix.json'
+      - 'compatibility/release-baselines.json'
+      - 'compatibility/support-contract.json'
+      - 'compatibility/resource-pack-release.json'
+      - 'scripts/published_storage_pair_lock.json'
+      - 'scripts/stage_published_pair.py'
+      - 'scripts/stage_unpublished_pair_candidate.py'
+      - 'scripts/collect_release_runtime_evidence.py'
+      - 'scripts/verify_release_runtime_evidence.py'
+      - 'scripts/test_release_runtime_evidence.py'
+      - 'scripts/runtime/paired_addon_storage/**'
+      - 'scripts/stage_current_release_pair.py'
+      - 'scripts/test_current_native_pair_lock.py'
+      - 'scripts/verify_release_resource_pack.py'
+      - 'scripts/verify_sfl_release_assets.py'
+      - 'scripts/verify_release_live_monitor_evidence.py'
+      - 'scripts/test_release_live_monitor_evidence.py'
+      - 'scripts/test_collect_release_runtime_evidence.py'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'scripts/runtime/live_identity_monitor/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_live_identity_monitor_probe.py'
+      - 'scripts/runtime_download.sh'
+      - '.github/workflows/native-live-identity-monitor.yml'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/build-sfl-addons-compat-bundle.yml'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/test_compile_addon_paper_26_3.py'
+      - 'scripts/test_release_candidate_metadata.py'
+      - 'scripts/test_release_validation_triggers.py'
+      - 'scripts/verify_published_addon_bundle.py'
+      - 'scripts/test_verify_published_addon_bundle.py'
+      - 'scripts/test_actions_release_trigger_policy.py'
+      - 'docs/releases/**'
+      - '.github/workflows/reproducible-release.yml'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r158-official-addon-releases.json'
+      - 'scripts/r158_official_addons.py'
+      - 'scripts/stage_r158_official_addons.py'
+      - 'scripts/test_r158_official_addons.py'
+      - 'scripts/fixtures/r157-addon-release-matrix.json'
+      - 'compatibility/release-baselines.json'
+      - 'compatibility/support-contract.json'
+      - 'compatibility/resource-pack-release.json'
+      - 'scripts/published_storage_pair_lock.json'
+      - 'scripts/stage_published_pair.py'
+      - 'scripts/stage_unpublished_pair_candidate.py'
+      - 'scripts/collect_release_runtime_evidence.py'
+      - 'scripts/verify_release_runtime_evidence.py'
+      - 'scripts/test_release_runtime_evidence.py'
+      - 'scripts/runtime/paired_addon_storage/**'
+      - 'scripts/stage_current_release_pair.py'
+      - 'scripts/test_current_native_pair_lock.py'
+      - 'scripts/verify_release_resource_pack.py'
+      - 'scripts/verify_sfl_release_assets.py'
+      - 'scripts/verify_release_live_monitor_evidence.py'
+      - 'scripts/test_release_live_monitor_evidence.py'
+      - 'scripts/test_collect_release_runtime_evidence.py'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'scripts/runtime/live_identity_monitor/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_live_identity_monitor_probe.py'
+      - 'scripts/runtime_download.sh'
+      - '.github/workflows/native-live-identity-monitor.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-live-identity-monitor-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build exact-source live monitor candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Reject incomplete native monitor receipts
+        run: |
+          python3 -m unittest scripts.test_live_identity_monitor_probe -v
+          python3 -O -m unittest scripts.test_live_identity_monitor_probe -v
+      - name: Build and identify exact native core
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          test -s "$JAR"
+          python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
+          python3 scripts/verify_release_artifact.py "$JAR" --root .
+          mkdir -p candidate
+          cp "$JAR" candidate/Slimefun-Legacy-live-monitor.jar
+          python3 - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          jar = Path('candidate/Slimefun-Legacy-live-monitor.jar')
+          with zipfile.ZipFile(jar) as archive:
+              props = dict(line.split('=', 1) for line in archive.read('git.properties').decode().splitlines()
+                           if '=' in line and not line.startswith('#'))
+          metadata = {'schema': 1, 'source_commit': os.environ['SOURCE_COMMIT'],
+                      'core_version': props['git.build.version'],
+                      'core_sha256': hashlib.sha256(jar.read_bytes()).hexdigest()}
+          Path('candidate/metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: live-identity-monitor-core
+          path: candidate/
+          if-no-files-found: error
+
+  native:
+    name: Native live monitor on ${{ matrix.software }} 26.3 build ${{ matrix.build }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - software: Paper
+            build: '145'
+            url: https://fill-data.papermc.io/v1/objects/64bc3219f7ee2a23ad79690c911bfc35767b2ce7383c78aa191980f7e383426a/paper-26.3-145.jar
+            sha256: 64bc3219f7ee2a23ad79690c911bfc35767b2ce7383c78aa191980f7e383426a
+          - software: Folia
+            build: '30'
+            url: https://fill-data.papermc.io/v1/objects/a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab/folia-26.3-30.jar
+            sha256: a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          name: live-identity-monitor-core
+          path: candidate
+      - name: Install exact native test client lock
+        working-directory: scripts/runtime/live_identity_monitor/client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Download pinned native server
+        env:
+          MONITOR_SERVER_URL: ${{ matrix.url }}
+          MONITOR_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$MONITOR_SERVER_URL" candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$MONITOR_SERVER_SHA256" | sha256sum --check --strict
+      - name: Verify real source observations and normal restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/runtime/live_identity_monitor/run_probe.py \
+            --core candidate/Slimefun-Legacy-live-monitor.jar \
+            --core-metadata candidate/metadata.json \
+            --expected-source "$(git rev-parse HEAD)" \
+            --server-jar candidate/server.jar \
+            --server-sha256 '${{ matrix.sha256 }}' \
+            --java-home "$JAVA_HOME" \
+            --software '${{ matrix.software }}' \
+            --build '${{ matrix.build }}' \
+            --work-dir "$RUNNER_TEMP/native-live-monitor" \
+            --allow-disposable-writes
+      - name: Summarize native evidence
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/native-live-monitor/PASS.txt" ]]; then
+            cat "$RUNNER_TEMP/native-live-monitor/PASS.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-live-monitor-${{ matrix.software }}-26.3
+          path: |
+            ${{ runner.temp }}/native-live-monitor/*.log
+            ${{ runner.temp }}/native-live-monitor/evidence.json
+            ${{ runner.temp }}/native-live-monitor/PASS.txt
+            ${{ runner.temp }}/native-live-monitor/plugins/NativeLiveIdentityMonitorProbe.jar
+            ${{ runner.temp }}/native-live-monitor/plugins/NativeLiveIdentityMonitorProbe/*.json
+            ${{ runner.temp }}/native-live-monitor/plugins/NativeLiveIdentityMonitorProbe/*.bin
+            ${{ runner.temp }}/native-live-monitor/plugins/NativeLiveIdentityMonitorProbe/*.uuid
+            ${{ runner.temp }}/native-live-monitor/plugins/NativeLiveIdentityMonitorProbe/*-failure.txt
+          if-no-files-found: error

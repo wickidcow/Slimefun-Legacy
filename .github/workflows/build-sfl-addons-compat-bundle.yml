@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
     paths:
+      - '.github/workflows/native-live-identity-monitor.yml'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
       - 'scripts/test_release_validation_triggers.py'
@@ -44,6 +45,7 @@ on:
       - 'compatibility/resource-pack-release.json'
   pull_request:
     paths:
+      - '.github/workflows/native-live-identity-monitor.yml'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
       - 'scripts/test_release_validation_triggers.py'
