@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -252,6 +253,23 @@ class NativeLiveMonitorReceiptTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             probe.validate_logs(output, clients + "\nLIVE_MONITOR_CLIENT_ERROR DoctorProbeA failure",
                                 phase="seed", token=self.args["token"])
+
+
+class NativeLiveMonitorServerConfigTest(unittest.TestCase):
+    def test_folia_login_recheck_has_headroom_with_exact_loopback_whitelist(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            probe.write_server_config(work, 25591)
+            settings = dict(line.split("=", 1) for line in (work / "server.properties").read_text().splitlines())
+            # Both pending connections are counted again during native configuration.
+            self.assertGreater(int(settings["max-players"]), len(probe.PLAYERS))
+            self.assertEqual(settings["server-ip"], "127.0.0.1")
+            self.assertEqual(settings["server-port"], "25591")
+            self.assertEqual(settings["white-list"], "true")
+            self.assertEqual(json.loads((work / "whitelist.json").read_text()), [
+                {"name": "DoctorProbeA", "uuid": "87ba0aff-afa4-3b15-b443-ad00c3c952c9"},
+                {"name": "DoctorProbeB", "uuid": "d623904a-5977-31e0-a10b-87b8c46d36d1"},
+            ])
 
 
 class NativeLiveMonitorIdentityTest(unittest.TestCase):

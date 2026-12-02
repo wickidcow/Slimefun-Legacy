@@ -315,6 +315,22 @@ def boot(args, work: Path, phase: str, token: str, version: str, port: int) -> d
             "shutdown_sha256": digest(shutdown_file), "normal_shutdown_exit_code": server.returncode}
 
 
+def write_server_config(work: Path, port: int) -> None:
+    # Folia 26.3 rechecks capacity after counting pending logins. Keep headroom
+    # for both real clients; the loopback bind and exact whitelist limit access.
+    settings = {"server-ip": "127.0.0.1", "server-port": port, "online-mode": "false",
+                "level-name": "live-identity-probe-world", "level-type": "minecraft:flat",
+                "generator-settings": '{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains","structures":{}}',
+                "view-distance": 2, "simulation-distance": 2, "spawn-protection": 0,
+                "enable-rcon": "false", "enable-query": "false", "max-players": 4,
+                "pause-when-empty-seconds": -1, "enforce-secure-profile": "false", "white-list": "true"}
+    (work / "server.properties").write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
+    (work / "bukkit.yml").write_text("settings:\n  allow-end: false\n")
+    (work / "whitelist.json").write_text(json.dumps([
+        {"name": name, "uuid": str(uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + name).encode()).digest(), version=3))}
+        for name in PLAYERS]))
+
+
 def run(args) -> dict:
     helpers = retirement_helpers()
     metadata = json.loads(args.core_metadata.read_text())
@@ -360,17 +376,7 @@ def run(args) -> dict:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    settings = {"server-ip": "127.0.0.1", "server-port": port, "online-mode": "false",
-                "level-name": "live-identity-probe-world", "level-type": "minecraft:flat",
-                "generator-settings": '{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains","structures":{}}',
-                "view-distance": 2, "simulation-distance": 2, "spawn-protection": 0,
-                "enable-rcon": "false", "enable-query": "false", "max-players": 2,
-                "pause-when-empty-seconds": -1, "enforce-secure-profile": "false", "white-list": "true"}
-    (work / "server.properties").write_text("".join(f"{key}={value}\n" for key, value in settings.items()))
-    (work / "bukkit.yml").write_text("settings:\n  allow-end: false\n")
-    (work / "whitelist.json").write_text(json.dumps([
-        {"name": name, "uuid": str(uuid.UUID(bytes=hashlib.md5(("OfflinePlayer:" + name).encode()).digest(), version=3))}
-        for name in PLAYERS]))
+    write_server_config(work, port)
     token = str(uuid.uuid4())
     seed = boot(args, work, "seed", token, version, port)
     require(probe.is_file() and not probe.is_symlink() and digest(probe) == probe_sha256,
