@@ -78,6 +78,7 @@ public final class NativeLiveIdentityMonitorProbe extends JavaPlugin implements 
     private boolean folia;
     private byte[] templateBytes;
     private Path proof;
+    private Map<String, Object> automaticOpenRepair;
 
     @Override
     public void onEnable() {
@@ -211,6 +212,8 @@ public final class NativeLiveIdentityMonitorProbe extends JavaPlugin implements 
                 .thenCompose(ignored -> unloadProof())
                 .thenCompose(ignored -> verifyPreserved(0))
                 .thenCompose(ignored -> verifyPreserved(1))
+                .thenCompose(ignored -> NativeAutomaticInventoryRepairProbe.exercise(player(0), home(0)))
+                .thenAccept(receipt -> automaticOpenRepair = receipt)
                 .whenComplete((ignored, failure) -> {
                     monitor.stop();
                     if (failure != null) fail(failure);
@@ -704,6 +707,7 @@ public final class NativeLiveIdentityMonitorProbe extends JavaPlugin implements 
             report.put("native_spawn_events", nativeSpawns.get());
             report.put("stopped_sessions", stoppedSessions.get());
             report.put("cases", cases);
+            report.put("automatic_open_repair", automaticOpenRepair);
             writeJson(phase + "-result.json", report);
             getLogger().info("LIVE_IDENTITY_MONITOR_PASS phase=" + phase + " token=" + token);
         } catch (Throwable failure) { fail(failure); }
