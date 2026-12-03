@@ -35,6 +35,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.BlockState;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -293,13 +294,43 @@ public final class ItemDoctorService implements Listener {
                 || !Slimefun.getCfg().getBoolean("stability.item-doctor.repair-opened-inventories")) {
             return;
         }
-        Slimefun.getSchedulerService().runFor(event.getPlayer(), () -> {
-            repairAutomatic(
-                    automaticReport, event.getInventory(), event.getPlayer().getInventory());
+        HumanEntity player = event.getPlayer();
+        Inventory opened = event.getInventory();
+        DoctorOpenedInventoryAccess.Target captured;
+        try {
+            captured = DoctorOpenedInventoryAccess.capture(player, opened, Slimefun.getSchedulerService());
+        } catch (RuntimeException | LinkageError ex) {
+            automaticReport.failure();
+            plugin.getLogger().log(Level.WARNING, "Item doctor could not capture the opened inventory owner.", ex);
+            captured = null;
+        }
+        DoctorOpenedInventoryAccess.Target target = captured;
+        Slimefun.getSchedulerService().runFor(player, () -> {
+            var scheduler = Slimefun.getSchedulerService();
+            if (shuttingDown
+                    || !isEnabled()
+                    || !Slimefun.getCfg().getBoolean("stability.item-doctor.repair-opened-inventories")
+                    || !DoctorOpenedInventoryAccess.isPlayerAvailable(player, scheduler)) {
+                return;
+            }
+            repairAutomatic(automaticReport, player.getInventory());
             try {
-                ItemStack cursor = event.getPlayer().getItemOnCursor();
+                if (target != null
+                        && target.canRepair(
+                                player,
+                                scheduler,
+                                () -> Slimefun.getDatabaseManager().getBlockDataController())) {
+                    repairAutomatic(automaticReport, opened);
+                }
+            } catch (RuntimeException | LinkageError ex) {
+                automaticReport.failure();
+                plugin.getLogger()
+                        .log(Level.WARNING, "Item doctor could not inspect the current opened inventory.", ex);
+            }
+            try {
+                ItemStack cursor = player.getItemOnCursor();
                 if (doctor.inspectItem(cursor, true, automaticReport)) {
-                    event.getPlayer().setItemOnCursor(cursor);
+                    player.setItemOnCursor(cursor);
                 }
             } catch (RuntimeException ex) {
                 automaticReport.failure();
