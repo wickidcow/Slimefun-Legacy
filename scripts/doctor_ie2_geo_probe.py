@@ -137,7 +137,9 @@ def prepare(args: argparse.Namespace, repository: Path = ROOT) -> Inputs:
     doctor = ordinary_path(args.doctor_runtime, directory=True)
     source = ordinary_path(args.ie2_source, directory=True)
     addon = ordinary_path(args.ie2_jar)
-    java_home = ordinary_path(args.java_home, directory=True)
+    # setup-java exposes installed toolchains through directory aliases. Resolve
+    # that toolchain once; fixture, source and artifact paths remain unlinked.
+    java_home = ordinary_path(args.java_home.resolve(strict=True), directory=True)
     for tool in ("java", "javac"):
         executable = ordinary_path(java_home / "bin" / tool)
         if not os.access(executable, os.X_OK):

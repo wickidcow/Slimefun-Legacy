@@ -345,6 +345,23 @@ class DoctorIe2GeoProbeTest(unittest.TestCase):
         self.args.doctor_runtime = ancestor / self.doctor.name
         self.reject_before_native("Linked fixture input")
 
+    def test_setup_java_directory_alias_resolves_before_native_execution(self):
+        installation = self.args.java_home
+        alias = self.root / "setup-java-home"
+        alias.symlink_to(installation, target_is_directory=True)
+        self.args.java_home = alias
+        report = self.execute()
+        self.assertEqual(1, report["actual_case_counts"]["PASS"])
+        command = self.native_calls[0]
+        self.assertEqual(str(installation.resolve()), command[command.index("--java-home") + 1])
+        self.assertEqual(self.original_report, (self.doctor / "identity-coverage.json").read_bytes())
+
+    def test_dangling_java_directory_alias_is_refused_before_native_execution(self):
+        alias = self.root / "setup-java-home"
+        alias.symlink_to(self.root / "missing-jdk", target_is_directory=True)
+        self.args.java_home = alias
+        self.reject_before_native("No such file")
+
     def test_wrong_library_bytes_and_duplicate_library_records_are_refused(self):
         path = self.library_paths["kotlin-stdlib"]
         original = path.read_bytes()
