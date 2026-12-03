@@ -16,14 +16,23 @@ import static org.mockito.Mockito.when;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -33,6 +42,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.util.io.BukkitObjectInputStream;
+import org.bukkit.util.io.BukkitObjectOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -509,6 +520,215 @@ class TestDoctorHistoricalStackRepair {
 
     @ParameterizedTest
     @EnumSource(HeldWrite.class)
+    void heldCommandsPreserveUnrelatedRepeatableBytesWhenReencodingChangesRepresentation(HeldWrite operation)
+            throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(operation);
+            ItemStack unrelated = comparisonOnlyItem();
+            byte[] originalEncoding = reorderedEncoding(unrelated);
+            ItemStack decoded = ItemStack.deserializeBytes(originalEncoding);
+            assertDecodedFieldsEqual(unrelated, decoded);
+            assertFalse(Arrays.equals(originalEncoding, decoded.serializeAsBytes()));
+            for (int slot : List.of(1, 2)) {
+                fixture.backing.setItem(slot, new EncodedItemStack(unrelated, () -> originalEncoding));
+                assertArrayEquals(
+                        originalEncoding, fixture.backing.getItem(slot).serializeAsBytes());
+                assertArrayEquals(
+                        originalEncoding, fixture.backing.getItem(slot).serializeAsBytes());
+            }
+            byte[][] expected = inventoryNativeBytes(fixture.backing);
+            expected[0] = operation == HeldWrite.REPAIR ? fixture.updatedBytes : fixture.originalBytes;
+
+            fixture.execute(operation);
+
+            assertArrayEquals(expected[0], fixture.backing.getItem(0).serializeAsBytes());
+            assertTrue(
+                    Arrays.deepEquals(expected, inventoryNativeBytes(fixture.backing)),
+                    "Compare unrelated original bytes without normalizing or rewriting their representation");
+            assertEquals(1, fixture.writes.get(), "Only the held target may be written");
+            assertArrayEquals(fixture.templateBytes, fixture.template.serializeAsBytes());
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void changingUnrelatedNativeBytesDuringCaptureRefusesEveryHeldWrite(HeldWrite operation) throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(operation);
+            byte[] target = fixture.backing.getItem(0).serializeAsBytes();
+            ItemStack unrelated = comparisonOnlyItem();
+            byte[] first = unrelated.serializeAsBytes();
+            byte[] changed = reorderedEncoding(unrelated);
+            assertFalse(Arrays.equals(first, changed));
+            AtomicReference<byte[]> observed = new AtomicReference<>(first);
+            fixture.backing.setItem(1, new EncodedItemStack(unrelated, observed::get));
+            AtomicInteger reads = new AtomicInteger();
+            fixture.afterContentsRead = () -> {
+                if (reads.incrementAndGet() == 2) observed.set(changed);
+            };
+
+            fixture.execute(operation);
+
+            assertEquals(2, reads.get(), "The unrelated bytes change between complete inventory observations");
+            assertArrayEquals(target, fixture.backing.getItem(0).serializeAsBytes());
+            assertArrayEquals(changed, fixture.backing.getItem(1).serializeAsBytes());
+            assertEquals(0, fixture.writes.get(), "Never write while unrelated native bytes are changing");
+            if (operation == HeldWrite.REPAIR) {
+                assertFalse(Files.exists(folder.resolve("recovery/identity")));
+            } else {
+                fixture.assertOriginalReceipt();
+            }
+        }
+    }
+
+    @Test
+    void heldSnapshotStillRequiresExactNativeRoundtripForItsTarget() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            byte[] originalEncoding = reorderedEncoding(fixture.original);
+            assertDecodedFieldsEqual(fixture.original, ItemStack.deserializeBytes(originalEncoding));
+            assertFalse(Arrays.equals(
+                    originalEncoding,
+                    ItemStack.deserializeBytes(originalEncoding).serializeAsBytes()));
+            fixture.backing.setItem(0, new EncodedItemStack(fixture.original, () -> originalEncoding));
+
+            assertHeldSnapshotRefused(fixture.backing);
+
+            assertArrayEquals(originalEncoding, fixture.backing.getItem(0).serializeAsBytes());
+            assertEquals(0, fixture.writes.get());
+        }
+    }
+
+    @Test
+    void existingBatchSnapshotStillRequiresExactNativeRoundtripForEverySlot() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            ItemStack unrelated = comparisonOnlyItem();
+            byte[] originalEncoding = reorderedEncoding(unrelated);
+            assertDecodedFieldsEqual(unrelated, ItemStack.deserializeBytes(originalEncoding));
+            assertFalse(Arrays.equals(
+                    originalEncoding,
+                    ItemStack.deserializeBytes(originalEncoding).serializeAsBytes()));
+            fixture.backing.setItem(1, new EncodedItemStack(unrelated, () -> originalEncoding));
+
+            assertThrows(IOException.class, () -> DoctorLiveInventoryRollback.snapshotStorage(fixture.backing));
+
+            assertArrayEquals(originalEncoding, fixture.backing.getItem(1).serializeAsBytes());
+            assertEquals(0, fixture.writes.get());
+        }
+    }
+
+    @Test
+    void heldSnapshotRejectsUnrelatedDecodedMaterialOrQuantityChanges() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            ItemStack unrelated = comparisonOnlyItem();
+            for (ItemStack changed :
+                    List.of(new ItemStack(Material.DIAMOND, 32), new ItemStack(Material.IRON_INGOT, 31))) {
+                byte[] wrongIdentity = changed.serializeAsBytes();
+                fixture.backing.setItem(1, new EncodedItemStack(unrelated, () -> wrongIdentity));
+                assertHeldSnapshotRefused(fixture.backing);
+                assertArrayEquals(wrongIdentity, fixture.backing.getItem(1).serializeAsBytes());
+            }
+            assertArrayEquals(fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+            assertEquals(0, fixture.writes.get());
+        }
+    }
+
+    private static void assertHeldSnapshotRefused(PlayerInventory inventory) throws Exception {
+        var capture =
+                DoctorHistoricalStackRepair.class.getDeclaredMethod("captureHeldInventory", PlayerInventory.class);
+        capture.setAccessible(true);
+        InvocationTargetException failure =
+                assertThrows(InvocationTargetException.class, () -> capture.invoke(null, inventory));
+        assertTrue(failure.getCause() instanceof IOException);
+    }
+
+    private static ItemStack comparisonOnlyItem() {
+        ItemStack item = new ItemStack(Material.IRON_INGOT, 32);
+        item.editMeta(meta -> {
+            meta.displayName(Component.text("Unrelated stored item"));
+            meta.getPersistentDataContainer().set(new NamespacedKey("addon", "owner"), PersistentDataType.LONG, 12345L);
+            meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("addon", "opaque"), PersistentDataType.BYTE_ARRAY, new byte[] {0, -1, 42, 127
+                    });
+        });
+        return item;
+    }
+
+    private static void assertDecodedFieldsEqual(ItemStack expected, ItemStack decoded) {
+        assertEquals(expected.getType(), decoded.getType());
+        assertEquals(expected.getAmount(), decoded.getAmount());
+        var expectedMeta = expected.getItemMeta();
+        var decodedMeta = decoded.getItemMeta();
+        assertEquals(expectedMeta.displayName(), decodedMeta.displayName());
+        assertEquals(expectedMeta.lore(), decodedMeta.lore());
+        var expectedData = expectedMeta.getPersistentDataContainer();
+        var decodedData = decodedMeta.getPersistentDataContainer();
+        assertEquals(expectedData.getKeys(), decodedData.getKeys());
+        NamespacedKey owner = new NamespacedKey("addon", "owner");
+        NamespacedKey opaque = new NamespacedKey("addon", "opaque");
+        NamespacedKey id = new NamespacedKey("slimefun", "slimefun_item");
+        assertEquals(expectedData.get(owner, PersistentDataType.LONG), decodedData.get(owner, PersistentDataType.LONG));
+        assertArrayEquals(
+                expectedData.get(opaque, PersistentDataType.BYTE_ARRAY),
+                decodedData.get(opaque, PersistentDataType.BYTE_ARRAY));
+        assertEquals(expectedData.get(id, PersistentDataType.STRING), decodedData.get(id, PersistentDataType.STRING));
+    }
+
+    /**
+     * MockBukkit uses a Bukkit object-stream map rather than native NBT. Reorder that valid map to model
+     * repeatable original bytes which decode to identical typed data but re-encode differently. The actual
+     * Paper/Folia compound-key-order case is established separately by the unchanged native fixture.
+     */
+    private static byte[] reorderedEncoding(ItemStack item) throws Exception {
+        Map<?, ?> original;
+        try (var input = new BukkitObjectInputStream(new ByteArrayInputStream(item.serializeAsBytes()))) {
+            original = (Map<?, ?>) input.readObject();
+        }
+        var keys = new ArrayList<>(original.keySet());
+        Collections.reverse(keys);
+        Map<Object, Object> reordered = new LinkedHashMap<>();
+        for (Object key : keys) reordered.put(key, original.get(key));
+        try (var bytes = new ByteArrayOutputStream();
+                var output = new BukkitObjectOutputStream(bytes)) {
+            output.writeObject(reordered);
+            output.flush();
+            return bytes.toByteArray();
+        }
+    }
+
+    private static byte[][] inventoryNativeBytes(PlayerInventory inventory) {
+        ItemStack[] contents = inventory.getContents();
+        byte[][] bytes = new byte[contents.length][];
+        for (int slot = 0; slot < contents.length; slot++) {
+            if (contents[slot] != null && !contents[slot].getType().isAir()) {
+                bytes[slot] = contents[slot].serializeAsBytes();
+            }
+        }
+        return bytes;
+    }
+
+    private static final class EncodedItemStack extends ItemStack {
+        private final Supplier<byte[]> encoding;
+
+        private EncodedItemStack(ItemStack item, Supplier<byte[]> encoding) {
+            super(item.getType(), item.getAmount());
+            setItemMeta(item.getItemMeta());
+            this.encoding = encoding;
+        }
+
+        @Override
+        public byte[] serializeAsBytes() {
+            return encoding.get().clone();
+        }
+
+        @Override
+        public EncodedItemStack clone() {
+            return new EncodedItemStack(this, encoding);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
     void foreignTargetAfterHeldWriteIsNeverOverwrittenByRecovery(HeldWrite operation) throws Exception {
         verifyForeignTarget(operation, false);
     }
@@ -713,6 +933,7 @@ class TestDoctorHistoricalStackRepair {
         private final MockedStatic<SlimefunItem> registry = mockStatic(SlimefunItem.class);
         private final AtomicInteger writes = new AtomicInteger();
         private Runnable afterWrite;
+        private Runnable afterContentsRead;
         private Runnable atBackup;
         private UUID receipt;
 
@@ -747,6 +968,9 @@ class TestDoctorHistoricalStackRepair {
                     (proxy, method, args) -> {
                         try {
                             Object result = method.invoke(backing, args);
+                            if (method.getName().equals("getContents") && afterContentsRead != null) {
+                                afterContentsRead.run();
+                            }
                             if (method.getName().equals("setItemInMainHand")
                                     || (method.getName().equals("setItem") && args[0] instanceof Integer)) {
                                 writes.incrementAndGet();

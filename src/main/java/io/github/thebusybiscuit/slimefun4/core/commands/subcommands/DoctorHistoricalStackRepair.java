@@ -533,7 +533,7 @@ final class DoctorHistoricalStackRepair {
         // Use the same conservative size/layout bounds as manual batch recovery.
         // Oversized or unstable inventories are refused without a write; legacy
         // receipt formats and the independent receipt-reader limit are unchanged.
-        byte[][] slots = DoctorLiveInventoryRollback.snapshotStorage(inventory);
+        byte[][] slots = DoctorLiveInventoryRollback.snapshotHeldStorage(inventory, slot);
         if (inventory.getHeldItemSlot() != slot || slots[slot] == null) {
             throw new IOException("Selected player slot changed or became empty during capture");
         }
@@ -542,7 +542,9 @@ final class DoctorHistoricalStackRepair {
 
     private static void requireUnchanged(HeldInventoryState before) throws IOException {
         if (before.inventory().getHeldItemSlot() != before.slot()
-                || !Arrays.deepEquals(before.slots(), DoctorLiveInventoryRollback.snapshotStorage(before.inventory()))
+                || !Arrays.deepEquals(
+                        before.slots(),
+                        DoctorLiveInventoryRollback.snapshotHeldStorage(before.inventory(), before.slot()))
                 || before.inventory().getHeldItemSlot() != before.slot()) {
             throw new IOException("Player inventory or selected hotbar slot changed during held-item operation");
         }
@@ -574,7 +576,7 @@ final class DoctorHistoricalStackRepair {
             // slot a callback may select while the write is in progress.
             before.inventory().setItem(before.slot(), detached);
             validation.verify();
-            byte[][] observed = DoctorLiveInventoryRollback.snapshotStorage(before.inventory());
+            byte[][] observed = DoctorLiveInventoryRollback.snapshotHeldStorage(before.inventory(), before.slot());
             if (observed.length != before.slots().length || before.inventory().getHeldItemSlot() != before.slot()) {
                 throw new IOException("Selected hotbar slot changed during held-item write");
             }
