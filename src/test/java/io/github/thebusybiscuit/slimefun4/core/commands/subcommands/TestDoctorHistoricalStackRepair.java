@@ -8,24 +8,40 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockito.MockedStatic;
 
 class TestDoctorHistoricalStackRepair {
 
@@ -467,5 +483,346 @@ class TestDoctorHistoricalStackRepair {
         item.editMeta(meta -> meta.getPersistentDataContainer()
                 .set(new NamespacedKey("addon", "owner"), PersistentDataType.INTEGER, 12345));
         assertNotEquals(prior, DoctorHistoricalStackRepair.fingerprint(item));
+    }
+
+    enum HeldWrite {
+        REPAIR,
+        SESSION_ROLLBACK,
+        RECEIPT_ROLLBACK
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void heldCommandsPreserveExactSuccessfulWriteAndOriginalReceipt(HeldWrite operation) throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(operation);
+            byte[] expected = operation == HeldWrite.REPAIR ? fixture.updatedBytes : fixture.originalBytes;
+            byte[] offhand = fixture.backing.getItemInOffHand().serializeAsBytes();
+            fixture.execute(operation);
+            assertArrayEquals(expected, fixture.backing.getItem(0).serializeAsBytes());
+            assertArrayEquals(offhand, fixture.backing.getItemInOffHand().serializeAsBytes());
+            assertArrayEquals(fixture.templateBytes, fixture.template.serializeAsBytes());
+            fixture.assertOriginalReceipt();
+            assertEquals(1, fixture.writes.get());
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void foreignTargetAfterHeldWriteIsNeverOverwrittenByRecovery(HeldWrite operation) throws Exception {
+        verifyForeignTarget(operation, false);
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void throwingHeldWriteNeverOverwritesForeignTargetDuringRecovery(HeldWrite operation) throws Exception {
+        verifyForeignTarget(operation, true);
+    }
+
+    private void verifyForeignTarget(HeldWrite operation, boolean failAfterWrite) throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(operation);
+            ItemStack foreign = new ItemStack(Material.DIAMOND, 7);
+            fixture.afterWrite = () -> {
+                fixture.backing.setItem(0, foreign);
+                if (failAfterWrite) {
+                    throw new IllegalStateException("Controlled failure after another writer replaced the target");
+                }
+            };
+            fixture.execute(operation);
+            assertArrayEquals(
+                    foreign.serializeAsBytes(),
+                    fixture.backing.getItem(0).serializeAsBytes(),
+                    "Failure recovery must preserve a foreign replacement in the held slot");
+            assertEquals(1, fixture.writes.get(), "Never issue a second write over the foreign target");
+            fixture.assertOriginalReceipt();
+
+            // An interrupted session rollback must keep its receipt available for an explicit retry.
+            if (operation == HeldWrite.SESSION_ROLLBACK) {
+                fixture.backing.setItem(0, ItemStack.deserializeBytes(fixture.updatedBytes));
+                fixture.execute(operation);
+                assertArrayEquals(
+                        fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void unrelatedOffhandMutationAbortsHeldWriteWithoutOverwritingForeignChange(HeldWrite operation) throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(operation);
+            byte[] before = fixture.backing.getItem(0).serializeAsBytes();
+            ItemStack foreign = new ItemStack(Material.EMERALD, 11);
+            fixture.afterWrite = () -> fixture.backing.setItemInOffHand(foreign);
+            fixture.execute(operation);
+            assertArrayEquals(
+                    before,
+                    fixture.backing.getItem(0).serializeAsBytes(),
+                    "Only Doctor's own selected-slot write should be undone");
+            assertArrayEquals(
+                    foreign.serializeAsBytes(),
+                    fixture.backing.getItemInOffHand().serializeAsBytes());
+            assertEquals(2, fixture.writes.get());
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void failedSetterUndoesOnlyItsOwnHeldWriteAndLeavesReceiptRetryable(HeldWrite operation) throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(operation);
+            byte[] before = fixture.backing.getItem(0).serializeAsBytes();
+            fixture.afterWrite = () -> {
+                throw new IllegalStateException("Controlled failure after the Doctor-owned write");
+            };
+            fixture.execute(operation);
+            assertArrayEquals(before, fixture.backing.getItem(0).serializeAsBytes());
+            assertEquals(2, fixture.writes.get());
+            fixture.assertOriginalReceipt();
+            fixture.execute(operation);
+            if (operation == HeldWrite.REPAIR) {
+                assertArrayEquals(
+                        before,
+                        fixture.backing.getItem(0).serializeAsBytes(),
+                        "A failed confirmation consumes its preview; it must not retry without a new scan");
+                assertEquals(2, fixture.writes.get());
+            } else {
+                assertArrayEquals(
+                        fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+                assertEquals(3, fixture.writes.get(), "A failed restore must leave explicit recovery available");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(HeldWrite.class)
+    void hotbarSelectionChangeDuringWriteCannotRedirectConditionalUndo(HeldWrite operation) throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            ItemStack foreign = new ItemStack(Material.DIAMOND, 5);
+            fixture.backing.setItem(1, foreign);
+            fixture.prepare(operation);
+            byte[] before = fixture.backing.getItem(0).serializeAsBytes();
+            fixture.afterWrite = () -> fixture.backing.setHeldItemSlot(1);
+            fixture.execute(operation);
+            assertArrayEquals(before, fixture.backing.getItem(0).serializeAsBytes());
+            assertArrayEquals(
+                    foreign.serializeAsBytes(), fixture.backing.getItem(1).serializeAsBytes());
+            assertEquals(1, fixture.backing.getHeldItemSlot());
+            assertEquals(2, fixture.writes.get(), "Undo the original physical slot, never the newly selected hand");
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @Test
+    void sessionRollbackStillAcceptsExactRepairedItemWithoutFreshReferenceOrTemplate() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(HeldWrite.SESSION_ROLLBACK);
+            ItemStack unrelated = new ItemStack(Material.DIAMOND, 4);
+            fixture.backing.setItemInOffHand(unrelated);
+            fixture.template.editMeta(meta -> meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("addon", "owner"), PersistentDataType.INTEGER, 98765));
+            byte[] changedTemplate = fixture.template.serializeAsBytes();
+            fixture.execute(HeldWrite.SESSION_ROLLBACK);
+            assertArrayEquals(fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+            assertArrayEquals(
+                    unrelated.serializeAsBytes(),
+                    fixture.backing.getItemInOffHand().serializeAsBytes());
+            assertArrayEquals(changedTemplate, fixture.template.serializeAsBytes());
+            assertEquals(1, fixture.writes.get());
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @Test
+    void changedTargetDuringBackupIsRefusedBeforeHeldRepairWrite() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(HeldWrite.REPAIR);
+            ItemStack foreign = new ItemStack(Material.DIAMOND, 7);
+            fixture.atBackup = () -> fixture.backing.setItem(0, foreign);
+            fixture.execute(HeldWrite.REPAIR);
+            assertArrayEquals(
+                    foreign.serializeAsBytes(), fixture.backing.getItem(0).serializeAsBytes());
+            assertEquals(0, fixture.writes.get(), "Recheck the selected slot after backup I/O");
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @Test
+    void changedOffhandDuringBackupRefusesHeldRepairAndPreservesBothHands() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(HeldWrite.REPAIR);
+            ItemStack foreign = new ItemStack(Material.EMERALD, 9);
+            fixture.atBackup = () -> fixture.backing.setItemInOffHand(foreign);
+            fixture.execute(HeldWrite.REPAIR);
+            assertArrayEquals(fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+            assertArrayEquals(
+                    foreign.serializeAsBytes(),
+                    fixture.backing.getItemInOffHand().serializeAsBytes());
+            assertEquals(0, fixture.writes.get());
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @Test
+    void changedRegisteredTemplateDuringBackupRefusesHeldRepair() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            fixture.prepare(HeldWrite.REPAIR);
+            fixture.atBackup = () -> fixture.template.editMeta(meta -> meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("addon", "owner"), PersistentDataType.INTEGER, 12345));
+            fixture.execute(HeldWrite.REPAIR);
+            assertArrayEquals(fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+            assertEquals(0, fixture.writes.get(), "Recheck actual registration after retaining the original");
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    @Test
+    void changedSelectedHotbarSlotDuringBackupDoesNotRedirectHeldRepair() throws Exception {
+        try (HeldRepairFixture fixture = new HeldRepairFixture()) {
+            ItemStack foreign = new ItemStack(Material.DIAMOND, 5);
+            fixture.backing.setItem(1, foreign);
+            fixture.prepare(HeldWrite.REPAIR);
+            fixture.atBackup = () -> fixture.backing.setHeldItemSlot(1);
+            fixture.execute(HeldWrite.REPAIR);
+            assertArrayEquals(fixture.originalBytes, fixture.backing.getItem(0).serializeAsBytes());
+            assertArrayEquals(
+                    foreign.serializeAsBytes(), fixture.backing.getItem(1).serializeAsBytes());
+            assertEquals(1, fixture.backing.getHeldItemSlot());
+            assertEquals(0, fixture.writes.get(), "A changed selected slot cannot redirect the mutation");
+            fixture.assertOriginalReceipt();
+        }
+    }
+
+    /**
+     * Real MockBukkit inventory/native-byte fixtures, with only registration and command ownership supplied.
+     * The inventory proxy injects controlled synchronous faults; it is not a claim about native server callbacks.
+     */
+    private final class HeldRepairFixture implements AutoCloseable {
+        private final UUID owner = UUID.randomUUID();
+        private final PlayerInventory backing = MockBukkit.getMock().addPlayer().getInventory();
+        private final ItemStack template = current();
+        private final byte[] templateBytes = template.serializeAsBytes();
+        private final ItemStack original = historical(template);
+        private final byte[] originalBytes = original.serializeAsBytes();
+        private final byte[] updatedBytes = DoctorHistoricalStackRepair.prepare(original, template, template)
+                .serializeAsBytes();
+        private final Slimefun plugin = mock(Slimefun.class);
+        private final Player player = mock(Player.class);
+        private final MockedStatic<SlimefunItem> registry = mockStatic(SlimefunItem.class);
+        private final AtomicInteger writes = new AtomicInteger();
+        private Runnable afterWrite;
+        private Runnable atBackup;
+        private UUID receipt;
+
+        private HeldRepairFixture() {
+            backing.setHeldItemSlot(0);
+            backing.setItem(0, original);
+            backing.setItemInOffHand(template.clone());
+            SlimefunItem item = mock(SlimefunItem.class);
+            SlimefunItemStack registered = mock(SlimefunItemStack.class);
+            when(registered.getType()).thenAnswer(ignored -> template.getType());
+            when(registered.getAmount()).thenAnswer(ignored -> template.getAmount());
+            when(registered.serializeAsBytes()).thenAnswer(ignored -> template.serializeAsBytes());
+            when(item.getId()).thenReturn("SMALL_URANIUM");
+            when(item.getItem()).thenReturn(registered);
+            registry.when(() -> SlimefunItem.getByItem(any(ItemStack.class))).thenAnswer(invocation -> {
+                ItemStack stack = invocation.getArgument(0);
+                return stack != null
+                                && stack.getType() == Material.PAPER
+                                && stack.hasItemMeta()
+                                && "SMALL_URANIUM"
+                                        .equals(stack.getItemMeta()
+                                                .getPersistentDataContainer()
+                                                .get(
+                                                        new NamespacedKey("slimefun", "slimefun_item"),
+                                                        PersistentDataType.STRING))
+                        ? item
+                        : null;
+            });
+            PlayerInventory hooked = (PlayerInventory) Proxy.newProxyInstance(
+                    PlayerInventory.class.getClassLoader(),
+                    new Class<?>[] {PlayerInventory.class},
+                    (proxy, method, args) -> {
+                        try {
+                            Object result = method.invoke(backing, args);
+                            if (method.getName().equals("setItemInMainHand")
+                                    || (method.getName().equals("setItem") && args[0] instanceof Integer)) {
+                                writes.incrementAndGet();
+                                Runnable fault = afterWrite;
+                                afterWrite = null;
+                                if (fault != null) fault.run();
+                            }
+                            return result;
+                        } catch (InvocationTargetException exception) {
+                            throw exception.getCause();
+                        }
+                    });
+            when(player.getUniqueId()).thenReturn(owner);
+            when(player.getInventory()).thenReturn(hooked);
+            when(player.isOp()).thenReturn(true);
+            when(plugin.getDataFolder()).thenAnswer(ignored -> {
+                Runnable fault = atBackup;
+                atBackup = null;
+                if (fault != null) fault.run();
+                return folder.toFile();
+            });
+        }
+
+        private void command(String... actions) {
+            String[] args = new String[actions.length + 3];
+            args[0] = "doctor";
+            args[1] = "identity";
+            args[2] = "repair";
+            System.arraycopy(actions, 0, args, 3, actions.length);
+            DoctorHistoricalStackRepair.run(plugin, player, args);
+        }
+
+        private void prepare(HeldWrite operation) throws Exception {
+            command("scan");
+            assertEquals(0, writes.get(), "Preview is read-only");
+            if (operation != HeldWrite.REPAIR) {
+                command("confirm");
+                assertArrayEquals(updatedBytes, backing.getItem(0).serializeAsBytes());
+                receipt = assertOriginalReceipt();
+                writes.set(0);
+            }
+        }
+
+        private void execute(HeldWrite operation) {
+            switch (operation) {
+                case REPAIR -> command("confirm");
+                case SESSION_ROLLBACK -> command("rollback", "confirm");
+                case RECEIPT_ROLLBACK -> command("rollback", receipt.toString(), "confirm");
+            }
+        }
+
+        private UUID assertOriginalReceipt() throws Exception {
+            try (var files = Files.list(folder.resolve("recovery/identity"))) {
+                var originals = files.filter(Files::isRegularFile).toList();
+                assertEquals(1, originals.size(), "Retain the same immutable owner-scoped original receipt");
+                Path path = originals.getFirst();
+                assertArrayEquals(originalBytes, Files.readAllBytes(path));
+                String filename = path.getFileName().toString();
+                assertTrue(filename.startsWith(owner + "-"));
+                UUID id = UUID.fromString(filename.substring(owner.toString().length() + 1, filename.length() - 4));
+                assertArrayEquals(
+                        originalBytes,
+                        DoctorHistoricalStackRepair.readVerifiedBackup(folder, owner, id)
+                                .serializeAsBytes());
+                return id;
+            }
+        }
+
+        @Override
+        public void close() throws Exception {
+            registry.close();
+            for (String name : List.of("PLANS", "RESTORATIONS")) {
+                var field = DoctorHistoricalStackRepair.class.getDeclaredField(name);
+                field.setAccessible(true);
+                ((Map<?, ?>) field.get(null)).remove(owner);
+            }
+        }
     }
 }
