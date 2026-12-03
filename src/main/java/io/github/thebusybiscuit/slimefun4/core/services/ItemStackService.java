@@ -1,7 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services;
 
 import io.github.bakedlibs.dough.inventory.InvUtils;
-import io.github.bakedlibs.dough.items.ItemUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemHandler;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler;
@@ -60,6 +59,11 @@ public final class ItemStackService {
         return (leftHandler != null ? leftHandler : rightHandler).matches(left, right, context);
     }
 
+    /**
+     * Compares stacks using their context and any explicit virtual-item decision.
+     * Unhandled {@link MatchContext#STACK_MERGE} comparisons require complete native
+     * similarity, including all metadata, regardless of {@code checkLore}.
+     */
     public boolean isSimilar(
             @Nullable ItemStack left,
             @Nullable ItemStack right,
@@ -75,7 +79,30 @@ public final class ItemStackService {
             return false;
         }
 
+        if (context == MatchContext.STACK_MERGE) {
+            if (left == null) {
+                return right == null;
+            }
+            if (right == null || (checkAmount && left.getAmount() < right.getAmount())) {
+                return false;
+            }
+            return physicalComparisonStack(left).isSimilar(physicalComparisonStack(right));
+        }
+
         return SlimefunUtils.isItemSimilarWithoutVirtualItems(left, right, checkLore, checkAmount);
+    }
+
+    private static @Nonnull ItemStack physicalComparisonStack(@Nonnull ItemStack item) {
+        if (item instanceof ItemStackWrapper) {
+            // Native similarity reads the server delegate, while this immutable
+            // wrapper exposes its cached metadata through overridden getters.
+            // Materialize only wrappers; ordinary stacks retain native components.
+            // Quantity is checked separately and is never changed on the input.
+            ItemStack comparison = new ItemStack(item.getType());
+            comparison.setItemMeta(item.getItemMeta());
+            return comparison;
+        }
+        return item;
     }
 
     public boolean matchesPredicate(
@@ -440,21 +467,7 @@ public final class ItemStackService {
     }
 
     private boolean canMerge(@Nonnull ItemStack existing, @Nonnull ItemStack incoming) {
-        ComparisonResult comparison = matches(existing, incoming, MatchContext.STACK_MERGE);
-        if (comparison == ComparisonResult.MATCH) {
-            return true;
-        }
-
-        if (comparison == ComparisonResult.NO_MATCH) {
-            return false;
-        }
-
-        ItemStackWrapper wrapper = ItemStackWrapper.wrap(incoming);
-        if (SlimefunItem.getByItem(existing) != null || SlimefunItem.getByItem(incoming) != null) {
-            return SlimefunUtils.isItemSimilarWithoutVirtualItems(existing, wrapper, true, false);
-        }
-
-        return ItemUtils.canStack(wrapper, existing);
+        return isSimilar(existing, incoming, MatchContext.STACK_MERGE, true, false);
     }
 
     private boolean hasVirtualItemsInSlots(@Nonnull Inventory inventory, int... slots) {

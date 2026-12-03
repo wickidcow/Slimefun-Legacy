@@ -1,0 +1,200 @@
+name: Native Supreme Producer Identity
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r158-official-addon-releases.json'
+      - 'compatibility/r159-official-addon-releases.json'
+      - 'scripts/runtime/supreme_producer/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_supreme_producer_probe.py'
+      - 'scripts/runtime_download.sh'
+      - 'scripts/check_bytecode_target.py'
+      - 'scripts/verify_release_artifact.py'
+      - '.github/workflows/native-supreme-producer.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r158-official-addon-releases.json'
+      - 'compatibility/r159-official-addon-releases.json'
+      - 'scripts/runtime/supreme_producer/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_supreme_producer_probe.py'
+      - 'scripts/runtime_download.sh'
+      - 'scripts/check_bytecode_target.py'
+      - 'scripts/verify_release_artifact.py'
+      - '.github/workflows/native-supreme-producer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-supreme-producer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build exact-source Supreme candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Reject incomplete or incorrect producer receipts
+        run: |
+          python3 -m unittest scripts.test_supreme_producer_probe -v
+          python3 -O -m unittest scripts.test_supreme_producer_probe -v
+      - name: Build and identify exact core
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          test -s "$JAR"
+          python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
+          python3 scripts/verify_release_artifact.py "$JAR" --root .
+          mkdir -p candidate
+          cp "$JAR" candidate/Slimefun-Legacy-supreme-probe.jar
+          python3 - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          jar = Path('candidate/Slimefun-Legacy-supreme-probe.jar')
+          with zipfile.ZipFile(jar) as archive:
+              props = dict(line.split('=', 1) for line in archive.read('git.properties').decode().splitlines()
+                           if '=' in line and not line.startswith('#'))
+          metadata = {'schema': 1, 'source_commit': os.environ['SOURCE_COMMIT'],
+                      'core_version': props['git.build.version'],
+                      'core_sha256': hashlib.sha256(jar.read_bytes()).hexdigest()}
+          Path('candidate/metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: supreme-producer-core
+          path: candidate/
+          if-no-files-found: error
+
+  native:
+    name: Native Supreme on Paper ${{ matrix.minecraft }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - minecraft: '1.21.11'
+            build: '132'
+            java: '21'
+            runtime: paper-1.21.11-132
+            url: https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar
+            sha256: 5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba
+          - minecraft: '26.3'
+            build: '273'
+            java: '25'
+            runtime: paper-26.3-273
+            url: https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar
+            sha256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Remember native runtime Java
+        run: echo "SUPREME_RUNTIME_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v8
+        with:
+          name: supreme-producer-core
+          path: candidate
+      - name: Download immutable release pair and native server
+        env:
+          SUPREME_SERVER_URL: ${{ matrix.url }}
+          SUPREME_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$SUPREME_SERVER_URL" candidate/server.jar
+          runtime_download \
+            https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/Slimefun-Legacy4.1.83.jar \
+            candidate/core-v83.jar
+          runtime_download \
+            https://github.com/wickidcow/SF_Supreme/releases/download/v1.0.22/SF_Supreme1.0.22.jar \
+            candidate/Supreme-1.0.22.jar
+          printf '%s  candidate/server.jar\n' "$SUPREME_SERVER_SHA256" | sha256sum --check --strict
+          printf '%s  candidate/core-v83.jar\n' \
+            1be90c31dd69f42c3508e81b5575d38c57cdc12a9aa03923cf4d6774d1dc5f73 | sha256sum --check --strict
+          printf '%s  candidate/Supreme-1.0.22.jar\n' \
+            43d43853e3884eb19b41e07bf3a32107a57aed5f3f618c2984c67b01c059b80b | sha256sum --check --strict
+      - name: Reproduce exact published v83 defect
+        run: |
+          set -euo pipefail
+          python3 scripts/runtime/supreme_producer/run_probe.py \
+            --mode baseline --core candidate/core-v83.jar \
+            --expected-source 07999236e2a66a55fb4fb510c869afc3f19194b4 \
+            --addon candidate/Supreme-1.0.22.jar --server-jar candidate/server.jar \
+            --java-home "$JAVA_HOME" --runtime-java-home "$SUPREME_RUNTIME_JAVA_HOME" \
+            --runtime '${{ matrix.runtime }}' \
+            --work-dir "$RUNNER_TEMP/supreme-baseline" --allow-disposable-writes
+      - name: Verify actual candidate output, physical identity and normal restart
+        run: |
+          set -euo pipefail
+          python3 scripts/runtime/supreme_producer/run_probe.py \
+            --core candidate/Slimefun-Legacy-supreme-probe.jar \
+            --core-metadata candidate/metadata.json --expected-source "$(git rev-parse HEAD)" \
+            --addon candidate/Supreme-1.0.22.jar --server-jar candidate/server.jar \
+            --java-home "$JAVA_HOME" --runtime-java-home "$SUPREME_RUNTIME_JAVA_HOME" \
+            --server-cache "$RUNNER_TEMP/supreme-baseline/cache" \
+            --runtime '${{ matrix.runtime }}' \
+            --work-dir "$RUNNER_TEMP/supreme-candidate" --allow-disposable-writes
+      - name: Summarize bound native evidence
+        if: always()
+        run: |
+          for fixture in supreme-baseline supreme-candidate; do
+            if [[ -f "$RUNNER_TEMP/$fixture/evidence/manifest.json" ]]; then
+              jq '{status, mode, runtime, source_commit, core_sha256, addon_sha256, limits, producer,
+                   boots: [.boots[] | {phase, normal_shutdown_exit_code, log_health, loaded_bindings}]}' \
+                "$RUNNER_TEMP/$fixture/evidence/manifest.json" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: supreme-producer-${{ matrix.runtime }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/supreme-*/*.log
+            ${{ runner.temp }}/supreme-*/logs/latest.log
+            ${{ runner.temp }}/supreme-*/evidence/
+            ${{ runner.temp }}/supreme-*/plugins/*.jar
+            ${{ runner.temp }}/supreme-*/plugins/.paper-remapped/*.jar
+            ${{ runner.temp }}/supreme-*/plugins/.paper-remapped/index.json
+            ${{ runner.temp }}/supreme-*/plugins/SupremeNativeTechProbe/
+            ${{ runner.temp }}/supreme-*/plugins/SupremeCandidateBindings/
+          if-no-files-found: error

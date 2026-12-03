@@ -5,18 +5,14 @@ import io.github.bakedlibs.dough.items.CustomItemStack;
 import io.github.bakedlibs.dough.items.ItemUtils;
 import io.github.thebusybiscuit.slimefun4.api.annotations.SlimefunAPI;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
-import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ComparisonResult;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ConsumeContext;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.InventoryContext;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.MatchContext;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
-import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
-import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.Arrays;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
-import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -146,7 +142,6 @@ public class DirtyChestMenu extends ChestMenu {
             return virtualItems.fits(toInventory(), item, InventoryContext.MENU_FIT);
         }
 
-        var wrapper = ItemStackWrapper.wrap(item);
         var remain = item.getAmount();
 
         for (int slot : distinctSlots) {
@@ -170,18 +165,8 @@ public class DirtyChestMenu extends ChestMenu {
             }
 
             if (isSfItem) {
-                ComparisonResult comparison = virtualItems.matches(slotItem, item, MatchContext.STACK_MERGE);
-                if (comparison == ComparisonResult.NO_MATCH) {
+                if (!virtualItems.isSimilar(slotItem, item, MatchContext.STACK_MERGE, true, false)) {
                     continue;
-                }
-
-                if (comparison == ComparisonResult.NOT_HANDLED) {
-                    if (!slotItem.hasItemMeta()) {
-                        continue;
-                    }
-                    if (!SlimefunUtils.isItemSimilarWithoutVirtualItems(slotItem, wrapper, true, false)) {
-                        continue;
-                    }
                 }
 
                 int maxStackSize = Math.min(
@@ -238,7 +223,6 @@ public class DirtyChestMenu extends ChestMenu {
             return item.clone();
         }
 
-        ItemStackWrapper wrapper = null;
         int amount = item.getAmount();
         var virtualItems = Slimefun.getItemStackService();
 
@@ -275,23 +259,8 @@ public class DirtyChestMenu extends ChestMenu {
                         virtualItems.getMaxStackSize(stack, InventoryContext.MENU_INSERT, stack.getMaxStackSize()),
                         toInventory().getMaxStackSize());
                 if (stack.getAmount() < maxStackSize) {
-                    if (wrapper == null) {
-                        wrapper = ItemStackWrapper.wrap(item);
-                    }
-
-                    ComparisonResult comparison = virtualItems.matches(stack, item, MatchContext.STACK_MERGE);
-                    if (comparison == ComparisonResult.NO_MATCH) {
+                    if (!virtualItems.isSimilar(stack, item, MatchContext.STACK_MERGE, true, false)) {
                         continue;
-                    }
-
-                    if (comparison == ComparisonResult.NOT_HANDLED && SlimefunItem.getByItem(item) != null) {
-                        if (!SlimefunUtils.isItemSimilarWithoutVirtualItems(stack, wrapper, true, false)) {
-                            continue;
-                        }
-                    } else if (comparison == ComparisonResult.NOT_HANDLED) {
-                        if (!ItemUtils.canStack(wrapper, stack)) {
-                            continue;
-                        }
                     }
 
                     int movedAmount = Math.min(amount, maxStackSize - stack.getAmount());
@@ -401,8 +370,7 @@ public class DirtyChestMenu extends ChestMenu {
         // mutated Java object remains aliased to the physical inventory.
         // Use the parent writer to preserve the existing no-callback
         // behavior of vanilla item consumption.
-        super.replaceExistingItem(
-                slot, item.getAmount() > 0 && !item.getType().isAir() ? item : null);
+        super.replaceExistingItem(slot, item.getAmount() > 0 && !item.getType().isAir() ? item : null);
         markDirty();
     }
 
