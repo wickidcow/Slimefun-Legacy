@@ -41,7 +41,8 @@ IDENTITIES = {f"drop-{index}.uuid" for index in range(2)}
 PROBE_CLASSES = {"io/github/wickidcow/validation/" + name + ".class" for name in (
     "NativeLiveIdentityMonitorProbe", "NativeLiveIdentityMonitorProbe$MenuBaseline",
     "NativeLiveIdentityMonitorProbe$DropBaseline", "NativeLiveMonitorUnload",
-    "NativeAutomaticInventoryRepairProbe")}
+    "NativeAutomaticInventoryRepairProbe", "NativeKnowledgeTomeProbe", "NativeKnowledgeTomeProbe$Gate",
+    "NativeKnowledgeTomeProbe$OwnerCheckedResearch")}
 
 
 class LiveMonitorEvidenceError(ValueError):

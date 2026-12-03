@@ -79,6 +79,7 @@ public final class NativeLiveIdentityMonitorProbe extends JavaPlugin implements 
     private byte[] templateBytes;
     private Path proof;
     private Map<String, Object> automaticOpenRepair;
+    private Map<String, Object> knowledgeTome;
 
     @Override
     public void onEnable() {
@@ -214,6 +215,8 @@ public final class NativeLiveIdentityMonitorProbe extends JavaPlugin implements 
                 .thenCompose(ignored -> verifyPreserved(1))
                 .thenCompose(ignored -> NativeAutomaticInventoryRepairProbe.exercise(player(0), home(0)))
                 .thenAccept(receipt -> automaticOpenRepair = receipt)
+                .thenCompose(ignored -> NativeKnowledgeTomeProbe.exercise(this, player(0)))
+                .thenAccept(receipt -> knowledgeTome = receipt)
                 .whenComplete((ignored, failure) -> {
                     monitor.stop();
                     if (failure != null) fail(failure);
@@ -708,6 +711,7 @@ public final class NativeLiveIdentityMonitorProbe extends JavaPlugin implements 
             report.put("stopped_sessions", stoppedSessions.get());
             report.put("cases", cases);
             report.put("automatic_open_repair", automaticOpenRepair);
+            report.put("knowledge_tome_transfer", knowledgeTome);
             writeJson(phase + "-result.json", report);
             getLogger().info("LIVE_IDENTITY_MONITOR_PASS phase=" + phase + " token=" + token);
         } catch (Throwable failure) { fail(failure); }
