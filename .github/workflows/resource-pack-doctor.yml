@@ -15,6 +15,10 @@ on:
       - 'scripts/identity_coverage.py'
       - 'scripts/test_identity_coverage.py'
       - 'scripts/test_ie2_geo_identity_evidence.py'
+      - 'scripts/doctor_ie2_geo_probe.py'
+      - 'scripts/test_doctor_ie2_geo_probe.py'
+      - 'scripts/r158_official_addons.py'
+      - 'compatibility/doctor-ie2-geo-libraries.json'
       - 'scripts/resource_pack_doctor_client.js'
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
@@ -35,6 +39,10 @@ on:
       - 'scripts/identity_coverage.py'
       - 'scripts/test_identity_coverage.py'
       - 'scripts/test_ie2_geo_identity_evidence.py'
+      - 'scripts/doctor_ie2_geo_probe.py'
+      - 'scripts/test_doctor_ie2_geo_probe.py'
+      - 'scripts/r158_official_addons.py'
+      - 'compatibility/doctor-ie2-geo-libraries.json'
       - 'scripts/resource_pack_doctor_client.js'
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
@@ -63,7 +71,7 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Verify Doctor and coverage report rejection controls
-        run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence -v
+        run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
       - name: Read pinned runtime matrix
         id: matrix
         run: echo "value=$(jq -c '{include:.runtimes}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
@@ -88,7 +96,7 @@ jobs:
     name: Doctor migration on ${{ matrix.label }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.ie2_geo_native && 25 || 15 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
@@ -155,11 +163,81 @@ jobs:
             --runtime-java-home "$DOCTOR_RUNTIME_JAVA_HOME" \
             --work-dir "$RUNNER_TEMP/resource-pack-doctor" \
             "${PLAYER_ARGS[@]}" ${{ matrix.folia && '--expect-folia' || '' }}
+      - name: Read the exact official IE2 fixture source
+        if: matrix.ie2_geo_native
+        id: ie2
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from scripts.r158_official_addons import validate_local
+
+          matrix = json.loads(Path('compatibility/sfl-addon-release-matrix.json').read_text())
+          lock = json.loads(Path('compatibility/r158-official-addon-releases.json').read_text())
+          rows = validate_local(matrix, lock, require_complete=True)
+          matches = [row for row in rows if row['repository'] == 'wickidcow/SF_InfinityExpansion2']
+          if len(matches) != 1:
+              raise SystemExit('Expected one locked official IE2 fixture')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('source_commit=' + matches[0]['source_commit'] + '\n')
+          PY
+      - name: Check out the unchanged pinned IE2 native harness
+        if: matrix.ie2_geo_native
+        uses: actions/checkout@v6
+        with:
+          repository: wickidcow/SF_InfinityExpansion2
+          ref: ${{ steps.ie2.outputs.source_commit }}
+          path: candidate/ie2-source
+          persist-credentials: false
+      - name: Stage verified IE2 and native runtime libraries
+        if: matrix.ie2_geo_native
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p candidate/ie2-native-libraries
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.r158_official_addons import download, validate_local
+
+          matrix = json.loads(Path('compatibility/sfl-addon-release-matrix.json').read_text())
+          lock = json.loads(Path('compatibility/r158-official-addon-releases.json').read_text())
+          rows = validate_local(matrix, lock, require_complete=True)
+          row = next(row for row in rows if row['repository'] == 'wickidcow/SF_InfinityExpansion2')
+          Path('candidate/ie2-native-libraries/InfinityExpansion2.jar').write_bytes(download(row))
+          PY
+          source scripts/runtime_download.sh
+          while IFS=$'\t' read -r FILE URL SHA BYTES; do
+            TARGET="candidate/ie2-native-libraries/$FILE"
+            runtime_download "$URL" "$TARGET"
+            printf '%s  %s\n' "$SHA" "$TARGET" | sha256sum --check --strict
+            test "$(stat -c %s "$TARGET")" = "$BYTES"
+          done < <(jq -r '.libraries[] | [.file, .url, .sha256, (.bytes|tostring)] | @tsv' compatibility/doctor-ie2-geo-libraries.json)
+      - name: Verify actual IE2 GEO output and import same-build evidence
+        if: matrix.ie2_geo_native
+        run: |
+          set -euo pipefail
+          python3 scripts/doctor_ie2_geo_probe.py \
+            --doctor-runtime "$RUNNER_TEMP/resource-pack-doctor" \
+            --ie2-source candidate/ie2-source \
+            --ie2-jar candidate/ie2-native-libraries/InfinityExpansion2.jar \
+            --work-dir "$RUNNER_TEMP/doctor-ie2-geo" \
+            --java-home "$JAVA_HOME" \
+            --runtime-label '${{ matrix.label }}' \
+            --kotlin-stdlib candidate/ie2-native-libraries/kotlin-stdlib-2.3.21.jar \
+            --kotlin-reflect candidate/ie2-native-libraries/kotlin-reflect-2.3.21.jar
       - name: Publish migration result
         if: always()
         run: |
           if [[ -f "$RUNNER_TEMP/resource-pack-doctor/PASS.txt" ]]; then
             cat "$RUNNER_TEMP/resource-pack-doctor/PASS.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ -f "$RUNNER_TEMP/resource-pack-doctor/identity-coverage-ie2-geo.json" ]]; then
+            jq '.actual_cases[] | select(.case == "ie2_geo_quarry_actual_output_restart")' \
+              "$RUNNER_TEMP/resource-pack-doctor/identity-coverage-ie2-geo.json" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload disposable fixture evidence
         if: always()
@@ -171,6 +249,7 @@ jobs:
             ${{ runner.temp }}/resource-pack-doctor/PASS.txt
             ${{ runner.temp }}/resource-pack-doctor/evidence.json
             ${{ runner.temp }}/resource-pack-doctor/identity-coverage.json
+            ${{ runner.temp }}/resource-pack-doctor/identity-coverage-ie2-geo.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-crafted-wire.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-given-wire.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-produced-carbon.bin
@@ -180,4 +259,28 @@ jobs:
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-style-audit-*.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-translation-components/*.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/*.pass
+          if-no-files-found: warn
+      - name: Upload original IE2 producer and restart evidence
+        if: always() && matrix.ie2_geo_native
+        uses: actions/upload-artifact@v7
+        with:
+          name: doctor-ie2-geo-${{ matrix.label }}
+          path: |
+            ${{ runner.temp }}/doctor-ie2-geo/*.log
+            ${{ runner.temp }}/doctor-ie2-geo/release-runtime-evidence.json
+            ${{ runner.temp }}/doctor-ie2-geo/inputs.json
+            ${{ runner.temp }}/doctor-ie2-geo/card-probe-results.txt
+            ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/native-geo-uranium.bin
+            ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.json
+            ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.pass
+            ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.txt
+            ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeMobCardRefreshProbe/*.txt
+            ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeForgeCrashProbe/*.txt
+            candidate/ie2-source/scripts/runtime/release/run.py
+            candidate/ie2-source/scripts/runtime/release/NativeModernizationProbe.java
+            candidate/ie2-source/scripts/runtime/release/NativeForgeCrashProbe.java
+            candidate/ie2-source/scripts/runtime/mob_card_refresh/run.py
+            candidate/ie2-source/scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java
+            candidate/ie2-native-libraries/InfinityExpansion2.jar
+            compatibility/doctor-ie2-geo-libraries.json
           if-no-files-found: warn
