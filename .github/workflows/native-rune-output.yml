@@ -1,0 +1,165 @@
+name: Native Rune Output Conservation
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'scripts/runtime/rune_output_conservation/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_rune_output_probe.py'
+      - 'scripts/runtime_download.sh'
+      - '.github/workflows/native-rune-output.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'scripts/runtime/rune_output_conservation/**'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/test_rune_output_probe.py'
+      - 'scripts/runtime_download.sh'
+      - '.github/workflows/native-rune-output.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-rune-output-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build exact-source rune candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Reject incomplete native rune receipts
+        run: |
+          python3 -m unittest scripts.test_rune_output_probe -v
+          python3 -O -m unittest scripts.test_rune_output_probe -v
+      - name: Build and identify exact core
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          test -s "$JAR"
+          python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
+          python3 scripts/verify_release_artifact.py "$JAR" --root .
+          mkdir -p candidate
+          cp "$JAR" candidate/Slimefun-Legacy-rune-probe.jar
+          python3 - <<'PY'
+          import hashlib, json, os, zipfile
+          from pathlib import Path
+          jar = Path('candidate/Slimefun-Legacy-rune-probe.jar')
+          with zipfile.ZipFile(jar) as archive:
+              props = dict(line.split('=', 1) for line in archive.read('git.properties').decode().splitlines()
+                           if '=' in line and not line.startswith('#'))
+          metadata = {'schema': 1, 'source_commit': os.environ['SOURCE_COMMIT'],
+                      'core_version': props['git.build.version'],
+                      'core_sha256': hashlib.sha256(jar.read_bytes()).hexdigest()}
+          Path('candidate/metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rune-output-core
+          path: candidate/
+          if-no-files-found: error
+
+  native:
+    name: Native rune output on ${{ matrix.software }} ${{ matrix.minecraft }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - software: Paper
+            minecraft: '1.21.11'
+            build: '132'
+            java: '21'
+            url: https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar
+            sha256: 5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba
+          - software: Folia
+            minecraft: '26.3'
+            build: '30'
+            java: '25'
+            url: https://fill-data.papermc.io/v1/objects/a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab/folia-26.3-30.jar
+            sha256: a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - name: Remember runtime Java
+        run: echo "RUNE_RUNTIME_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v8
+        with:
+          name: rune-output-core
+          path: candidate
+      - name: Download pinned native server
+        env:
+          RUNE_SERVER_URL: ${{ matrix.url }}
+          RUNE_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$RUNE_SERVER_URL" candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$RUNE_SERVER_SHA256" | sha256sum --check --strict
+      - name: Verify cancelled output and input conservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/runtime/rune_output_conservation/run_probe.py \
+            --core candidate/Slimefun-Legacy-rune-probe.jar \
+            --core-metadata candidate/metadata.json \
+            --expected-source "$(git rev-parse HEAD)" \
+            --server-jar candidate/server.jar \
+            --server-sha256 '${{ matrix.sha256 }}' \
+            --java-home "$JAVA_HOME" \
+            --runtime-java-home "$RUNE_RUNTIME_JAVA_HOME" \
+            --software '${{ matrix.software }}' \
+            --minecraft '${{ matrix.minecraft }}' \
+            --build '${{ matrix.build }}' \
+            --work-dir "$RUNNER_TEMP/native-rune-output" \
+            --allow-disposable-writes
+      - name: Summarize exact native cases
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/native-rune-output/verification.json" ]]; then
+            jq '{status, source_commit, core_sha256, server_sha256, limits, cases: .native.cases}' \
+              "$RUNNER_TEMP/native-rune-output/verification.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rune-output-${{ matrix.software }}-${{ matrix.minecraft }}
+          path: |
+            ${{ runner.temp }}/native-rune-output/*.log
+            ${{ runner.temp }}/native-rune-output/logs/latest.log
+            ${{ runner.temp }}/native-rune-output/verification.json
+            ${{ runner.temp }}/native-rune-output/NativeRuneOutputProbe.java
+            ${{ runner.temp }}/native-rune-output/plugins/NativeRuneOutputProbe.jar
+            ${{ runner.temp }}/native-rune-output/plugins/NativeRuneOutputProbe/*.json
+            ${{ runner.temp }}/native-rune-output/plugins/NativeRuneOutputProbe/*.bin
+          if-no-files-found: error

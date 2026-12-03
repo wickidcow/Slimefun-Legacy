@@ -174,11 +174,12 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
         if (!rune.isValid() || !item.isValid()) {
             return;
         }
-        if (!isItem(rune.getItemStack())) {
+        ItemStack expectedRune = rune.getItemStack().clone();
+        if (!isItem(expectedRune)) {
             return;
         }
 
-        ItemStack liveTarget = item.getItemStack();
+        ItemStack liveTarget = item.getItemStack().clone();
         if (liveTarget.getAmount() != 1 || !canApplyEnchantment(liveTarget, enchantment)) {
             sendMessage(p, "messages.enchantment-rune.fail");
             return;
@@ -190,7 +191,8 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
             return;
         }
 
-        ItemStack enchanted = liveTarget.clone();
+        ItemStack expectedTarget = liveTarget.clone();
+        ItemStack enchanted = expectedTarget.clone();
         try {
             enchanted.addEnchantment(enchantment, level);
         } catch (RuntimeException x) {
@@ -199,13 +201,23 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
             return;
         }
 
-        // Only commit entity/item mutations after the enchanted output has been prepared successfully.
-        item.remove();
-        consumeOneRune(rune);
+        try {
+            location.getWorld().spawnParticle(Particle.ENCHANTED_HIT, location, 1);
+            SoundEffect.ENCHANTMENT_RUNE_ADD_ENCHANT_SOUND.playAt(location, SoundCategory.PLAYERS);
+        } catch (RuntimeException x) {
+            error("An Exception occurred while playing an Enchantment Rune effect", x);
+        }
 
-        location.getWorld().spawnParticle(Particle.ENCHANTED_HIT, location, 1);
-        SoundEffect.ENCHANTMENT_RUNE_ADD_ENCHANT_SOUND.playAt(location, SoundCategory.PLAYERS);
-        location.getWorld().dropItemNaturally(location, enchanted);
+        try {
+            if (!RuneOutputTransaction.commit(rune, item, expectedRune, expectedTarget, enchanted, location)) {
+                sendMessage(p, "messages.enchantment-rune.fail");
+                return;
+            }
+        } catch (RuntimeException x) {
+            error("An Exception occurred while committing an Enchantment Rune output", x);
+            sendMessage(p, "messages.enchantment-rune.fail");
+            return;
+        }
         sendMessage(p, "messages.enchantment-rune.success");
     }
 
@@ -229,17 +241,6 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
         }
 
         return true;
-    }
-
-    private void consumeOneRune(@Nonnull Item rune) {
-        ItemStack liveRune = rune.getItemStack();
-        if (liveRune.getAmount() > 1) {
-            ItemStack remaining = liveRune.clone();
-            remaining.setAmount(liveRune.getAmount() - 1);
-            rune.setItemStack(remaining);
-        } else {
-            rune.remove();
-        }
     }
 
     private int getRandomlevel(@Nonnull Enchantment enchantment) {
