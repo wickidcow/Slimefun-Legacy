@@ -43,6 +43,30 @@ def main() -> int:
     require(tome, "catch (IllegalArgumentException ignored)", "Knowledge Tome malformed UUID guard")
     require(tome, "ItemStack singleTome = item.clone();", "Knowledge Tome one-item transaction snapshot")
     require(tome, "singleTome.setAmount(1);", "Knowledge Tome exact one-item consumption")
+    require(tome, "AtomicBoolean completed = new AtomicBoolean();", "Knowledge Tome per-use completion guard")
+    snapshot = "List<Research> researches = List.copyOf(owner.getResearches());"
+    dispatch = "ThreadUtils.getEntityThreadExecutor(p).execute(() -> {"
+    completion = "!completed.compareAndSet(false, true)"
+    ownership = "!Slimefun.getSchedulerService().isOwnedByCurrentRegion(p)"
+    offhand = "ItemStack offhand = p.getInventory().getItemInOffHand();"
+    availability = "if (!p.getInventory().containsAtLeast(singleTome, 1)"
+    require(tome, snapshot, "Knowledge Tome immutable research snapshot")
+    require(tome, dispatch, "Knowledge Tome player-owned profile continuation")
+    require(tome, completion, "Knowledge Tome single completion")
+    require(tome, ownership, "Knowledge Tome execution ownership revalidation")
+    require(tome, "|| !p.isValid()", "Knowledge Tome retired-player guard")
+    require(tome, "|| !p.isOnline()", "Knowledge Tome disconnected-player guard")
+    require(tome, offhand, "Knowledge Tome owner-local offhand presence check")
+    require(tome, availability, "Knowledge Tome initiating-item availability in every game mode")
+    require(tome, "offhand.getAmount() < 1 || !singleTome.isSimilar(offhand)", "Knowledge Tome exact nonempty offhand presence")
+    require_before(tome, snapshot, dispatch, "Knowledge Tome snapshot before owned commit")
+    require_before(tome, dispatch, completion, "Knowledge Tome owner dispatch before completion")
+    require_before(tome, completion, ownership, "Knowledge Tome replay refusal before player access")
+    require_before(tome, ownership, "|| !p.isValid()", "Knowledge Tome ownership before player validity")
+    require_before(tome, ownership, "|| !p.isOnline()", "Knowledge Tome ownership before player connection")
+    require_before(tome, "|| !p.isValid()", offhand, "Knowledge Tome validity before inventory access")
+    require_before(tome, "|| !p.isOnline()", offhand, "Knowledge Tome connection before inventory access")
+    require_before(tome, offhand, availability, "Knowledge Tome offhand read within the owned commit")
     require(
         tome,
         "&& !p.getInventory().removeItem(singleTome).isEmpty())",
@@ -50,8 +74,14 @@ def main() -> int:
     )
     require_before(
         tome,
+        availability,
         "&& !p.getInventory().removeItem(singleTome).isEmpty())",
-        "for (Research research : owner.getResearches())",
+        "Knowledge Tome current-item check before payment",
+    )
+    require_before(
+        tome,
+        "&& !p.getInventory().removeItem(singleTome).isEmpty())",
+        "for (Research research : researches)",
         "Knowledge Tome consumption before research grant",
     )
     forbid(tome, "ItemUtils.consumeItem(item, false);", "Knowledge Tome eager consumption")

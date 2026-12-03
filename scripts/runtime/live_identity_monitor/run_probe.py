@@ -4,7 +4,7 @@
 Uses an unchanged exact-source core. Via5.12.3 is an explicitly pinned test-only
 wire26.1 -> native26.3 bridge, following reviewed SlimeTinker3fd20d42 provenance.
 After independent read-only assertions, a separate disposable chest phase checks
-automatic open repair callbacks. It does not turn source observation into producer,
+automatic open repair callbacks and Knowledge Tome profile completions. It does not turn source observation into producer,
 crash, shop or addon proof.
 """
 from __future__ import annotations
@@ -57,9 +57,19 @@ AUTOMATIC_REPAIR_FACTS = frozenset({
     "current_view_presentation_repaired", "exact_nonpresentation_bytes_and_quantity_preserved",
     "registered_template_bytes_preserved", "zero_repair_failures",
 })
+KNOWLEDGE_TOME_FACTS = frozenset({
+    "uncached_database_callback_exercised", "survival_exact_one_item_and_metadata_preserved",
+    "cached_owner_transfer_preserved", "replacement_typed_bytes_preserved",
+    "missing_initiating_tome_does_not_grant", "creative_research_without_consumption",
+    "creative_offhand_transfer_preserved",
+    "competing_uses_single_tome_conserved", "registered_template_bytes_preserved",
+    "research_events_on_player_owner",
+    "direct_tome_research_calls_on_player_owner",
+})
 BAD_RUNTIME = re.compile(
     r"LIVE_IDENTITY_MONITOR_FAIL|LIVE_MONITOR_SHUTDOWN_FAIL|Thread failed main thread check|"
     r"Cannot read world asynchronously|Cannot access entity state asynchronously|"
+    r"Could not invoke PlayerProfile callback|"
     r"Error occurred while (?:enabling|disabling) (?:Slimefun|NativeLiveIdentityMonitorProbe)|"
     r"Could not pass event .* to (?:Slimefun|NativeLiveIdentityMonitorProbe)|"
     r"(?:Task #\d+|(?:Async|Entity|Global|Location) task) for (?:Slimefun|NativeLiveIdentityMonitorProbe)"
@@ -168,6 +178,10 @@ def validate_result(data: dict, *, source: str, version: str, software: str, bui
     require(isinstance(automatic, dict) and set(automatic) == AUTOMATIC_REPAIR_FACTS
             and all(automatic[fact] is True for fact in AUTOMATIC_REPAIR_FACTS),
             "Native automatic open repair ownership/preservation proof incomplete")
+    tome = data.get("knowledge_tome_transfer", {})
+    require(isinstance(tome, dict) and set(tome) == KNOWLEDGE_TOME_FACTS
+            and all(tome[fact] is True for fact in KNOWLEDGE_TOME_FACTS),
+            "Native Knowledge Tome callback/quantity proof incomplete")
 
 
 def validate_logs(output: str, clients: str, *, phase: str, token: str) -> None:
@@ -417,7 +431,7 @@ def run(args) -> dict:
             "test_only_protocol_bridge": bridges, "fixture_baseline_sha256": baseline,
             "fixture_identity_sha256": identities,
             "boots": [seed, restart],
-            "limits": "Disposable native read-only source observations, then isolated automatic open repair cases; ordinary restart and one live dropped-item chunk unload/load. Entity merging is disabled in this fixture. Does not certify producer/transport coverage, crash recovery, every addon, remote physical-container admission, or real server/shop migration."}
+            "limits": "Disposable native read-only source observations, then isolated automatic open repair and Knowledge Tome callback cases. Tome source research is injected through the documented asynchronous profile-load event; its database callback, recipient inventory and unlock path are native. Ordinary restart and one live dropped-item chunk unload/load. Entity merging is disabled. Does not certify historical producer/transport coverage, crash recovery, every addon, remote physical-container admission, global profile concurrency, or real server/shop migration."}
 
 
 def main() -> None:
@@ -443,7 +457,7 @@ def main() -> None:
     (args.work_dir / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     (args.work_dir / "PASS.txt").write_text(
         "Native live identity monitor PASS: two clients, all four source kinds, unchanged native item bytes, "
-        "real unload/load, guarded automatic open repair, normal two-JVM restart. Exact source: "
+        "real unload/load, guarded automatic open repair and Knowledge Tome callbacks, normal two-JVM restart. Exact source: "
         + args.expected_source + "\n")
     print((args.work_dir / "PASS.txt").read_text(), flush=True)
 

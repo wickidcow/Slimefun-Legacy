@@ -23,7 +23,8 @@ class NativeLiveMonitorReceiptTest(unittest.TestCase):
                      "server_version": "26.3-30-fixture", "folia": True, "two_connected_players": True,
                      "distinct_regions": True, "native_open_events": 7, "native_spawn_events": 6,
                      "stopped_sessions": 11, "cases": {},
-                     "automatic_open_repair": {fact: True for fact in probe.AUTOMATIC_REPAIR_FACTS}}
+                     "automatic_open_repair": {fact: True for fact in probe.AUTOMATIC_REPAIR_FACTS},
+                     "knowledge_tome_transfer": {fact: True for fact in probe.KNOWLEDGE_TOME_FACTS}}
         cases = self.data["cases"]
         for index in range(2):
             cases[f"persisted_baseline_region_{index}"] = {
@@ -58,6 +59,23 @@ class NativeLiveMonitorReceiptTest(unittest.TestCase):
     def test_automatic_open_repair_phase_is_mandatory(self):
         del self.data["automatic_open_repair"]
         self.rejected()
+
+    def test_knowledge_tome_phase_is_mandatory(self):
+        del self.data["knowledge_tome_transfer"]
+        self.rejected()
+
+    def test_knowledge_tome_requires_every_native_fact(self):
+        original = copy.deepcopy(self.data)
+        for fact in probe.KNOWLEDGE_TOME_FACTS:
+            for value in (False, 1, "true", None):
+                with self.subTest(fact=fact, value=value):
+                    self.data = copy.deepcopy(original)
+                    self.data["knowledge_tome_transfer"][fact] = value
+                    self.rejected()
+            with self.subTest(missing=fact):
+                self.data = copy.deepcopy(original)
+                del self.data["knowledge_tome_transfer"][fact]
+                self.rejected()
 
     def test_automatic_open_repair_requires_every_native_fact(self):
         original = copy.deepcopy(self.data)
