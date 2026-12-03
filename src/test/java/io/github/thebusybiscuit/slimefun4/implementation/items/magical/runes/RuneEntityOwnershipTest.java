@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.implementation.items.magical.runes;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,9 +28,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Entity;
@@ -43,6 +46,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 /** Executes delayed rune commits with entities that have changed ownership since selection. */
@@ -66,7 +70,7 @@ class RuneEntityOwnershipTest {
         slimefun.when(Slimefun::logger).thenReturn(Logger.getLogger(getClass().getName()));
         SoundService sounds = mock(SoundService.class);
         SoundConfiguration configuration = mock(SoundConfiguration.class);
-        when(configuration.getSoundId()).thenReturn("NONE");
+        when(configuration.getSoundId()).thenReturn("ENTITY_EXPERIENCE_ORB_PICKUP");
         when(sounds.getConfiguration(any())).thenReturn(configuration);
         slimefun.when(Slimefun::getSoundService).thenReturn(sounds);
     }
@@ -174,22 +178,40 @@ class RuneEntityOwnershipTest {
         Player player = mock(Player.class);
         World world = mock(World.class);
         Location location = new Location(world, 0, 64, 0);
-        ItemStack liveTarget = mock(ItemStack.class);
-        ItemStack output = mock(ItemStack.class);
-        ItemStack liveRunes = mock(ItemStack.class);
-        ItemStack remainder = mock(ItemStack.class);
+        ItemStack liveTarget = new ItemStack(Material.DIAMOND_SWORD);
+        ItemStack liveRunes = new ItemStack(Material.ENDER_EYE, 3);
+        AtomicReference<ItemStack> targetContents = new AtomicReference<>(liveTarget.clone());
+        AtomicReference<ItemStack> runeContents = new AtomicReference<>(liveRunes.clone());
+        Item outputEntity = mock(Item.class);
+        AtomicReference<ItemStack> output = new AtomicReference<>();
         when(scheduler.isOwnedByCurrentRegion(rune)).thenReturn(true);
         when(scheduler.isOwnedByCurrentRegion(target)).thenReturn(true);
         when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(playerOwned);
+        when(scheduler.isOwnedByCurrentRegion(outputEntity)).thenReturn(true);
         when(rune.isValid()).thenReturn(true);
         when(target.isValid()).thenReturn(true);
-        when(target.getItemStack()).thenReturn(liveTarget);
-        when(liveTarget.getAmount()).thenReturn(1);
-        when(liveTarget.getEnchantments()).thenReturn(Map.of());
-        when(liveTarget.clone()).thenReturn(output);
-        when(rune.getItemStack()).thenReturn(liveRunes);
-        when(liveRunes.getAmount()).thenReturn(3);
-        when(liveRunes.clone()).thenReturn(remainder);
+        when(target.getItemStack()).thenAnswer(ignored -> targetContents.get().clone());
+        when(rune.getItemStack()).thenAnswer(ignored -> runeContents.get().clone());
+        doAnswer(invocation -> {
+                    targetContents.set(((ItemStack) invocation.getArgument(0)).clone());
+                    return null;
+                })
+                .when(target)
+                .setItemStack(any());
+        doAnswer(invocation -> {
+                    runeContents.set(((ItemStack) invocation.getArgument(0)).clone());
+                    return null;
+                })
+                .when(rune)
+                .setItemStack(any());
+        when(outputEntity.isValid()).thenReturn(true);
+        when(outputEntity.getItemStack()).thenAnswer(ignored -> output.get());
+        when(world.dropItemNaturally(eq(location), any(ItemStack.class), any())).thenAnswer(invocation -> {
+            output.set(invocation.getArgument(1));
+            Consumer<Item> beforeSpawn = invocation.getArgument(2);
+            beforeSpawn.accept(outputEntity);
+            return outputEntity;
+        });
         SlimefunItem ritualItem = ritual.instance();
         doReturn(true).when(ritualItem).isItem(liveRunes);
         AtomicReference<Runnable> feedback = new AtomicReference<>();
@@ -203,15 +225,17 @@ class RuneEntityOwnershipTest {
         ritual.commit(ritualItem, player, rune, target, location);
 
         verify(target).remove();
-        verify(remainder).setAmount(2);
-        verify(rune).setItemStack(remainder);
+        ArgumentCaptor<ItemStack> remainder = ArgumentCaptor.forClass(ItemStack.class);
+        verify(rune).setItemStack(remainder.capture());
+        assertEquals(2, remainder.getValue().getAmount());
+        assertTrue(liveRunes.isSimilar(remainder.getValue()));
         verify(rune, never()).remove();
-        verify(liveRunes, never()).setAmount(org.mockito.ArgumentMatchers.anyInt());
-        verify(world).dropItemNaturally(location, output);
+        assertEquals(3, liveRunes.getAmount());
+        verify(world).dropItemNaturally(eq(location), any(ItemStack.class), any());
         if (ritual == Ritual.ENCHANTMENT) {
-            verify(output).addEnchantment(any(), org.mockito.ArgumentMatchers.eq(1));
+            assertEquals(1, output.get().getEnchantmentLevel(Enchantment.UNBREAKING));
         } else {
-            itemUtils.verify(() -> SlimefunUtils.setSoulbound(output, true));
+            itemUtils.verify(() -> SlimefunUtils.setSoulbound(output.get(), true));
         }
         if (!playerOwned) {
             verifyNoInteractions(localization);
@@ -256,8 +280,7 @@ class RuneEntityOwnershipTest {
 
         void commit(SlimefunItem instance, Player player, Item rune, Item target, Location location) throws Throwable {
             if (this == ENCHANTMENT) {
-                Enchantment enchantment = mock(Enchantment.class);
-                when(enchantment.canEnchantItem(any())).thenReturn(true);
+                Enchantment enchantment = Enchantment.UNBREAKING;
                 invoke(
                         type.getDeclaredMethod(
                                 commitMethod,

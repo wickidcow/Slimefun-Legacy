@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Compose same-run Doctor coverage with the pinned native IE2 GEO producer proof.
+
+Only fresh disposable Paper fixtures are accepted. This does not migrate items
+or certify historical player data, other producers, or Folia addon support.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts import identity_coverage as coverage
+from scripts import r158_official_addons as official
+
+REPOSITORY = "wickidcow/SF_InfinityExpansion2"
+RUNTIME_LABEL = "paper-26.3-145"
+KOTLIN_VERSION = "2.3.21"  # Cache layout in the exact pinned IE2 harness.
+CASE = "ie2_geo_quarry_actual_output_restart"
+SOURCE_FILES = (
+    "scripts/runtime/release/run.py",
+    "scripts/runtime/release/NativeModernizationProbe.java",
+    "scripts/runtime/release/NativeForgeCrashProbe.java",
+    "scripts/runtime/mob_card_refresh/run.py",
+    "scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java",
+)
+
+
+def ordinary_path(path: Path, *, directory: bool = False) -> Path:
+    """Check before resolving so an ancestor symlink cannot conceal a different input."""
+    path = path.absolute()
+    if any(part.is_symlink() for part in (path, *path.parents)):
+        raise ValueError("Linked fixture input is not accepted: " + str(path))
+    if not (path.is_dir() if directory else path.is_file()):
+        raise ValueError("Missing ordinary fixture input: " + str(path))
+    return path.resolve()
+
+
+def digest(path: Path) -> str:
+    path = ordinary_path(path)
+    result = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()
+
+
+def read_json(path: Path) -> dict:
+    path = ordinary_path(path)
+    if path.stat().st_size > 20 * 1024 * 1024:
+        raise ValueError("Oversized fixture JSON input: " + str(path))
+    result = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(result, dict):
+        raise ValueError("Fixture JSON must contain an object: " + str(path))
+    return result
+
+
+def git(source: Path, *arguments: str) -> str:
+    return subprocess.run(["git", "-C", str(source), *arguments], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def verify_checkout(source: Path, row: dict) -> None:
+    if (git(source, "rev-parse", "--show-toplevel") != str(source)
+            or git(source, "rev-parse", "HEAD") != row["source_commit"]
+            or git(source, "rev-parse", "HEAD^{tree}") != row["source_tree"]):
+        raise ValueError("IE2 checkout does not match the exact locked source and tree")
+    if git(source, "status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("IE2 fixture checkout must remain clean")
+
+
+def core_source(core: Path) -> str:
+    with zipfile.ZipFile(core) as archive:
+        if archive.testzip() is not None or len(archive.namelist()) != len(set(archive.namelist())):
+            raise ValueError("Core JAR is corrupt or ambiguous")
+        values = dict(line.split("=", 1) for line in archive.read("git.properties").decode().splitlines()
+                      if "=" in line and not line.startswith("#"))
+    source = values.get("git.source.commit", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", source) or source != values.get("git.commit.id"):
+        raise ValueError("Core source provenance mismatch")
+    return source
+
+
+def verify_libraries(lock: dict, paths: dict[str, Path]) -> None:
+    rows = lock.get("libraries")
+    if (lock.get("schema") != 1 or lock.get("version") != KOTLIN_VERSION
+            or not isinstance(rows, list) or len(rows) != 2
+            or {row.get("name") for row in rows} != set(paths)):
+        raise ValueError("The pinned IE2 harness requires exactly both Kotlin 2.3.21 libraries")
+    classes = {"kotlin-stdlib": "kotlin/Unit.class",
+               "kotlin-reflect": "kotlin/reflect/jvm/internal/ReflectionFactoryImpl.class"}
+    for row in rows:
+        name = row["name"]
+        filename = name + "-" + KOTLIN_VERSION + ".jar"
+        url = ("https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/" + name + "/"
+               + KOTLIN_VERSION + "/" + filename)
+        path = ordinary_path(paths[name])
+        if (row.get("file") != filename or path.name != filename or row.get("url") != url
+                or type(row.get("bytes")) is not int or path.stat().st_size != row["bytes"]
+                or digest(path) != row.get("sha256")):
+            raise ValueError("Kotlin library differs from the committed exact artifact pin: " + name)
+        with zipfile.ZipFile(path) as archive:
+            if archive.testzip() is not None or classes[name] not in archive.namelist():
+                raise ValueError("Kotlin library ZIP/component mismatch: " + name)
+            manifest = archive.read("META-INF/MANIFEST.MF").decode()
+            if not re.search(r"(?m)^Implementation-Version: 2\.3\.21(?:-[^\r\n]+)?\r?$", manifest):
+                raise ValueError("Kotlin library implementation version mismatch: " + name)
+
+
+@dataclass(frozen=True)
+class Inputs:
+    repository: Path
+    doctor: Path
+    source: Path
+    addon: Path
+    work: Path
+    java_home: Path
+    libraries: dict[str, Path]
+    row: dict
+    core_commit: str
+    baseline: dict
+    hashes: dict[Path, str]
+
+
+def prepare(args: argparse.Namespace, repository: Path = ROOT) -> Inputs:
+    repository = ordinary_path(repository, directory=True)
+    doctor = ordinary_path(args.doctor_runtime, directory=True)
+    source = ordinary_path(args.ie2_source, directory=True)
+    addon = ordinary_path(args.ie2_jar)
+    # setup-java exposes installed toolchains through directory aliases. Resolve
+    # that toolchain once; fixture, source and artifact paths remain unlinked.
+    java_home = ordinary_path(args.java_home.resolve(strict=True), directory=True)
+    for tool in ("java", "javac"):
+        executable = ordinary_path(java_home / "bin" / tool)
+        if not os.access(executable, os.X_OK):
+            raise ValueError("Missing executable fixture JDK tool: " + tool)
+    work = args.work_dir.absolute()
+    if work.exists() or work.is_symlink():
+        raise ValueError("IE2 runtime must be a new absent directory")
+    parent = ordinary_path(work.parent, directory=True)
+    if parent != doctor.parent or work.name in (".", ".."):
+        raise ValueError("IE2 runtime must be a separate fresh sibling of the Doctor runtime")
+    work = parent / work.name
+    if source == doctor or source.is_relative_to(doctor) or doctor.is_relative_to(source):
+        raise ValueError("IE2 source and Doctor runtime must be separate directories")
+
+    configuration = repository / "compatibility"
+    matrix_file = configuration / "sfl-addon-release-matrix.json"
+    release_file = configuration / "r158-official-addon-releases.json"
+    runtime_file = configuration / "resource-pack-doctor-runtimes.json"
+    libraries_file = configuration / "doctor-ie2-geo-libraries.json"
+    rows = official.validate_local(read_json(matrix_file), read_json(release_file), require_complete=True)
+    row = next(row for row in rows if row["repository"] == REPOSITORY)
+    verify_checkout(source, row)
+    official.verify_binary(addon.read_bytes(), row)
+    selected = [runtime for runtime in read_json(runtime_file).get("runtimes", [])
+                if runtime.get("ie2_geo_native") is True]
+    if (len(selected) != 1 or selected[0].get("label") != RUNTIME_LABEL
+            or args.runtime_label != RUNTIME_LABEL or selected[0].get("folia", False) is not False
+            or selected[0].get("java") != "25"):
+        raise ValueError("IE2 GEO admission requires the single pinned Paper 26.3/145 runtime")
+    runtime = selected[0]
+    libraries = {"kotlin-stdlib": ordinary_path(args.kotlin_stdlib),
+                 "kotlin-reflect": ordinary_path(args.kotlin_reflect)}
+    verify_libraries(read_json(libraries_file), libraries)
+
+    core = ordinary_path(doctor / "plugins/Slimefun.jar")
+    server = ordinary_path(doctor / "server.jar")
+    if digest(server) != runtime.get("sha256"):
+        raise ValueError("Doctor server differs from the selected pinned Paper artifact")
+    commit = core_source(core)
+    if git(repository, "rev-parse", "HEAD") != commit:
+        raise ValueError("Doctor core source differs from the checked-out core candidate")
+    proof = doctor / "plugins/ResourcePackDoctorProbe"
+    registry_file = ordinary_path(proof / "identity-registry.json")
+    evidence_file = ordinary_path(doctor / "evidence.json")
+    baseline_file = ordinary_path(doctor / "identity-coverage.json")
+    registry, evidence = read_json(registry_file), read_json(evidence_file)
+    if registry.get("software") != "Paper" or registry.get("minecraft") != "26.3":
+        raise ValueError("Doctor registry must identify the admitted Paper 26.3 runtime")
+    if (evidence.get("folia_ownership_checks") is not False
+            or evidence.get("connected_player_checks") is not bool(runtime.get("connected_players", False))):
+        raise ValueError("Doctor evidence does not match the selected runtime scope")
+    capture_paths = ([ordinary_path(proof / name) for name in coverage.CAPTURE_NAMES]
+                     if evidence.get("connected_player_checks") is True else [])
+    captures = {path.name: path.read_bytes() for path in capture_paths}
+    baseline = coverage.attach_native_evidence(
+        coverage.build_report(registry, commit, digest(core), digest(server)), evidence, captures)
+    if baseline != read_json(baseline_file):
+        raise ValueError("Original Doctor coverage does not match its exact registry and native evidence")
+    output = doctor / "identity-coverage-ie2-geo.json"
+    if output.exists() or output.is_symlink():
+        raise ValueError("Refusing an existing integrated Doctor report")
+
+    paths = [matrix_file, release_file, runtime_file, libraries_file,
+             registry_file, evidence_file, baseline_file, core, server, addon,
+             repository / "scripts/identity_coverage.py", *libraries.values(), *capture_paths]
+    paths.extend(source / path for path in SOURCE_FILES)
+    hashes = {ordinary_path(path): digest(path) for path in paths}
+    return Inputs(repository, doctor, source, addon, work, java_home, libraries,
+                  row, commit, baseline, hashes)
+
+
+def recheck(inputs: Inputs) -> None:
+    if any(digest(path) != expected for path, expected in inputs.hashes.items()):
+        raise ValueError("Fixture input changed during native IE2 execution")
+    verify_checkout(inputs.source, inputs.row)
+    if git(inputs.repository, "rev-parse", "HEAD") != inputs.core_commit:
+        raise ValueError("Core candidate checkout changed during native IE2 execution")
+
+
+def run_probe(args: argparse.Namespace, repository: Path = ROOT) -> dict:
+    inputs = prepare(args, repository)
+    core, server = inputs.doctor / "plugins/Slimefun.jar", inputs.doctor / "server.jar"
+    command = [sys.executable, str(inputs.source / SOURCE_FILES[0]),
+               "--runtime", str(inputs.work), "--paper-source", str(inputs.doctor),
+               "--core", str(core), "--ie2", str(inputs.addon),
+               "--java-home", str(inputs.java_home),
+               "--kotlin-stdlib", str(inputs.libraries["kotlin-stdlib"]),
+               "--kotlin-reflect", str(inputs.libraries["kotlin-reflect"]), "--timeout", "300"]
+    subprocess.run(command, check=True)
+    recheck(inputs)
+    installed = [("server.jar", server), ("plugins/Slimefun.jar", core),
+                 ("plugins/InfinityExpansion2.jar", inputs.addon)]
+    installed.extend(("libraries/org/jetbrains/kotlin/" + name + "/" + KOTLIN_VERSION + "/" + path.name, path)
+                     for name, path in inputs.libraries.items())
+    for relative, original in installed:
+        if digest(inputs.work / relative) != inputs.hashes[original]:
+            raise ValueError("IE2 completed with a different installed runtime artifact: " + relative)
+    evidence = ordinary_path(inputs.work / "release-runtime-evidence.json")
+    capture = ordinary_path(inputs.work / "plugins/NativeModernizationProbe/native-geo-uranium.bin")
+    probe = inputs.source / "scripts/runtime/release/NativeModernizationProbe.java"
+    expected = coverage.attach_ie2_geo_evidence(
+        inputs.baseline, read_json(evidence), capture.read_bytes(), inputs.addon.read_bytes(), probe.read_bytes())
+    if sum(case.get("case") == CASE for case in expected["actual_cases"]) != 1:
+        raise ValueError("IE2 integration must append exactly one source-specific producer case")
+    producer_hashes = {path: digest(path) for path in (evidence, capture)}
+    with tempfile.TemporaryDirectory(prefix=".ie2-coverage-", dir=inputs.doctor) as temporary:
+        staged = Path(temporary) / "identity-coverage-ie2-geo.json"
+        command = [sys.executable, str(inputs.repository / "scripts/identity_coverage.py"),
+                   "--registry", str(inputs.doctor / "plugins/ResourcePackDoctorProbe/identity-registry.json"),
+                   "--core", str(core), "--server", str(server), "--output", str(staged),
+                   "--native-evidence", str(inputs.doctor / "evidence.json"),
+                   "--captures-dir", str(inputs.doctor / "plugins/ResourcePackDoctorProbe"),
+                   "--ie2-geo-evidence", str(evidence), "--ie2-geo-capture", str(capture),
+                   "--ie2-geo-addon-jar", str(inputs.addon), "--ie2-geo-probe-source", str(probe)]
+        subprocess.run(command, check=True)
+        if read_json(staged) != expected:
+            raise ValueError("Integrated coverage differs from the strict additive importer result")
+        recheck(inputs)
+        if any(digest(path) != value for path, value in producer_hashes.items()):
+            raise ValueError("Native IE2 producer evidence changed during coverage import")
+        # A hard link publishes the complete file atomically and refuses a competing/stale report.
+        os.link(staged, inputs.doctor / "identity-coverage-ie2-geo.json")
+    return expected
+
+
+def main(argv: list[str] | None = None, *, repository: Path = ROOT) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("doctor-runtime", "ie2-source", "ie2-jar", "work-dir", "java-home",
+                 "kotlin-stdlib", "kotlin-reflect"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--runtime-label", required=True)
+    args = parser.parse_args(argv)
+    try:
+        report = run_probe(args, repository)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration,
+            subprocess.CalledProcessError, zipfile.BadZipFile) as failure:
+        print("Doctor IE2 GEO integration failed: " + str(failure), file=sys.stderr)
+        return 1
+    print("Doctor IE2 GEO integration PASS: one actual producer/restart case; "
+          + str(report["counts"]["UNTESTED"]) + " broad producer combinations remain UNTESTED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -27,6 +27,7 @@
     },
     {
       "label": "paper-26.3-145",
+      "ie2_geo_native": true,
       "java": "25",
       "url": "https://fill-data.papermc.io/v1/objects/64bc3219f7ee2a23ad79690c911bfc35767b2ce7383c78aa191980f7e383426a/paper-26.3-145.jar",
       "sha256": "64bc3219f7ee2a23ad79690c911bfc35767b2ce7383c78aa191980f7e383426a"

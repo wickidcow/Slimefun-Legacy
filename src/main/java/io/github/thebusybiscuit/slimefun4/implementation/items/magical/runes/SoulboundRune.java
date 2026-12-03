@@ -100,17 +100,19 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
             sendMessage(p, "messages.soulbound-rune.fail");
             return;
         }
-        if (!isItem(rune.getItemStack())) {
+        ItemStack expectedRune = rune.getItemStack().clone();
+        if (!isItem(expectedRune)) {
             return;
         }
 
-        ItemStack liveTarget = item.getItemStack();
+        ItemStack liveTarget = item.getItemStack().clone();
         if (liveTarget.getAmount() != 1 || SlimefunUtils.isSoulbound(liveTarget) || isItem(liveTarget)) {
             sendMessage(p, "messages.soulbound-rune.fail");
             return;
         }
 
-        ItemStack soulbound = liveTarget.clone();
+        ItemStack expectedTarget = liveTarget.clone();
+        ItemStack soulbound = expectedTarget.clone();
         try {
             SlimefunUtils.setSoulbound(soulbound, true);
         } catch (RuntimeException x) {
@@ -119,13 +121,23 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
             return;
         }
 
-        // Only remove/consume entities once the soulbound output has been prepared successfully.
-        item.remove();
-        consumeOneRune(rune);
+        try {
+            location.getWorld().createExplosion(location, 0);
+            SoundEffect.SOULBOUND_RUNE_RITUAL_SOUND.playAt(location, SoundCategory.PLAYERS);
+        } catch (RuntimeException x) {
+            error("An Exception occurred while playing a Soulbound Rune effect", x);
+        }
 
-        location.getWorld().createExplosion(location, 0);
-        SoundEffect.SOULBOUND_RUNE_RITUAL_SOUND.playAt(location, SoundCategory.PLAYERS);
-        location.getWorld().dropItemNaturally(location, soulbound);
+        try {
+            if (!RuneOutputTransaction.commit(rune, item, expectedRune, expectedTarget, soulbound, location)) {
+                sendMessage(p, "messages.soulbound-rune.fail");
+                return;
+            }
+        } catch (RuntimeException x) {
+            error("An Exception occurred while committing a Soulbound Rune output", x);
+            sendMessage(p, "messages.soulbound-rune.fail");
+            return;
+        }
         sendMessage(p, "messages.soulbound-rune.success");
     }
 
@@ -133,17 +145,6 @@ public class SoulboundRune extends SimpleSlimefunItem<ItemDropHandler> {
         // Resolving a player's language reads their persistent data, so follow the player's current region.
         ThreadUtils.getEntityThreadExecutor(player)
                 .execute(() -> Slimefun.getLocalization().sendMessage(player, key, true));
-    }
-
-    private void consumeOneRune(@Nonnull Item rune) {
-        ItemStack liveRune = rune.getItemStack();
-        if (liveRune.getAmount() > 1) {
-            ItemStack remaining = liveRune.clone();
-            remaining.setAmount(liveRune.getAmount() - 1);
-            rune.setItemStack(remaining);
-        } else {
-            rune.remove();
-        }
     }
 
     /**

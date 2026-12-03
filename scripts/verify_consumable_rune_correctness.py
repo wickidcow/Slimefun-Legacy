@@ -79,25 +79,85 @@ def main() -> int:
         root,
         "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/magical/runes/EnchantmentRune.java",
     )
-    require(enchantment, "ItemStack liveTarget = item.getItemStack();", "Enchantment Rune live-target refresh")
-    require(enchantment, "ItemStack enchanted = liveTarget.clone();", "Enchantment Rune output preparation clone")
-    require(enchantment, "enchanted.addEnchantment(enchantment, level);", "Enchantment Rune pre-commit enchantment")
-    require_before(enchantment, "enchanted.addEnchantment(enchantment, level);", "item.remove();", "Enchantment Rune prepare-before-remove ordering")
-    require_before(enchantment, "item.remove();", "consumeOneRune(rune);", "Enchantment Rune target-before-rune commit ordering")
-    require(enchantment, "remaining.setAmount(liveRune.getAmount() - 1);", "Enchantment Rune exact one-rune decrement")
-    forbid(enchantment, "l.getWorld().dropItemNaturally(l, runeStack);", "Enchantment Rune duplicate refund path")
-
     soulbound = read(
         root,
         "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/magical/runes/SoulboundRune.java",
     )
-    require(soulbound, "ItemStack liveTarget = item.getItemStack();", "Soulbound Rune live-target refresh")
-    require(soulbound, "ItemStack soulbound = liveTarget.clone();", "Soulbound Rune output preparation clone")
-    require(soulbound, "SlimefunUtils.setSoulbound(soulbound, true);", "Soulbound Rune pre-commit binding")
-    require_before(soulbound, "SlimefunUtils.setSoulbound(soulbound, true);", "item.remove();", "Soulbound Rune prepare-before-remove ordering")
-    require_before(soulbound, "item.remove();", "consumeOneRune(rune);", "Soulbound Rune target-before-rune commit ordering")
-    require(soulbound, "remaining.setAmount(liveRune.getAmount() - 1);", "Soulbound Rune exact one-rune decrement")
-    forbid(soulbound, "item.remove();\n                                rune.remove();", "Soulbound Rune whole-stack consumption")
+    for text, label, output, prepare in (
+        (enchantment, "Enchantment Rune", "enchanted", "enchanted.addEnchantment(enchantment, level);"),
+        (soulbound, "Soulbound Rune", "soulbound", "SlimefunUtils.setSoulbound(soulbound, true);"),
+    ):
+        delegate = f"RuneOutputTransaction.commit(rune, item, expectedRune, expectedTarget, {output}, location)"
+        require(text, "ItemStack expectedRune = rune.getItemStack().clone();", f"{label} rune preimage")
+        require(text, "ItemStack liveTarget = item.getItemStack().clone();", f"{label} live-target refresh")
+        require_before(text, "ItemStack liveTarget = item.getItemStack().clone();",
+                       "ItemStack expectedTarget = liveTarget.clone();", f"{label} target preimage")
+        require_before(text, "ItemStack expectedTarget = liveTarget.clone();",
+                       f"ItemStack {output} = expectedTarget.clone();", f"{label} independent output clone")
+        require_before(text, f"ItemStack {output} = expectedTarget.clone();", prepare, f"{label} output preparation")
+        require_before(text, prepare, delegate, f"{label} preparation before shared transaction")
+        for unsafe in ("item.remove();", "rune.remove();", "rune.setItemStack(", "consumeOneRune("):
+            forbid(text, unsafe, f"{label} input consumption outside shared transaction")
+        forbid(text, ".dropItemNaturally(", f"{label} output or duplicate refund outside shared transaction")
+
+    transaction = read(
+        root,
+        "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/magical/runes/RuneOutputTransaction.java",
+    )
+    require(transaction, "static boolean commit(", "shared rune transaction")
+    require(transaction, "private static boolean matches(", "shared rune preimage guard")
+    commit = transaction.partition("static boolean commit(")[2].partition("private static boolean matches(")[0]
+    spawn = "location.getWorld().dropItemNaturally(location, outputBefore.clone(), staged::set)"
+    target_write = "target.setItemStack(emptyTarget);"
+    rune_write = "rune.setItemStack(remainingRunes);"
+    for needle in (
+        "ItemStack runeBefore = expectedRune.clone();",
+        "ItemStack targetBefore = expectedTarget.clone();",
+        "ItemStack outputBefore = preparedOutput.clone();",
+        "rune == target",
+        "runeBefore.getAmount() < 1",
+        "targetBefore.getAmount() != 1",
+        "outputBefore.getAmount() != 1",
+        "remainingRunes.setAmount(runeBefore.getAmount() - 1);",
+        "ItemStack emptyTarget = new ItemStack(Material.AIR, 0);",
+        "boolean committed = false;",
+    ):
+        require(commit, needle, "shared rune input/output quantity and snapshot guards")
+    for input_check in ("!matches(scheduler, rune, runeBefore)", "!matches(scheduler, target, targetBefore)"):
+        require_before(commit, input_check, spawn, "input preimages before output staging")
+    for write in (target_write, rune_write):
+        require_before(commit, spawn, write, "accepted output before input consumption")
+        require_before(commit, write, "committed = true;", "both input quantities before commit")
+    before_spawn, _, after_spawn = commit.partition(spawn)
+    forbid(before_spawn, ".setItemStack(", "input writes before output staging")
+    post_spawn = after_spawn[:min(after_spawn.index(target_write), after_spawn.index(rune_write))]
+    for needle in (
+        "output == null", "output != staged.get()", "output == rune", "output == target",
+        "!matches(scheduler, output, outputBefore)", "!matches(scheduler, rune, runeBefore)",
+        "!matches(scheduler, target, targetBefore)", "return false;",
+    ):
+        require(post_spawn, needle, "post-spawn output and input revalidation before consumption")
+    forbid(commit.partition("committed = true;")[0], ".remove();", "event-producing removal before quantity commit")
+    for retire in ("retireEmpty(scheduler, target);", "retireEmpty(scheduler, rune);"):
+        require_before(commit, "committed = true;", retire, "input retirement after quantity commit")
+    require_before(commit, "if (!committed)", "discard(staged.get(), rune, target);",
+                   "uncommitted output cleanup")
+    require(commit, "restore(scheduler, target, emptyTarget, targetBefore, failure);", "failed target-write recovery")
+    require(commit, "restore(scheduler, rune, remainingRunes, runeBefore, failure);", "failed rune-write recovery")
+    require(transaction, "return expected.isEmpty() ? actual.isEmpty() : expected.equals(actual);",
+            "exact nonempty preimages and native empty-stack normalization")
+    matches = transaction.partition("private static boolean matches(")[2].partition("\n    private static ")[0]
+    require_before(matches, "scheduler.isOwnedByCurrentRegion(entity)", "entity.getItemStack()",
+                   "ownership before preimage access")
+    require_before(matches, "entity.isValid()", "entity.getItemStack()", "validity before preimage access")
+    restore = transaction.partition("private static void restore(")[2].partition("\n    private static ")[0]
+    require_before(restore, "if (matches(scheduler, entity, written))", "entity.setItemStack(original.clone());",
+                   "recovery only over exact still-owned written contents")
+    retire = transaction.partition("private static void retireEmpty(")[2].partition("\n    private static ")[0]
+    for guard in ("scheduler.isOwnedByCurrentRegion(entity)", "entity.isValid()", "entity.getItemStack().isEmpty()"):
+        require_before(retire, guard, "entity.remove();", "retire only owned valid empty inputs")
+    forbid(retire, ".setItemStack(", "stale input writes after retirement callbacks")
+    forbid(retire, "discard(", "discarding committed output after retirement failure")
 
     villager = read(
         root,
