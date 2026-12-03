@@ -185,6 +185,8 @@ def validate_bundle(path: Path, require_complete: bool = False) -> dict:
         if bad is not None:
             raise ValueError(f"Corrupt archive member: {bad}")
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
+        if type(manifest.get("bundle_revision", 0)) is not int:
+            raise ValueError("Bundle revision must be an integer")
         if require_complete:
             source_file = Path(__file__).resolve().parents[1] / "compatibility/sfl-addon-release-matrix.json"
             source = json.loads(source_file.read_text(encoding="utf-8"))
@@ -226,11 +228,12 @@ def validate_bundle(path: Path, require_complete: bool = False) -> dict:
             verify_r157_infernal_records(manifest, json.loads(infernal_lock.read_text(encoding="utf-8")), archive.read)
             fluffy_lock = Path(__file__).resolve().parents[1] / "compatibility/r157-fluffymachines-release.json"
             verify_r157_fluffymachines_records(manifest, json.loads(fluffy_lock.read_text(encoding="utf-8")), archive.read)
-        if manifest.get("bundle_revision") == 158:
+        if manifest.get("bundle_revision") in (158, 159):
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            from scripts.r158_official_addons import LOCK, verify_records
-            verify_records(manifest, json.loads(LOCK.read_text(encoding="utf-8")), archive.read, require_complete)
-        elif manifest.get("bundle_revision", 0) > 158:
+            from scripts.r158_official_addons import lock_path, verify_records
+            lock = lock_path(manifest["bundle_revision"])
+            verify_records(manifest, json.loads(lock.read_text(encoding="utf-8")), archive.read, require_complete)
+        elif manifest.get("bundle_revision", 0) > 159:
             raise ValueError("Unreviewed future addon bundle revision")
         actual = {name for name in names if name.endswith(".jar")}
         if actual != expected:

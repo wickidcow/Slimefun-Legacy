@@ -1,4 +1,4 @@
-"""Reject source, release, artifact, bytecode and pending-release drift for r158."""
+"""Reject source/byte drift and mismatched historical r158/current r159 locks."""
 from copy import deepcopy
 import hashlib
 import io
@@ -59,6 +59,48 @@ class R158ProvenanceTest(unittest.TestCase):
         source = (official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json").read_bytes()
         self.assertEqual("4406954468379fe8f1f3ae2d2806b09475694fe0",
                          hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest())
+
+    def test_r159_advances_only_fluffy_and_preserves_exact_v83_history(self):
+        matrix_path = official.ROOT / "scripts/fixtures/r158-addon-release-matrix.json"
+        lock_path = official.ROOT / "compatibility/r158-official-addon-releases.json"
+        self.assertEqual("1e1b178329baa7c985c70a9ce9410a7961b409d28fce1feddb284588f5d251fd",
+                         hashlib.sha256(matrix_path.read_bytes()).hexdigest())
+        self.assertEqual("ee14bd1c94532b156e9757abc9ef39461ad4c9171607439beb2692a6153ad574",
+                         hashlib.sha256(lock_path.read_bytes()).hexdigest())
+        historical_matrix = json.loads(matrix_path.read_text())
+        historical_lock = json.loads(lock_path.read_text())
+        self.assertEqual(45, len(official.validate_local(historical_matrix, historical_lock, True)))
+        self.assertEqual(159, self.matrix["bundle_revision"])
+        for key, before, after in (("addons", historical_matrix, self.matrix),
+                                   ("releases", historical_lock, self.lock)):
+            original = {row["repository"]: row for row in before[key]}
+            current = {row["repository"]: row for row in after[key]}
+            self.assertEqual(original.keys(), current.keys())
+            self.assertEqual({"wickidcow/SF_FluffyMachines"},
+                             {repo for repo in original if original[repo] != current[repo]})
+        pin = next(row for row in self.lock["releases"] if row["repository"] == "wickidcow/SF_FluffyMachines")
+        self.assertEqual(("v26.2.26", "a9f4ccbafc450018d2193f90f3ae1a9dc975d9c1", 467728289, 827144128,
+                          396269, "e60628ecde23b4149b386e7ab0b9ee5a684e105cb5fc9e396455218393d988a8"),
+                         tuple(pin[key] for key in ("tag", "source_commit", "release_id", "asset_id", "bytes", "sha256")))
+        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r159-official-addon-releases.json"))',
+                      (official.ROOT / "build.gradle.kts").read_text())
+
+    def test_historical_and_current_lock_selection_rejects_cross_revision_and_unknown_inputs(self):
+        historical_matrix = json.loads((official.ROOT / "scripts/fixtures/r158-addon-release-matrix.json").read_text())
+        historical_lock = json.loads(official.lock_path(158).read_text())
+        self.assertEqual("r158-official-addon-releases.json", official.lock_path(158).name)
+        self.assertEqual("r159-official-addon-releases.json", official.lock_path(159).name)
+        for matrix, lock in ((historical_matrix, self.lock), (self.matrix, historical_lock)):
+            with self.subTest(revision=matrix["bundle_revision"]), self.assertRaisesRegex(ValueError, "matching"):
+                official.validate_local(matrix, lock)
+        for revision in (157, 160, 159.0, "159", True, None):
+            with self.subTest(revision=revision):
+                with self.assertRaisesRegex(ValueError, "reviewed"):
+                    official.lock_path(revision)
+                matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+                matrix["bundle_revision"] = lock["bundle_revision"] = revision
+                with self.assertRaisesRegex(ValueError, "matching"):
+                    official.validate_local(matrix, lock)
 
     def test_completing_tinker_alone_cannot_clear_support_release_blockers(self):
         matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
@@ -208,7 +250,7 @@ class R158StagingTest(unittest.TestCase):
         staging.stage(self.jars, self.meta, self.matrix, self.lock, self.raw)
 
     def manifest(self):
-        return {"bundle_revision": 158, "pending_addon_updates": deepcopy(self.lock["pending_addon_updates"]),
+        return {"bundle_revision": self.matrix["bundle_revision"], "pending_addon_updates": deepcopy(self.lock["pending_addon_updates"]),
                 "eligible_for_release": not self.lock["pending_addon_updates"],
                 "addons": [json.loads(p.read_text()) for p in sorted(self.meta.glob("*.json"))]}
 
@@ -278,6 +320,42 @@ class R158StagingTest(unittest.TestCase):
                 archive.write(jar, jar.name)
         with self.assertRaisesRegex(ValueError, "current source matrix"):
             validate_bundle(bundle, require_complete=True)
+
+    def test_current_bundle_cannot_reuse_historical_release_lock_or_revision(self):
+        self.stage()
+        manifest = self.manifest()
+        historical_lock = json.loads(official.lock_path(158).read_text())
+        read = lambda name: (self.jars / name).read_bytes()
+        with self.assertRaisesRegex(ValueError, "matching"):
+            official.verify_records(manifest, historical_lock, read)
+        manifest["bundle_revision"] = 158
+        with self.assertRaisesRegex(ValueError, "matching"):
+            official.verify_records(manifest, self.lock, read)
+        manifest["compatibility"] = self.matrix["compatibility"]
+        bundle = self.root / "relabeled-current.zip"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
+            for jar in self.jars.glob("*.jar"):
+                archive.write(jar, jar.name)
+        with patch.object(official, "lock_path", wraps=official.lock_path) as selected:
+            with self.assertRaisesRegex(ValueError, "source/slug mismatch"):
+                validate_bundle(bundle)
+            selected.assert_called_once_with(158)
+
+    def test_zip_entrypoint_rejects_unknown_and_non_integer_revisions(self):
+        self.stage()
+        manifest = self.manifest()
+        manifest["compatibility"] = self.matrix["compatibility"]
+        bundle = self.root / "invalid-revision.zip"
+        for revision in (160, 158.5, 158.0, 159.0, "159", True, None):
+            with self.subTest(revision=revision):
+                manifest["bundle_revision"] = revision
+                with zipfile.ZipFile(bundle, "w") as archive:
+                    archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
+                    for jar in self.jars.glob("*.jar"):
+                        archive.write(jar, jar.name)
+                with self.assertRaisesRegex(ValueError, "revision"):
+                    validate_bundle(bundle)
 
     def test_zip_entrypoint_rejects_synthetic_pending_and_mismatched_snapshots(self):
         self.stage()

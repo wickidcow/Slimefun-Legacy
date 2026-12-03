@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage all 45 official r158 JARs after exact-source compilation succeeds."""
+"""Stage all 45 official JARs for the matching reviewed r158/r159 source matrix."""
 from __future__ import annotations
 
 import argparse
@@ -36,7 +36,7 @@ def verify_staged(jars: Path, metadata: Path, matrix: dict, lock: dict) -> None:
         if not jar.is_file() or jar.is_symlink() or not meta.is_file() or meta.is_symlink():
             raise ValueError(f"Missing or unsafe official JAR/receipt: {pin['repository']}")
         rows.append(json.loads(meta.read_text(encoding="utf-8")))
-    manifest = {"bundle_revision": 158, "pending_addon_updates": lock["pending_addon_updates"],
+    manifest = {"bundle_revision": matrix["bundle_revision"], "pending_addon_updates": lock["pending_addon_updates"],
                 "eligible_for_release": not lock["pending_addon_updates"], "addons": rows}
     official.verify_records(manifest, lock, lambda name: (jars / name).read_bytes())
 
@@ -123,7 +123,8 @@ def main() -> int:
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
     try:
-        matrix, lock = json.loads(official.MATRIX.read_text()), json.loads(official.LOCK.read_text())
+        matrix = json.loads(official.MATRIX.read_text())
+        lock = json.loads(official.lock_path(matrix.get("bundle_revision")).read_text())
         rows = official.validate_local(matrix, lock)
         if args.verify_only:
             verify_staged(args.jars, args.metadata, matrix, lock)
@@ -141,9 +142,9 @@ def main() -> int:
                 raw = dict(pool.map(read, rows))
             stage(args.jars, args.metadata, matrix, lock, raw)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
-        print(f"r158 official staging failed: {exc}", file=sys.stderr)
+        print(f"Official addon staging failed: {exc}", file=sys.stderr)
         return 1
-    print("Verified all 45 official r158 JAR bytes and source-build receipts")
+    print(f"Verified all 45 official r{matrix['bundle_revision']} JAR bytes and source-build receipts")
     return 0
 
 
