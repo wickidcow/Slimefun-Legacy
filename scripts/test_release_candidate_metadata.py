@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED_V4182_SOURCE = "497c7659d244bba203a90e030e9054990924590f"
+PUBLISHED_V4183_SOURCE = "07999236e2a66a55fb4fb510c869afc3f19194b4"
 
 
 class ReleaseCandidateMetadataTest(unittest.TestCase):
@@ -94,13 +95,17 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
         self.assertIs(False, self.baselines["legacy_floor"]["release_blocking"])
 
     def test_published_readme_and_protected_publisher_notes_are_distinct(self):
-        # README tracks the actual most recent *published* 4.1.82 release.
-        # Archived 4.1.79 notes below must remain immutable and are not v82 proof.
-        self.assertIn("Latest published release:** [Slimefun Legacy 4.1.82]", self.readme)
-        self.assertIn("497c7659d244bba203a90e030e9054990924590f", self.readme)
+        # README tracks the actual most recent published 4.1.83 release.
+        # Archived 4.1.79 notes below remain immutable and are not v83 proof.
+        self.assertIn("Latest published release:** [Slimefun Legacy 4.1.83]", self.readme)
+        self.assertIn(PUBLISHED_V4182_SOURCE, self.readme)
         self.assertIn("/releases/tag/v4.1.82", self.readme)
-        self.assertIn("v4.1.83 is a separate, unpublished candidate", self.readme)
-        self.assertNotIn("Slimefun Legacy 4.1.83 was published", self.readme)
+        self.assertIn("/releases/tag/v4.1.83", self.readme)
+        self.assertNotIn("v4.1.83 is a separate, unpublished candidate", self.readme)
+        self.assertIn("Slimefun Legacy 4.1.83 was published", self.readme)
+        for prefix in ("**Latest published release:**", "**Release status:**"):
+            paragraph = next(line for line in self.readme.splitlines() if line.startswith(prefix))
+            self.assertIn(PUBLISHED_V4183_SOURCE, paragraph)
         self.assertNotIn("4.1.79 was published", self.notes)
         self.assertNotIn("unreleased candidate", self.notes)
         self.assertNotIn("Status: candidate only", self.notes)
