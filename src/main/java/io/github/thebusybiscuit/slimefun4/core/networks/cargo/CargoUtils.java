@@ -4,7 +4,6 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import com.xzavier0722.mc.plugin.slimefuncomplib.event.cargo.CargoInsertEvent;
 import com.xzavier0722.mc.plugin.slimefuncomplib.event.cargo.CargoWithdrawEvent;
 import io.github.bakedlibs.dough.inventory.InvUtils;
-import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ComparisonResult;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.InventoryContext;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.MatchContext;
 import io.github.thebusybiscuit.slimefun4.core.debug.Debug;
@@ -135,12 +134,13 @@ final class CargoUtils {
         ItemStackWrapper wrapperTemplate = ItemStackWrapper.wrap(template);
 
         if (menu.getPreset().supportsVirtualItemTransport(menu)) {
-            return menu.getPreset().withdrawByItemTransport(
-                    menu,
-                    template,
-                    candidate -> SlimefunUtils.isItemSimilar(
-                                    ItemStackWrapper.wrap(candidate), wrapperTemplate, true)
-                            && matchesFilter(network, node, candidate));
+            return menu.getPreset()
+                    .withdrawByItemTransport(
+                            menu,
+                            template,
+                            candidate ->
+                                    SlimefunUtils.isItemSimilar(ItemStackWrapper.wrap(candidate), wrapperTemplate, true)
+                                            && matchesFilter(network, node, candidate));
         }
 
         for (int slot : menu.getPreset().getSlotsAccessedByItemTransport(menu, ItemTransportFlow.WITHDRAW, null)) {
@@ -217,8 +217,8 @@ final class CargoUtils {
             }
 
             if (menu.getPreset().supportsVirtualItemTransport(menu)) {
-                ItemStack withdrawn = menu.getPreset().withdrawByItemTransport(
-                        menu, null, candidate -> matchesFilter(network, node, candidate));
+                ItemStack withdrawn = menu.getPreset()
+                        .withdrawByItemTransport(menu, null, candidate -> matchesFilter(network, node, candidate));
                 return withdrawn == null ? null : new ItemStackAndInteger(withdrawn, VIRTUAL_TRANSPORT_SLOT);
             }
 
@@ -303,7 +303,7 @@ final class CargoUtils {
             // Do not mutate the inventory reference that existed before the
             // event. A listener may have replaced or removed the target.
             inventory = getLiveInventory(inventories, target);
-            return inventory == null ? stack : insertIntoVanillaInventory(stack, wrapper, smartFill, inventory);
+            return inventory == null ? stack : insertIntoVanillaInventory(stack, smartFill, inventory);
         }
 
         var event = new CargoInsertEvent(node, target, menu.toInventory());
@@ -359,14 +359,7 @@ final class CargoUtils {
                 continue;
             }
 
-            ComparisonResult comparison =
-                    Slimefun.getItemStackService().matches(itemInSlot, stack, MatchContext.STACK_MERGE);
-            if (comparison == ComparisonResult.NO_MATCH) {
-                continue;
-            }
-
-            if ((comparison == ComparisonResult.MATCH)
-                    || SlimefunUtils.isItemSimilarWithoutVirtualItems(itemInSlot, wrapper, true, false)) {
+            if (Slimefun.getItemStackService().isSimilar(itemInSlot, stack, MatchContext.STACK_MERGE, true, false)) {
                 if (currentAmount < maxStackSize) {
                     int amount = currentAmount + stack.getAmount();
 
@@ -389,7 +382,7 @@ final class CargoUtils {
     }
 
     @Nullable private static ItemStack insertIntoVanillaInventory(
-            @Nonnull ItemStack stack, @Nonnull ItemStackWrapper wrapper, boolean smartFill, @Nonnull Inventory inv) {
+            @Nonnull ItemStack stack, boolean smartFill, @Nonnull Inventory inv) {
         /*
          * If the Inventory does not accept this Item Type, bounce the item back.
          * Example: Shulker boxes within shulker boxes (fixes #2662)
@@ -441,14 +434,8 @@ final class CargoUtils {
                     continue;
                 }
 
-                ComparisonResult comparison =
-                        Slimefun.getItemStackService().matches(itemInSlot, stack, MatchContext.STACK_MERGE);
-                if (comparison == ComparisonResult.NO_MATCH) {
-                    continue;
-                }
-
-                if ((comparison == ComparisonResult.MATCH)
-                        || SlimefunUtils.isItemSimilarWithoutVirtualItems(itemInSlot, wrapper, true, false)) {
+                if (Slimefun.getItemStackService()
+                        .isSimilar(itemInSlot, stack, MatchContext.STACK_MERGE, true, false)) {
                     if (currentAmount < maxStackSize) {
                         int amount = currentAmount + stack.getAmount();
 
@@ -470,8 +457,7 @@ final class CargoUtils {
         return stack;
     }
 
-    @Nullable static Inventory getLiveInventory(
-            @Nonnull Map<Location, Inventory> inventories, @Nonnull Block target) {
+    @Nullable static Inventory getLiveInventory(@Nonnull Map<Location, Inventory> inventories, @Nonnull Block target) {
         Location location = target.getLocation();
 
         if (!location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)

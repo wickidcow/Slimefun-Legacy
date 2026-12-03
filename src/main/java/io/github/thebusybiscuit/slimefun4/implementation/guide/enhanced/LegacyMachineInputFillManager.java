@@ -5,7 +5,6 @@ import io.github.bakedlibs.dough.items.CustomItemStack;
 import io.github.bakedlibs.dough.items.ItemUtils;
 import io.github.bakedlibs.dough.protection.Interaction;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
-import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ComparisonResult;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.InventoryContext;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.MatchContext;
 import io.github.thebusybiscuit.slimefun4.api.recipes.machine.MachineInputFillAdapter;
@@ -14,7 +13,6 @@ import io.github.thebusybiscuit.slimefun4.api.recipes.machine.MachineRecipeDispl
 import io.github.thebusybiscuit.slimefun4.api.recipes.machine.MachineRecipeIngredient;
 import io.github.thebusybiscuit.slimefun4.core.services.sounds.SoundEffect;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
-import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -24,8 +22,8 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AContainer;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.MachineRecipe;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -127,8 +125,7 @@ public final class LegacyMachineInputFillManager {
         if (placedItem == null || !adapter.supports(placedItem) || !adapter.isValidTarget(guideMachine, placedItem)) {
             send(
                     player,
-                    "&c" + "Aim at a placed " + ItemUtils.getItemName(guideMachine.getItem())
-                            + ", then try again.");
+                    "&c" + "Aim at a placed " + ItemUtils.getItemName(guideMachine.getItem()) + ", then try again.");
             return;
         }
 
@@ -183,9 +180,7 @@ public final class LegacyMachineInputFillManager {
             return;
         }
         if (!slotsAreDisjoint(inputSlots, protectedSlots)) {
-            send(
-                    player,
-                    "&c" + "This machine adapter overlaps input and protected slots, so filling was blocked.");
+            send(player, "&c" + "This machine adapter overlaps input and protected slots, so filling was blocked.");
             return;
         }
 
@@ -242,8 +237,8 @@ public final class LegacyMachineInputFillManager {
             } else {
                 send(
                         player,
-                        "&a" + "Filled " + ItemUtils.getItemName(guideMachine.getItem()) + " for "
-                                + plan.sets() + (plan.sets() == 1 ? " recipe set." : " recipe sets."));
+                        "&a" + "Filled " + ItemUtils.getItemName(guideMachine.getItem()) + " for " + plan.sets()
+                                + (plan.sets() == 1 ? " recipe set." : " recipe sets."));
             }
 
             if (settings.shouldCloseGuideAfterMachineInputFill()) {
@@ -720,14 +715,7 @@ public final class LegacyMachineInputFillManager {
     }
 
     static boolean canStackTogether(@Nonnull ItemStack first, @Nonnull ItemStack second) {
-        ComparisonResult comparison = Slimefun.getItemStackService().matches(first, second, MatchContext.STACK_MERGE);
-        if (comparison == ComparisonResult.MATCH) {
-            return true;
-        }
-        if (comparison == ComparisonResult.NO_MATCH) {
-            return false;
-        }
-        return SlimefunUtils.isItemSimilarWithoutVirtualItems(first, second, true, false, true, true);
+        return Slimefun.getItemStackService().isSimilar(first, second, MatchContext.STACK_MERGE, true, false);
     }
 
     private static int maximumStackSize(@Nonnull ItemStack item) {
