@@ -40,7 +40,8 @@ BASELINES = {f"{kind}-{index}.bin" for kind in
 IDENTITIES = {f"drop-{index}.uuid" for index in range(2)}
 PROBE_CLASSES = {"io/github/wickidcow/validation/" + name + ".class" for name in (
     "NativeLiveIdentityMonitorProbe", "NativeLiveIdentityMonitorProbe$MenuBaseline",
-    "NativeLiveIdentityMonitorProbe$DropBaseline", "NativeLiveMonitorUnload")}
+    "NativeLiveIdentityMonitorProbe$DropBaseline", "NativeLiveMonitorUnload",
+    "NativeAutomaticInventoryRepairProbe")}
 
 
 class LiveMonitorEvidenceError(ValueError):
@@ -235,4 +236,4 @@ def verify_live_monitor_evidence(evidence_dir: Path, core: Path, expected_source
     return {"status": "PASS_EXACT_RELEASE_LIVE_MONITOR", "source": expected_source,
             "core_sha256": digest, "workflow_run_id": run["id"], "run_attempt": run["run_attempt"],
             "lanes": accepted, "publication_authorization": False,
-            "scope": "Read-only event-discovered source observations; not universal producer, addon or shop acceptance"}
+            "scope": "Read-only event-discovered source observations and separate automatic opened-inventory repair regression; not universal producer, addon or shop acceptance"}

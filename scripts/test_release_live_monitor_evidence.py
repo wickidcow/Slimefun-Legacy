@@ -34,7 +34,8 @@ def result_fixture(software, build, phase):
               "core_source": SOURCE, "core_version": VERSION, "software": software,
               "server_version": f"26.3-{build}-fixture", "folia": software == "Folia",
               "two_connected_players": True, "distinct_regions": software == "Folia",
-              "native_open_events": 7, "native_spawn_events": 6, "stopped_sessions": 11, "cases": {}}
+              "native_open_events": 7, "native_spawn_events": 6, "stopped_sessions": 11, "cases": {},
+              "automatic_open_repair": {fact: True for fact in evidence.probe.AUTOMATIC_REPAIR_FACTS}}
     cases = result["cases"]
     for index in range(2):
         cases[f"persisted_baseline_region_{index}"] = {
@@ -253,6 +254,15 @@ class LiveMonitorReleaseEvidenceTest(unittest.TestCase):
         self.save(data)
         self.rejected()
 
+    def test_rehashed_receipt_cannot_omit_the_automatic_repair_regression(self):
+        data = self.receipt()
+        del data["boots"][1]["result"]["automatic_open_repair"]
+        path = self.lane() / "plugins" / evidence.probe.PLUGIN / "restart-result.json"
+        write_json(path, data["boots"][1]["result"])
+        data["boots"][1]["result_sha256"] = sha(path.read_bytes())
+        self.save(data)
+        self.rejected()
+
     def test_bad_runtime_log_rehashed_into_receipt_remains_fatal(self):
         data = self.receipt()
         path = self.lane() / "restart-native.log"
@@ -358,9 +368,10 @@ class LiveMonitorReleaseEvidenceTest(unittest.TestCase):
         original = path.read_bytes()
         with zipfile.ZipFile(io.BytesIO(original)) as jar:
             entries = {name: jar.read(name) for name in jar.namelist()}
-        for kind in ("missing_class", "descriptor", "bytecode"):
+        for kind in ("missing_class", "missing_repair_class", "descriptor", "bytecode"):
             changed = dict(entries)
             if kind == "missing_class": changed.pop(next(iter(evidence.PROBE_CLASSES)))
+            if kind == "missing_repair_class": changed.pop("io/github/wickidcow/validation/NativeAutomaticInventoryRepairProbe.class")
             if kind == "descriptor": changed["plugin.yml"] = changed["plugin.yml"].replace(b"folia-supported: true", b"folia-supported: false")
             if kind == "bytecode": changed[next(iter(evidence.PROBE_CLASSES))] = bytes.fromhex("cafebabe00000045")
             output = io.BytesIO()

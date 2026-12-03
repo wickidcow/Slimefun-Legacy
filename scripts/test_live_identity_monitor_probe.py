@@ -22,7 +22,8 @@ class NativeLiveMonitorReceiptTest(unittest.TestCase):
                      "core_source": self.args["source"], "core_version": "4.1.82", "software": "Folia",
                      "server_version": "26.3-30-fixture", "folia": True, "two_connected_players": True,
                      "distinct_regions": True, "native_open_events": 7, "native_spawn_events": 6,
-                     "stopped_sessions": 11, "cases": {}}
+                     "stopped_sessions": 11, "cases": {},
+                     "automatic_open_repair": {fact: True for fact in probe.AUTOMATIC_REPAIR_FACTS}}
         cases = self.data["cases"]
         for index in range(2):
             cases[f"persisted_baseline_region_{index}"] = {
@@ -53,6 +54,23 @@ class NativeLiveMonitorReceiptTest(unittest.TestCase):
 
     def test_complete_native_receipt_is_accepted(self):
         self.validate()
+
+    def test_automatic_open_repair_phase_is_mandatory(self):
+        del self.data["automatic_open_repair"]
+        self.rejected()
+
+    def test_automatic_open_repair_requires_every_native_fact(self):
+        original = copy.deepcopy(self.data)
+        for fact in probe.AUTOMATIC_REPAIR_FACTS:
+            for value in (False, 1, "true", None):
+                with self.subTest(fact=fact, value=value):
+                    self.data = copy.deepcopy(original)
+                    self.data["automatic_open_repair"][fact] = value
+                    self.rejected()
+            with self.subTest(missing=fact):
+                self.data = copy.deepcopy(original)
+                del self.data["automatic_open_repair"][fact]
+                self.rejected()
 
     def test_every_source_region_case_is_mandatory(self):
         original = copy.deepcopy(self.data)
