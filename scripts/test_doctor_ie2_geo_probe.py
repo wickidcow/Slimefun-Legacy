@@ -86,7 +86,7 @@ class DoctorIe2GeoProbeTest(unittest.TestCase):
         self.configuration = self.repository / "compatibility"
         self.configuration.mkdir(parents=True)
         write_json(self.configuration / "sfl-addon-release-matrix.json", self.matrix)
-        write_json(self.configuration / "r158-official-addon-releases.json", self.lock)
+        write_json(official.lock_path(self.matrix["bundle_revision"], self.configuration), self.lock)
         self.server = b"Synthetic Paper server bytes; never launched"
         self.runtime = {"label": probe.RUNTIME_LABEL, "java": "25", "ie2_geo_native": True,
                         "url": "https://fill-data.papermc.io/v1/objects/fixture/server.jar",
@@ -294,7 +294,7 @@ class DoctorIe2GeoProbeTest(unittest.TestCase):
 
     def test_wrong_locked_tree_is_refused(self):
         next(row for row in self.lock["releases"] if row["repository"] == probe.REPOSITORY)["source_tree"] = "a" * 40
-        write_json(self.configuration / "r158-official-addon-releases.json", self.lock)
+        write_json(official.lock_path(self.matrix["bundle_revision"], self.configuration), self.lock)
         self.reject_before_native("exact locked source")
 
     def test_dirty_checkout_is_refused(self):

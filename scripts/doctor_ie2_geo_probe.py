@@ -156,10 +156,11 @@ def prepare(args: argparse.Namespace, repository: Path = ROOT) -> Inputs:
 
     configuration = repository / "compatibility"
     matrix_file = configuration / "sfl-addon-release-matrix.json"
-    release_file = configuration / "r158-official-addon-releases.json"
+    matrix = read_json(matrix_file)
+    release_file = official.lock_path(matrix.get("bundle_revision"), configuration)
     runtime_file = configuration / "resource-pack-doctor-runtimes.json"
     libraries_file = configuration / "doctor-ie2-geo-libraries.json"
-    rows = official.validate_local(read_json(matrix_file), read_json(release_file), require_complete=True)
+    rows = official.validate_local(matrix, read_json(release_file), require_complete=True)
     row = next(row for row in rows if row["repository"] == REPOSITORY)
     verify_checkout(source, row)
     official.verify_binary(addon.read_bytes(), row)

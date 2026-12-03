@@ -147,13 +147,13 @@ class AdmissionTests(unittest.TestCase):
                          "1eb30acb5e52b9c7d8a78850fef9a308dda5245e")
         self.assertEqual(evidence["tested_addons"][probe.MAGIC]["jar"],
                          "SF_MagicExpansion1.1.20.jar")
-        # Keep historical r156 fixture intact; validate latest canonical r158 45-addon source manifest.
+        # Keep historical r156 fixture intact; validate latest canonical r159 45-addon source manifest.
         matrix = json.loads((SOURCE.parents[3] / "compatibility/sfl-addon-release-matrix.json")
                             .read_text(encoding="utf-8"))
-        self.assertEqual(158, matrix["bundle_revision"])
+        self.assertEqual(159, matrix["bundle_revision"])
         selected = {r["repository"]: r["source_commit"] for r in matrix["addons"]}
         self.assertEqual(45, len(selected))
-        self.assertEqual(probe.MAGIC_RELEASES[158][0], selected[probe.MAGIC])
+        self.assertEqual(probe.MAGIC_RELEASES[159][0], selected[probe.MAGIC])
         self.rows[0]["commit"] = probe.MAGIC_RELEASES[155][0]
         self.write_bundle()
         self.rejects()
@@ -189,7 +189,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(result["magic_version"], "1.1.20")
         self.assertIn("wickidcow/SF_InfernalExpansion", result["tested_addons"])
 
-    def test_r158_requires_new_official_magic_source_without_reusing_v82_receipts(self):
+    def test_r158_and_r159_require_the_exact_official_magic_source_without_reusing_v82_receipts(self):
         self.select_r156_roster()
         old = self.rows[0]["jar"]
         blob = self.blobs.pop(old)
@@ -204,17 +204,21 @@ class AdmissionTests(unittest.TestCase):
                           "sha256": hashlib.sha256(data).hexdigest()})
         self.blobs[extra] = data
         (self.work / "plugins" / extra).write_bytes(data)
-        self.manifest["bundle_revision"] = 158
-        self.write_bundle()
-        evidence = self.validate()
-        self.assertEqual("1.1.21", evidence["magic_version"])
-        self.assertEqual(45, len(evidence["tested_addons"]))
-        self.rows[0]["commit"] = probe.MAGIC_RELEASES[157][0]
-        self.write_bundle()
-        self.rejects()
+        self.assertEqual(probe.MAGIC_RELEASES[158], probe.MAGIC_RELEASES[159])
+        for revision in (158, 159):
+            with self.subTest(revision=revision):
+                self.manifest["bundle_revision"] = revision
+                self.rows[0]["commit"] = source
+                self.write_bundle()
+                evidence = self.validate()
+                self.assertEqual("1.1.21", evidence["magic_version"])
+                self.assertEqual(45, len(evidence["tested_addons"]))
+                self.rows[0]["commit"] = probe.MAGIC_RELEASES[157][0]
+                self.write_bundle()
+                self.rejects()
 
     def test_bad_or_noninteger_revision_refused(self):
-        for revision in (136, 159, "141", 141.0, "142", 142.0, "143", 143.0, "144", 144.0, "145", 145.0, "146", 146.0, "147", 147.0, "148", 148.0, "149", 149.0, "150", 150.0, "151", 151.0, "152", 152.0, "153", 153.0, "154", 154.0, "155", 155.0, "156", 156.0, True):
+        for revision in (136, 160, "159", 159.0, "141", 141.0, "142", 142.0, "143", 143.0, "144", 144.0, "145", 145.0, "146", 146.0, "147", 147.0, "148", 148.0, "149", 149.0, "150", 150.0, "151", 151.0, "152", 152.0, "153", 153.0, "154", 154.0, "155", 155.0, "156", 156.0, True):
             with self.subTest(revision=revision):
                 self.manifest["bundle_revision"] = revision
                 self.write_bundle()

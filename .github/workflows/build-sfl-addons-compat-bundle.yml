@@ -18,10 +18,12 @@ on:
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
+      - 'compatibility/r159-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
       - 'scripts/fixtures/r157-addon-release-matrix.json'
+      - 'scripts/fixtures/r158-addon-release-matrix.json'
       - 'compatibility/r156-official-addon-releases.json'
       - 'compatibility/r157-infernal-expansion-release.json'
       - 'scripts/stage_r157_infernal_release.py'
@@ -59,10 +61,12 @@ on:
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
+      - 'compatibility/r159-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
       - 'scripts/fixtures/r157-addon-release-matrix.json'
+      - 'scripts/fixtures/r158-addon-release-matrix.json'
       - 'compatibility/r156-official-addon-releases.json'
       - 'compatibility/r157-infernal-expansion-release.json'
       - 'scripts/stage_r157_infernal_release.py'
@@ -117,7 +121,7 @@ jobs:
         run: python3 -m unittest scripts.test_actions_release_trigger_policy -v
       - name: Validate conservative Minecraft compatibility claims
         run: python3 -m unittest scripts.test_release_compatibility_claims -v
-      - name: Validate historical and r158 official artifact contracts
+      - name: Validate historical and current official artifact contracts
         run: |
           python3 -m py_compile scripts/r158_official_addons.py scripts/stage_r158_official_addons.py scripts/verify_published_addon_bundle.py
           python3 -m unittest scripts.test_r158_official_addons scripts.test_r156_addon_publications -v

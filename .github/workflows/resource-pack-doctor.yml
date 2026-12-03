@@ -10,6 +10,7 @@ on:
       - 'gradle.properties'
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
+      - 'compatibility/r159-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
       - 'scripts/identity_coverage.py'
@@ -34,6 +35,7 @@ on:
       - 'gradle.properties'
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
+      - 'compatibility/r159-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
       - 'scripts/identity_coverage.py'
@@ -172,10 +174,10 @@ jobs:
           import json
           import os
           from pathlib import Path
-          from scripts.r158_official_addons import validate_local
+          from scripts.r158_official_addons import lock_path, validate_local
 
           matrix = json.loads(Path('compatibility/sfl-addon-release-matrix.json').read_text())
-          lock = json.loads(Path('compatibility/r158-official-addon-releases.json').read_text())
+          lock = json.loads(lock_path(matrix.get('bundle_revision')).read_text())
           rows = validate_local(matrix, lock, require_complete=True)
           matches = [row for row in rows if row['repository'] == 'wickidcow/SF_InfinityExpansion2']
           if len(matches) != 1:
@@ -201,10 +203,10 @@ jobs:
           python3 - <<'PY'
           import json
           from pathlib import Path
-          from scripts.r158_official_addons import download, validate_local
+          from scripts.r158_official_addons import download, lock_path, validate_local
 
           matrix = json.loads(Path('compatibility/sfl-addon-release-matrix.json').read_text())
-          lock = json.loads(Path('compatibility/r158-official-addon-releases.json').read_text())
+          lock = json.loads(lock_path(matrix.get('bundle_revision')).read_text())
           rows = validate_local(matrix, lock, require_complete=True)
           row = next(row for row in rows if row['repository'] == 'wickidcow/SF_InfinityExpansion2')
           Path('candidate/ie2-native-libraries/InfinityExpansion2.jar').write_bytes(download(row))

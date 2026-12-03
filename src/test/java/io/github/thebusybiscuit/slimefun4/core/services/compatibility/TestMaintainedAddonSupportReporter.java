@@ -32,7 +32,7 @@ class TestMaintainedAddonSupportReporter {
     void generatedCatalogueReportsOnlySourceMatchedOfficialAddonsThroughTheirOwnLogger() throws IOException {
         var reporter = MaintainedAddonSupportReporter.load(getClass().getClassLoader(), Logger.getAnonymousLogger());
         var releases = JsonParser.parseString(
-                        Files.readString(Path.of("compatibility/r158-official-addon-releases.json")))
+                        Files.readString(Path.of("compatibility/r159-official-addon-releases.json")))
                 .getAsJsonObject()
                 .getAsJsonArray("releases");
         var sources = JsonParser.parseString(Files.readString(Path.of("compatibility/sfl-addon-release-matrix.json")))

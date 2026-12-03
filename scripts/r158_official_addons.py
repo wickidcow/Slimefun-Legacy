@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact published source and raw-byte contracts for the r158 addon candidate.
+"""Exact published source and raw-byte contracts for reviewed r158/r159 bundles.
 
 The historical r156/r157 locks remain separate. A successful check here proves
 artifact provenance, not combined gameplay or Folia acceptance.
@@ -25,10 +25,21 @@ sys.path.insert(0, str(ROOT))
 from scripts.verify_addon_bytecode import inspect_jar
 
 MATRIX = ROOT / "compatibility/sfl-addon-release-matrix.json"
-LOCK = ROOT / "compatibility/r158-official-addon-releases.json"
+CURRENT_REVISION = 159
+REVIEWED_REVISIONS = (158, 159)
+LOCK = ROOT / "compatibility/r159-official-addon-releases.json"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 PAIR_REPOSITORIES = {"wickidcow/SF_NetworksExp", "wickidcow/SF_InfinityExpansion2"}
+
+
+def lock_path(revision: int, configuration: Path | None = None) -> Path:
+    """Select only an explicitly reviewed revision; never reuse the current lock for history."""
+    if type(revision) is not int or revision not in REVIEWED_REVISIONS:
+        raise ValueError("Expected a reviewed r158 or r159 official release lock")
+    if configuration is None and revision == CURRENT_REVISION:
+        return LOCK
+    return (configuration or ROOT / "compatibility") / f"r{revision}-official-addon-releases.json"
 
 
 def canonical_name(repository: str, base: str, version: str) -> str:
@@ -40,9 +51,11 @@ def canonical_name(repository: str, base: str, version: str) -> str:
 
 
 def validate_local(matrix: dict, lock: dict, require_complete: bool = False) -> list[dict]:
-    if (matrix.get("schema") != 1 or matrix.get("bundle_revision") != 158
-            or lock.get("schema") != 1 or lock.get("bundle_revision") != 158):
-        raise ValueError("Expected exact r158 source and official release locks")
+    revision = matrix.get("bundle_revision")
+    if (matrix.get("schema") != 1 or type(revision) is not int or revision not in REVIEWED_REVISIONS
+            or lock.get("schema") != 1 or type(lock.get("bundle_revision")) is not int
+            or lock["bundle_revision"] != revision):
+        raise ValueError("Expected matching reviewed r158/r159 source and official release locks")
     sources, rows = matrix.get("addons"), lock.get("releases")
     if not isinstance(sources, list) or len(sources) != 45 or not isinstance(rows, list) or len(rows) != 45:
         raise ValueError("Exactly 45 source pins and official release records are required")
@@ -197,9 +210,10 @@ def download(row: dict) -> bytes:
 
 
 def verify_records(manifest: dict, lock: dict, read_jar, require_complete: bool = False) -> None:
-    if manifest.get("bundle_revision") != 158:
-        raise ValueError("Official r158 records require the matching bundle revision")
-    matrix = {"schema": 1, "bundle_revision": 158, "pending_addon_updates": manifest.get("pending_addon_updates"),
+    revision = manifest.get("bundle_revision")
+    if type(revision) is not int or revision not in REVIEWED_REVISIONS:
+        raise ValueError("Official records require a reviewed matching bundle revision")
+    matrix = {"schema": 1, "bundle_revision": revision, "pending_addon_updates": manifest.get("pending_addon_updates"),
               "addons": [{"repository": row.get("repository"), "slug": row.get("slug"),
                           "artifact_base": row.get("artifact_base"), "source_commit": row.get("commit")}
                          for row in manifest.get("addons", [])]}
@@ -247,14 +261,16 @@ def main() -> int:
     parser.add_argument("--require-complete", action="store_true")
     args = parser.parse_args()
     try:
-        rows = validate_local(json.loads(MATRIX.read_text()), json.loads(LOCK.read_text()), args.require_complete)
+        matrix = json.loads(MATRIX.read_text())
+        lock = json.loads(lock_path(matrix.get("bundle_revision")).read_text())
+        rows = validate_local(matrix, lock, args.require_complete)
         if args.remote:
             for row in rows:
                 download(row)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
-        print(f"r158 official provenance failed: {exc}", file=sys.stderr)
+        print(f"Official addon provenance failed: {exc}", file=sys.stderr)
         return 1
-    print(f"r158 official source/asset locks verified: {len(rows)} addons")
+    print(f"r{matrix['bundle_revision']} official source/asset locks verified: {len(rows)} addons")
     return 0
 
 
