@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Two real clients, native read-only source observations and two orderly JVM boots.
+"""Two real clients, native source observations, guarded repair and two orderly JVM boots.
 
 Uses an unchanged exact-source core. Via5.12.3 is an explicitly pinned test-only
 wire26.1 -> native26.3 bridge, following reviewed SlimeTinker3fd20d42 provenance.
-It does not turn source observation into producer, crash, shop or addon proof.
+After independent read-only assertions, a separate disposable chest phase checks
+automatic open repair callbacks. It does not turn source observation into producer,
+crash, shop or addon proof.
 """
 from __future__ import annotations
 
@@ -49,6 +51,12 @@ EXPECTED_CLASSIFICATIONS = {
     "retirement": {"OTHER_DIFFERENCE"}, "replacement": {"UNKNOWN_ID"},
     "live_unload": {"OTHER_DIFFERENCE"},
 }
+AUTOMATIC_REPAIR_FACTS = frozenset({
+    "closed_view_bytes_preserved", "replaced_view_bytes_preserved", "replacement_view_repaired",
+    "disabled_service_bytes_preserved", "disabled_open_setting_bytes_preserved",
+    "current_view_presentation_repaired", "exact_nonpresentation_bytes_and_quantity_preserved",
+    "registered_template_bytes_preserved", "zero_repair_failures",
+})
 BAD_RUNTIME = re.compile(
     r"LIVE_IDENTITY_MONITOR_FAIL|LIVE_MONITOR_SHUTDOWN_FAIL|Thread failed main thread check|"
     r"Cannot read world asynchronously|Cannot access entity state asynchronously|"
@@ -156,6 +164,10 @@ def validate_result(data: dict, *, source: str, version: str, software: str, bui
             and unload.get("other_player_work_progressed") is True
             and unload.get("native_bytes_preserved") is True, "Real native unload/reload evidence incomplete")
     validate_source_stats(unload.get("stats", {}), "live_unload")
+    automatic = data.get("automatic_open_repair", {})
+    require(isinstance(automatic, dict) and set(automatic) == AUTOMATIC_REPAIR_FACTS
+            and all(automatic[fact] is True for fact in AUTOMATIC_REPAIR_FACTS),
+            "Native automatic open repair ownership/preservation proof incomplete")
 
 
 def validate_logs(output: str, clients: str, *, phase: str, token: str) -> None:
@@ -405,7 +417,7 @@ def run(args) -> dict:
             "test_only_protocol_bridge": bridges, "fixture_baseline_sha256": baseline,
             "fixture_identity_sha256": identities,
             "boots": [seed, restart],
-            "limits": "Disposable native read-only source observations; ordinary restart and one live dropped-item chunk unload/load. Entity merging is disabled in this fixture. Does not certify producer/transport coverage, crash recovery, every addon, remote physical-container admission, or real server/shop migration."}
+            "limits": "Disposable native read-only source observations, then isolated automatic open repair cases; ordinary restart and one live dropped-item chunk unload/load. Entity merging is disabled in this fixture. Does not certify producer/transport coverage, crash recovery, every addon, remote physical-container admission, or real server/shop migration."}
 
 
 def main() -> None:
@@ -431,7 +443,8 @@ def main() -> None:
     (args.work_dir / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     (args.work_dir / "PASS.txt").write_text(
         "Native live identity monitor PASS: two clients, all four source kinds, unchanged native item bytes, "
-        "real unload/load, normal two-JVM restart. Exact source: " + args.expected_source + "\n")
+        "real unload/load, guarded automatic open repair, normal two-JVM restart. Exact source: "
+        + args.expected_source + "\n")
     print((args.work_dir / "PASS.txt").read_text(), flush=True)
 
 
