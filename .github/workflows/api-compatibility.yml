@@ -10,6 +10,8 @@ on:
       - 'build.gradle.kts'
       - 'gradle/**'
       - 'gradle.properties'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r158-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'

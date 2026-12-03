@@ -20,12 +20,16 @@ NATIVE = ROOT / ".github/workflows/native-entity-retirement.yml"
 LIVE_MONITOR = ROOT / ".github/workflows/native-live-identity-monitor.yml"
 API = ROOT / ".github/workflows/api-compatibility.yml"
 FOLIA_ADMISSION = ROOT / ".github/workflows/folia-26.3-addon-admission.yml"
+GENERATED_CORE_INPUTS = (
+    "compatibility/sfl-addon-release-matrix.json",
+    "compatibility/r158-official-addon-releases.json",
+)
 CORE_BUILD_INPUTS = (
     "src/**",
     "build.gradle.kts",
     "gradle/**",
     "gradle.properties",
-)
+) + GENERATED_CORE_INPUTS
 API_INPUTS = CORE_BUILD_INPUTS + (
     "settings.gradle.kts",
     "gradlew",
@@ -38,8 +42,6 @@ API_INPUTS = CORE_BUILD_INPUTS + (
     ".github/workflows/api-compatibility.yml",
 )
 FOLIA_ADMISSION_INPUTS = CORE_BUILD_INPUTS + (
-    "compatibility/sfl-addon-release-matrix.json",
-    "compatibility/r158-official-addon-releases.json",
     "scripts/test_release_validation_triggers.py",
 )
 RELEASE_INPUTS = (
@@ -162,6 +164,18 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
             with self.subTest(item=item):
                 self.assertTrue(covered_by(paths, item),
                                 f"Public API master push does not cover {item}")
+
+    def test_generated_support_changes_start_doctor_and_folia_validation(self):
+        # The two addon pins also generate a resource inside the core JAR.
+        # A lock-only successor therefore needs fresh core runtime evidence.
+        for name in ("resource-pack-doctor.yml", "folia-26.3-runtime-smoke.yml"):
+            source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            for event in ("pull_request", "push"):
+                paths = event_paths(source, event)
+                for item in GENERATED_CORE_INPUTS:
+                    with self.subTest(workflow=name, event=event, item=item):
+                        self.assertTrue(covered_by(paths, item),
+                                        f"{name} {event} does not cover generated core input {item}")
 
     def test_missing_core_push_path_cannot_reuse_pr_admission_evidence(self):
         source = FOLIA_ADMISSION.read_text(encoding="utf-8")
