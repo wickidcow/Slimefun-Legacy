@@ -1,0 +1,206 @@
+name: Native Join Profile Ownership
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-join-profile-owner.yml'
+      - 'scripts/runtime/join_profile_owner/**'
+      - 'scripts/test_join_profile_owner_probe.py'
+      - 'docs/native-join-profile-owner.md'
+      - 'scripts/runtime/live_identity_monitor/client/**'
+      - 'scripts/runtime/live_identity_monitor/run_probe.py'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/runtime_download.sh'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/JoinListener.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/PlayerProfileListener.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/scheduling/**'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/utils/ThreadUtils.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/api/player/PlayerProfile.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/api/events/AsyncProfileLoadEvent.java'
+      - 'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ProfileDataController.java'
+      - 'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/JoinListenerProfileOwnershipTest.java'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/native-join-profile-owner.yml'
+      - 'scripts/runtime/join_profile_owner/**'
+      - 'scripts/test_join_profile_owner_probe.py'
+      - 'docs/native-join-profile-owner.md'
+      - 'scripts/runtime/live_identity_monitor/client/**'
+      - 'scripts/runtime/live_identity_monitor/run_probe.py'
+      - 'scripts/runtime/entity_retirement/run_probe.py'
+      - 'scripts/runtime_download.sh'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/JoinListener.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/PlayerProfileListener.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/scheduling/**'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/utils/ThreadUtils.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/api/player/PlayerProfile.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/api/events/AsyncProfileLoadEvent.java'
+      - 'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ProfileDataController.java'
+      - 'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/JoinListenerProfileOwnershipTest.java'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-join-profile-owner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build exact-source join ownership candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Reject incomplete or mismatched native receipts
+        run: |
+          python3 -m unittest scripts.test_join_profile_owner_probe -v
+          python3 -O -m unittest scripts.test_join_profile_owner_probe -v
+      - name: Build pristine universal core and identify source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, zipfile
+          from pathlib import Path
+          jars = [p for p in Path('build/libs').glob('Slimefun-*.jar')
+                  if not p.name.endswith(('-sources.jar', '-javadoc.jar'))]
+          if len(jars) != 1:
+              raise RuntimeError('Expected exactly one shaded core artifact')
+          Path('candidate').mkdir()
+          core = Path('candidate/Slimefun-Legacy-join-profile.jar')
+          shutil.copy2(jars[0], core)
+          with zipfile.ZipFile(core) as archive:
+              props = dict(line.split('=', 1) for line in archive.read('git.properties').decode().splitlines()
+                           if '=' in line and not line.startswith('#'))
+          metadata = {'schema': 1, 'source_commit': os.environ['SOURCE_COMMIT'],
+                      'core_version': props['git.build.version'],
+                      'core_sha256': hashlib.sha256(core.read_bytes()).hexdigest()}
+          Path('candidate/metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+          python3 scripts/check_bytecode_target.py candidate/Slimefun-Legacy-join-profile.jar --expected-java 21
+          python3 scripts/verify_release_artifact.py candidate/Slimefun-Legacy-join-profile.jar --root .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: join-profile-owner-core
+          path: candidate/
+          if-no-files-found: error
+
+  native:
+    name: Native joins on ${{ matrix.runtime }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: paper-1.21.11-132
+            java: '21'
+            url: https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar
+            sha256: 5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba
+          - runtime: paper-26.3-273
+            java: '25'
+            url: https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar
+            sha256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - runtime: folia-26.3-30
+            java: '25'
+            url: https://fill-data.papermc.io/v1/objects/a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab/folia-26.3-30.jar
+            sha256: a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: scripts/runtime/live_identity_monitor/client/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: join-profile-owner-core
+          path: candidate
+      - name: Install existing exact native client lock
+        working-directory: scripts/runtime/live_identity_monitor/client
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Download pinned server and immutable official v83 baseline
+        env:
+          JOIN_SERVER_URL: ${{ matrix.url }}
+          JOIN_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$JOIN_SERVER_URL" candidate/server.jar
+          runtime_download \
+            https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/Slimefun-Legacy4.1.83.jar \
+            candidate/core-v83.jar
+          printf '%s  candidate/server.jar\n' "$JOIN_SERVER_SHA256" | sha256sum --check --strict
+          printf '%s  candidate/core-v83.jar\n' \
+            1be90c31dd69f42c3508e81b5575d38c57cdc12a9aa03923cf4d6774d1dc5f73 | sha256sum --check --strict
+      - name: Reproduce EXPECTED_BASELINE_DEFECT on immutable v83
+        run: |
+          set -euo pipefail
+          python3 scripts/runtime/join_profile_owner/run_probe.py \
+            --mode baseline --core candidate/core-v83.jar \
+            --expected-source 07999236e2a66a55fb4fb510c869afc3f19194b4 \
+            --server-jar candidate/server.jar --java-home "$JAVA_HOME" \
+            --client-dir scripts/runtime/live_identity_monitor/client \
+            --runtime '${{ matrix.runtime }}' \
+            --work-dir "$RUNNER_TEMP/join-profile-baseline" --allow-disposable-writes
+      - name: Require actual candidate cold warm and disconnected joins to PASS
+        run: |
+          set -euo pipefail
+          python3 scripts/runtime/join_profile_owner/run_probe.py \
+            --mode candidate --core candidate/Slimefun-Legacy-join-profile.jar \
+            --core-metadata candidate/metadata.json --expected-source "$(git rev-parse HEAD)" \
+            --server-jar candidate/server.jar --java-home "$JAVA_HOME" \
+            --client-dir scripts/runtime/live_identity_monitor/client \
+            --runtime '${{ matrix.runtime }}' \
+            --server-cache "$RUNNER_TEMP/join-profile-baseline/cache" \
+            --bridge-cache "$RUNNER_TEMP/join-profile-baseline/plugins" \
+            --work-dir "$RUNNER_TEMP/join-profile-candidate" --allow-disposable-writes
+      - name: Summarize exact native outcomes
+        if: always()
+        run: |
+          for fixture in join-profile-baseline join-profile-candidate; do
+            if [[ -f "$RUNNER_TEMP/$fixture/evidence.json" ]]; then
+              jq '{status, mode, source_commit, core_sha256, core_size, runtime, wire_protocol,
+                   loaded_bindings, normal_shutdown_exit_code, log_health}' \
+                "$RUNNER_TEMP/$fixture/evidence.json" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: join-profile-owner-${{ matrix.runtime }}
+          path: |
+            ${{ runner.temp }}/join-profile-*/*.log
+            ${{ runner.temp }}/join-profile-*/logs/latest.log
+            ${{ runner.temp }}/join-profile-*/evidence.json
+            ${{ runner.temp }}/join-profile-*/*.txt
+            ${{ runner.temp }}/join-profile-*/evidence/**
+            ${{ runner.temp }}/join-profile-*/plugins/NativeJoinProfileOwnerProbe.jar
+            ${{ runner.temp }}/join-profile-*/plugins/NativeJoinProfileOwnerProbe/*.json
+            ${{ runner.temp }}/join-profile-*/plugins/NativeJoinProfileOwnerProbe/*.bin
+            ${{ runner.temp }}/join-profile-*/plugins/NativeJoinProfileOwnerProbe/failure.txt
+          if-no-files-found: error

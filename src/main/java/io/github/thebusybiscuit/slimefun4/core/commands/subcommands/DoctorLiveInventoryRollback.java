@@ -32,16 +32,32 @@ final class DoctorLiveInventoryRollback {
     private DoctorLiveInventoryRollback() {}
 
     record Plan(
-            UUID originalReceipt, int slot, String originalHash, String updatedHash,
-            String templateHash, String inventorySha256, long expiresAtMillis) {}
+            UUID originalReceipt,
+            int slot,
+            String originalHash,
+            String updatedHash,
+            String templateHash,
+            String inventorySha256,
+            long expiresAtMillis) {}
 
     record Result(int slot, UUID originalReceipt, UUID updatedBackupReceipt) {}
 
     static Plan preview(
-            Inventory inventory, Path pluginFolder, UUID operator, UUID receipt, int slot,
-            Function<ItemStack, ItemStack> templates, long now) throws IOException {
-        if (inventory == null || pluginFolder == null || operator == null || receipt == null
-                || templates == null || slot < 0 || slot >= MAX_SLOT
+            Inventory inventory,
+            Path pluginFolder,
+            UUID operator,
+            UUID receipt,
+            int slot,
+            Function<ItemStack, ItemStack> templates,
+            long now)
+            throws IOException {
+        if (inventory == null
+                || pluginFolder == null
+                || operator == null
+                || receipt == null
+                || templates == null
+                || slot < 0
+                || slot >= MAX_SLOT
                 || slot >= inventory.getStorageContents().length) {
             throw new IOException("Invalid operator-owned player storage slot recovery");
         }
@@ -59,7 +75,9 @@ final class DoctorLiveInventoryRollback {
         }
         if (!Arrays.equals(originalBytes, original.serializeAsBytes())
                 || !exactIdentity(original, updated, template)
-                || !bounded(original) || !bounded(updated) || !bounded(template)
+                || !bounded(original)
+                || !bounded(updated)
+                || !bounded(template)
                 || !DoctorHistoricalStackRepair.matchesSavedBackup(original, updated, template, template)) {
             throw new IOException("Saved original is not the strict style-only predecessor of this exact slot");
         }
@@ -67,10 +85,13 @@ final class DoctorLiveInventoryRollback {
             throw new IOException("Player inventory changed during rollback preview");
         }
         return new Plan(
-                receipt, slot, DoctorHistoricalStackRepair.fingerprint(original),
+                receipt,
+                slot,
+                DoctorHistoricalStackRepair.fingerprint(original),
                 DoctorHistoricalStackRepair.fingerprint(updated),
                 DoctorHistoricalStackRepair.fingerprint(template),
-                beforeHash, now + PLAN_TTL_MILLIS);
+                beforeHash,
+                now + PLAN_TTL_MILLIS);
     }
 
     /**
@@ -80,13 +101,17 @@ final class DoctorLiveInventoryRollback {
      * Refuse stale plans, changed counts, IDs, PDC, text or unrelated slots.
      */
     static Result confirm(
-            Inventory inventory, Path pluginFolder, UUID operator, Plan plan,
-            Function<ItemStack, ItemStack> templates, long now) throws IOException {
+            Inventory inventory,
+            Path pluginFolder,
+            UUID operator,
+            Plan plan,
+            Function<ItemStack, ItemStack> templates,
+            long now)
+            throws IOException {
         if (plan == null || now > plan.expiresAtMillis() || plan.expiresAtMillis() - now > PLAN_TTL_MILLIS) {
             throw new IOException("Player-inventory rollback preview expired");
         }
-        Plan checked = preview(
-                inventory, pluginFolder, operator, plan.originalReceipt(), plan.slot(), templates, now);
+        Plan checked = preview(inventory, pluginFolder, operator, plan.originalReceipt(), plan.slot(), templates, now);
         if (!Objects.equals(plan.originalHash(), checked.originalHash())
                 || !Objects.equals(plan.updatedHash(), checked.updatedHash())
                 || !Objects.equals(plan.templateHash(), checked.templateHash())
@@ -98,8 +123,8 @@ final class DoctorLiveInventoryRollback {
         if (!plan.inventorySha256().equals(DoctorContainerMigrationPreflight.hashSlots(beforeSlots))) {
             throw new IOException("Full player storage changed before restore");
         }
-        ItemStack original = DoctorHistoricalStackRepair.readVerifiedBackup(
-                pluginFolder, operator, plan.originalReceipt());
+        ItemStack original =
+                DoctorHistoricalStackRepair.readVerifiedBackup(pluginFolder, operator, plan.originalReceipt());
         ItemStack updated = inventory.getItem(plan.slot());
         if (updated == null) {
             throw new IOException("Player item disappeared before restore");
@@ -108,18 +133,19 @@ final class DoctorLiveInventoryRollback {
         byte[] updatedBytes = updated.serializeAsBytes();
         Path savedUpdated = DoctorHistoricalStackRepair.backup(pluginFolder, operator, updatedBytes);
         UUID updatedReceipt = receiptFromPath(operator, savedUpdated);
-        ItemStack verifiedUpdated = DoctorHistoricalStackRepair.readVerifiedBackup(
-                pluginFolder, operator, updatedReceipt);
+        ItemStack verifiedUpdated =
+                DoctorHistoricalStackRepair.readVerifiedBackup(pluginFolder, operator, updatedReceipt);
         if (!Arrays.equals(updatedBytes, verifiedUpdated.serializeAsBytes())
-                || !plan.inventorySha256().equals(
-                        DoctorContainerMigrationPreflight.hashSlots(snapshotStorage(inventory)))) {
+                || !plan.inventorySha256()
+                        .equals(DoctorContainerMigrationPreflight.hashSlots(snapshotStorage(inventory)))) {
             throw new IOException("Player inventory changed while persisting rollback safety backup");
         }
         // No disk I/O or external plugin callback occurs between this final
         // full-inventory check and the region-owned synchronous slot update.
         boolean attempted = false;
         try {
-            if (!Arrays.equals(beforeSlots[plan.slot()], inventory.getItem(plan.slot()).serializeAsBytes())) {
+            if (!Arrays.equals(
+                    beforeSlots[plan.slot()], inventory.getItem(plan.slot()).serializeAsBytes())) {
                 throw new IOException("Target player slot changed immediately before restore");
             }
             attempted = true;
@@ -155,18 +181,31 @@ final class DoctorLiveInventoryRollback {
     // Shared with Doctor's operator-only live batch so unrelated storage,
     // armor and offhand slots get the same exact native-byte safety guard.
     static byte[][] snapshotStorage(Inventory inventory) throws IOException {
+        return snapshotStorage(inventory, -1);
+    }
+
+    // A held operation writes only this captured target. Other slots retain
+    // their original bytes, even when native compound order changes on decoding.
+    static byte[][] snapshotHeldStorage(Inventory inventory, int heldSlot) throws IOException {
+        if (heldSlot < 0 || heldSlot >= 9) {
+            throw new IOException("Unsupported selected player hotbar slot");
+        }
+        return snapshotStorage(inventory, heldSlot);
+    }
+
+    private static byte[][] snapshotStorage(Inventory inventory, int heldSlot) throws IOException {
         // PlayerInventory has 36 ordinary storage positions plus armor and
         // offhand. Snapshot ALL slots, but only permit a write within the
         // first 36. Never use physical-container capture here.
-        byte[][] first = serializeStorage(inventory);
-        byte[][] second = serializeStorage(inventory);
+        byte[][] first = serializeStorage(inventory, heldSlot);
+        byte[][] second = serializeStorage(inventory, heldSlot);
         if (!sameSlots(first, second)) {
             throw new IOException("Player storage changed during original-byte snapshot");
         }
         return first;
     }
 
-    private static byte[][] serializeStorage(Inventory inventory) throws IOException {
+    private static byte[][] serializeStorage(Inventory inventory, int heldSlot) throws IOException {
         if (inventory == null) {
             throw new IOException("Missing player inventory");
         }
@@ -190,10 +229,15 @@ final class DoctorLiveInventoryRollback {
                     throw new IOException("Oversized or invalid player storage item");
                 }
                 byte[] bytes = item.serializeAsBytes();
+                if (bytes.length == 0 || bytes.length > MAX_STACK_BYTES) {
+                    throw new IOException("Oversized or invalid player storage item");
+                }
+                bytes = bytes.clone();
                 ItemStack detached = ItemStack.deserializeBytes(bytes);
                 if (detached.getType() != item.getType()
+                        || detached.getAmount() <= 0
                         || detached.getAmount() != item.getAmount()
-                        || !Arrays.equals(bytes, detached.serializeAsBytes())
+                        || ((heldSlot < 0 || slot == heldSlot) && !Arrays.equals(bytes, detached.serializeAsBytes()))
                         || total > MAX_TOTAL_NATIVE_BYTES - bytes.length) {
                     throw new IOException("Player storage native bytes are unstable or oversized");
                 }
@@ -232,15 +276,18 @@ final class DoctorLiveInventoryRollback {
 
     private static boolean exactIdentity(ItemStack a, ItemStack b, ItemStack c) {
         String id = itemId(a);
-        return id != null && b != null && c != null
-                && a.getType() == b.getType() && b.getType() == c.getType()
-                && id.equals(itemId(b)) && id.equals(itemId(c));
+        return id != null
+                && b != null
+                && c != null
+                && a.getType() == b.getType()
+                && b.getType() == c.getType()
+                && id.equals(itemId(b))
+                && id.equals(itemId(c));
     }
 
     private static String itemId(ItemStack item) {
         ItemMeta meta = item == null ? null : item.getItemMeta();
-        return meta == null ? null : meta.getPersistentDataContainer()
-                .get(SLIMEFUN_ID, PersistentDataType.STRING);
+        return meta == null ? null : meta.getPersistentDataContainer().get(SLIMEFUN_ID, PersistentDataType.STRING);
     }
 
     private static UUID receiptFromPath(UUID owner, Path path) throws IOException {

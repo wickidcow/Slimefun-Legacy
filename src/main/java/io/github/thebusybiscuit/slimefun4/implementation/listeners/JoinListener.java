@@ -7,6 +7,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.ExternalResourcePackServ
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.armor.SlimefunArmorPiece;
 import io.github.thebusybiscuit.slimefun4.implementation.tasks.armor.RadiationTask;
+import io.github.thebusybiscuit.slimefun4.utils.ThreadUtils;
 import javax.annotation.Nonnull;
 import org.bukkit.Material;
 import org.bukkit.event.EventHandler;
@@ -33,18 +34,26 @@ public class JoinListener implements Listener {
     public void onJoin(@Nonnull PlayerJoinEvent e) {
         final var p = e.getPlayer();
 
-        PlayerProfile.get(p, playerProfile -> {
-            final ItemStack[] armorContents = p.getInventory().getArmorContents();
-            final HashedArmorpiece[] hashedArmorpieces = playerProfile.getArmor();
-            for (int i = 0; i < 4; i++) {
-                final ItemStack armorPiece = armorContents[i];
-                if (armorPiece != null
-                        && armorPiece.getType() != Material.AIR
-                        && SlimefunItem.getByItem(armorPiece) instanceof SlimefunArmorPiece sfArmorPiece) {
-                    hashedArmorpieces[i].update(armorPiece, sfArmorPiece);
-                }
-            }
-        });
+        PlayerProfile.get(
+                p,
+                playerProfile -> ThreadUtils.getEntityThreadExecutor(p).execute(() -> {
+                    // A cold profile completes on the database callback executor. Read inventory and update armor on
+                    // the player's current owner; a late completion must not inspect a disconnected player.
+                    if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(p) || !p.isValid() || !p.isOnline()) {
+                        return;
+                    }
+
+                    final ItemStack[] armorContents = p.getInventory().getArmorContents();
+                    final HashedArmorpiece[] hashedArmorpieces = playerProfile.getArmor();
+                    for (int i = 0; i < 4; i++) {
+                        final ItemStack armorPiece = armorContents[i];
+                        if (armorPiece != null
+                                && armorPiece.getType() != Material.AIR
+                                && SlimefunItem.getByItem(armorPiece) instanceof SlimefunArmorPiece sfArmorPiece) {
+                            hashedArmorpieces[i].update(armorPiece, sfArmorPiece);
+                        }
+                    }
+                }));
 
         resourcePackService.sendIfEnabled(p);
         Slimefun.getGitHubService().notifyUpdateIfAvailable(p);

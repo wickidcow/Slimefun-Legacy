@@ -22,6 +22,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -166,21 +167,20 @@ final class DoctorHistoricalStackRepair {
             send(player, "&cNo matching repair preview or operator permission. Nothing changed.");
             return;
         }
-        var pair = eligiblePair(player);
-        if (pair == null) {
-            send(player, "&cItem registration or reference changed; no repair was made.");
-            return;
-        }
-
-        ItemStack originalForRollback = null;
-        boolean attemptedWrite = false;
         boolean backupVerified = false;
         try {
+            HeldInventoryState before = captureHeldInventory(player.getInventory());
+            var pair = eligiblePair(player);
+            if (pair == null) {
+                send(player, "&cItem registration or reference changed; no repair was made.");
+                return;
+            }
             ItemStack candidate = prepare(pair.old(), pair.fresh(), pair.template(), staticLore);
             if (candidate == null || !matches(plan, pair, candidate)) {
                 send(player, "&cHeld item, amount, template or metadata changed since preview. No repair.");
                 return;
             }
+            requireUnchanged(before);
             // Identical repaired stacks cannot safely map to two different
             // historical originals. Refuse rather than pick an ambiguous backup.
             Map<String, Restoration> records =
@@ -209,20 +209,20 @@ final class DoctorHistoricalStackRepair {
             }
 
             backupVerified = true;
-            originalForRollback = original;
-            attemptedWrite = true;
-            player.getInventory().setItemInMainHand(candidate);
-            if (!fingerprint(player.getInventory().getItemInMainHand()).equals(plan.repairedHash())) {
-                player.getInventory().setItemInMainHand(original);
-                send(player, "&cResult verification failed; original restored to the main hand.");
-                send(player, "&cThe untouched original backup remains in Slimefun/recovery/identity.");
-                return;
-            }
+            // Backup I/O and registration lookups cannot authorize a changed
+            // player slot, offhand, selected hotbar position or template.
+            requireUnchanged(before);
+            requirePair(player, plan.oldHash(), plan.referenceHash(), plan.templateHash());
+            byte[] written = writeHeld(
+                    before,
+                    candidate,
+                    () -> requirePair(player, plan.repairedHash(), plan.referenceHash(), plan.templateHash()));
 
             Restoration saved = new Restoration(backupId, plan.oldHash(), plan.repairedHash(), now + PLAN_TTL_MILLIS);
             if (records.putIfAbsent(plan.repairedHash(), saved) != null) {
-                player.getInventory().setItemInMainHand(original);
-                send(player, "&cAn identical rollback was registered during confirmation; original restored.");
+                restoreOwnWrite(before, written);
+                send(player, "&cAn identical rollback was registered during confirmation; inspect the held stack.");
+                send(player, "&cThe verified original backup remains on disk; foreign items are not overwritten.");
                 return;
             }
             send(
@@ -237,13 +237,6 @@ final class DoctorHistoricalStackRepair {
             send(player, "&eAfter restart keep a fresh reference in the offhand and use:");
             send(player, "&6/sf doctor identity repair verify " + backupId);
         } catch (IOException | RuntimeException exception) {
-            if (attemptedWrite && originalForRollback != null) {
-                try {
-                    player.getInventory().setItemInMainHand(originalForRollback);
-                } catch (RuntimeException ignored) {
-                    // The independently verified on-disk backup remains for operator recovery.
-                }
-            }
             send(player, "&cRepair aborted due to backup or item verification failure.");
             if (backupVerified) {
                 send(player, "&cVerified original backup is retained under Slimefun/recovery/identity.");
@@ -260,7 +253,8 @@ final class DoctorHistoricalStackRepair {
             return;
         }
         try {
-            ItemStack current = player.getInventory().getItemInMainHand();
+            HeldInventoryState before = captureHeldInventory(player.getInventory());
+            ItemStack current = before.inventory().getItem(before.slot());
             String currentHash = fingerprint(current);
             Restoration restore = records.get(currentHash);
             if (restore == null || restore.expiresAt() < now) {
@@ -273,17 +267,9 @@ final class DoctorHistoricalStackRepair {
                 send(player, "&cOriginal backup failed verification. No change made.");
                 return;
             }
-            if (!fingerprint(player.getInventory().getItemInMainHand()).equals(currentHash)) {
-                send(player, "&cThe held item changed while checking the backup. No change made.");
-                return;
-            }
-            player.getInventory().setItemInMainHand(original);
-            if (!fingerprint(player.getInventory().getItemInMainHand()).equals(restore.originalHash())) {
-                player.getInventory().setItemInMainHand(current);
-                send(player, "&cRollback readback failed; repaired stack restored when possible.");
-                send(player, "&cOriginal backup remains on disk.");
-                return;
-            }
+            // Session rollback still needs only the exact repaired held item
+            // and its verified original receipt, not a fresh offhand/template.
+            writeHeld(before, original, () -> {});
             records.remove(currentHash, restore);
             if (records.isEmpty()) {
                 RESTORATIONS.remove(player.getUniqueId(), records);
@@ -308,6 +294,7 @@ final class DoctorHistoricalStackRepair {
             return;
         }
         try {
+            HeldInventoryState before = captureHeldInventory(player.getInventory());
             ItemStack original = readVerifiedBackup(plugin.getDataFolder().toPath(), player.getUniqueId(), receipt);
             Pair pair = eligiblePair(player);
             if (pair == null || !matchesSavedBackup(original, pair.old(), pair.fresh(), pair.template())) {
@@ -315,6 +302,13 @@ final class DoctorHistoricalStackRepair {
                 send(player, "&eKeep the unchanged repaired stack in main hand and a fresh template in offhand.");
                 return;
             }
+
+            String repairedHash = fingerprint(pair.old());
+            String referenceHash = fingerprint(pair.fresh());
+            String templateHash = fingerprint(pair.template());
+            requireUnchanged(before);
+            requirePair(player, repairedHash, referenceHash, templateHash);
+            requireUnchanged(before);
 
             if (!restore) {
                 send(
@@ -326,35 +320,8 @@ final class DoctorHistoricalStackRepair {
                 return;
             }
 
-            String repairedHash = fingerprint(pair.old());
             String originalHash = fingerprint(original);
-            // Fail closed if another inventory operation altered the main hand
-            // during disk verification. Do not replace another item or amount.
-            if (!repairedHash.equals(fingerprint(player.getInventory().getItemInMainHand()))) {
-                send(player, "&cMain-hand item changed during rollback verification; no change made.");
-                return;
-            }
-            ItemStack repaired = nativeSnapshot(pair.old());
-            if (repaired == null) {
-                send(player, "&cUnable to preserve the current repaired stack; no change made.");
-                return;
-            }
-            try {
-                player.getInventory().setItemInMainHand(original);
-                if (!originalHash.equals(fingerprint(player.getInventory().getItemInMainHand()))) {
-                    player.getInventory().setItemInMainHand(repaired);
-                    send(player, "&cRollback readback failed; original backup retained on disk.");
-                    return;
-                }
-            } catch (RuntimeException exception) {
-                try {
-                    player.getInventory().setItemInMainHand(repaired);
-                } catch (RuntimeException ignored) {
-                    // Native original bytes also remain on disk for operator recovery.
-                }
-                send(player, "&cRollback write failed; verify the held stack before attempting another repair.");
-                return;
-            }
+            writeHeld(before, original, () -> requirePair(player, originalHash, referenceHash, templateHash));
             Map<String, Restoration> recent = RESTORATIONS.get(player.getUniqueId());
             if (recent != null) {
                 Restoration saved = recent.get(repairedHash);
@@ -365,7 +332,11 @@ final class DoctorHistoricalStackRepair {
             send(player, "&aOriginal item presentation and exact quantity restored from the verified backup.");
             send(player, "&7Backup remains on disk. No other inventory was modified.");
         } catch (IOException | RuntimeException exception) {
-            send(player, "&cBackup missing, unsafe, or unreadable. No item was changed.");
+            send(
+                    player,
+                    restore
+                            ? "&cReceipt rollback refused or interrupted. Inspect your inventory and retain the original backup."
+                            : "&cBackup verification refused. Doctor did not write to your inventory.");
         }
     }
 
@@ -545,6 +516,95 @@ final class DoctorHistoricalStackRepair {
             meta.lore(null);
         });
         return Arrays.equals(oldCopy.serializeAsBytes(), repairedCopy.serializeAsBytes());
+    }
+
+    private record HeldInventoryState(PlayerInventory inventory, int slot, byte[][] slots) {}
+
+    @FunctionalInterface
+    private interface HeldValidation {
+        void verify() throws IOException;
+    }
+
+    private static HeldInventoryState captureHeldInventory(PlayerInventory inventory) throws IOException {
+        int slot = inventory.getHeldItemSlot();
+        if (slot < 0 || slot >= 9) {
+            throw new IOException("Unsupported selected player hotbar slot");
+        }
+        // Use the same conservative size/layout bounds as manual batch recovery.
+        // Oversized or unstable inventories are refused without a write; legacy
+        // receipt formats and the independent receipt-reader limit are unchanged.
+        byte[][] slots = DoctorLiveInventoryRollback.snapshotHeldStorage(inventory, slot);
+        if (inventory.getHeldItemSlot() != slot || slots[slot] == null) {
+            throw new IOException("Selected player slot changed or became empty during capture");
+        }
+        return new HeldInventoryState(inventory, slot, slots);
+    }
+
+    private static void requireUnchanged(HeldInventoryState before) throws IOException {
+        if (before.inventory().getHeldItemSlot() != before.slot()
+                || !Arrays.deepEquals(
+                        before.slots(),
+                        DoctorLiveInventoryRollback.snapshotHeldStorage(before.inventory(), before.slot()))
+                || before.inventory().getHeldItemSlot() != before.slot()) {
+            throw new IOException("Player inventory or selected hotbar slot changed during held-item operation");
+        }
+    }
+
+    private static void requirePair(Player player, String oldHash, String referenceHash, String templateHash)
+            throws IOException {
+        Pair actual = eligiblePair(player);
+        if (actual == null
+                || !oldHash.equals(fingerprint(actual.old()))
+                || !referenceHash.equals(fingerprint(actual.fresh()))
+                || !templateHash.equals(fingerprint(actual.template()))) {
+            throw new IOException("Held item, offhand or registered template changed during held-item operation");
+        }
+    }
+
+    private static byte[] writeHeld(HeldInventoryState before, ItemStack replacement, HeldValidation validation)
+            throws IOException {
+        ItemStack detached = nativeSnapshot(replacement);
+        if (detached == null) {
+            throw new IOException("Held-item replacement cannot retain its exact native bytes");
+        }
+        byte[] written = detached.serializeAsBytes();
+        requireUnchanged(before);
+        boolean attempted = false;
+        try {
+            attempted = true;
+            // Bind the mutation to the original physical slot, not whichever
+            // slot a callback may select while the write is in progress.
+            before.inventory().setItem(before.slot(), detached);
+            validation.verify();
+            byte[][] observed = DoctorLiveInventoryRollback.snapshotHeldStorage(before.inventory(), before.slot());
+            if (observed.length != before.slots().length || before.inventory().getHeldItemSlot() != before.slot()) {
+                throw new IOException("Selected hotbar slot changed during held-item write");
+            }
+            for (int slot = 0; slot < before.slots().length; slot++) {
+                byte[] expected = slot == before.slot() ? written : before.slots()[slot];
+                if (!Arrays.equals(expected, observed[slot])) {
+                    throw new IOException("Held-item write changed or failed to preserve player inventory bytes");
+                }
+            }
+            return written;
+        } catch (IOException | RuntimeException exception) {
+            if (attempted) {
+                restoreOwnWrite(before, written);
+            }
+            throw new IOException("Held-item operation interrupted; original receipt retained", exception);
+        }
+    }
+
+    private static void restoreOwnWrite(HeldInventoryState before, byte[] written) {
+        try {
+            ItemStack observed = before.inventory().getItem(before.slot());
+            if (observed != null && Arrays.equals(written, observed.serializeAsBytes())) {
+                before.inventory().setItem(before.slot(), ItemStack.deserializeBytes(before.slots()[before.slot()]));
+            }
+        } catch (RuntimeException ignored) {
+            // Never overwrite a foreign target. The independently verified
+            // original receipt remains available for explicit recovery.
+        }
     }
 
     private static Pair eligiblePair(Player player) {

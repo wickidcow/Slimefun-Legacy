@@ -435,6 +435,7 @@ final class ResourcePackPlayerProbe implements Listener {
         require(Files.isRegularFile(backup) && Arrays.equals(originalBytes, Files.readAllBytes(backup)),
                 "Owner-scoped original Doctor backup was lost on server restart");
 
+        byte[][] previousInventoryBytes = rawPlayerInventoryBytes(player);
         ItemStack previousMain = player.getInventory().getItemInMainHand().clone();
         ItemStack previousOff = player.getInventory().getItemInOffHand().clone();
         // Paper and Folia reject serializeAsBytes() on an empty held item.
@@ -465,12 +466,24 @@ final class ResourcePackPlayerProbe implements Listener {
                             player.getInventory().getItemInMainHand().serializeAsBytes()),
                     "Postrestart rollback overwrote an altered quantity");
             player.getInventory().setItemInMainHand(repaired);
+            int repairedSlot = player.getInventory().getHeldItemSlot();
+            byte[][] beforeRollback = rawPlayerInventoryBytes(player);
+            require(repairedSlot >= 0 && repairedSlot < 9 && repairedSlot < beforeRollback.length,
+                    "Postrestart selected hotbar slot is invalid");
             require(player.performCommand("sf doctor identity repair rollback " + receipt + " confirm"),
                     "Postrestart exact owner receipt rollback command rejected");
             require(Arrays.equals(originalBytes, player.getInventory().getItemInMainHand().serializeAsBytes())
                             && Arrays.equals(referenceBytes,
                                     player.getInventory().getItemInOffHand().serializeAsBytes()),
                     "Postrestart rollback lost original bytes, quantity or reference");
+            byte[][] afterRollback = rawPlayerInventoryBytes(player);
+            require(afterRollback.length == beforeRollback.length,
+                    "Postrestart rollback changed player inventory layout");
+            for (int slot = 0; slot < beforeRollback.length; slot++) {
+                byte[] expectedBytes = slot == repairedSlot ? originalBytes : beforeRollback[slot];
+                require(Arrays.equals(expectedBytes, afterRollback[slot]),
+                        "Postrestart rollback changed native bytes in player inventory slot " + slot);
+            }
             require(Arrays.equals(originalBytes, Files.readAllBytes(backup))
                             && Arrays.equals(templateBytes, registered.getItem().serializeAsBytes()),
                     "Postrestart receipt restore changed original backup or registered template");
@@ -487,7 +500,16 @@ final class ResourcePackPlayerProbe implements Listener {
         require(Arrays.equals(previousMainBytes, heldBytesOrNull(player.getInventory().getItemInMainHand()))
                         && Arrays.equals(previousOffBytes, heldBytesOrNull(player.getInventory().getItemInOffHand())),
                 "Postrestart Doctor receipt probe did not restore saved player inventory");
+        require(Arrays.deepEquals(previousInventoryBytes, rawPlayerInventoryBytes(player)),
+                "Postrestart Doctor receipt probe changed unrelated saved player inventory bytes");
         plugin.pass("player-identity-repair-postrestart");
+    }
+
+    private byte[][] rawPlayerInventoryBytes(Player player) {
+        owned(player);
+        return Arrays.stream(player.getInventory().getContents())
+                .map(ResourcePackPlayerProbe::heldBytesOrNull)
+                .toArray(byte[][]::new);
     }
 
     private static byte[] heldBytesOrNull(ItemStack item) {
