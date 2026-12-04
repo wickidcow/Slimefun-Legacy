@@ -105,7 +105,7 @@ def main() -> int:
 
     # Reactor charge checks must use the long-backed energy API. Persisted values outside the
     # legacy int range are valid data and must be clamped to capacity, not misread as zero.
-    require(energy, "long capacity = Math.max(0L, getCapacityLong())", "long reactor capacity")
+    require(energy, "long capacity = Math.max(0L, getCapacityLong(l, data))", "long reactor capacity")
     require(
         energy,
         "Math.max(0L, Math.min(getChargeLong(l, data), capacity))",

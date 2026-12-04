@@ -58,6 +58,10 @@ public class EnergyNet extends Network implements HologramOwner {
      * for the remainder-storage phase instead of resolving every source a second time in the same
      * regulator tick. The arrays are reused by this network so the optimization does not trade CPU
      * time for per-tick object churn.
+     *
+     * Only the bounded charge participates in distribution. Raw charge is retained separately so
+     * a balance above today's capacity keeps its excess at the original source. Remainder writes
+     * change only the transferable portion, and unchanged balances keep their exact stored text.
      */
     private final EnergyStorageSnapshot capacitorStorageSnapshot = new EnergyStorageSnapshot();
     private final EnergyStorageSnapshot generatorStorageSnapshot = new EnergyStorageSnapshot();
@@ -95,6 +99,7 @@ public class EnergyNet extends Network implements HologramOwner {
         private ASlimefunDataContainer[] containers = new ASlimefunDataContainer[INITIAL_CAPACITY];
         private long[] capacities = new long[INITIAL_CAPACITY];
         private long[] charges = new long[INITIAL_CAPACITY];
+        private long[] rawCharges = new long[INITIAL_CAPACITY];
         private int size;
 
         private void add(
@@ -102,13 +107,15 @@ public class EnergyNet extends Network implements HologramOwner {
                 @Nonnull EnergyNetComponent component,
                 @Nonnull ASlimefunDataContainer container,
                 long capacity,
-                long charge) {
+                long charge,
+                long rawCharge) {
             ensureCapacity(size + 1);
             locations[size] = location;
             components[size] = component;
             containers[size] = container;
             capacities[size] = capacity;
             charges[size] = charge;
+            rawCharges[size] = rawCharge;
             size++;
         }
 
@@ -123,6 +130,7 @@ public class EnergyNet extends Network implements HologramOwner {
             containers = Arrays.copyOf(containers, newCapacity);
             capacities = Arrays.copyOf(capacities, newCapacity);
             charges = Arrays.copyOf(charges, newCapacity);
+            rawCharges = Arrays.copyOf(rawCharges, newCapacity);
         }
 
         private void clear() {
@@ -240,8 +248,7 @@ public class EnergyNet extends Network implements HologramOwner {
                 profiler.closePhase("EnergyNet", "duplicate regulator state", duplicatePhaseTimestamp);
 
                 duplicatePhaseTimestamp = profiler.startPhase();
-                if (shouldRefreshHologram(
-                        regulatorLocation, HOLOGRAM_MODE_DUPLICATE_REGULATOR, 0L, 0L)) {
+                if (shouldRefreshHologram(regulatorLocation, HOLOGRAM_MODE_DUPLICATE_REGULATOR, 0L, 0L)) {
                     updateHologram(b, "&4Another regulator detected nearby", blockData::isPendingRemove);
                 }
                 profiler.closePhase("EnergyNet", "duplicate regulator hologram", duplicatePhaseTimestamp);
@@ -262,8 +269,7 @@ public class EnergyNet extends Network implements HologramOwner {
                 profiler.closePhase("EnergyNet", "transport state", phaseTimestamp);
 
                 phaseTimestamp = profiler.startPhase();
-                if (shouldRefreshHologram(
-                        regulatorLocation, HOLOGRAM_MODE_NO_NETWORK, 0L, 0L)) {
+                if (shouldRefreshHologram(regulatorLocation, HOLOGRAM_MODE_NO_NETWORK, 0L, 0L)) {
                     updateHologram(b, "&4No energy network found", blockData::isPendingRemove);
                 }
                 profiler.closePhase("EnergyNet", "hologram", phaseTimestamp);
@@ -311,7 +317,7 @@ public class EnergyNet extends Network implements HologramOwner {
                         continue;
                     }
 
-                    long capacity = getSafeCapacity(component, loc);
+                    long capacity = getSafeCapacity(component, loc, data);
                     long charge = getSafeCharge(component, loc, data, capacity);
                     long resultingCharge = charge;
 
@@ -325,8 +331,8 @@ public class EnergyNet extends Network implements HologramOwner {
                                 setSafeCharge(component, loc, data, resultingCharge, capacity);
                                 remainingEnergy -= availableSpace;
                             } else {
-                                resultingCharge = Math.min(
-                                        NumberUtils.flowSafeAddition(charge, remainingEnergy), capacity);
+                                resultingCharge =
+                                        Math.min(NumberUtils.flowSafeAddition(charge, remainingEnergy), capacity);
                                 setSafeCharge(component, loc, data, resultingCharge, capacity);
                                 remainingEnergy = 0;
                             }
@@ -358,9 +364,7 @@ public class EnergyNet extends Network implements HologramOwner {
             if (timestamp != 0L) {
                 // Generator timings are added to the start timestamp so they are not reported twice.
                 profiler.closeEntry(
-                        regulatorLocation,
-                        SlimefunItems.ENERGY_REGULATOR.getItem(),
-                        timestamp + generatorProfileNanos);
+                        regulatorLocation, SlimefunItems.ENERGY_REGULATOR.getItem(), timestamp + generatorProfileNanos);
             }
         }
     }
@@ -384,8 +388,8 @@ public class EnergyNet extends Network implements HologramOwner {
                 continue;
             }
 
-            EnergyNetComponent component = resolveLiveComponent(
-                    loc, cached, data.getSfId(), EnergyNetComponentType.CAPACITOR, capacitors);
+            EnergyNetComponent component =
+                    resolveLiveComponent(loc, cached, data.getSfId(), EnergyNetComponentType.CAPACITOR, capacitors);
             if (component == null) {
                 VanillaPowerStateBridge.sync(loc, false);
                 continue;
@@ -393,15 +397,18 @@ public class EnergyNet extends Network implements HologramOwner {
 
             long capacity = component == cached
                     ? capacitorStorageSnapshot.capacities[i]
-                    : getSafeCapacity(component, loc);
-            long previousCharge = component == cached
-                    ? capacitorStorageSnapshot.charges[i]
-                    : getSafeCharge(component, loc, data, capacity);
+                    : getSafeCapacity(component, loc, data);
+            long previousRawCharge = component == cached
+                    ? capacitorStorageSnapshot.rawCharges[i]
+                    : getSafeStoredCharge(component, loc, data, capacity);
+            long previousCharge =
+                    component == cached ? capacitorStorageSnapshot.charges[i] : Math.min(previousRawCharge, capacity);
             long stored = Math.min(remainingEnergy, capacity);
+            long resultingCharge = previousRawCharge - previousCharge + stored;
             if (stored != previousCharge) {
-                setSafeCharge(component, loc, data, stored, capacity);
+                setSafeCharge(component, loc, data, resultingCharge, Math.max(capacity, previousRawCharge));
             }
-            VanillaPowerStateBridge.sync(loc, stored > 0);
+            VanillaPowerStateBridge.sync(loc, resultingCharge > 0);
             remainingEnergy -= stored;
         }
 
@@ -429,13 +436,16 @@ public class EnergyNet extends Network implements HologramOwner {
 
             long capacity = component == cached
                     ? generatorStorageSnapshot.capacities[i]
-                    : getSafeCapacity(component, loc);
-            long previousCharge = component == cached
-                    ? generatorStorageSnapshot.charges[i]
-                    : getSafeCharge(component, loc, data, capacity);
+                    : (component.isChargeable(loc, data) ? getSafeCapacity(component, loc, data) : 0L);
+            long previousRawCharge = component == cached
+                    ? generatorStorageSnapshot.rawCharges[i]
+                    : getSafeStoredCharge(component, loc, data, capacity);
+            long previousCharge =
+                    component == cached ? generatorStorageSnapshot.charges[i] : Math.min(previousRawCharge, capacity);
             long stored = Math.min(remainingEnergy, capacity);
+            long resultingCharge = previousRawCharge - previousCharge + stored;
             if (stored != previousCharge) {
-                setSafeCharge(component, loc, data, stored, capacity);
+                setSafeCharge(component, loc, data, resultingCharge, Math.max(capacity, previousRawCharge));
             }
             remainingEnergy -= stored;
         }
@@ -478,12 +488,14 @@ public class EnergyNet extends Network implements HologramOwner {
                 }
 
                 long energy = Math.max(0L, provider.getGeneratedOutputLong(loc, data));
-                long storageCapacity = -1L;
+                long storageCapacity = 0L;
                 long storedCharge = 0L;
+                long rawStoredCharge = 0L;
 
-                if (provider.isChargeable()) {
-                    storageCapacity = getSafeCapacity(provider, loc);
-                    storedCharge = getSafeCharge(provider, loc, data, storageCapacity);
+                if (provider.isChargeable(loc, data)) {
+                    storageCapacity = getSafeCapacity(provider, loc, data);
+                    rawStoredCharge = getSafeStoredCharge(provider, loc, data, storageCapacity);
+                    storedCharge = Math.min(rawStoredCharge, storageCapacity);
                     energy = NumberUtils.flowSafeAddition(energy, storedCharge);
                 }
 
@@ -500,10 +512,7 @@ public class EnergyNet extends Network implements HologramOwner {
                         loc.getWorld().createExplosion(loc, 0F, false);
                     });
                 } else {
-                    if (storageCapacity < 0L) {
-                        storageCapacity = getSafeCapacity(provider, loc);
-                    }
-                    generatorStorageSnapshot.add(loc, provider, data, storageCapacity, storedCharge);
+                    generatorStorageSnapshot.add(loc, provider, data, storageCapacity, storedCharge, rawStoredCharge);
                     VanillaPowerStateBridge.sync(loc, energy > 0);
                     supply = NumberUtils.flowSafeAddition(supply, energy);
                 }
@@ -558,9 +567,10 @@ public class EnergyNet extends Network implements HologramOwner {
                 continue;
             }
 
-            long capacity = getSafeCapacity(component, loc);
-            long charge = getSafeCharge(component, loc, data, capacity);
-            capacitorStorageSnapshot.add(loc, component, data, capacity, charge);
+            long capacity = getSafeCapacity(component, loc, data);
+            long rawCharge = getSafeStoredCharge(component, loc, data, capacity);
+            long charge = Math.min(rawCharge, capacity);
+            capacitorStorageSnapshot.add(loc, component, data, capacity, charge, rawCharge);
             /*
              * The same capacitor is presented again after the EnergyNet transaction stores the
              * final charge. Avoid an intermediate player-head state write for the pre-consumption
@@ -584,9 +594,10 @@ public class EnergyNet extends Network implements HologramOwner {
         transportPowered = powered;
         // Stagger the first revalidation by regulator position; afterward, schedule from the
         // actual last check. A 20-tick block ticker must never miss every periodic check.
-        nextTransportStateRevalidateTick = gameTime + (nextTransportStateRevalidateTick < 0L
-                ? 1L + Math.floorMod(regulator.hashCode(), TRANSPORT_STATE_REVALIDATE_INTERVAL)
-                : TRANSPORT_STATE_REVALIDATE_INTERVAL);
+        nextTransportStateRevalidateTick = gameTime
+                + (nextTransportStateRevalidateTick < 0L
+                        ? 1L + Math.floorMod(regulator.hashCode(), TRANSPORT_STATE_REVALIDATE_INTERVAL)
+                        : TRANSPORT_STATE_REVALIDATE_INTERVAL);
 
         if (isEnergyLocationAccessible(regulator)) {
             VanillaPowerStateBridge.sync(regulator, powered);
@@ -610,9 +621,10 @@ public class EnergyNet extends Network implements HologramOwner {
                 && location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4);
     }
 
-    private long getSafeCapacity(@Nonnull EnergyNetComponent component, @Nonnull Location loc) {
+    private long getSafeCapacity(
+            @Nonnull EnergyNetComponent component, @Nonnull Location loc, @Nonnull ASlimefunDataContainer data) {
         try {
-            return Math.max(0L, component.getCapacityLong());
+            return Math.max(0L, component.getCapacityLong(loc, data));
         } catch (Exception | LinkageError throwable) {
             reportComponentFailure(component, loc, throwable);
             return 0L;
@@ -624,12 +636,20 @@ public class EnergyNet extends Network implements HologramOwner {
             @Nonnull Location loc,
             @Nonnull ASlimefunDataContainer data,
             long capacity) {
+        return Math.min(getSafeStoredCharge(component, loc, data, capacity), capacity);
+    }
+
+    private long getSafeStoredCharge(
+            @Nonnull EnergyNetComponent component,
+            @Nonnull Location loc,
+            @Nonnull ASlimefunDataContainer data,
+            long capacity) {
         if (capacity <= 0) {
             return 0L;
         }
 
         try {
-            return NumberUtils.clamp(0L, component.getChargeLong(loc, data), capacity);
+            return Math.max(0L, component.getChargeLong(loc, data));
         } catch (Exception | LinkageError throwable) {
             reportComponentFailure(component, loc, throwable);
             return 0L;
@@ -708,17 +728,14 @@ public class EnergyNet extends Network implements HologramOwner {
 
         if (demand > supply) {
             String netLoss = NumberUtils.getCompactDouble((double) demand - supply);
-            updateHologram(
-                    location.getBlock(), "&4&l- &c" + netLoss + " &7J &e\u26A1", data::isPendingRemove);
+            updateHologram(location.getBlock(), "&4&l- &c" + netLoss + " &7J &e\u26A1", data::isPendingRemove);
         } else {
             String netGain = NumberUtils.getCompactDouble((double) supply - demand);
-            updateHologram(
-                    location.getBlock(), "&2&l+ &a" + netGain + " &7J &e\u26A1", data::isPendingRemove);
+            updateHologram(location.getBlock(), "&2&l+ &a" + netGain + " &7J &e\u26A1", data::isPendingRemove);
         }
     }
 
-    private boolean shouldRefreshHologram(
-            @Nonnull Location location, int mode, long supply, long demand) {
+    private boolean shouldRefreshHologram(@Nonnull Location location, int mode, long supply, long demand) {
         long gameTime = location.getWorld().getGameTime();
 
         if (hologramMode == mode
