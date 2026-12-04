@@ -326,14 +326,19 @@ class EnergyNetLocationStorageTest {
     }
 
     private long collect(SourceKind kind) throws Throwable {
-        return (long)
-                (kind == SourceKind.CAPACITOR
-                        ? invoke("tickAllCapacitors", new Class<?>[0])
-                        : invoke("tickAllGenerators", new Class<?>[] {boolean.class}, false));
+        EnergyNetBalance balance = new EnergyNetBalance();
+        if (kind == SourceKind.CAPACITOR) {
+            invoke("tickAllCapacitors", new Class<?>[] {EnergyNetBalance.class}, balance);
+        } else {
+            invoke("tickAllGenerators", new Class<?>[] {boolean.class, EnergyNetBalance.class}, false, balance);
+        }
+        return balance.saturatedValue();
     }
 
     private void store(long remainder) throws Throwable {
-        invoke("storeRemainingEnergy", new Class<?>[] {long.class}, remainder);
+        EnergyNetBalance balance = new EnergyNetBalance();
+        balance.add(remainder);
+        invoke("storeRemainingEnergy", new Class<?>[] {EnergyNetBalance.class}, balance);
     }
 
     private Object invoke(String name, Class<?>[] parameters, Object... arguments) throws Throwable {

@@ -78,6 +78,7 @@ def main() -> int:
     classification = compact(method_body(source, "onClassificationChange"))
     generators = compact(method_body(source, "tickAllGenerators"))
     capacitors = compact(method_body(source, "tickAllCapacitors"))
+    distribution = compact(method_body(source, "distributeEnergy"))
     storage = compact(method_body(source, "storeRemainingEnergy"))
     transport = compact(method_body(source, "syncNetworkTransportState"))
     transport_due = compact(method_body(source, "isTransportRefreshDue"))
@@ -93,12 +94,29 @@ def main() -> int:
 
     # Preserve the established network transaction order: collect supply, satisfy consumers,
     # then place the leftover back into network storage.
-    require(tick, "tickAllGenerators(profileGenerators)", "generator supply phase")
-    require(tick, "tickAllCapacitors()", "capacitor supply phase")
-    require(tick, "for (Map.Entry<Location, EnergyNetComponent> entry : consumers.entrySet())", "consumer phase")
+    require(tick, "tickAllGenerators(profileGenerators, remainingEnergy)", "generator supply phase")
+    require(tick, "tickAllCapacitors(remainingEnergy)", "capacitor supply phase")
+    require(tick, "distributeEnergy(remainingEnergy)", "consumer phase")
+    require(distribution, "for (Map.Entry<Location, EnergyNetComponent> entry : consumers.entrySet())", "consumer traversal")
     require(tick, "storeRemainingEnergy(remainingEnergy)", "leftover storage phase")
-    require_before(tick, "tickAllGenerators(profileGenerators)", "for (Map.Entry<Location, EnergyNetComponent> entry : consumers.entrySet())", "supply before consumers")
-    require_before(tick, "for (Map.Entry<Location, EnergyNetComponent> entry : consumers.entrySet())", "storeRemainingEnergy(remainingEnergy)", "consumers before leftover storage")
+    require_before(tick, "tickAllGenerators(profileGenerators, remainingEnergy)", "tickAllCapacitors(remainingEnergy)", "generator collection before capacitor collection")
+    require_before(tick, "tickAllCapacitors(remainingEnergy)", "distributeEnergy(remainingEnergy)", "supply before consumers")
+    require_before(tick, "distributeEnergy(remainingEnergy)", "storeRemainingEnergy(remainingEnergy)", "consumers before leftover storage")
+
+    # Aggregate energy can exceed one component's signed-long range. Presentation may saturate,
+    # but collection and both allocation phases must share the exact reusable transaction balance.
+    require(source_compact, "private final EnergyNetBalance remainingEnergy = new EnergyNetBalance()", "reused exact energy balance")
+    require(tick, "remainingEnergy.clear()", "transaction balance cleanup")
+    require(generators, "supply.add(energy)", "exact generator output collection")
+    require(generators, "supply.add(storedCharge)", "separate exact generator buffer collection")
+    require(capacitors, "supply.add(charge)", "exact capacitor collection")
+    require_absent(generators, "NumberUtils.flowSafeAddition", "saturated generator supply")
+    require_absent(capacitors, "NumberUtils.flowSafeAddition", "saturated capacitor supply")
+    require(distribution, "remainingEnergy.take(availableSpace)", "exact bounded consumer allocation")
+    require(storage, "remainingEnergy.take(capacity)", "exact bounded remainder storage")
+    require_absent(distribution, "remainingEnergy.saturatedValue()", "presentation balance used for consumer allocation")
+    require_absent(storage, "remainingEnergy.saturatedValue()", "presentation balance used for storage allocation")
+    require_before(storage, "i < capacitorStorageSnapshot.size", "i < generatorStorageSnapshot.size", "capacitor refill before generator buffers")
 
     # Profiling must remain absent from the normal hot path while requested samples still close
     # generator entries across early-exit paths and exclude their elapsed time from the regulator.
@@ -196,7 +214,7 @@ def main() -> int:
 
     # Cached node identities can become stale between topology updates. Every active type must
     # re-resolve against the current Slimefun id before state is read or written.
-    require(tick, "resolveLiveComponent( loc, entry.getValue(), data.getSfId(), EnergyNetComponentType.CONSUMER, consumers)", "consumer identity refresh")
+    require(distribution, "resolveLiveComponent( loc, entry.getValue(), data.getSfId(), EnergyNetComponentType.CONSUMER, consumers)", "consumer identity refresh")
     require(capacitors, "resolveLiveComponent( loc, entry.getValue(), data.getSfId(), EnergyNetComponentType.CAPACITOR, capacitors)", "capacitor identity refresh")
     require(storage, "EnergyNetComponentType.CAPACITOR, capacitors", "capacitor identity refresh before storage")
     require(generators, "resolveLiveGenerator(loc, provider, data.getSfId())", "generator identity refresh")
@@ -206,7 +224,7 @@ def main() -> int:
 
     # Data that has not finished loading must be requested and skipped rather than treated as
     # zero and overwritten.
-    require(tick, "if (!data.isDataLoaded()) { StorageCacheUtils.requestLoad(data); continue; }", "consumer load guard")
+    require(distribution, "if (!data.isDataLoaded()) { StorageCacheUtils.requestLoad(data); continue; }", "consumer load guard")
     require(capacitors, "if (!data.isDataLoaded()) { StorageCacheUtils.requestLoad(data); continue; }", "capacitor load guard")
     require(generators, "if (!data.isDataLoaded()) { StorageCacheUtils.requestLoad(data); continue; }", "generator load guard")
     require(storage, "StorageCacheUtils.requestLoad(data)", "storage load guard")
@@ -216,7 +234,7 @@ def main() -> int:
     # every capacitor and generator later in that same tick.
     require(source_compact, "EnergyStorageSnapshot", "reusable energy-source storage snapshots")
     require(capacitors, "capacitorStorageSnapshot.add(loc, component, data, capacity, charge, rawCharge)", "capacitor storage snapshot")
-    require(generators, "generatorStorageSnapshot.add(loc, provider, data, storageCapacity, storedCharge, rawStoredCharge)", "generator storage snapshot")
+    require(re.sub(r"\s+", "", generators), "generatorStorageSnapshot.add(loc,provider,data,storageCapacity,storedCharge,rawStoredCharge)", "generator storage snapshot")
     require(source_compact, "private long[] charges", "source charge snapshot")
     require(storage, "capacitorStorageSnapshot.containers[i]", "cached capacitor data reuse")
     require(storage, "generatorStorageSnapshot.containers[i]", "cached generator data reuse")
@@ -252,7 +270,7 @@ def main() -> int:
     require(generators, "provider.isChargeable(loc, data)", "location-aware generator storage admission")
     require(capacitors, "getSafeStoredCharge(component, loc, data, capacity)", "original capacitor stored charge")
     require(capacitors, "Math.min(rawCharge, capacity)", "bounded capacitor transferable supply")
-    require(tick, "getSafeCharge(component, loc, data, capacity)", "bounded consumer charge")
+    require(distribution, "getSafeCharge(component, loc, data, capacity)", "bounded consumer charge")
 
     # Direct location-only charge reads/writes can race storage reloads and bypass the already
     # validated data container. Keep EnergyNet on the loaded-container path.
