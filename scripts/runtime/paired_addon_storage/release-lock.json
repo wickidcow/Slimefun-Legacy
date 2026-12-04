@@ -5,28 +5,28 @@
   "addons": {
     "networks": {
       "repository": "wickidcow/SF_NetworksExp",
-      "source": "9757e25a9e7f63588c7d94813dd02323bf3054d9",
-      "tree": "eb8595f2fbcf8d1a02a10f5122b91d41ece7f260",
+      "source": "5fa275898e5365b3c25f1b42e2d8de170f87f289",
+      "tree": "1793cc05fabfd8062e74c531f18b29899d2b4d60",
       "plugin": "Networks",
-      "version": "1.0.68",
-      "jar": "build/libs/SF_Networks1.0.68.jar",
+      "version": "1.0.69",
+      "jar": "build/libs/SF_Networks1.0.69.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.68/SF_Networks1.0.68.jar",
-        "bytes": 1685177,
-        "sha256": "04284122540edffd9dbc3f204e568cbef6584254a897ab8b70aaed997de040d6"
+        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.69/SF_Networks1.0.69.jar",
+        "bytes": 1691355,
+        "sha256": "997de1d02b66b3a73427ab0ab4201bb759399f7da43320b8de09a81d35bba460"
       }
     },
     "ie2": {
       "repository": "wickidcow/SF_InfinityExpansion2",
-      "source": "5ef7e82dc745f0e27bfc33717ab55e012e9ce567",
-      "tree": "911eaf65760499dc5b24a601a9d01acf9f39156d",
+      "source": "870ee0e23d1b75f9c25e967cbc3123f2a41ebd24",
+      "tree": "98017a95894d524dc18fad957aeebc9863d384a9",
       "plugin": "InfinityExpansion2",
-      "version": "2.0.23",
-      "jar": "build/libs/SF_InfinityExpansion2.0.23.jar",
+      "version": "2.0.24",
+      "jar": "build/libs/SF_InfinityExpansion2.0.24.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.23/SF_InfinityExpansion2.0.23.jar",
-        "bytes": 1798848,
-        "sha256": "afab1658978fb2e77290d754589bb6eef9602eb151e542b91743f32a56ad0094"
+        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.24/SF_InfinityExpansion2.0.24.jar",
+        "bytes": 1804283,
+        "sha256": "2f710d8c00eed6efa329d1e0e5ae9ee8622f936335acfdd4c04df05a7cb39840"
       }
     }
   },

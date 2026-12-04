@@ -63,6 +63,8 @@ MAGIC_RELEASES = {
     158: ("c0f24273e2a5a6c59830994aed52fcf776cb024e", "SF_MagicExpansion1.1.21.jar"),
     # Only FluffyMachines advances in r159; preserve the exact reviewed Magic release.
     159: ("c0f24273e2a5a6c59830994aed52fcf776cb024e", "SF_MagicExpansion1.1.21.jar"),
+    # r160 adopts the distinct official fishing successor without relabelling older receipts.
+    160: ("015fe33d409f873fb1d31f0a09734f89277edf31", "SF_MagicExpansion1.1.23.jar"),
 }
 MAGIC_VERSIONS = {
     137: "1.1.13",
@@ -88,6 +90,7 @@ MAGIC_VERSIONS = {
     157: "1.1.20",
     158: "1.1.21",
     159: "1.1.21",
+    160: "1.1.23",
 }
 DIRECTORIES = {"full-stack-1.21.11", "full-stack-26.2", "full-stack-26.3", "full-stack-purpur-26.3"}
 PLUGIN = "BlackMarketRestartProbe"
@@ -149,10 +152,10 @@ def validate_fixture(work: Path, bundle: Path) -> dict:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
         revision = manifest.get("bundle_revision")
         if type(revision) is not int or revision not in MAGIC_RELEASES:
-            raise RuntimeError("This exact-source probe requires candidate r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159")
+            raise RuntimeError("This exact-source probe requires candidate r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
         magic_commit, magic_jar = MAGIC_RELEASES[revision]
         rows = manifest.get("addons", [])
-        expected_addons = 45 if revision in (157, 158, 159) or revision < 153 else 44
+        expected_addons = 45 if revision in (157, 158, 159, 160) or revision < 153 else 44
         if len(rows) != expected_addons or len({r["repository"] for r in rows}) != expected_addons:
             raise RuntimeError(f"Expected {expected_addons} unique canonical addon repositories")
         if len({r["jar"] for r in rows}) != expected_addons:
