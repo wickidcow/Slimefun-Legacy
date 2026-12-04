@@ -54,8 +54,7 @@ final class DoctorLiveItemUpdate {
     private static final long PLAN_TTL_MILLIS = 60_000L;
     private static final NamespacedKey SLIMEFUN_ID = new NamespacedKey("slimefun", "slimefun_item");
     private static final Map<UUID, SavedPlan> PLANS = new ConcurrentHashMap<>();
-    private static final Map<UUID, DoctorLiveInventoryRollback.Plan> ROLLBACK_PLANS =
-            new ConcurrentHashMap<>();
+    private static final Map<UUID, DoctorLiveInventoryRollback.Plan> ROLLBACK_PLANS = new ConcurrentHashMap<>();
 
     private DoctorLiveItemUpdate() {}
 
@@ -72,16 +71,25 @@ final class DoctorLiveItemUpdate {
                 UUID receipt = UUID.fromString(args[4]);
                 int slot = Integer.parseInt(args[5]);
                 var plan = DoctorLiveInventoryRollback.preview(
-                        player.getInventory(), plugin.getDataFolder().toPath(), operator, receipt, slot,
-                        DoctorLiveItemUpdate::registeredTemplate, System.currentTimeMillis());
+                        player.getInventory(),
+                        plugin.getDataFolder().toPath(),
+                        operator,
+                        receipt,
+                        slot,
+                        DoctorLiveItemUpdate::registeredTemplate,
+                        System.currentTimeMillis());
                 if (ROLLBACK_PLANS.size() >= MAX_PLANS) {
                     throw new IOException("Too many pending operator rollback previews");
                 }
                 ROLLBACK_PLANS.put(operator, plan);
-                send(player, "&6Postrestart live-batch recovery preview &8| &7Slot: &e" + slot
-                        + " &8| &7Original receipt: &e" + receipt);
-                send(player, "&7Only the backed-up historical styling can be restored; "
-                        + "the complete player storage, typed data, Slimefun ID and count are bound.");
+                send(
+                        player,
+                        "&6Postrestart live-batch recovery preview &8| &7Slot: &e" + slot
+                                + " &8| &7Original receipt: &e" + receipt);
+                send(
+                        player,
+                        "&7Only the backed-up historical styling can be restored; "
+                                + "the complete player storage, typed data, Slimefun ID and count are bound.");
                 send(player, "&cPreview expires in 60 seconds. Back up the server first.");
                 send(player, "&6/sf doctor identity live rollback-confirm");
             } catch (IOException | RuntimeException exception) {
@@ -177,19 +185,27 @@ final class DoctorLiveItemUpdate {
             }
             try {
                 var restored = DoctorLiveInventoryRollback.confirm(
-                        player.getInventory(), plugin.getDataFolder().toPath(), owner,
-                        plan, DoctorLiveItemUpdate::registeredTemplate, now);
-                send(player, "&aRestored old presentation in slot &e" + restored.slot()
-                        + " &awith the exact original amount and typed item data.");
+                        player.getInventory(),
+                        plugin.getDataFolder().toPath(),
+                        owner,
+                        plan,
+                        DoctorLiveItemUpdate::registeredTemplate,
+                        now);
+                send(
+                        player,
+                        "&aRestored old presentation in slot &e" + restored.slot()
+                                + " &awith the exact original amount and typed item data.");
                 send(player, "&7Historical original receipt: &e" + restored.originalReceipt());
-                send(player, "&7New backup of the previously updated stack: &e"
-                        + restored.updatedBackupReceipt());
+                send(player, "&7New backup of the previously updated stack: &e" + restored.updatedBackupReceipt());
                 send(player, "&cBoth native receipts are retained; no chest, shop or machine was changed.");
             } catch (IOException | RuntimeException exception) {
-                send(player, "&cRollback refused or interrupted. Confirm inventory and private backups; "
-                        + "no unrelated slot is intentionally changed.");
-                plugin.getLogger().warning("Operator inventory receipt rollback interrupted: "
-                        + exception.getClass().getSimpleName());
+                send(
+                        player,
+                        "&cRollback refused or interrupted. Confirm inventory and private backups; "
+                                + "no unrelated slot is intentionally changed.");
+                plugin.getLogger()
+                        .warning("Operator inventory receipt rollback interrupted: "
+                                + exception.getClass().getSimpleName());
             }
             return;
         }
@@ -219,17 +235,27 @@ final class DoctorLiveItemUpdate {
             try {
                 Preview preview = preview(player.getInventory(), DoctorLiveItemUpdate::registeredTemplate);
                 send(player, "&6Live Slimefun Item Compatibility &8(OP-only, player inventory)");
-                send(player, "&7Inspected slots: &e" + preview.scannedSlots()
-                        + " &8| &7Mismatched registered stacks: &e" + preview.mismatched());
-                send(player, "&7Safe style-only candidates: &a" + preview.eligible()
-                        + " &8| &7Refused/unknown: &e" + preview.refused());
-                send(player, "&7Blank-lore layout: &e" + preview.blankLoreOnly()
-                        + " &8| &7Meaningful text: &e" + preview.meaningfulText()
-                        + " &8| &7Non-presentation data: &e" + preview.functionalMetadata()
-                        + " &8| &7Unknown IDs: &e" + preview.unknownIds());
-                send(player, "&7Batch size: &e" + preview.entries().size()
-                        + " &8| &7Additional safe candidates: &e"
-                        + Math.max(0, preview.eligible() - preview.entries().size()));
+                send(
+                        player,
+                        "&7Inspected slots: &e" + preview.scannedSlots() + " &8| &7Mismatched registered stacks: &e"
+                                + preview.mismatched());
+                send(
+                        player,
+                        "&7Safe style-only candidates: &a" + preview.eligible() + " &8| &7Refused/unknown: &e"
+                                + preview.refused());
+                send(
+                        player,
+                        "&7Blank-lore layout: &e" + preview.blankLoreOnly()
+                                + " &8| &7Meaningful text: &e" + preview.meaningfulText()
+                                + " &8| &7Non-presentation data: &e" + preview.functionalMetadata()
+                                + " &8| &7Unknown IDs: &e" + preview.unknownIds());
+                send(
+                        player,
+                        "&7Batch size: &e" + preview.entries().size()
+                                + " &8| &7Additional safe candidates: &e"
+                                + Math.max(
+                                        0,
+                                        preview.eligible() - preview.entries().size()));
                 if (preview.entries().isEmpty()) {
                     send(player, "&eNo proven style-only updates available; nothing changed.");
                     send(player, "&8Old meaningful names/lore and unverified typed data are not rewritten.");
@@ -252,20 +278,28 @@ final class DoctorLiveItemUpdate {
             }
             try {
                 List<Receipt> receipts = apply(
-                        player.getInventory(), saved.preview(), DoctorLiveItemUpdate::registeredTemplate,
-                        plugin.getDataFolder().toPath(), owner);
-                send(player, "&aUpdated &e" + receipts.size()
-                        + " &aeligible live inventory stack(s). Original bytes verified on disk.");
+                        player.getInventory(),
+                        saved.preview(),
+                        DoctorLiveItemUpdate::registeredTemplate,
+                        plugin.getDataFolder().toPath(),
+                        owner);
+                send(
+                        player,
+                        "&aUpdated &e" + receipts.size()
+                                + " &aeligible live inventory stack(s). Original bytes verified on disk.");
                 for (Receipt receipt : receipts) {
                     send(player, "&7Slot &e" + receipt.slot() + " &8| &7Private backup receipt: &e" + receipt.id());
                 }
                 send(player, "&cKeep these backups. Chests, machines and QuickShop templates were not changed.");
-                send(player, "&ePostrestart player-slot recovery: "
-                        + "/sf doctor identity live rollback-preview <receipt> <slot>");
+                send(
+                        player,
+                        "&ePostrestart player-slot recovery: "
+                                + "/sf doctor identity live rollback-preview <receipt> <slot>");
             } catch (IOException | RuntimeException exception) {
                 send(player, "&cLive item update was refused or interrupted. Check inventory and private backups.");
-                plugin.getLogger().warning("Operator live-item batch refused; verify original item receipts: "
-                        + exception.getClass().getSimpleName());
+                plugin.getLogger()
+                        .warning("Operator live-item batch refused; verify original item receipts: "
+                                + exception.getClass().getSimpleName());
             }
             return;
         }
@@ -313,8 +347,7 @@ final class DoctorLiveItemUpdate {
                 }
                 BlockState state = location.getBlock().getState();
                 if (!(state instanceof Container container)
-                        || (state.getBlockData() instanceof Chest chest
-                                && chest.getType() != Chest.Type.SINGLE)
+                        || (state.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE)
                         || maySpanAnotherChunk(state.getBlockData(), location.getBlockX(), location.getBlockZ())) {
                     throw new IOException("Target is not a supported single physical container");
                 }
@@ -331,8 +364,12 @@ final class DoctorLiveItemUpdate {
                             + " &8| &cKeep recovery/containers PRIVATE. No chest/shop data changed.";
                 } else if (previewOnly) {
                     var report = DoctorContainerEvidenceEnvelope.assess(
-                            plugin.getDataFolder().toPath(), player.getUniqueId(), receiptId, binding,
-                            inventory, DoctorLiveItemUpdate::registeredTemplate);
+                            plugin.getDataFolder().toPath(),
+                            player.getUniqueId(),
+                            receiptId,
+                            binding,
+                            inventory,
+                            DoctorLiveItemUpdate::registeredTemplate);
                     message = "&6Original container receipt matches ALL slots &8| &7Scanned: &e"
                             + report.slots() + " &8| &7Style-only candidates: &a" + report.eligible()
                             + " &8| &7Refused/unknown: &e" + report.refused()
@@ -397,7 +434,11 @@ final class DoctorLiveItemUpdate {
                 UUID operator = player.getUniqueId();
                 if (create) {
                     var proposal = DoctorContainerTransactionJournal.begin(
-                            pluginFolder, operator, reference, binding, inventory,
+                            pluginFolder,
+                            operator,
+                            reference,
+                            binding,
+                            inventory,
                             DoctorLiveItemUpdate::registeredTemplate);
                     message = "&aPrivate proposed-container journal saved: &e" + proposal.id()
                             + " &8| &7Eligible style-only slots: &e" + proposal.changedSlots()
@@ -406,7 +447,11 @@ final class DoctorLiveItemUpdate {
                             + " &8| &cNO chest writes, apply or confirm are available.";
                 } else if (revalidate) {
                     var proposal = DoctorContainerTransactionJournal.revalidate(
-                            pluginFolder, operator, reference, binding, inventory,
+                            pluginFolder,
+                            operator,
+                            reference,
+                            binding,
+                            inventory,
                             DoctorLiveItemUpdate::registeredTemplate);
                     message = "&aSaved proposal still matches current templates and ALL original slots."
                             + " &8| &7Candidates: &e" + proposal.changedSlots()
@@ -422,12 +467,11 @@ final class DoctorLiveItemUpdate {
                             + " &8| &7Exact proposed candidate slots: &e" + report.appliedCandidates()
                             + " &8| &7Exact original candidate slots: &e" + report.originalCandidates()
                             + " &8| &7Unexpected changed slots: &e" + report.unexpectedSlots()
-                            + (report.expectedOnlyPartial()
-                                    ? " &8| &6EXPECTED-ONLY PARTIAL (still DIVERGED)"
-                                    : "")
+                            + (report.expectedOnlyPartial() ? " &8| &6EXPECTED-ONLY PARTIAL (still DIVERGED)" : "")
                             + " &8| &7Execution intent: &e"
                             + (report.attemptBlocked() ? "BLOCKED (present or unverifiable)" : "NO MARKER")
-                            + " &8| &7Local execution preflight: &e" + inspectLocalExecution(location, container, inventory)
+                            + " &8| &7Local execution preflight: &e"
+                            + inspectLocalExecution(location, container, inventory)
                             + " &8| &cDiagnostic ONLY; no resume, repair or rollback is authorized.";
                 }
             } catch (IOException | RuntimeException exception) {
@@ -452,8 +496,8 @@ final class DoctorLiveItemUpdate {
             // A registered shop integration is unresolved until its exact
             // location adapter can prove the target has no shop reference.
             var plugins = Bukkit.getPluginManager();
-            boolean shopPresent = plugins.getPlugin("QuickShop-Hikari") != null
-                    || plugins.getPlugin("QuickShop") != null;
+            boolean shopPresent =
+                    plugins.getPlugin("QuickShop-Hikari") != null || plugins.getPlugin("QuickShop") != null;
             var result = DoctorContainerLocalPreflight.inspect(
                     state, inventory, StorageCacheUtils.hasSlimefunBlock(location), shopPresent);
             if (result != DoctorContainerLocalPreflight.Result.LOCAL_CHECKS_ONLY) {
@@ -487,7 +531,8 @@ final class DoctorLiveItemUpdate {
                     if (!(state instanceof Container container)) {
                         message = "&eTarget is not a physical chest/barrel/container.";
                     } else if (maySpanAnotherChunk(state.getBlockData(), location.getBlockX(), location.getBlockZ())) {
-                        message = "&cBoundary double chest may span Folia regions; inspection refused. No items changed.";
+                        message =
+                                "&cBoundary double chest may span Folia regions; inspection refused. No items changed.";
                     } else if (state.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE) {
                         message = "&cDouble chest loot state is unverified; select a single container.";
                     } else if (DoctorContainerLocalPreflight.hasAttachedLootTable(container)) {
@@ -495,10 +540,8 @@ final class DoctorLiveItemUpdate {
                     } else {
                         Inventory inventory = container.getInventory();
                         ContainerPreimage preimage = captureContainerPreimage(inventory);
-                        Preview inspection = preview(
-                                inventory,
-                                DoctorLiveItemUpdate::registeredTemplate,
-                                MAX_CONTAINER_SCAN_SLOTS);
+                        Preview inspection =
+                                preview(inventory, DoctorLiveItemUpdate::registeredTemplate, MAX_CONTAINER_SCAN_SLOTS);
                         if (!containerUnchanged(inventory, preimage)) {
                             throw new IOException("Container changed while producing a diagnostic preview");
                         }
@@ -514,7 +557,8 @@ final class DoctorLiveItemUpdate {
                                 + " &8| &7NO chest/shop data changed.";
                         message += " &8| &7Different slots (0-based): &e"
                                 + inspection.differingSlots()
-                                + (inspection.mismatched() > inspection.differingSlots().size()
+                                + (inspection.mismatched()
+                                                > inspection.differingSlots().size()
                                         ? " &8(first " + MAX_SLOT_HINTS + " shown)"
                                         : "");
                     }
@@ -563,7 +607,8 @@ final class DoctorLiveItemUpdate {
                     if (!(state instanceof Container container)) {
                         message = "&cTarget is not a physical inventory container.";
                     } else if (maySpanAnotherChunk(state.getBlockData(), location.getBlockX(), location.getBlockZ())) {
-                        message = "&cBoundary double chest may span Folia regions; inspection refused. No data changed.";
+                        message =
+                                "&cBoundary double chest may span Folia regions; inspection refused. No data changed.";
                     } else if (state.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE) {
                         message = "&cDouble chest loot state is unverified; select a single container.";
                     } else if (DoctorContainerLocalPreflight.hasAttachedLootTable(container)) {
@@ -571,8 +616,8 @@ final class DoctorLiveItemUpdate {
                     } else {
                         SlotStatus status = classifyStoredSlot(
                                 container.getInventory(), slot, DoctorLiveItemUpdate::registeredTemplate);
-                        message = "&6Historical chest slot &e" + slot + " &8| &7Read-only classification: &e"
-                                + status + " &8| &7No data changed. No repair authorized.";
+                        message = "&6Historical chest slot &e" + slot + " &8| &7Read-only classification: &e" + status
+                                + " &8| &7No data changed. No repair authorized.";
                     }
                 }
             } catch (RuntimeException exception) {
@@ -592,8 +637,7 @@ final class DoctorLiveItemUpdate {
      * Bukkit setter fixture. Never equate matching visible text with permission
      * to rewrite metadata; classification cannot create a repair plan.
      */
-    static SlotStatus classifyStoredSlot(
-            Inventory inventory, int slot, Function<ItemStack, ItemStack> templates) {
+    static SlotStatus classifyStoredSlot(Inventory inventory, int slot, Function<ItemStack, ItemStack> templates) {
         if (slot < 0 || slot >= Math.min(inventory.getSize(), MAX_CONTAINER_SCAN_SLOTS)) {
             throw new IllegalArgumentException("Out-of-range physical container slot");
         }
@@ -747,10 +791,7 @@ final class DoctorLiveItemUpdate {
     static boolean maySpanAnotherChunk(BlockData data, int blockX, int blockZ) {
         return data instanceof Chest chest
                 && chest.getType() != Chest.Type.SINGLE
-                && ((blockX & 15) == 0
-                        || (blockX & 15) == 15
-                        || (blockZ & 15) == 0
-                        || (blockZ & 15) == 15);
+                && ((blockX & 15) == 0 || (blockX & 15) == 15 || (blockZ & 15) == 0 || (blockZ & 15) == 15);
     }
 
     /**
@@ -759,8 +800,8 @@ final class DoctorLiveItemUpdate {
      * No caller may promote this evidence operation into a repair preview.
      */
     static DoctorIdentityEvidenceExport.Evidence captureContainer(
-            Inventory inventory, int slot, Function<ItemStack, ItemStack> templates,
-            Path pluginFolder, UUID owner) throws IOException {
+            Inventory inventory, int slot, Function<ItemStack, ItemStack> templates, Path pluginFolder, UUID owner)
+            throws IOException {
         if (slot < 0 || slot >= Math.min(inventory.getSize(), MAX_CONTAINER_SCAN_SLOTS)) {
             throw new IOException("Out-of-range physical container evidence slot");
         }
@@ -771,7 +812,8 @@ final class DoctorLiveItemUpdate {
                 throw new IOException("Container slot does not contain a registered Slimefun item");
             }
             ItemStack template = templates.apply(original);
-            if (template == null || !sameRegisteredId(original, template)
+            if (template == null
+                    || !sameRegisteredId(original, template)
                     || DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(original, template)) {
                 throw new IOException("Unknown item or no historical mismatch to capture");
             }
@@ -805,7 +847,8 @@ final class DoctorLiveItemUpdate {
      * permission. This method makes no inventory, shop, or database writes.
      */
     static ContainerPreimage captureContainerPreimage(Inventory inventory) throws IOException {
-        if (inventory == null || inventory.getSize() < 1
+        if (inventory == null
+                || inventory.getSize() < 1
                 || inventory.getSize() > MAX_CONTAINER_SCAN_SLOTS
                 || inventory.getStorageContents().length != inventory.getSize()) {
             throw new IOException("Unsupported or oversized physical inventory layout");
@@ -817,12 +860,16 @@ final class DoctorLiveItemUpdate {
         }
         try {
             java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-            digest.update(java.nio.ByteBuffer.allocate(Integer.BYTES).putInt(first.length).array());
+            digest.update(java.nio.ByteBuffer.allocate(Integer.BYTES)
+                    .putInt(first.length)
+                    .array());
             for (int slot = 0; slot < first.length; slot++) {
                 byte[] item = first[slot];
-                digest.update(java.nio.ByteBuffer.allocate(Integer.BYTES).putInt(slot).array());
+                digest.update(
+                        java.nio.ByteBuffer.allocate(Integer.BYTES).putInt(slot).array());
                 digest.update(java.nio.ByteBuffer.allocate(Integer.BYTES)
-                        .putInt(item == null ? -1 : item.length).array());
+                        .putInt(item == null ? -1 : item.length)
+                        .array());
                 if (item != null) {
                     digest.update(item);
                 }
@@ -834,8 +881,7 @@ final class DoctorLiveItemUpdate {
     }
 
     static boolean containerUnchanged(Inventory inventory, ContainerPreimage expected) throws IOException {
-        return expected != null
-                && expected.equals(captureContainerPreimage(inventory));
+        return expected != null && expected.equals(captureContainerPreimage(inventory));
     }
 
     static byte[][] exactContainerSlots(Inventory inventory) throws IOException {
@@ -919,7 +965,8 @@ final class DoctorLiveItemUpdate {
                     differingSlots.add(slot);
                 }
                 ItemStack replacement = DoctorHistoricalStackRepair.prepare(old, template, template);
-                if (replacement == null || old.serializeAsBytes().length > MAX_STACK_BYTES
+                if (replacement == null
+                        || old.serializeAsBytes().length > MAX_STACK_BYTES
                         || replacement.serializeAsBytes().length > MAX_STACK_BYTES) {
                     refused++;
                     if (replacement == null) {
@@ -931,7 +978,8 @@ final class DoctorLiveItemUpdate {
                                 functionalMetadata++;
                             } else {
                                 var plain = DoctorIdentityCommand.inspectPlainPresentation(old, template);
-                                if (plain.nameSame() && !plain.loreSame()
+                                if (plain.nameSame()
+                                        && !plain.loreSame()
                                         && DoctorIdentityCommand.sameNonblankPlainLore(old, template)) {
                                     blankLoreOnly++;
                                 } else if (!presentation.plainTextSame()) {
@@ -960,8 +1008,17 @@ final class DoctorLiveItemUpdate {
                 refused++;
             }
         }
-        return new Preview(scanned, mismatched, eligible, refused, List.copyOf(entries),
-                blankLoreOnly, meaningfulText, functionalMetadata, unknownIds, List.copyOf(differingSlots));
+        return new Preview(
+                scanned,
+                mismatched,
+                eligible,
+                refused,
+                List.copyOf(entries),
+                blankLoreOnly,
+                meaningfulText,
+                functionalMetadata,
+                unknownIds,
+                List.copyOf(differingSlots));
     }
 
     /**
@@ -971,27 +1028,27 @@ final class DoctorLiveItemUpdate {
      * candidates when a synchronous inventory write fails.
      */
     static List<Receipt> apply(
-            Inventory inventory, Preview plan, Function<ItemStack, ItemStack> templates,
-            Path pluginFolder, UUID owner) throws IOException {
+            Inventory inventory, Preview plan, Function<ItemStack, ItemStack> templates, Path pluginFolder, UUID owner)
+            throws IOException {
         return applyWithBudget(inventory, plan, templates, pluginFolder, owner, MAX_BATCH_BYTES);
     }
 
     /** A testable, bounded budget; production always uses MAX_BATCH_BYTES. */
     static List<Receipt> applyWithBudget(
-            Inventory inventory, Preview plan, Function<ItemStack, ItemStack> templates,
-            Path pluginFolder, UUID owner, int maxBatchBytes) throws IOException {
+            Inventory inventory,
+            Preview plan,
+            Function<ItemStack, ItemStack> templates,
+            Path pluginFolder,
+            UUID owner,
+            int maxBatchBytes)
+            throws IOException {
         if (maxBatchBytes <= 0 || maxBatchBytes > MAX_BATCH_BYTES) {
             throw new IOException("Invalid live item backup byte budget");
         }
         if (plan.entries().isEmpty() || plan.entries().size() > MAX_UPDATES) {
             throw new IOException("Live item update plan is empty or oversized");
         }
-        // Preserve every ordinary storage, armor and offhand slot, not just
-        // the eight slots selected for the operator-approved update.
-        byte[][] originalInventory = snapshotFullInventory(inventory);
-        List<Prepared> prepared = new ArrayList<>();
         boolean[] selectedSlots = new boolean[MAX_SLOTS];
-        int totalOriginalBytes = 0;
         for (Entry entry : plan.entries()) {
             if (entry.slot() < 0 || entry.slot() >= Math.min(inventory.getStorageContents().length, MAX_SLOTS)) {
                 throw new IOException("Live item update slot is out of bounds");
@@ -1000,20 +1057,31 @@ final class DoctorLiveItemUpdate {
                 throw new IOException("Live item update plan repeats a slot");
             }
             selectedSlots[entry.slot()] = true;
+        }
+        // Preserve every ordinary storage, armor and offhand slot, not just
+        // the eight slots selected for the operator-approved update. Only the
+        // selected originals may be decoded and restored by this operation.
+        byte[][] originalInventory = snapshotFullInventory(inventory, selectedSlots);
+        List<Prepared> prepared = new ArrayList<>();
+        int totalOriginalBytes = 0;
+        for (Entry entry : plan.entries()) {
             ItemStack old = inventory.getItem(entry.slot());
             ItemStack template = old == null ? null : templates.apply(old);
-            if (template == null || !sameRegisteredId(old, template)
+            if (template == null
+                    || !sameRegisteredId(old, template)
                     || !entry.oldHash().equals(DoctorHistoricalStackRepair.fingerprint(old))
                     || !entry.templateHash().equals(DoctorHistoricalStackRepair.fingerprint(template))) {
                 throw new IOException("Live item update plan has stale or unknown source data");
             }
             ItemStack replacement = DoctorHistoricalStackRepair.prepare(old, template, template);
-            if (replacement == null || !entry.replacementHash().equals(DoctorHistoricalStackRepair.fingerprint(replacement))
+            if (replacement == null
+                    || !entry.replacementHash().equals(DoctorHistoricalStackRepair.fingerprint(replacement))
                     || !DoctorHistoricalStackRepair.matchesSavedBackup(old, replacement, template, template)) {
                 throw new IOException("Live item update candidate no longer passes strict Doctor verification");
             }
             byte[] oldBytes = old.serializeAsBytes();
-            if (oldBytes.length > MAX_STACK_BYTES || replacement.serializeAsBytes().length > MAX_STACK_BYTES
+            if (oldBytes.length > MAX_STACK_BYTES
+                    || replacement.serializeAsBytes().length > MAX_STACK_BYTES
                     || totalOriginalBytes > maxBatchBytes - oldBytes.length) {
                 throw new IOException("Live item update exceeds the bounded original-byte backup budget");
             }
@@ -1038,7 +1106,8 @@ final class DoctorLiveItemUpdate {
                 throw new IOException("Live inventory changed while saving backups");
             }
             ItemStack template = templates.apply(live);
-            if (template == null || !sameRegisteredId(live, template)
+            if (template == null
+                    || !sameRegisteredId(live, template)
                     || !item.entry().templateHash().equals(DoctorHistoricalStackRepair.fingerprint(template))) {
                 throw new IOException("Registered item template changed while saving backups");
             }
@@ -1046,7 +1115,7 @@ final class DoctorLiveItemUpdate {
 
         // Saving verified receipts involves disk I/O. If any unselected
         // player slot changed while saving, do not attempt even one write.
-        if (!sameSlotBytes(originalInventory, snapshotFullInventory(inventory))) {
+        if (!sameSlotBytes(originalInventory, snapshotFullInventory(inventory, selectedSlots))) {
             throw new IOException("Player inventory changed while saving live item backups");
         }
 
@@ -1058,12 +1127,12 @@ final class DoctorLiveItemUpdate {
                 // Revalidate the exact preimage immediately before EACH write,
                 // not only once after backup I/O.
                 ItemStack live = inventory.getItem(item.entry().slot());
-                if (live == null
-                        || !item.entry().oldHash().equals(DoctorHistoricalStackRepair.fingerprint(live))) {
+                if (live == null || !item.entry().oldHash().equals(DoctorHistoricalStackRepair.fingerprint(live))) {
                     throw new IOException("Live inventory slot changed during an earlier batch write");
                 }
                 ItemStack template = templates.apply(live);
-                if (template == null || !sameRegisteredId(live, template)
+                if (template == null
+                        || !sameRegisteredId(live, template)
                         || !item.entry().templateHash().equals(DoctorHistoricalStackRepair.fingerprint(template))) {
                     throw new IOException("Registered template changed during an earlier batch write");
                 }
@@ -1082,8 +1151,8 @@ final class DoctorLiveItemUpdate {
                 }
                 // A synchronous addon hook must not silently mutate an
                 // unrelated stack while Doctor repairs a different slot.
-                if (!unchangedOutsideSelected(originalInventory,
-                        snapshotFullInventory(inventory), selectedSlots)) {
+                if (!unchangedOutsideSelected(
+                        originalInventory, snapshotFullInventory(inventory, selectedSlots), selectedSlots)) {
                     throw new IOException("Unselected player inventory slot changed during live update");
                 }
             }
@@ -1096,8 +1165,8 @@ final class DoctorLiveItemUpdate {
                     throw new IOException("Live inventory final batch readback disagrees with verified replacement");
                 }
             }
-            if (!unchangedOutsideSelected(originalInventory,
-                    snapshotFullInventory(inventory), selectedSlots)) {
+            if (!unchangedOutsideSelected(
+                    originalInventory, snapshotFullInventory(inventory, selectedSlots), selectedSlots)) {
                 throw new IOException("Unselected player inventory slot changed during final live update validation");
             }
         } catch (RuntimeException | IOException failure) {
@@ -1107,7 +1176,9 @@ final class DoctorLiveItemUpdate {
                 try {
                     ItemStack observed = inventory.getItem(item.entry().slot());
                     if (observed != null
-                            && item.entry().replacementHash().equals(DoctorHistoricalStackRepair.fingerprint(observed))) {
+                            && item.entry()
+                                    .replacementHash()
+                                    .equals(DoctorHistoricalStackRepair.fingerprint(observed))) {
                         inventory.setItem(item.entry().slot(), ItemStack.deserializeBytes(item.oldBytes()));
                     }
                 } catch (RuntimeException ignored) {
@@ -1127,11 +1198,12 @@ final class DoctorLiveItemUpdate {
      * Its inventory is fully captured as well, but this method does not
      * expose any new chest-write command or automatic migration.
      */
-    private static byte[][] snapshotFullInventory(Inventory inventory) throws IOException {
+    private static byte[][] snapshotFullInventory(Inventory inventory, boolean[] selectedSlots) throws IOException {
         if (inventory instanceof PlayerInventory) {
-            return DoctorLiveInventoryRollback.snapshotStorage(inventory);
+            return DoctorLiveInventoryRollback.snapshotSelectedStorage(inventory, selectedSlots);
         }
-        if (inventory == null || inventory.getSize() < 9
+        if (inventory == null
+                || inventory.getSize() < 9
                 || inventory.getSize() > MAX_CONTAINER_SCAN_SLOTS
                 || inventory.getStorageContents().length != inventory.getSize()) {
             throw new IOException("Unsupported bounded native inventory fixture layout");
@@ -1149,8 +1221,7 @@ final class DoctorLiveItemUpdate {
             return false;
         }
         for (int slot = 0; slot < original.length; slot++) {
-            if ((slot >= selected.length || !selected[slot])
-                    && !Arrays.equals(original[slot], observed[slot])) {
+            if ((slot >= selected.length || !selected[slot]) && !Arrays.equals(original[slot], observed[slot])) {
                 return false;
             }
         }
@@ -1172,9 +1243,7 @@ final class DoctorLiveItemUpdate {
 
     private static ItemStack registeredTemplate(ItemStack old) {
         SlimefunItem registered = SlimefunItem.getByItem(old);
-        return registered != null && Objects.equals(registered.getId(), itemId(old))
-                ? registered.getItem()
-                : null;
+        return registered != null && Objects.equals(registered.getId(), itemId(old)) ? registered.getItem() : null;
     }
 
     private static boolean sameRegisteredId(ItemStack old, ItemStack template) {
@@ -1192,6 +1261,7 @@ final class DoctorLiveItemUpdate {
     }
 
     record Entry(int slot, String oldHash, String templateHash, String replacementHash) {}
+
     record Preview(
             int scannedSlots,
             int mismatched,
@@ -1203,8 +1273,12 @@ final class DoctorLiveItemUpdate {
             int functionalMetadata,
             int unknownIds,
             List<Integer> differingSlots) {}
+
     record Receipt(int slot, UUID id) {}
+
     record ContainerPreimage(int slots, String sha256) {}
+
     private record SavedPlan(Preview preview, long expiresAtMillis) {}
+
     private record Prepared(Entry entry, byte[] oldBytes, ItemStack replacement) {}
 }

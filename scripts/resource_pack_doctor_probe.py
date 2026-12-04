@@ -478,6 +478,10 @@ def main() -> None:
             if not marker.is_file():
                 raise RuntimeError("Postrestart owner-scoped Doctor receipt test did not complete")
             print(marker.read_text().strip(), flush=True)
+            batch_marker = proof / "player-identity-batch.pass"
+            if not batch_marker.is_file():
+                raise RuntimeError("Native player batch and receipt conservation test did not complete")
+            print(batch_marker.read_text().strip(), flush=True)
             probe(process, 2, "player-cancel-open")
             probe(process, 2, "player-open")
             probe(process, 2, "player-cancel-pickup")
@@ -498,16 +502,21 @@ def main() -> None:
         probe(process, 3, "restarted")
         if args.protocol_module:
             client, client_log = connect_player(process, 3, "restart")
+            batch_marker = proof / "player-identity-batch-restart.pass"
+            if not batch_marker.is_file():
+                raise RuntimeError("Native player batch receipt recovery did not pass after JVM restart")
+            print(batch_marker.read_text().strip(), flush=True)
             disconnect_player(client, client_log, process, 3)
         stop(process, log)
         result = "Native resource-pack Doctor probe PASS\ncore SHA-256: " + hashlib.sha256(core.read_bytes()).hexdigest()
         result += "\nserver SHA-256: " + hashlib.sha256((root / "server.jar").read_bytes()).hexdigest() + "\n"
-        (root / "PASS.txt").write_text(result)
         evidence = {
             "result": "PASS", "boots": 3, "folia_ownership_checks": args.expect_folia,
             "connected_player_checks": bool(args.protocol_module),
             "container_single_use_attempt_restart": "PASS",
             "doctor_owner_receipt_postrestart": "PASS" if args.protocol_module else "NOT_TESTED",
+            "doctor_batch_unrelated_native_bytes": "PASS" if args.protocol_module else "NOT_TESTED",
+            "doctor_batch_receipt_postrestart": "PASS" if args.protocol_module else "NOT_TESTED",
             "core_paxel_player_craft": "PASS" if args.verify_paxel_player else "NOT_TESTED",
             "core_paxel_survival_guide": "PASS" if args.verify_paxel_player else "NOT_TESTED",
             "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
@@ -524,11 +533,36 @@ def main() -> None:
                 for name in ("identity-crafted-wire.bin", "identity-given-wire.bin",
                              "identity-produced-carbon.bin", "identity-produced-compressed-carbon.bin")
             }
+            # Export only this fixture's synthetic batch receipts, never the
+            # entire recovery folder or unrelated private inventory captures.
+            batch_captures = {}
+            batch_receipts = []
+            for slot in (4, 17):
+                names = [f"doctor-batch-original-{slot}.bin", f"doctor-batch-updated-{slot}.bin",
+                         f"doctor-batch-original-receipt-{slot}.bin", f"doctor-batch-receipt-{slot}.txt"]
+                for phase in ("join", "restart"):
+                    names.extend([f"doctor-batch-after-receipt-{phase}-{slot}.bin",
+                                  f"doctor-batch-after-receipt-{phase}-{slot}.txt"])
+                captures = {name: (proof / name).read_bytes() for name in names}
+                original = captures[f"doctor-batch-original-{slot}.bin"]
+                updated = captures[f"doctor-batch-updated-{slot}.bin"]
+                if (original != captures[f"doctor-batch-original-receipt-{slot}.bin"]
+                        or any(updated != captures[f"doctor-batch-after-receipt-{phase}-{slot}.bin"]
+                               for phase in ("join", "restart"))):
+                    raise RuntimeError("Synthetic batch receipt bytes differ from the captured stack")
+                batch_captures.update({name: hashlib.sha256(data).hexdigest() for name, data in captures.items()})
+                batch_receipts.extend(data.decode("utf-8").strip()
+                                      for name, data in captures.items() if name.endswith(".txt"))
+            if len(set(batch_receipts)) != 6 or any(not re.fullmatch(
+                    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", receipt) for receipt in batch_receipts):
+                raise RuntimeError("Synthetic batch operations did not retain six distinct receipt identifiers")
+            evidence["doctor_batch_captures_sha256"] = batch_captures
         (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         subprocess.run(["python3", str(repo / "scripts/identity_coverage.py"),
                         "--registry", str(proof / "identity-registry.json"), "--core", str(core),
                         "--server", str(root / "server.jar"), "--output", str(root / "identity-coverage.json"),
                         "--native-evidence", str(root / "evidence.json"), "--captures-dir", str(proof)], check=True)
+        (root / "PASS.txt").write_text(result)
         print(result, flush=True)
     finally:
         for client in clients:

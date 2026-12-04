@@ -262,6 +262,8 @@ jobs:
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-clone.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-style-audit-*.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-translation-components/*.bin
+            ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/doctor-batch-*.bin
+            ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/doctor-batch-*.txt
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/*.pass
           if-no-files-found: warn
       - name: Upload original IE2 producer and restart evidence

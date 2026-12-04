@@ -98,6 +98,9 @@ final class ResourcePackPlayerProbe implements Listener {
                     }
                     verifyStoredOutputs(player);
                     if (stage.equals("join")) verifyHistoricalRepairRestart(player);
+                    if (stage.equals("join") || stage.equals("restart")) {
+                        DoctorBatchPlayerProbe.verify(plugin, player, stage.equals("restart"));
+                    }
                     plugin.pass("player-" + stage);
                 });
             }

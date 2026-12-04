@@ -62,7 +62,7 @@ final class DoctorLiveInventoryRollback {
             throw new IOException("Invalid operator-owned player storage slot recovery");
         }
 
-        byte[][] beforeSlots = snapshotStorage(inventory);
+        byte[][] beforeSlots = snapshotTargetStorage(inventory, slot);
         String beforeHash = DoctorContainerMigrationPreflight.hashSlots(beforeSlots);
         ItemStack original = DoctorHistoricalStackRepair.readVerifiedBackup(pluginFolder, operator, receipt);
         byte[] originalBytes = original.serializeAsBytes();
@@ -81,7 +81,7 @@ final class DoctorLiveInventoryRollback {
                 || !DoctorHistoricalStackRepair.matchesSavedBackup(original, updated, template, template)) {
             throw new IOException("Saved original is not the strict style-only predecessor of this exact slot");
         }
-        if (!sameSlots(beforeSlots, snapshotStorage(inventory))) {
+        if (!sameSlots(beforeSlots, snapshotTargetStorage(inventory, slot))) {
             throw new IOException("Player inventory changed during rollback preview");
         }
         return new Plan(
@@ -119,7 +119,7 @@ final class DoctorLiveInventoryRollback {
             throw new IOException("Backup, current item, registered template or another inventory slot changed");
         }
 
-        byte[][] beforeSlots = snapshotStorage(inventory);
+        byte[][] beforeSlots = snapshotTargetStorage(inventory, plan.slot());
         if (!plan.inventorySha256().equals(DoctorContainerMigrationPreflight.hashSlots(beforeSlots))) {
             throw new IOException("Full player storage changed before restore");
         }
@@ -137,7 +137,8 @@ final class DoctorLiveInventoryRollback {
                 DoctorHistoricalStackRepair.readVerifiedBackup(pluginFolder, operator, updatedReceipt);
         if (!Arrays.equals(updatedBytes, verifiedUpdated.serializeAsBytes())
                 || !plan.inventorySha256()
-                        .equals(DoctorContainerMigrationPreflight.hashSlots(snapshotStorage(inventory)))) {
+                        .equals(DoctorContainerMigrationPreflight.hashSlots(
+                                snapshotTargetStorage(inventory, plan.slot())))) {
             throw new IOException("Player inventory changed while persisting rollback safety backup");
         }
         // No disk I/O or external plugin callback occurs between this final
@@ -150,7 +151,7 @@ final class DoctorLiveInventoryRollback {
             }
             attempted = true;
             inventory.setItem(plan.slot(), ItemStack.deserializeBytes(originalBytes));
-            byte[][] observed = snapshotStorage(inventory);
+            byte[][] observed = snapshotTargetStorage(inventory, plan.slot());
             if (!Arrays.equals(originalBytes, observed[plan.slot()])) {
                 throw new IOException("Restored player slot failed native-byte readback");
             }
@@ -181,7 +182,7 @@ final class DoctorLiveInventoryRollback {
     // Shared with Doctor's operator-only live batch so unrelated storage,
     // armor and offhand slots get the same exact native-byte safety guard.
     static byte[][] snapshotStorage(Inventory inventory) throws IOException {
-        return snapshotStorage(inventory, -1);
+        return snapshotSelectedStorage(inventory, null);
     }
 
     // A held operation writes only this captured target. Other slots retain
@@ -190,22 +191,38 @@ final class DoctorLiveInventoryRollback {
         if (heldSlot < 0 || heldSlot >= 9) {
             throw new IOException("Unsupported selected player hotbar slot");
         }
-        return snapshotStorage(inventory, heldSlot);
+        return snapshotTargetStorage(inventory, heldSlot);
     }
 
-    private static byte[][] snapshotStorage(Inventory inventory, int heldSlot) throws IOException {
+    private static byte[][] snapshotTargetStorage(Inventory inventory, int targetSlot) throws IOException {
+        if (targetSlot < 0 || targetSlot >= MAX_SLOT) {
+            throw new IOException("Unsupported player storage target slot");
+        }
+        boolean[] selected = new boolean[MAX_SLOT];
+        selected[targetSlot] = true;
+        return snapshotSelectedStorage(inventory, selected);
+    }
+
+    // Only selected slots can be restored by this operation. Keep
+    // all unrelated original bytes as comparison-only data, without normalizing
+    // them or making their compound-key order a condition for repairing a target.
+    static byte[][] snapshotSelectedStorage(Inventory inventory, boolean[] selectedSlots) throws IOException {
+        if (selectedSlots != null && selectedSlots.length != MAX_SLOT) {
+            throw new IOException("Unsupported player storage selection layout");
+        }
+        boolean[] selected = selectedSlots == null ? null : selectedSlots.clone();
         // PlayerInventory has 36 ordinary storage positions plus armor and
         // offhand. Snapshot ALL slots, but only permit a write within the
         // first 36. Never use physical-container capture here.
-        byte[][] first = serializeStorage(inventory, heldSlot);
-        byte[][] second = serializeStorage(inventory, heldSlot);
+        byte[][] first = serializeStorage(inventory, selected);
+        byte[][] second = serializeStorage(inventory, selected);
         if (!sameSlots(first, second)) {
             throw new IOException("Player storage changed during original-byte snapshot");
         }
         return first;
     }
 
-    private static byte[][] serializeStorage(Inventory inventory, int heldSlot) throws IOException {
+    private static byte[][] serializeStorage(Inventory inventory, boolean[] selected) throws IOException {
         if (inventory == null) {
             throw new IOException("Missing player inventory");
         }
@@ -237,7 +254,8 @@ final class DoctorLiveInventoryRollback {
                 if (detached.getType() != item.getType()
                         || detached.getAmount() <= 0
                         || detached.getAmount() != item.getAmount()
-                        || ((heldSlot < 0 || slot == heldSlot) && !Arrays.equals(bytes, detached.serializeAsBytes()))
+                        || ((selected == null || (slot < selected.length && selected[slot]))
+                                && !Arrays.equals(bytes, detached.serializeAsBytes()))
                         || total > MAX_TOTAL_NATIVE_BYTES - bytes.length) {
                     throw new IOException("Player storage native bytes are unstable or oversized");
                 }

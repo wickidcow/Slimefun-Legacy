@@ -82,10 +82,13 @@ rollback still independently require strict native snapshots of the fresh
 reference and registered template. Session rollback retains its existing
 reference-independent eligibility.
 
-The original `snapshotStorage` entry point remains strict for every slot and
-every existing live-batch and inventory-recovery caller. Only the three held
-snapshot call sites use `snapshotHeldStorage`; replacement construction, receipt
-verification and conditional undo retain their original exact-byte requirements.
+The original `snapshotStorage` entry point remains strict for every slot. The
+held milestone initially left live-batch and inventory-recovery callers on that
+strict path. The subsequent [batch native-encoding correction](doctor-live-batch-postrestart-rollback.md#unrelated-native-item-encodings)
+gives each batch or receipt operation its own explicit write selection while
+retaining the same original-byte checks for all unrelated slots. Held operations
+still use `snapshotHeldStorage`; replacement construction, receipt verification
+and conditional undo retain their exact-byte requirements.
 
 Repair retains and independently verifies the original receipt before writing.
 After backup I/O it rechecks inventory bytes, the selected slot, the offhand
