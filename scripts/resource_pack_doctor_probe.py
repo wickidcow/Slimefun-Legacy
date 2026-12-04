@@ -478,6 +478,10 @@ def main() -> None:
             if not marker.is_file():
                 raise RuntimeError("Postrestart owner-scoped Doctor receipt test did not complete")
             print(marker.read_text().strip(), flush=True)
+            batch_marker = proof / "player-identity-batch.pass"
+            if not batch_marker.is_file():
+                raise RuntimeError("Native player batch and receipt conservation test did not complete")
+            print(batch_marker.read_text().strip(), flush=True)
             probe(process, 2, "player-cancel-open")
             probe(process, 2, "player-open")
             probe(process, 2, "player-cancel-pickup")
@@ -498,6 +502,10 @@ def main() -> None:
         probe(process, 3, "restarted")
         if args.protocol_module:
             client, client_log = connect_player(process, 3, "restart")
+            batch_marker = proof / "player-identity-batch-restart.pass"
+            if not batch_marker.is_file():
+                raise RuntimeError("Native player batch receipt recovery did not pass after JVM restart")
+            print(batch_marker.read_text().strip(), flush=True)
             disconnect_player(client, client_log, process, 3)
         stop(process, log)
         result = "Native resource-pack Doctor probe PASS\ncore SHA-256: " + hashlib.sha256(core.read_bytes()).hexdigest()
@@ -508,6 +516,8 @@ def main() -> None:
             "connected_player_checks": bool(args.protocol_module),
             "container_single_use_attempt_restart": "PASS",
             "doctor_owner_receipt_postrestart": "PASS" if args.protocol_module else "NOT_TESTED",
+            "doctor_batch_unrelated_native_bytes": "PASS" if args.protocol_module else "NOT_TESTED",
+            "doctor_batch_receipt_postrestart": "PASS" if args.protocol_module else "NOT_TESTED",
             "core_paxel_player_craft": "PASS" if args.verify_paxel_player else "NOT_TESTED",
             "core_paxel_survival_guide": "PASS" if args.verify_paxel_player else "NOT_TESTED",
             "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
