@@ -127,7 +127,7 @@ val generateMaintainedAddonSupportMetadata = tasks.register<GenerateMaintainedAd
     "generateMaintainedAddonSupportMetadata"
 ) {
     sourceMatrix.set(layout.projectDirectory.file("compatibility/sfl-addon-release-matrix.json"))
-    officialReleaseLock.set(layout.projectDirectory.file("compatibility/r159-official-addon-releases.json"))
+    officialReleaseLock.set(layout.projectDirectory.file("compatibility/r160-official-addon-releases.json"))
     outputFile.set(layout.buildDirectory.file("generated/addon-support/maintained-addon-support.txt"))
 }
 

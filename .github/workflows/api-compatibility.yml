@@ -13,6 +13,7 @@ on:
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
       - 'compatibility/r159-official-addon-releases.json'
+      - 'compatibility/r160-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'

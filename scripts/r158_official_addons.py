@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exact published source and raw-byte contracts for reviewed r158/r159 bundles.
+"""Exact published source and raw-byte contracts for reviewed r158-r160 bundles.
 
 The historical r156/r157 locks remain separate. A successful check here proves
 artifact provenance, not combined gameplay or Folia acceptance.
@@ -25,9 +25,9 @@ sys.path.insert(0, str(ROOT))
 from scripts.verify_addon_bytecode import inspect_jar
 
 MATRIX = ROOT / "compatibility/sfl-addon-release-matrix.json"
-CURRENT_REVISION = 159
-REVIEWED_REVISIONS = (158, 159)
-LOCK = ROOT / "compatibility/r159-official-addon-releases.json"
+CURRENT_REVISION = 160
+REVIEWED_REVISIONS = (158, 159, 160)
+LOCK = ROOT / "compatibility/r160-official-addon-releases.json"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 PAIR_REPOSITORIES = {"wickidcow/SF_NetworksExp", "wickidcow/SF_InfinityExpansion2"}
@@ -36,7 +36,7 @@ PAIR_REPOSITORIES = {"wickidcow/SF_NetworksExp", "wickidcow/SF_InfinityExpansion
 def lock_path(revision: int, configuration: Path | None = None) -> Path:
     """Select only an explicitly reviewed revision; never reuse the current lock for history."""
     if type(revision) is not int or revision not in REVIEWED_REVISIONS:
-        raise ValueError("Expected a reviewed r158 or r159 official release lock")
+        raise ValueError("Expected a reviewed r158, r159 or r160 official release lock")
     if configuration is None and revision == CURRENT_REVISION:
         return LOCK
     return (configuration or ROOT / "compatibility") / f"r{revision}-official-addon-releases.json"
@@ -55,7 +55,7 @@ def validate_local(matrix: dict, lock: dict, require_complete: bool = False) -> 
     if (matrix.get("schema") != 1 or type(revision) is not int or revision not in REVIEWED_REVISIONS
             or lock.get("schema") != 1 or type(lock.get("bundle_revision")) is not int
             or lock["bundle_revision"] != revision):
-        raise ValueError("Expected matching reviewed r158/r159 source and official release locks")
+        raise ValueError("Expected matching reviewed r158/r159/r160 source and official release locks")
     sources, rows = matrix.get("addons"), lock.get("releases")
     if not isinstance(sources, list) or len(sources) != 45 or not isinstance(rows, list) or len(rows) != 45:
         raise ValueError("Exactly 45 source pins and official release records are required")
