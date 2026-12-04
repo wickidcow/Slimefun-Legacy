@@ -104,7 +104,7 @@ class R158ProvenanceTest(unittest.TestCase):
             current = {row["repository"]: row for row in after[key]}
             self.assertEqual(original.keys(), current.keys())
             self.assertEqual(successors, {repo for repo in original if original[repo] != current[repo]})
-        self.assertEqual({"wickidcow/SF_MagicExpansion": "1.1.23", "wickidcow/SF_NetworksExp": "1.0.69",
+        self.assertEqual({"wickidcow/SF_MagicExpansion": "1.1.23", "wickidcow/SF_NetworksExp": "1.0.70",
                           "wickidcow/SF_InfinityExpansion2": "2.0.24"},
                          {row["repository"]: row["plugin_version"] for row in self.lock["releases"]
                           if row["repository"] in successors})

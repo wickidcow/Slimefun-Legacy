@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.implementation.items.electric.gadgets;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
@@ -40,12 +41,23 @@ public class Multimeter extends SimpleSlimefunItem<ItemUseHandler> {
             if (e.getClickedBlock().isPresent() && block.isPresent()) {
                 SlimefunItem item = block.get();
 
-                if (item instanceof EnergyNetComponent component && component.isChargeable()) {
-                    e.cancel();
-
+                if (item instanceof EnergyNetComponent component) {
                     Location l = e.getClickedBlock().get().getLocation();
-                    String stored = NumberUtils.getCompactDouble(component.getChargeLong(l)) + " J";
-                    String capacity = NumberUtils.getCompactDouble(component.getCapacityLong()) + " J";
+                    var data = StorageCacheUtils.getDataContainer(l);
+                    if (data == null || data.isPendingRemove()) {
+                        return;
+                    }
+                    if (!data.isDataLoaded()) {
+                        StorageCacheUtils.requestLoad(data);
+                        return;
+                    }
+                    if (!component.isChargeable(l, data)) {
+                        return;
+                    }
+
+                    e.cancel();
+                    String stored = NumberUtils.getCompactDouble(component.getChargeLong(l, data)) + " J";
+                    String capacity = NumberUtils.getCompactDouble(component.getCapacityLong(l, data)) + " J";
 
                     Player p = e.getPlayer();
                     p.sendMessage("");

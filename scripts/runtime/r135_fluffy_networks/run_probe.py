@@ -81,8 +81,8 @@ NETWORK_VERSIONS = {
     158: ("SF_Networks1.0.68.jar", "9757e25a9e7f63588c7d94813dd02323bf3054d9"),
     # r159 advances only FluffyMachines; retain the exact r158 Networks release.
     159: ("SF_Networks1.0.68.jar", "9757e25a9e7f63588c7d94813dd02323bf3054d9"),
-    # r160 advances Networks; Fluffy remains the unchanged official r159 release.
-    160: ("SF_Networks1.0.69.jar", "5fa275898e5365b3c25f1b42e2d8de170f87f289"),
+    # r160 selects the official test-API successor; retain the r159 Fluffy release.
+    160: ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51"),
 }
 
 

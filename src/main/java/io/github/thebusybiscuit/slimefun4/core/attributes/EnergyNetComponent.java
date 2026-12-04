@@ -75,6 +75,23 @@ public interface EnergyNetComponent extends ItemAttribute {
     }
 
     /**
+     * Returns the capacity of the physical component at the supplied location.
+     *
+     * <p>The default delegates to {@link #getCapacityLong()}, preserving existing addons. Components with
+     * upgrades or other per-block capacities should override this method instead of changing shared item state.
+     * The supplied container belongs to the location and must be loaded before this method is called.
+     *
+     * @param l the component location
+     * @param data the loaded data for that location
+     * @return the capacity of this physical component
+     */
+    default long getCapacityLong(@Nonnull Location l, @Nonnull ASlimefunDataContainer data) {
+        Validate.notNull(l, "Location was null!");
+        Validate.notNull(data, "data was null!");
+        return getCapacityLong();
+    }
+
+    /**
      * Returns the historical int capacity for this component.
      *
      * <p>This remains an abstract part of the public addon API for binary and
@@ -96,6 +113,24 @@ public interface EnergyNetComponent extends ItemAttribute {
     }
 
     /**
+     * Returns whether stored charge is available at the supplied location.
+     *
+     * <p>The default delegates exactly to {@link #isChargeable()}, including explicit addon overrides. A component
+     * whose chargeability varies by location must override this method as well as its location-aware capacity.
+     * In particular, a positive local capacity does not implicitly override a legacy zero-capacity or disabled
+     * component. Existing explicit chargeability overrides remain authoritative until the addon opts in.
+     *
+     * @param l the component location
+     * @param data the loaded data for that location
+     * @return whether this physical component exposes stored charge
+     */
+    default boolean isChargeable(@Nonnull Location l, @Nonnull ASlimefunDataContainer data) {
+        Validate.notNull(l, "Location was null!");
+        Validate.notNull(data, "data was null!");
+        return isChargeable();
+    }
+
+    /**
      * This returns the currently stored charge at a given {@link Location}.
      *
      * @param l
@@ -104,10 +139,7 @@ public interface EnergyNetComponent extends ItemAttribute {
      * @return The charge stored at that {@link Location}
      */
     default long getChargeLong(@Nonnull Location l) {
-        // Emergency fallback, this cannot hold a charge, so we'll just return zero
-        if (!isChargeable()) {
-            return 0;
-        }
+        Validate.notNull(l, "Location was null!");
 
         var blockData = StorageCacheUtils.getDataContainer(l);
         if (blockData == null || blockData.isPendingRemove()) {
@@ -135,11 +167,6 @@ public interface EnergyNetComponent extends ItemAttribute {
                         "Legacy BlockStorage method invoked; please switch to the addon's updated block storage adapter.");
 
         Validate.notNull(l, "Location was null!");
-
-        // Emergency fallback, this cannot hold a charge, so we'll just return zero
-        if (!isChargeable()) {
-            return 0;
-        }
 
         var blockData = StorageCacheUtils.getDataContainer(l);
         if (blockData == null || blockData.isPendingRemove()) {
@@ -184,7 +211,7 @@ public interface EnergyNetComponent extends ItemAttribute {
         Validate.notNull(data, "data was null!");
 
         // Emergency fallback, this cannot hold a charge, so we'll just return zero
-        if (!isChargeable()) {
+        if (!isChargeable(l, data)) {
             return 0;
         }
 
@@ -225,6 +252,8 @@ public interface EnergyNetComponent extends ItemAttribute {
      * Sets the charge using an already resolved storage container.
      *
      * <p>This overload avoids repeated storage lookups in energy networks and machine tickers.
+     * Existing balances above the current capacity can be reduced without discarding their excess. A write
+     * cannot increase such a balance; new deposits remain bounded by the physical component's capacity.
      *
      * @param l
      *            The target location
@@ -239,12 +268,16 @@ public interface EnergyNetComponent extends ItemAttribute {
         Validate.isTrue(charge >= 0, "You can only set a charge of zero or more!");
 
         try {
-            long capacity = getCapacityLong();
+            if (!data.isDataLoaded() || data.isPendingRemove()) {
+                return;
+            }
 
-            if (capacity > 0 && data.isDataLoaded() && !data.isPendingRemove()) {
-                long newCharge = NumberUtils.clamp(0, charge, capacity);
+            long capacity = getCapacityLong(l, data);
+            if (capacity > 0) {
+                long currentCharge = getChargeLong(l, data);
+                long newCharge = NumberUtils.clamp(0, charge, Math.max(capacity, currentCharge));
 
-                if (newCharge != getChargeLong(l, data)) {
+                if (newCharge != currentCharge) {
                     data.setData("energy-charge", String.valueOf(newCharge));
                     updateCapacitorTexture(l, newCharge, capacity);
                 }
@@ -293,9 +326,12 @@ public interface EnergyNetComponent extends ItemAttribute {
         Validate.isTrue(charge > 0, "You can only add a positive charge!");
 
         try {
-            long capacity = getCapacityLong();
+            if (!data.isDataLoaded() || data.isPendingRemove()) {
+                return;
+            }
 
-            if (capacity > 0 && data.isDataLoaded() && !data.isPendingRemove()) {
+            long capacity = getCapacityLong(l, data);
+            if (capacity > 0) {
                 long currentCharge = getChargeLong(l, data);
 
                 if (currentCharge < capacity) {
@@ -348,9 +384,12 @@ public interface EnergyNetComponent extends ItemAttribute {
         Validate.isTrue(charge > 0, "The charge to remove must be greater than zero!");
 
         try {
-            long capacity = getCapacityLong();
+            if (!data.isDataLoaded() || data.isPendingRemove()) {
+                return;
+            }
 
-            if (capacity > 0 && data.isDataLoaded() && !data.isPendingRemove()) {
+            long capacity = getCapacityLong(l, data);
+            if (capacity > 0) {
                 long currentCharge = getChargeLong(l, data);
 
                 if (currentCharge > 0) {

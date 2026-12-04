@@ -113,7 +113,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
             if revision == 153 else
             ("SF_Networks1.0.68.jar", "9757e25a9e7f63588c7d94813dd02323bf3054d9")
             if revision in (158, 159) else
-            ("SF_Networks1.0.69.jar", "5fa275898e5365b3c25f1b42e2d8de170f87f289")
+            ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
             if revision == 160 else
             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
             if revision == 157 else
@@ -693,8 +693,8 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.populate(160)
         evidence = self.prepare()
         self.assertEqual(160, evidence["bundle_revision"])
-        self.assertEqual("SF_Networks1.0.69.jar", evidence["tested_addons"]["wickidcow/SF_NetworksExp"]["jar"])
-        self.assertEqual("5fa275898e5365b3c25f1b42e2d8de170f87f289",
+        self.assertEqual("SF_Networks1.0.70.jar", evidence["tested_addons"]["wickidcow/SF_NetworksExp"]["jar"])
+        self.assertEqual("5f1823ef3bfdf48dd7138fc8dff76f68d3062c51",
                          evidence["tested_addons"]["wickidcow/SF_NetworksExp"]["commit"])
         self.assertEqual("a9f4ccbafc450018d2193f90f3ae1a9dc975d9c1",
                          evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["commit"])
@@ -702,14 +702,17 @@ class NativeStorageProbeContracts(unittest.TestCase):
             probe.run(self.work, self.java, evidence, 1)
         command = self.launch.call_args.args[0]
         self.assertIn("-Dalbion.probe.fluffy.version=26.2.26", command)
-        self.assertIn("-Dalbion.probe.networks.version=1.0.69", command)
+        self.assertIn("-Dalbion.probe.networks.version=1.0.70", command)
         self.launch.reset_mock()
         for field, old in (("jar", probe.NETWORK_VERSIONS[159][0]),
-                           ("commit", probe.NETWORK_VERSIONS[159][1])):
-            self.populate(160)
-            self.compile.reset_mock()
-            self.manifest["addons"][1][field] = old
-            self.reject("addon source mismatch")
+                           ("commit", probe.NETWORK_VERSIONS[159][1]),
+                           ("jar", "SF_Networks1.0.69.jar"),
+                           ("commit", "5fa275898e5365b3c25f1b42e2d8de170f87f289")):
+            with self.subTest(field=field, rejected_value=old):
+                self.populate(160)
+                self.compile.reset_mock()
+                self.manifest["addons"][1][field] = old
+                self.reject("addon source mismatch")
         self.populate(159)
         self.compile.reset_mock()
         self.manifest["addons"][1]["commit"] = probe.NETWORK_VERSIONS[160][1]

@@ -162,10 +162,10 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
             if (!operation.isFinished()) {
                 processor.updateProgressBar(inv, 22, operation);
 
-                if (isChargeable()) {
+                if (isChargeable(l, data)) {
                     long charge = getChargeLong(l, data);
 
-                    if (getCapacityLong() - charge >= getEnergyProduction()) {
+                    if (getCapacityLong(l, data) - charge >= getEnergyProduction()) {
                         operation.addProgress(1);
                         return getEnergyProduction();
                     }
