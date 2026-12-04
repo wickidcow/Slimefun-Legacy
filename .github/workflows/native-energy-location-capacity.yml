@@ -1,0 +1,551 @@
+name: Native Energy Location Capacity
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'scripts/runtime/energy_location_capacity/**'
+      - 'scripts/test_energy_location_capacity_probe.py'
+      - 'scripts/build_addon_against_slimefun.py'
+      - 'scripts/compare_addon_slimefun_compatibility*.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/check_addon_binary_linkage.py'
+      - 'scripts/check_bytecode_target.py'
+      - 'scripts/verify_release_artifact.py'
+      - 'scripts/runtime_download.sh'
+      - '.github/workflows/native-energy-location-capacity.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'scripts/runtime/energy_location_capacity/**'
+      - 'scripts/test_energy_location_capacity_probe.py'
+      - 'scripts/build_addon_against_slimefun.py'
+      - 'scripts/compare_addon_slimefun_compatibility*.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/check_addon_binary_linkage.py'
+      - 'scripts/check_bytecode_target.py'
+      - 'scripts/verify_release_artifact.py'
+      - 'scripts/runtime_download.sh'
+      - '.github/workflows/native-energy-location-capacity.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-energy-location-capacity-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASELINE_CORE_COMMIT: 07999236e2a66a55fb4fb510c869afc3f19194b4
+  BASELINE_CORE_SHA256: 1be90c31dd69f42c3508e81b5575d38c57cdc12a9aa03923cf4d6774d1dc5f73
+  ADDON_REPOSITORY: wickidcow/SF_FluffyMachines
+  BASELINE_ADDON_COMMIT: 86e90c0d278240724723b56a9e8cf73092323aeb
+  BASELINE_ADDON_TREE: 922af1c7b2df9b840d72152e60838ede76252a95
+  # Fluffy PR #70: reviewed paired location-capacity hooks and 38 direct cases.
+  # Advance these pins only after reviewing the exact source and paired native evidence.
+  PAIRED_ADDON_COMMIT: 24fefcd1e65f9e60cf8d7c56db9153b80157fdab
+  PAIRED_ADDON_TREE: deeeb8b595e1258e271b2617290597cda55a5675
+
+jobs:
+  build:
+    name: Build and test exact core and addon pairs
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: core
+    env:
+      ENERGY_BUILD_ROOT: ${{ runner.temp }}/energy-capacity-build
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: core
+          persist-credentials: false
+      - name: Require immutable paired source pins
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          for name in ('BASELINE_CORE_COMMIT', 'BASELINE_ADDON_COMMIT', 'PAIRED_ADDON_COMMIT',
+                       'BASELINE_ADDON_TREE', 'PAIRED_ADDON_TREE'):
+              if re.fullmatch(r'[0-9a-f]{40}', os.environ[name]) is None:
+                  raise SystemExit(f'{name} must be an explicitly reviewed full commit SHA')
+          if os.environ['PAIRED_ADDON_COMMIT'] == os.environ['BASELINE_ADDON_COMMIT']:
+              raise SystemExit('The paired addon must contain the reviewed location-capacity adoption')
+          PY
+          mkdir -p "$ENERGY_BUILD_ROOT/artifact/inputs" "$ENERGY_BUILD_ROOT/artifact/provenance" \
+            "$ENERGY_BUILD_ROOT/artifact/logs"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-dependency-path: core/gradle/wrapper/gradle-wrapper.properties
+      - name: Reject incomplete native receipts with and without Python assertions
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest scripts.test_energy_location_capacity_probe -v 2>&1 \
+            | tee "$ENERGY_BUILD_ROOT/artifact/logs/probe-tests.log"
+          python3 -B -O -m unittest scripts.test_energy_location_capacity_probe -v 2>&1 \
+            | tee "$ENERGY_BUILD_ROOT/artifact/logs/probe-tests-optimized.log"
+      - name: Build pristine candidate core and bind both embedded source fields
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          test "$SOURCE_COMMIT" = "$GITHUB_SHA"
+          java -version 2>&1 | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build-java.log"
+          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache 2>&1 \
+            | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build.log"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python3 -B - <<'PY'
+          import json, os, shutil, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/runtime/energy_location_capacity')
+          import run_probe as probe
+          root = Path(os.environ['ENERGY_BUILD_ROOT']) / 'artifact'
+          jars = [p for p in Path('build/libs').glob('Slimefun-*.jar')
+                  if not p.name.endswith(('-sources.jar', '-javadoc.jar'))]
+          probe.require(len(jars) == 1, 'Expected exactly one pristine shaded core JAR')
+          core = root / 'inputs/core-candidate.jar'
+          shutil.copy2(jars[0], core)
+          fields = probe.verify_core_source(core, os.environ['SOURCE_COMMIT'])
+          metadata = {'schema': 1, 'source_commit': os.environ['SOURCE_COMMIT'],
+                      'source_tree': subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip(),
+                      'source_date_epoch': int(os.environ['SOURCE_DATE_EPOCH']),
+                      'source_fields': fields, 'jar': probe.jar_input(core)}
+          (root / 'provenance/core-candidate.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+          python3 scripts/check_bytecode_target.py "$ENERGY_BUILD_ROOT/artifact/inputs/core-candidate.jar" \
+            --expected-java 21 --report "$ENERGY_BUILD_ROOT/artifact/provenance/core-bytecode.txt"
+          python3 scripts/verify_release_artifact.py "$ENERGY_BUILD_ROOT/artifact/inputs/core-candidate.jar" \
+            --root . 2>&1 | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-artifact-verification.log"
+      - name: Download and verify immutable official v83
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download \
+            https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/Slimefun-Legacy4.1.83.jar \
+            "$ENERGY_BUILD_ROOT/artifact/inputs/core-v83.jar"
+          printf '%s  %s\n' "$BASELINE_CORE_SHA256" "$ENERGY_BUILD_ROOT/artifact/inputs/core-v83.jar" \
+            | sha256sum --check --strict
+          python3 -B - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/runtime/energy_location_capacity')
+          import run_probe as probe
+          root = Path(os.environ['ENERGY_BUILD_ROOT']) / 'artifact'
+          jar = root / 'inputs/core-v83.jar'
+          metadata = {'schema': 1, 'source_commit': os.environ['BASELINE_CORE_COMMIT'],
+                      'source_fields': probe.verify_core_source(jar, os.environ['BASELINE_CORE_COMMIT']),
+                      'jar': probe.jar_input(jar), 'release_tag': 'v4.1.83',
+                      'release_id': 467160991, 'asset_id': 825095974,
+                      'url': 'https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/Slimefun-Legacy4.1.83.jar'}
+          (root / 'provenance/core-v83.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+      - name: Checkout the reviewed old shared-capacity addon source
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.ADDON_REPOSITORY }}
+          ref: ${{ env.BASELINE_ADDON_COMMIT }}
+          path: addon-baseline
+          persist-credentials: false
+      - name: Checkout the reviewed paired location-capacity addon source
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.ADDON_REPOSITORY }}
+          ref: ${{ env.PAIRED_ADDON_COMMIT }}
+          path: addon-candidate
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the paired addon's checksum-verified Maven 3.10.2
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/addon-candidate/scripts/install_maven_3_10.sh" 2>&1 \
+            | tee "$ENERGY_BUILD_ROOT/artifact/logs/maven-install.log"
+      - name: Build and test each patched addon before replacing its exact local core
+        run: |
+          set -euo pipefail
+          java -version 2>&1 | tee "$ENERGY_BUILD_ROOT/artifact/logs/addon-build-java.log"
+          mvn -version 2>&1 | tee "$ENERGY_BUILD_ROOT/artifact/logs/addon-build-maven.log"
+          python3 -B - <<'PY'
+          import difflib, gzip, json, os, shutil, subprocess, sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/runtime/energy_location_capacity')
+          import run_probe as probe
+
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          build = Path(os.environ['ENERGY_BUILD_ROOT'])
+          artifact = build / 'artifact'
+          core_metadata = json.loads((artifact / 'provenance/core-candidate.json').read_text())
+          pairs = (('baseline', 'BASELINE_ADDON_COMMIT', 'core-v83.jar', os.environ['BASELINE_CORE_COMMIT']),
+                   ('candidate', 'PAIRED_ADDON_COMMIT', 'core-candidate.jar', core_metadata['source_commit']))
+          metadata = {'schema': 1, 'core': core_metadata,
+                      'baseline_core': json.loads((artifact / 'provenance/core-v83.json').read_text()), 'addons': {}}
+
+          def git(source, *args):
+              return subprocess.check_output(['git', '-C', str(source), *args], text=True).strip()
+
+          def logged(command, cwd, target):
+              with target.open('w') as output:
+                  output.write('$ ' + ' '.join(map(str, command)) + '\nWorking directory: ' + str(cwd) + '\n')
+                  output.flush()
+                  process = subprocess.Popen(list(map(str, command)), cwd=cwd, stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT, text=True, errors='replace')
+                  for line in process.stdout:
+                      print(line, end='', flush=True)
+                      output.write(line)
+                  code = process.wait()
+                  output.write(f'\nProcess exit code: {code}\n')
+              probe.require(code == 0, f'Command failed with exit {code}; see {target}')
+
+          for role, source_variable, core_name, core_commit in pairs:
+              source = workspace / ('addon-' + role)
+              expected = os.environ[source_variable]
+              probe.require(git(source, 'rev-parse', 'HEAD') == expected, role + ' checkout source differs')
+              probe.require(not git(source, 'status', '--porcelain', '--untracked-files=all'), role + ' checkout is dirty')
+              proof = artifact / 'addons' / role
+              proof.mkdir(parents=True)
+              source_info = {'repository': os.environ['ADDON_REPOSITORY'], 'source_commit': expected,
+                             'source_tree': git(source, 'rev-parse', 'HEAD^{tree}'),
+                             'source_date_epoch': int(git(source, 'show', '-s', '--format=%ct', 'HEAD'))}
+              tree_variable = 'BASELINE_ADDON_TREE' if role == 'baseline' else 'PAIRED_ADDON_TREE'
+              probe.require(source_info['source_tree'] == os.environ[tree_variable], role + ' checkout tree differs')
+              (proof / 'source.json').write_text(json.dumps(source_info, indent=2) + '\n')
+              (proof / 'source-tree.txt').write_text(git(source, 'ls-tree', '-r', '--full-tree', 'HEAD') + '\n')
+              with (proof / 'source.tar.gz').open('wb') as destination:
+                  with gzip.GzipFile(filename='', mode='wb', fileobj=destination, mtime=0) as compressed:
+                      archive = subprocess.Popen(['git', '-C', str(source), 'archive', '--format=tar', 'HEAD'],
+                                                 stdout=subprocess.PIPE)
+                      shutil.copyfileobj(archive.stdout, compressed)
+                      probe.require(archive.wait() == 0, role + ' source archive failed')
+              shutil.copy2(source / 'pom.xml', proof / 'original-pom.xml')
+              output = build / 'work' / role
+              core = artifact / 'inputs' / core_name
+              project = output / 'project'
+              input_jar = artifact / 'inputs' / ('addon-' + role + '.jar')
+              try:
+                  logged([sys.executable, '-B', 'scripts/build_addon_against_slimefun.py', source, core, output],
+                         Path.cwd(), proof / 'build-launcher.log')
+                  local_core = Path.home() / '.m2/repository/com/github/slimefun/Slimefun/Legacy-Runtime-CI/Slimefun-Legacy-Runtime-CI.jar'
+                  probe.require(probe.digest(local_core) == probe.digest(core), role + ' local Maven core differs')
+                  # The wrapper packages with -DskipTests. Run actual tests now, before the next pair replaces this coordinate.
+                  staged_digest = probe.digest(output / 'addon.jar')
+                  wrapper = project / 'mvnw'
+                  executable = str(wrapper) if wrapper.is_file() else 'mvn'
+                  logged([executable, '-B', '--no-transfer-progress', '-DskipTests=false', '-Dmaven.test.skip=false',
+                          '-DfailIfNoTests=true', 'test'], project, proof / 'tests.log')
+                  probe.require(probe.digest(local_core) == probe.digest(core), role + ' Maven core changed during tests')
+                  probe.require(probe.digest(output / 'addon.jar') == staged_digest, role + ' staged addon changed during tests')
+                  reports = sorted((project / 'target/surefire-reports').glob('TEST-*.xml'))
+                  probe.require(bool(reports), role + ' has no executed Surefire reports')
+                  totals = {key: 0 for key in ('tests', 'failures', 'errors', 'skipped')}
+                  suites = {}
+                  for path in reports:
+                      suite = ET.parse(path).getroot()
+                      probe.require(suite.tag == 'testsuite', 'Unexpected Surefire XML root')
+                      name = suite.attrib['name']
+                      probe.require(name not in suites, 'Duplicate Surefire suite')
+                      suites[name] = {key: int(suite.attrib.get(key, '0')) for key in totals}
+                      probe.require(len(suite.findall('testcase')) == suites[name]['tests'], 'Surefire testcase count differs')
+                      for key in totals:
+                          totals[key] += suites[name][key]
+                  probe.require(totals['tests'] > 0 and totals['failures'] == totals['errors'] == 0,
+                                role + ' tests did not pass')
+                  if role == 'candidate':
+                      direct = suites.get('io.ncbpfluffybear.fluffymachines.machines.AdvancedChargingBenchLocationCapacityTest')
+                      probe.require(direct == {'tests': 38, 'failures': 0, 'errors': 0, 'skipped': 0},
+                                    'All 38 direct paired bench cases must execute and pass')
+                  tracked = subprocess.check_output(['git', '-C', str(source), 'ls-files', '-z']).split(b'\0')
+                  for raw in tracked:
+                      if not raw or raw == b'pom.xml':
+                          continue
+                      relative = os.fsdecode(raw)
+                      probe.require((source / relative).read_bytes() == (project / relative).read_bytes(),
+                                    role + ' reviewed source changed: ' + relative)
+                  probe.require(not git(source, 'status', '--porcelain', '--untracked-files=all'), role + ' source checkout changed')
+                  shutil.copy2(output / 'addon.jar', input_jar)
+                  logged([sys.executable, 'scripts/check_bytecode_target.py', input_jar, '--expected-java', '21',
+                          '--all-classes', '--report', proof / 'bytecode.txt'], Path.cwd(), proof / 'bytecode.log')
+                  metadata['addons'][role] = {**source_info, 'core_source': core_commit,
+                                              'core_sha256': probe.digest(core), 'jar': probe.jar_input(input_jar),
+                                              'test_totals': totals, 'test_suites': suites}
+              finally:
+                  if (project / 'pom.xml').is_file():
+                      shutil.copy2(project / 'pom.xml', proof / 'patched-pom.xml')
+                      patch = difflib.unified_diff((source / 'pom.xml').read_text().splitlines(keepends=True),
+                                                  (project / 'pom.xml').read_text().splitlines(keepends=True),
+                                                  fromfile='reviewed-source/pom.xml', tofile='exact-core-build/pom.xml')
+                      (proof / 'dependency.patch').write_text(''.join(patch))
+                  for origin, name in ((output / 'report', 'build-report'),
+                                       (project / 'target/surefire-reports', 'surefire-reports')):
+                      if origin.is_dir():
+                          shutil.copytree(origin, proof / name)
+          (artifact / 'provenance/build-inputs.json').write_text(json.dumps(metadata, indent=2) + '\n')
+          PY
+      - name: Index every retained build and source proof
+        if: always()
+        run: |
+          python3 -B - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ['ENERGY_BUILD_ROOT']) / 'artifact'
+          if root.is_dir():
+              files = {p.relative_to(root).as_posix(): {'size': p.stat().st_size,
+                       'sha256': hashlib.sha256(p.read_bytes()).hexdigest()}
+                       for p in sorted(root.rglob('*')) if p.is_file() and p.name != 'build-index.json'}
+              (root / 'build-index.json').write_text(json.dumps({'schema': 1, 'files': files}, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: energy-location-capacity-build
+          path: ${{ runner.temp }}/energy-capacity-build/artifact/
+          if-no-files-found: error
+
+  native:
+    name: Regulator allocation and restart on ${{ matrix.runtime }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: paper-1.21.11-132
+            minecraft: '1.21.11'
+            build: '132'
+            java: '21'
+            url: https://fill-data.papermc.io/v1/objects/5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba/paper-1.21.11-132.jar
+            sha256: 5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba
+          - runtime: paper-26.3-273
+            minecraft: '26.3'
+            build: '273'
+            java: '25'
+            url: https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar
+            sha256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+    env:
+      ENERGY_INPUT_ROOT: ${{ runner.temp }}/energy-capacity-build
+      ENERGY_PAPER_URL: ${{ matrix.url }}
+      ENERGY_PAPER_SHA256: ${{ matrix.sha256 }}
+      ENERGY_MINECRAFT: ${{ matrix.minecraft }}
+      ENERGY_BUILD: ${{ matrix.build }}
+      ENERGY_JAVA: ${{ matrix.java }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: core
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: energy-location-capacity-build
+          path: ${{ runner.temp }}/energy-capacity-build
+      - name: Independently bind downloaded builds to the actual checkout and paired sources
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain --untracked-files=all)"
+          python3 -B - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts/runtime/energy_location_capacity')
+          import run_probe as probe
+          root = Path(os.environ['ENERGY_INPUT_ROOT']).resolve()
+          index = json.loads((root / 'build-index.json').read_text())
+          probe.require(index['schema'] == 1, 'Unexpected build-proof schema')
+          actual = {p.relative_to(root).as_posix() for p in root.rglob('*')
+                    if p.is_file() and p != root / 'build-index.json'}
+          probe.require(actual == set(index['files']), 'Downloaded build proof is incomplete or has extra files')
+          for relative, identity in index['files'].items():
+              path = (root / relative).resolve(strict=True)
+              probe.require(path.is_relative_to(root) and path.is_file(), 'Unsafe build-proof path')
+              probe.require(path.stat().st_size == identity['size'] and probe.digest(path) == identity['sha256'],
+                            'Downloaded build proof differs: ' + relative)
+          metadata = json.loads((root / 'provenance/build-inputs.json').read_text())
+          head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
+          probe.require(head == os.environ['GITHUB_SHA'] == metadata['core']['source_commit']
+                        and tree == metadata['core']['source_tree'], 'Candidate core checkout/tree differs')
+          env = {'CANDIDATE_CORE_COMMIT': head}
+          for role, name, commit in (('core', 'core-candidate.jar', head),
+                                     ('baseline_core', 'core-v83.jar', os.environ['BASELINE_CORE_COMMIT'])):
+              jar = root / 'inputs' / name
+              identity = probe.jar_input(jar)
+              probe.require(all(identity[key] == metadata[role]['jar'][key] for key in ('size', 'sha256')),
+                            role + ' input identity differs')
+              probe.require(probe.verify_core_source(jar, commit) == metadata[role]['source_fields'],
+                            role + ' embedded source fields differ')
+              if role == 'baseline_core':
+                  probe.require(identity['sha256'] == os.environ['BASELINE_CORE_SHA256'], 'Official v83 bytes differ')
+              else:
+                  env['CANDIDATE_CORE_SHA256'] = identity['sha256']
+          for role, pin, core_role in (('baseline', 'BASELINE_ADDON_COMMIT', 'baseline_core'),
+                                      ('candidate', 'PAIRED_ADDON_COMMIT', 'core')):
+              addon = metadata['addons'][role]
+              tree_variable = 'BASELINE_ADDON_TREE' if role == 'baseline' else 'PAIRED_ADDON_TREE'
+              probe.require(addon['repository'] == os.environ['ADDON_REPOSITORY']
+                            and addon['source_commit'] == os.environ[pin]
+                            and addon['source_tree'] == os.environ[tree_variable], role + ' addon source/tree differs')
+              probe.require(addon['core_source'] == metadata[core_role]['source_commit']
+                            and addon['core_sha256'] == metadata[core_role]['jar']['sha256'],
+                            role + ' addon was built/tested against the wrong core')
+              identity = probe.jar_input(root / 'inputs' / ('addon-' + role + '.jar'))
+              probe.require(all(identity[key] == addon['jar'][key] for key in ('size', 'sha256')),
+                            role + ' addon input differs')
+              env[role.upper() + '_ADDON_SHA256'] = identity['sha256']
+          with Path(os.environ['GITHUB_ENV']).open('a') as output:
+              for name, value in env.items():
+                  output.write(f'{name}={value}\n')
+          PY
+      - name: Download the exact Paper input
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$ENERGY_PAPER_URL" "$ENERGY_INPUT_ROOT/inputs/paper.jar"
+          printf '%s  %s\n' "$ENERGY_PAPER_SHA256" "$ENERGY_INPUT_ROOT/inputs/paper.jar" \
+            | sha256sum --check --strict
+      - name: Require the exact three known baseline failures and preservation controls
+        run: |
+          set -euo pipefail
+          python3 -B scripts/runtime/energy_location_capacity/run_probe.py \
+            --expect baseline \
+            --paper "$ENERGY_INPUT_ROOT/inputs/paper.jar" --paper-sha256 "$ENERGY_PAPER_SHA256" \
+            --minecraft "$ENERGY_MINECRAFT" --build "$ENERGY_BUILD" \
+            --core "$ENERGY_INPUT_ROOT/inputs/core-v83.jar" --core-sha256 "$BASELINE_CORE_SHA256" \
+            --core-source "$BASELINE_CORE_COMMIT" \
+            --addon "$ENERGY_INPUT_ROOT/inputs/addon-baseline.jar" --addon-sha256 "$BASELINE_ADDON_SHA256" \
+            --addon-source "$BASELINE_ADDON_COMMIT" \
+            --java "$JAVA_HOME/bin/java" --javac "$JAVA_HOME/bin/javac" \
+            --work-dir "$RUNNER_TEMP/energy-capacity-native-baseline" \
+            2>&1 | tee "$RUNNER_TEMP/energy-capacity-baseline-launcher.log"
+      - name: Require paired fixed allocation costs preservation and restart to pass
+        run: |
+          set -euo pipefail
+          python3 -B scripts/runtime/energy_location_capacity/run_probe.py \
+            --expect fixed \
+            --paper "$ENERGY_INPUT_ROOT/inputs/paper.jar" --paper-sha256 "$ENERGY_PAPER_SHA256" \
+            --minecraft "$ENERGY_MINECRAFT" --build "$ENERGY_BUILD" \
+            --core "$ENERGY_INPUT_ROOT/inputs/core-candidate.jar" --core-sha256 "$CANDIDATE_CORE_SHA256" \
+            --core-source "$CANDIDATE_CORE_COMMIT" \
+            --addon "$ENERGY_INPUT_ROOT/inputs/addon-candidate.jar" --addon-sha256 "$CANDIDATE_ADDON_SHA256" \
+            --addon-source "$PAIRED_ADDON_COMMIT" \
+            --java "$JAVA_HOME/bin/java" --javac "$JAVA_HOME/bin/javac" \
+            --runtime-template "$RUNNER_TEMP/energy-capacity-native-baseline" \
+            --work-dir "$RUNNER_TEMP/energy-capacity-native-fixed" \
+            2>&1 | tee "$RUNNER_TEMP/energy-capacity-fixed-launcher.log"
+      - name: Recheck both complete exports and original inputs with optimized Python
+        run: |
+          set -euo pipefail
+          for mode in baseline fixed; do
+            if [[ "$mode" == baseline ]]; then
+              core_input=core-v83.jar
+              addon_input=addon-baseline.jar
+            else
+              core_input=core-candidate.jar
+              addon_input=addon-candidate.jar
+            fi
+            evidence="$RUNNER_TEMP/energy-capacity-native-$mode/evidence"
+            manifest_sha="$(sha256sum "$evidence/manifest.json" | cut -d ' ' -f 1)"
+            python3 -B -O scripts/runtime/energy_location_capacity/review_export.py "$evidence" \
+              --manifest-sha256 "$manifest_sha" --paper "$ENERGY_INPUT_ROOT/inputs/paper.jar" \
+              --core "$ENERGY_INPUT_ROOT/inputs/$core_input" --addon "$ENERGY_INPUT_ROOT/inputs/$addon_input" \
+              | tee "$RUNNER_TEMP/energy-capacity-$mode-review.json"
+          done
+      - name: Retain all diagnostics and reject native watchdog or fatal runtime failures
+        if: always()
+        run: |
+          python3 -B - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          summaries = {}
+          fatal = []
+          for mode in ('baseline', 'fixed'):
+              evidence = root / ('energy-capacity-native-' + mode) / 'evidence'
+              manifest = evidence / 'manifest.json'
+              if not manifest.is_file():
+                  summaries[mode] = {'result': 'NO_NATIVE_MANIFEST'}
+                  continue
+              data = json.loads(manifest.read_text())
+              java = re.search(r'(?:openjdk|java) version "([0-9]+)', data['java_version'])
+              if java is None or java.group(1) != os.environ['ENERGY_JAVA']:
+                  fatal.append({'mode': mode, 'kind': 'wrong-java-version', 'observed': data['java_version']})
+              if data['expected_mode'] != mode or data['runtime'] != {
+                      'software': 'Paper', 'minecraft': os.environ['ENERGY_MINECRAFT'], 'build': int(os.environ['ENERGY_BUILD'])}:
+                  fatal.append({'mode': mode, 'kind': 'wrong-mode-or-runtime', 'observed': data['runtime']})
+              diagnostics = {phase['label']: phase.get('log_checks', {}).get('other_diagnostics', [])
+                             for phase in data.get('phases', [])}
+              for path in evidence.glob('*.log'):
+                  for line in path.read_text(errors='replace').splitlines():
+                      if re.search(r'WatchdogThread|Server Watchdog|server has not responded|'
+                                   r'OutOfMemoryError|A fatal error has been detected|Encountered an unexpected exception',
+                                   line, re.IGNORECASE):
+                          fatal.append({'mode': mode, 'log': path.name, 'line': line})
+              summaries[mode] = {'result': data['result'], 'expected_mode': data['expected_mode'],
+                                 'manifest_sha256': hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                                 'core_source': data['core_source'], 'addon_source': data['addon_source'],
+                                 'runtime': data['runtime'], 'java_version': data['java_version'],
+                                 'input_sha256': {key: value['sha256'] for key, value in data['inputs'].items()},
+                                 'observed_failed_cases': data.get('observed_failed_cases'),
+                                 'accounting_trajectories': len(data.get('accounting', [])),
+                                 'native_item_comparisons': data.get('native_item_comparisons'),
+                                 'other_diagnostics': diagnostics}
+          result = {'scope': 'Registered regulator allocation, local paid bench operations, complete typed items and clean restart on Paper',
+                    'runs': summaries, 'fatal_runtime_diagnostics': fatal}
+          (root / 'energy-capacity-summary.json').write_text(json.dumps(result, indent=2) + '\n')
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:
+              output.write('## Native energy location capacity\n\n')
+              output.write('Baseline success requires the exact three known defects. Fixed success requires all cases to pass.\n\n')
+              output.write('All other diagnostics are retained for review; a passing scoped gate does not establish wholly error-free logs.\n\n')
+              output.write('```json\n' + json.dumps(result, indent=2) + '\n```\n')
+          if fatal:
+              raise SystemExit('Native runtime identity or fatal diagnostics require investigation')
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: energy-location-capacity-${{ matrix.runtime }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/energy-capacity-build/inputs/
+            ${{ runner.temp }}/energy-capacity-build/provenance/
+            ${{ runner.temp }}/energy-capacity-native-baseline/evidence/
+            ${{ runner.temp }}/energy-capacity-native-fixed/evidence/
+            ${{ runner.temp }}/energy-capacity-native-*/logs/latest.log
+            ${{ runner.temp }}/energy-capacity-native-*/server.properties
+            ${{ runner.temp }}/energy-capacity-native-*/plugins/FluffyNetworkProbe.jar
+            ${{ runner.temp }}/energy-capacity-native-*/plugins/FluffyNetworkProbe/*.json
+            ${{ runner.temp }}/energy-capacity-native-*/plugins/.paper-remapped/Slimefun-Legacy.jar
+            ${{ runner.temp }}/energy-capacity-native-*/plugins/.paper-remapped/FluffyMachines.jar
+            ${{ runner.temp }}/energy-capacity-native-*/plugins/.paper-remapped/FluffyNetworkProbe.jar
+            ${{ runner.temp }}/energy-capacity-*-launcher.log
+            ${{ runner.temp }}/energy-capacity-*-review.json
+            ${{ runner.temp }}/energy-capacity-summary.json
+          if-no-files-found: error

@@ -1,0 +1,12 @@
+name: FluffyNetworkProbe
+version: 1.0
+main: audit.NetworkAllocationProbe
+api-version: '1.21.11'
+depend: [Slimefun, FluffyMachines]
+commands:
+  fluffynetworkprobe:
+    description: Disposable actual-regulator energy allocation witness
+    permission: fluffynetworkprobe.run
+permissions:
+  fluffynetworkprobe.run:
+    default: op

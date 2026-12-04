@@ -49,6 +49,8 @@ class EnergyNetLocationStorageTest {
     private MockedStatic<StorageCacheUtils> storage;
     private MockedStatic<Slimefun> slimefun;
     private EnergyNet network;
+    // Bukkit Location retains its world weakly. Keep the fixture world alive throughout each test.
+    private World world;
     private Location first;
     private Location second;
 
@@ -60,7 +62,7 @@ class EnergyNetLocationStorageTest {
         slimefun.when(Slimefun::getSchedulerService).thenReturn(mock(SlimefunScheduler.class));
         slimefun.when(Slimefun::logger).thenReturn(Logger.getLogger(getClass().getName()));
 
-        World world = mock(World.class);
+        world = mock(World.class);
         Block block = mock(Block.class);
         when(block.getType()).thenReturn(Material.STONE);
         when(world.isChunkLoaded(anyInt(), anyInt())).thenReturn(true);

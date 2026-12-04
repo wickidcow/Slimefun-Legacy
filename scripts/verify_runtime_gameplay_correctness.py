@@ -197,9 +197,11 @@ def main() -> int:
         "recipe match before reserving physical input slot",
     )
     require_before(
-        container,
-        ".fitAll(\n                                inv.toInventory(),",
-        "inv.consumeItem(inputSlots[i], consumeAmounts[i]);",
+        # Formatting may wrap the admission call differently; preserve the full
+        # output-fit and input-consumption ordering contract independently of it.
+        "".join(container.split()),
+        ".fitAll(inv.toInventory(),recipe.getOutput(),InventoryContext.MACHINE_OUTPUT,getOutputSlots())",
+        "inv.consumeItem(inputSlots[i],consumeAmounts[i]);",
         "generic container output fit before input consumption",
     )
 

@@ -80,6 +80,20 @@ The paired Fluffy adoption and exact candidate native evidence are separate gate
 an unchanged old addon with mutable global capacity location-aware. An older-core addon fallback must describe
 and qualify its actual behavior. Published core and addon tags/assets remain immutable.
 
+The paired adoption is reviewed separately in [FluffyMachines #70](https://github.com/wickidcow/SF_FluffyMachines/pull/70).
+The `Native Energy Location Capacity` workflow pins both addon source commits and trees. It compiles the
+pre-adoption baseline against immutable v83, then compiles the paired addon against the exact candidate core,
+running each addon's tests before replacing the local core dependency. It requires all 38 direct paired bench
+cases, verifies both embedded core source fields and Java 21 bytecode, and retains the source archives, dependency
+patches, build logs and original JARs. Its native lanes use pinned Paper 1.21.11/132 on Java 21 and Paper 26.3/273
+on Java 25, with complete baseline and fixed exports independently rechecked under optimized Python.
+
+The separate aggregate overflow defect is tracked in [#693](https://github.com/wickidcow/Slimefun-Legacy/issues/693).
+On unchanged core, two full `Long.MAX_VALUE` sources lose one source's balance during collection and remainder
+storage, even with no demand. A two-source total within the signed-long range is a passing control. That is a
+constructed unit witness, not native or authentic operator-world evidence, and is outside this patch's single-source
+reserve correction. Its follow-up must conserve aggregate energy while preserving ordinary redistribution priority.
+
 These checks cover single-owner allocation and clean restart. They do not establish atomicity across concurrent
 regulators, arbitrary third-party write failures, Folia cross-region transfers, hard crashes or aggregate energy
 beyond the network's existing signed-long accounting range. The broader v84 acceptance register remains
