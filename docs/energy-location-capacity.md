@@ -119,7 +119,9 @@ balance with independent arbitrary-precision accounting. These unit fixtures con
 the native allocation and generator controls use ordinary supported capacities and have separate source-qualified
 evidence.
 
-These checks cover single-owner allocation and clean restart. They do not establish atomicity across concurrent
-regulators, arbitrary third-party write failures, Folia cross-region transfers or hard crashes. The broader v84
+The unit accounting evidence covers serialized, non-reentrant allocation. Native restart evidence is limited to
+the ordinary-capacity cases described above. These checks do not establish safety for recursive entry by the same
+regulator, or atomicity across concurrent regulators, arbitrary third-party write failures, Folia cross-region
+transfers or hard crashes. The broader v84
 acceptance register remains
 [open](https://github.com/wickidcow/Slimefun-Legacy/issues/689).
