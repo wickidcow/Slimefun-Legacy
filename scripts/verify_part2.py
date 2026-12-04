@@ -97,7 +97,7 @@ for method in ("setCharge", "addCharge", "removeCharge"):
         rf"default\s+void\s+{method}\s*\(\s*@Nonnull\s+Location\s+l\s*,\s*long\s+charge\s*,\s*@Nonnull\s+ASlimefunDataContainer\s+data\s*\)",
         f"Modern energy overload is missing: {method}",
     )
-require(energy, "long capacity = getCapacityLong();", "Long-capacity energy mutations do not use getCapacityLong()")
+require(energy, "long capacity = getCapacityLong(l, data);", "Long-capacity energy mutations do not use the physical location")
 
 for integration in (
     JAVA / "io/github/thebusybiscuit/slimefun4/implementation/items/cargo/AbstractCargoNode.java",

@@ -71,8 +71,7 @@ public abstract class AContainer extends SlimefunItem
      * AContainer recipe scans run very frequently on fast machines. Keep the tiny scratch buffers
      * per ticking thread so a scan does not allocate three new arrays for every machine pass.
      */
-    private final ThreadLocal<RecipeScanScratch> recipeScanScratch =
-            ThreadLocal.withInitial(RecipeScanScratch::new);
+    private final ThreadLocal<RecipeScanScratch> recipeScanScratch = ThreadLocal.withInitial(RecipeScanScratch::new);
 
     private int energyConsumedPerTick = -1;
     private int energyCapacity = -1;
@@ -505,10 +504,6 @@ public abstract class AContainer extends SlimefunItem
     protected boolean takeCharge(@Nonnull Location l) {
         Validate.notNull(l, "Can't attempt to take charge from a null location!");
 
-        if (!isChargeable()) {
-            return true;
-        }
-
         TickContext context = tickContext.get();
         if (context != null && context.location().equals(l)) {
             return takeCharge(l, context.data());
@@ -535,6 +530,10 @@ public abstract class AContainer extends SlimefunItem
         if (!data.isDataLoaded()) {
             StorageCacheUtils.requestLoad(data);
             return false;
+        }
+
+        if (!isChargeable(l, data)) {
+            return true;
         }
 
         long charge = getChargeLong(l, data);
@@ -630,10 +629,7 @@ public abstract class AContainer extends SlimefunItem
                 }
 
                 if (!itemStackService.fitAll(
-                                inv.toInventory(),
-                                recipe.getOutput(),
-                                InventoryContext.MACHINE_OUTPUT,
-                                getOutputSlots())) {
+                        inv.toInventory(), recipe.getOutput(), InventoryContext.MACHINE_OUTPUT, getOutputSlots())) {
                     return null;
                 }
 

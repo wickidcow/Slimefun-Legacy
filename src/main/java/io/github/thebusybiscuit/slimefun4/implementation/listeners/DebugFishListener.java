@@ -282,10 +282,11 @@ public class DebugFishListener implements Listener {
             p.sendMessage(ChatColors.color("&dEnergyNet Component"));
             p.sendMessage(ChatColors.color("  &dType: &e" + component.getEnergyComponentType()));
 
-            if (component.isChargeable()) {
+            Location location = b.getLocation();
+            if (component.isChargeable(location, data)) {
                 p.sendMessage(ChatColors.color("  &dChargeable: " + greenCheckmark));
-                p.sendMessage(ChatColors.color("  &dEnergy: &e" + component.getChargeLong(b.getLocation()) + " / "
-                        + component.getCapacityLong()));
+                p.sendMessage(ChatColors.color("  &dEnergy: &e" + component.getChargeLong(location, data) + " / "
+                        + component.getCapacityLong(location, data)));
             } else {
                 p.sendMessage(ChatColors.color("&dChargeable: " + redCross));
             }
