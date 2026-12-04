@@ -75,6 +75,10 @@ The connected native fixture tests two selected stacks, unchanged surrounding
 items with genuinely differing native re-encodings, exact original receipts,
 and restoration. A separate JVM reopens those receipts and exercises recovery
 after reconstructing the selected repaired fixture stacks from saved bytes.
+Each recovery must create exactly one new owner-scoped backup containing its
+repaired after-image, preserve the original receipt and leave unrelated slots
+unchanged. CI retains and hashes only these synthetic batch captures and the
+six distinct original/after-image receipts for independent byte comparison.
 That latter check proves receipt continuity and command recovery; it is not
 evidence that a selected live player slot itself persisted unchanged through
 restart, nor proof for authentic historical AlbionMC items.

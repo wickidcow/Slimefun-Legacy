@@ -91,6 +91,8 @@ final class DoctorBatchPlayerProbe {
                         }
                     }).toList();
                     require(matching.size() == 1, "Missing exact unique batch receipt for slot " + slot);
+                    Files.write(evidence.resolve("doctor-batch-original-receipt-" + slot + ".bin"),
+                            Files.readAllBytes(matching.getFirst()));
                     String filename = matching.getFirst().getFileName().toString();
                     String prefix = player.getUniqueId() + "-";
                     require(filename.startsWith(prefix) && filename.endsWith(".bin"), "Batch receipt owner differs");
@@ -109,9 +111,12 @@ final class DoctorBatchPlayerProbe {
                 Path originalReceipt = backups.resolve(player.getUniqueId() + "-" + receipt + ".bin");
                 require(Arrays.equals(original, Files.readAllBytes(originalReceipt)), "Batch backup bytes changed");
                 byte[][] recoveryBefore = rawSlots(player);
+                Set<Path> recoveryReceiptsBefore = receipts(backups);
                 require(player.performCommand("sf doctor identity live rollback-preview " + receipt + " " + slot),
                         "Batch receipt preview command rejected");
-                require(Arrays.deepEquals(recoveryBefore, rawSlots(player)), "Receipt preview changed inventory");
+                require(Arrays.deepEquals(recoveryBefore, rawSlots(player))
+                                && receipts(backups).equals(recoveryReceiptsBefore),
+                        "Receipt preview changed inventory or wrote a backup");
                 require(player.performCommand("sf doctor identity live rollback-confirm"),
                         "Batch receipt confirmation command rejected");
                 byte[][] recoveryAfter = rawSlots(player);
@@ -120,13 +125,23 @@ final class DoctorBatchPlayerProbe {
                     if (other != slot) require(Arrays.equals(recoveryBefore[other], recoveryAfter[other]),
                             "Batch receipt changed unrelated slot " + other);
                 }
-                require(receipts(backups).stream().anyMatch(path -> {
-                    try {
-                        return Arrays.equals(updated, Files.readAllBytes(path));
-                    } catch (Exception failure) {
-                        throw new IllegalStateException(failure);
-                    }
-                }), "Receipt restore did not retain repaired after-image backup");
+                Set<Path> recoveryReceiptsAfter = receipts(backups);
+                List<Path> created = recoveryReceiptsAfter.stream()
+                        .filter(path -> !recoveryReceiptsBefore.contains(path)).toList();
+                require(recoveryReceiptsAfter.containsAll(recoveryReceiptsBefore) && created.size() == 1,
+                        "Receipt restore did not create exactly one new backup while retaining prior receipts");
+                Path updatedReceipt = created.getFirst();
+                require(Arrays.equals(updated, Files.readAllBytes(updatedReceipt)),
+                        "New receipt does not contain the exact repaired after-image");
+                require(Arrays.equals(original, Files.readAllBytes(originalReceipt)),
+                        "Receipt restore changed the original backup");
+                String filename = updatedReceipt.getFileName().toString();
+                String prefix = player.getUniqueId() + "-";
+                require(filename.startsWith(prefix) && filename.endsWith(".bin"), "After-image receipt owner differs");
+                String capture = "doctor-batch-after-receipt-" + (restart ? "restart-" : "join-") + slot;
+                Files.write(evidence.resolve(capture + ".bin"), Files.readAllBytes(updatedReceipt));
+                Files.writeString(evidence.resolve(capture + ".txt"),
+                        filename.substring(prefix.length(), filename.length() - 4));
             }
             require(Arrays.equals(templateBytes, registered.getItem().serializeAsBytes()),
                     "Batch operation changed registered template");
