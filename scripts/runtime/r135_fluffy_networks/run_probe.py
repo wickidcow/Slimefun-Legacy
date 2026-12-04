@@ -21,6 +21,13 @@ import time
 import zipfile
 
 HERE = Path(__file__).resolve().parent
+BAD_LOG = re.compile(
+    r"\[(?:[^\]\r\n]*/|\d{2}:\d{2}:\d{2} )?(?:ERROR|SEVERE|FATAL)\]|"
+    r"\b(?:NoClassDefFoundError|NoSuchMethodError|LinkageError|AssertionError)\b|"
+    r"Error occurred while (?:enabling|disabling)|Could not load plugin|"
+    r"Thread failed main thread check|Cannot (?:read world|access entity state) asynchronously|"
+    r"Could not pass event\b|generated an exception|Exception in thread|"
+    r"(?:^|\s)(?:[\w$]+\.)*[\w$]*(?:Exception|Error|Throwable)(?::|$)", re.MULTILINE)
 EXPECTED_VERSIONS = {
     "wickidcow/SF_FluffyMachines": ("SF_FluffyMachines26.2.16.jar", "3d5286877e2307b4b9bc48be886d14d75e6889c6"),
 }
@@ -276,11 +283,20 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
             if proc.stdin:
                 proc.stdin.close()
 
-    record_paxel_receipts(log_file.read_text(encoding="utf-8"), evidence, verify_paxel)
     evidence["process_exit_code"] = proc.returncode
     evidence["server_log_sha256"] = sha256(log_file)
+    completed_log = log_file.read_text(encoding="utf-8", errors="replace")
+    validate_completed_log(completed_log)
+    record_paxel_receipts(completed_log, evidence, verify_paxel)
     if proc.returncode != 0 or evidence.get("result") != "PASS":
         raise RuntimeError(f"Native Networks-Fluffy integration failed: {evidence.get('detail', 'unknown')}; see {log_file}")
+
+
+def validate_completed_log(log: str) -> None:
+    """Reject runtime failures even when they follow the probe's PASS result."""
+    if BAD_LOG.search(log):
+        raise RuntimeError("Native Networks-Fluffy integration recorded a runtime failure; "
+                           "inspect native-r135.console.log")
 
 
 def record_paxel_receipts(log: str, evidence: dict, required: bool) -> None:

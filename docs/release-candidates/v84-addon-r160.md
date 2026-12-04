@@ -112,14 +112,56 @@ and [#694](https://github.com/wickidcow/Slimefun-Legacy/pull/694). Their separat
 reviewed results remain distinct from the fresh checks required for this
 combined core and addon selection.
 
+## Completed-log gate follow-up
+
+The refreshed candidate `0eb965505148e0a78f5168d7c5e55e39f946530c` was executed
+as PR merge `a8ba5d7e22194d61f6fd74899eddaaef5e8f335c`, with identical tree
+`52fb7e187b34d61b0958e485288bca4ba8aec645`. Its
+[canonical producer](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/47259089500)
+passed all 45 source-build gates and staged the exact 45 official JARs. The
+26,768,594-byte inner archive has SHA-256
+`8556de7720f6d35eee20b24f175badeb65f88ad5749d56fb9968a0292fbb9787`.
+The separate maintained Paper 273 compilation, current and historical storage
+pairs, and declared-addon Folia startup checks also passed their scoped gates.
+These are retained results for that source, not qualification of later commits.
+
+Independent inspection of its successful
+[full-stack workflow](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/47259089289)
+found an additional failure after the Networks/Fluffy probe's own assertions.
+On Paper 26.3 build 273, the probe reported PASS at 03:45:52 UTC, shutdown began
+at 03:45:53, and two `Accessing poi chunk off-main` exceptions occurred at
+03:45:54 during plugin disable. Four ERROR lines appear in the complete log,
+SHA-256 `debaeb3d831dd6e8d97d7a303cf6fc650d21604f379c2627c697211f94d6231e`.
+The process subsequently exited with code 0. The recorded frames show
+Minecraft/Paper world generation and POI updates, with no addon frames; the
+cause has not been isolated. A similar earlier Rune shutdown trace is a
+signature comparison, not proof of a shared cause or upstream responsibility.
+
+The original Networks/Fluffy runner read its probe result before sending stop
+and did not scan the completed log for runtime failures. This follow-up requires
+the final log to pass a failure guard before publishing successful evidence.
+The captured post-PASS shutdown error is a regression input. Neither a PASS
+marker nor exit code 0 can override a completed-log failure. There is no POI
+allowlist, suppression or timing workaround; the underlying shutdown diagnostic
+remains unresolved. Fresh CI for the guard's exact source must qualify the
+candidate before merge, and the earlier scoped results remain separately dated.
+
+The same candidate's advisory Paper 26.1.2 source-compilation job initially
+failed during dependency resolution with Maven Central HTTP 429. Its existing
+advisory policy allowed the parent workflow to succeed. One isolated retry of
+the failed job, with unchanged source and policy, compiled successfully against
+`26.1.2.build.74-stable`; the original failure and generic deprecation notes are
+retained. This provides source-compilation evidence only.
+
 ## Remaining v84 scope
 
 The empty `pending_addon_updates` lists describe this revision's complete
 45-official-JAR selection. They do not declare the wider v84 register complete.
 FluffyMachines release #64 remains with its existing owner and explicit hold;
 its unpublished 26.2.27 candidate is not selected. Galactifun remains selected
-at 1.0.9 while its owner resolves [follow-up #25](https://github.com/wickidcow/SF_Galactifun/pull/25)
-to its separately published 1.0.10 successor. Supreme #59 remains with its
+at 1.0.9 pending a qualified official successor that includes the merged
+[follow-up #25](https://github.com/wickidcow/SF_Galactifun/pull/25) to its separately
+published 1.0.10 release. Supreme #59 remains with its
 existing worker. Their current official pins are unchanged here.
 
 All other unfinished acceptance in #689 remains separate work.

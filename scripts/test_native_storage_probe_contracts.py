@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 SOURCE = Path(__file__).resolve().parent / "runtime/r135_fluffy_networks/run_probe.py"
@@ -15,6 +15,23 @@ SPEC = importlib.util.spec_from_file_location("native_storage_probe", SOURCE)
 assert SPEC is not None and SPEC.loader is not None
 probe = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(probe)
+
+# Exact shutdown excerpt from PR #692 Paper 273 native-r135.console.log:
+# SHA-256 debaeb3d831dd6e8d97d7a303cf6fc650d21604f379c2627c697211f94d6231e.
+# The original probe reported PASS before these lines and exited normally.
+POI_SHUTDOWN_FAILURE = (
+    "[03:45:54 ERROR]: [ca.spottedleaf.moonrise.common.util.TickThread] "
+    "Thread failed main thread check: Accessing poi chunk off-main, context=thread=Paper Common Worker #0, "
+    "world=minecraft:overworld, chunk_pos=[256, 253]\n"
+    "java.lang.Throwable\n"
+    "\tat ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(TickThread.java:64) "
+    "~[paper-26.3.jar:26.3-273-f9a9898]\n"
+    "[03:45:54 ERROR]: Error executing task on Server\n"
+    "java.lang.IllegalStateException: Thread failed main thread check: Accessing poi chunk off-main, "
+    "context=thread=Paper Common Worker #0, world=minecraft:overworld, chunk_pos=[256, 253]\n"
+    "\tat ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(TickThread.java:65) "
+    "~[paper-26.3.jar:26.3-273-f9a9898]\n"
+)
 
 
 class NativeStorageProbeContracts(unittest.TestCase):
@@ -618,6 +635,112 @@ class NativeStorageProbeContracts(unittest.TestCase):
         probe.record_paxel_receipts("", evidence, False)
         self.assertEqual("NOT_TESTED", evidence["paxel_input_consumption"])
         self.assertEqual("NOT_TESTED", evidence["paxel_recipe_selection"])
+
+    def completed_process(self, shutdown_log):
+        """Model late child output without launching Java or waiting on a timer."""
+        process = Mock()
+        process.returncode = None
+        process.poll.side_effect = lambda: process.returncode
+        result_file = self.plugins / "R135FluffyNetworksProbe/result.txt"
+        output = None
+
+        def launch(*args, **kwargs):
+            nonlocal output
+            output = kwargs["stdout"]
+            output.write("Done (1.0s)!\nR135 native integration probe ready\n")
+            output.flush()
+            return process
+
+        def command(value):
+            if value == "r135probe run\n":
+                result_file.parent.mkdir()
+                result_file.write_text("PASS\nall native conservation cases passed\n", encoding="utf-8")
+                output.write("R135 native conservation PASS\n")
+            elif value == "stop\n":
+                output.write("[03:45:53 INFO]: Stopping server\n")
+            else:
+                self.fail("Unexpected command: " + value)
+            output.flush()
+
+        def wait(*, timeout):
+            process.stdin.write.assert_called_with("stop\n")
+            output.write(shutdown_log)
+            output.write("[03:46:03 INFO]: Closing Server\n")
+            output.flush()
+            process.returncode = 0
+            return 0
+
+        self.launch.side_effect = launch
+        process.stdin.write.side_effect = command
+        process.wait.side_effect = wait
+        return process
+
+    def test_post_stop_poi_error_rejects_pass_with_normal_exit(self):
+        evidence = self.prepare()
+        process = self.completed_process(POI_SHUTDOWN_FAILURE)
+        with patch.object(probe.time, "sleep", side_effect=AssertionError("No timer waits in this test")):
+            with self.assertRaisesRegex(RuntimeError, "runtime failure"):
+                probe.run(self.work, self.java, evidence, 1)
+        process.wait.assert_called_once_with(timeout=90)
+        process.kill.assert_not_called()
+        self.assertEqual(0, evidence["process_exit_code"])
+        log_file = self.work / "native-r135.console.log"
+        self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
+        log = log_file.read_text(encoding="utf-8")
+        self.assertLess(log.index("conservation PASS"), log.index("Stopping server"))
+        self.assertLess(log.index("Stopping server"), log.index("Accessing poi chunk off-main"))
+        self.assertLess(log.index("Accessing poi chunk off-main"), log.index("Closing Server"))
+
+    def test_clean_post_stop_pass_preserves_complete_log_provenance(self):
+        evidence = self.prepare()
+        process = self.completed_process("[03:45:54 INFO]: Saved all chunks\n")
+        with patch.object(probe.time, "sleep", side_effect=AssertionError("No timer waits in this test")):
+            probe.run(self.work, self.java, evidence, 1)
+        process.wait.assert_called_once_with(timeout=90)
+        process.kill.assert_not_called()
+        self.assertEqual("PASS", evidence["result"])
+        self.assertEqual(0, evidence["process_exit_code"])
+        log_file = self.work / "native-r135.console.log"
+        self.assertIn("Closing Server", log_file.read_text(encoding="utf-8"))
+        self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
+
+    def test_completed_log_rejects_lifecycle_thread_errors_and_exception_stacks(self):
+        messages = [
+            "[03:45:54 ERROR]: Error executing task on Server",
+            "[Server thread/ERROR]: Native task failed",
+            "[03:45:54 SEVERE]: Native task failed",
+            "[Server thread/FATAL]: Native task failed",
+            "Error occurred while enabling Networks",
+            "Error occurred while disabling FluffyMachines",
+            "Could not load plugin R135FluffyNetworksProbe",
+            "Could not pass event BlockBreakEvent to Slimefun",
+            "Task #17 for Networks generated an exception",
+            "Thread failed main thread check",
+            "Cannot read world asynchronously",
+            "Cannot access entity state asynchronously",
+            "Exception in thread \"Paper Common Worker #0\"",
+            "java.lang.IllegalStateException: Native task failed",
+            "Caused by: java.lang.NullPointerException",
+            "java.lang.Throwable",
+            "NoSuchMethodError",
+            "NoClassDefFoundError",
+            "LinkageError",
+            "AssertionError",
+        ]
+        for message in messages:
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(RuntimeError, "runtime failure"):
+                    probe.validate_completed_log("R135 native conservation PASS\n" + message + "\nClosing Server\n")
+
+    def test_completed_log_accepts_clean_lifecycle_and_warning_lines(self):
+        probe.validate_completed_log(
+            "[03:45:30 INFO]: Done (1.0s)!\n"
+            "[03:45:31 WARN]: Legacy configuration requires migration\n"
+            "[03:45:52 INFO]: R135 native conservation PASS\n"
+            "[03:45:53 INFO]: Stopping server\n"
+            "[03:45:54 INFO]: Saved all chunks\n"
+            "[03:46:03 INFO]: Closing Server\n"
+        )
 
     def test_current_workflow_requires_paxel_and_archived_candidates_stay_retired(self):
         root = SOURCE.parents[3]
