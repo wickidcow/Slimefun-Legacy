@@ -1,6 +1,7 @@
 # Physical energy capacity and existing balances
 
-This development change addresses the core portion of [#690](https://github.com/wickidcow/Slimefun-Legacy/issues/690).
+These development changes address the core portion of [#690](https://github.com/wickidcow/Slimefun-Legacy/issues/690)
+and exact aggregate accounting in [#693](https://github.com/wickidcow/Slimefun-Legacy/issues/693).
 The registered item definition can represent many physical machines with different upgrades. Network allocation,
 component storage, machine admission and diagnostic displays must query the capacity of the block being used.
 
@@ -88,13 +89,37 @@ cases, verifies both embedded core source fields and Java 21 bytecode, and retai
 patches, build logs and original JARs. Its native lanes use pinned Paper 1.21.11/132 on Java 21 and Paper 26.3/273
 on Java 25, with complete baseline and fixed exports independently rechecked under optimized Python.
 
-The separate aggregate overflow defect is tracked in [#693](https://github.com/wickidcow/Slimefun-Legacy/issues/693).
+## Preserve aggregate energy beyond one component's range
+
 On unchanged core, two full `Long.MAX_VALUE` sources lose one source's balance during collection and remainder
-storage, even with no demand. A two-source total within the signed-long range is a passing control. That is a
-constructed unit witness, not native or authentic operator-world evidence, and is outside this patch's single-source
-reserve correction. Its follow-up must conserve aggregate energy while preserving ordinary redistribution priority.
+storage, even with no demand. The expected total is 18,446,744,073,709,551,614 J; the saturated pool retains only
+9,223,372,036,854,775,807 J. A two-source total within the signed-long range is a passing control. This is a
+constructed unit witness, not native or authentic operator-world evidence.
+
+The regulator now collects generated output and transferable stored charge into one exact transaction balance.
+Ordinary totals use primitive long arithmetic. A total beyond `Long.MAX_VALUE` uses `BigInteger` until withdrawals
+bring it back into the long range. Consumers and storage each withdraw at most their own long-sized available
+space; neither allocation phase uses a saturated total. Each component's public capacity and charge remain longs.
+The balance is reused and cleared at the existing single-owner transaction boundaries.
+
+Existing consumer and source iteration order, capacitor-first refill and generator-buffer priority remain intact.
+Partially filled sources still redistribute their transferable energy according to that established policy. A full
+source retains its exact raw text when its final balance is unchanged. Nontransferable reserves remain at their
+original source, and custom storage setters continue to receive the resolved remainder. Generated output that
+exceeds every available consumer and storage slot remains unstored, as before; existing stored balances are not
+discarded by aggregate saturation.
+
+Only the existing long-sized hologram supply and demand values may saturate. This presentation limit does not
+change collection, consumer allocation or remainder storage, and no persistent format or public method changes.
+
+Eight arithmetic cases and 29 expanded real-phase network cases cover both sides of the long boundary, multiple
+full sources, generated output plus stored buffers, demand beyond one long, unavailable consumers, custom
+setters, exact raw reserves and ordinary redistribution. A deterministic mixed-transaction case compares the
+balance with independent arbitrary-precision accounting. These unit fixtures control registration and storage;
+the native allocation and generator controls use ordinary supported capacities and have separate source-qualified
+evidence.
 
 These checks cover single-owner allocation and clean restart. They do not establish atomicity across concurrent
-regulators, arbitrary third-party write failures, Folia cross-region transfers, hard crashes or aggregate energy
-beyond the network's existing signed-long accounting range. The broader v84 acceptance register remains
+regulators, arbitrary third-party write failures, Folia cross-region transfers or hard crashes. The broader v84
+acceptance register remains
 [open](https://github.com/wickidcow/Slimefun-Legacy/issues/689).
