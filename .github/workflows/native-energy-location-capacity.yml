@@ -67,8 +67,6 @@ jobs:
       run:
         shell: bash
         working-directory: core
-    env:
-      ENERGY_BUILD_ROOT: ${{ runner.temp }}/energy-capacity-build
     steps:
       - uses: actions/checkout@v6
         with:
@@ -78,6 +76,8 @@ jobs:
       - name: Require immutable paired source pins
         run: |
           set -euo pipefail
+          export ENERGY_BUILD_ROOT="$RUNNER_TEMP/energy-capacity-build"
+          printf 'ENERGY_BUILD_ROOT=%s\n' "$ENERGY_BUILD_ROOT" >> "$GITHUB_ENV"
           python3 - <<'PY'
           import os, re
           for name in ('BASELINE_CORE_COMMIT', 'BASELINE_ADDON_COMMIT', 'PAIRED_ADDON_COMMIT',
@@ -348,7 +348,6 @@ jobs:
             url: https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar
             sha256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
     env:
-      ENERGY_INPUT_ROOT: ${{ runner.temp }}/energy-capacity-build
       ENERGY_PAPER_URL: ${{ matrix.url }}
       ENERGY_PAPER_SHA256: ${{ matrix.sha256 }}
       ENERGY_MINECRAFT: ${{ matrix.minecraft }}
@@ -371,6 +370,8 @@ jobs:
       - name: Independently bind downloaded builds to the actual checkout and paired sources
         run: |
           set -euo pipefail
+          export ENERGY_INPUT_ROOT="$RUNNER_TEMP/energy-capacity-build"
+          printf 'ENERGY_INPUT_ROOT=%s\n' "$ENERGY_INPUT_ROOT" >> "$GITHUB_ENV"
           test -z "$(git status --porcelain --untracked-files=all)"
           python3 -B - <<'PY'
           import json, os, subprocess, sys
