@@ -137,7 +137,8 @@ class FullAddonMinimalContracts(unittest.TestCase):
         self.assertNotIn("ignore-poi", text)
         self.assertNotIn("rerun_workflow", text)
         self.assertNotIn("time.sleep(", text)
-        self.assertEqual(160, 160)
+        self.assertEqual("9c62f4b6817fcb995253b21490201ea9e152155f1f05fe6cc272d4ee16eae9d9",
+                         probe.full.ORIGINAL_BUNDLE_SHA)
         self.assertEqual(-5989838413632257055, probe.paper.SEED)
 
 
