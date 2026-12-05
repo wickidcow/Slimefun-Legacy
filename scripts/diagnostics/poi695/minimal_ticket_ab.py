@@ -121,16 +121,21 @@ def check_minimal_receipts(work: Path, row: dict) -> dict:
     has_seed = data.count(stamp) == 1
     primary = POI_PRIMARY.findall(data)
     marker_ok = all(n == 1 for n in marker_counts.values()) and has_seed
-    clean = bool(row.get("complete_clean")) and marker_ok
-    # Additional host-side primary-violation count is only a diagnostic
-    # attribute, never an exception allowlist or a replacement for full scan.
+    installed = sorted(p.name for p in (work / "plugins").glob("*.jar"))
+    no_other_plugins = installed == [PLUGIN_NAME]
+    # Re-audit the complete console independently of the outer runner. A
+    # native exception after the helper's PASS marker cannot be green.
+    clean = (bool(row.get("complete_clean")) and marker_ok
+             and no_other_plugins and not primary
+             and not paper.POI_MARKERS.search(data))
+    # The primary violation count is diagnostic, not an error allowlist.
     return {
         "command_receipts": marker_counts,
         "seed_exactly_once": has_seed,
         "primary_poi_errors": len(primary),
         "original_log_sha256": paper.sha(log),
         "complete_clean": clean,
-        "no_other_plugins": True,
+        "no_other_plugins": no_other_plugins,
         "failure_lines": row.get("poi_or_watchdog_faults", []),
     }
 
