@@ -275,6 +275,7 @@ jobs:
             build/full-stack-${{ matrix.minecraft }}/native-r135-result.json
             build/full-stack-${{ matrix.minecraft }}/native-r135-compile.log
             build/full-stack-${{ matrix.minecraft }}/native-r135.console.log
+            build/full-stack-${{ matrix.minecraft }}/plugins/R135FluffyNetworksProbe/chunk-observations.txt
             build/full-stack-${{ matrix.minecraft }}/plugins/worldedit-runtime.json
             build/full-stack-${{ matrix.minecraft }}/black-market-result.json
             build/full-stack-${{ matrix.minecraft }}/black-market-compile.log
