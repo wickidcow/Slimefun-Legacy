@@ -5,6 +5,30 @@ the existing two startup/shutdown cycles have passed. Its registered machine and
 storage operations, pinned addon identities, command, polling, shutdown timing
 and completed-log failure guard are unchanged by failure-evidence retention.
 
+## Passive Paper POI/chunk lifecycle observations (issue #695)
+
+The helper registers **MONITOR-only** listeners for `ChunkLoadEvent` and
+`ChunkPopulateEvent`, and records events **only within 16 chunks of the existing
+synchronous request at chunk 256,256**. It retains at most 256 event/action lines,
+with independent total/generated/populated/action counters and explicit
+truncation. Events include monotonic elapsed milliseconds, exact chunk/world
+identity, generation flag, executing thread and primary-thread status. The
+command records the disposable world's UUID and seed, then records the existing
+single `getChunkAt` request and plugin-ticket addition. It initiates no additional
+chunk loads, tickets or asynchronous tasks.
+
+After the command (before `stop`), the helper writes
+`plugins/R135FluffyNetworksProbe/chunk-observations.txt`. During existing plugin
+disable it logs the original ticket removal result and the final bounded
+counters, without writing another world-data snapshot. The stopped-runtime
+failure archive retains both the file and complete console, with raw hashes.
+A trace file is **not** proof that the Paper POI code executed, and the
+observation listeners cannot identify who initiated unrelated generation.
+An incomplete command or a callback after disable may leave no corresponding
+trace line. The underlying native PASS/FAIL, completed-log guard, world
+generation, command and stop sequence are unchanged. A previous genuine failure
+cannot be relabelled successful from a later clean trace.
+
 ## Retaining a failed stopped runtime
 
 The full-stack workflow passes `--retain-failure-evidence` to this probe. If the
