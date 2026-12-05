@@ -658,6 +658,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
             if value == "r135probe run\n":
                 result_file.parent.mkdir()
                 result_file.write_text("PASS\nall native conservation cases passed\n", encoding="utf-8")
+                # The fake server must emit the same pre-stop trace as the real
+                # helper. Do not relax production receipt verification here.
+                self.write_chunk_trace()
                 output.write("R135 native conservation PASS\n")
             elif value == "stop\n":
                 output.write("[03:45:53 INFO]: Stopping server\n")
@@ -703,6 +706,10 @@ class NativeStorageProbeContracts(unittest.TestCase):
         process.kill.assert_not_called()
         self.assertEqual("PASS", evidence["result"])
         self.assertEqual(0, evidence["process_exit_code"])
+        self.assertEqual(42, evidence["chunk_trace"]["world_seed"])
+        self.assertEqual(3, evidence["chunk_trace"]["actions_total"])
+        self.assertEqual(probe.sha256(self.plugins / "R135FluffyNetworksProbe/chunk-observations.txt"),
+                         evidence["chunk_trace"]["sha256"])
         log_file = self.work / "native-r135.console.log"
         self.assertIn("Closing Server", log_file.read_text(encoding="utf-8"))
         self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
