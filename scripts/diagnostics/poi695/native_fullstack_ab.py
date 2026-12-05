@@ -22,7 +22,7 @@ import zipfile
 
 import paper_only_ab as paper
 
-NATIVE_HELPER = Path(__file__).resolve().parents[1] / "r135_fluffy_networks"
+NATIVE_HELPER = Path(__file__).resolve().parents[2] / "runtime" / "r135_fluffy_networks"
 sys.path.insert(0, str(NATIVE_HELPER))
 import run_probe as native  # noqa: E402
 
