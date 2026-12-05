@@ -19,6 +19,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -329,9 +330,98 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
     validate_completed_log(completed_log)
     evidence["stage"] = "NATIVE_RECEIPT_VALIDATION"
     record_paxel_receipts(completed_log, evidence, verify_paxel)
+    if evidence.get("result") == "PASS" and proc.returncode == 0:
+        verify_chunk_trace(work, evidence)
     if proc.returncode != 0 or evidence.get("result") != "PASS":
         raise RuntimeError(f"Native Networks-Fluffy integration failed: {evidence.get('detail', 'unknown')}; see {log_file}")
     evidence["stage"] = "COMPLETE"
+
+
+def verify_chunk_trace(work: Path, evidence: dict) -> None:
+    """Verify the passive, pre-stop, bounded native diagnostic; never load a chunk."""
+    path = work / "plugins" / "R135FluffyNetworksProbe" / "chunk-observations.txt"
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        raise RuntimeError("Required native chunk trace is missing or not a regular local file")
+    payload = path.read_bytes()
+    if not payload or len(payload) > 131072:
+        raise RuntimeError("Native chunk trace has invalid bounded byte size")
+    try:
+        lines = payload.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise RuntimeError("Native chunk trace is not UTF-8") from exc
+    keys = ("target_chunk", "radius", "world_uuid", "world_seed", "events_total",
+            "actions_total", "generated_loads", "populates", "events_retained", "truncated")
+    if len(lines) < 11 or lines[0] != "R135_CHUNK_TRACE_V1":
+        raise RuntimeError("Native chunk trace has an unknown version")
+    header = {}
+    for key, row in zip(keys, lines[1:11], strict=True):
+        name, separator, value = row.partition("=")
+        if separator != "=" or name != key:
+            raise RuntimeError("Native chunk trace header is out of order or incomplete")
+        header[key] = value
+    if header["target_chunk"] != "256,256" or header["radius"] != "16":
+        raise RuntimeError("Native chunk trace does not describe the pinned original request")
+    try:
+        observed_world = str(uuid.UUID(header["world_uuid"]))
+        world_seed = int(header["world_seed"])
+        counts = {key: int(header[key]) for key in keys[4:9]}
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise RuntimeError("Native chunk trace identity/count fields are invalid") from exc
+    if observed_world != header["world_uuid"] or not (-(2**63) <= world_seed < 2**63):
+        raise RuntimeError("Native chunk trace has an invalid world identity or seed")
+    if any(value < 0 for value in counts.values()) or counts["events_retained"] > 256:
+        raise RuntimeError("Native chunk trace counters exceed the bounded contract")
+    if counts["generated_loads"] + counts["populates"] > counts["events_total"]:
+        raise RuntimeError("Native chunk trace generation counters are inconsistent")
+    if counts["actions_total"] < 3:
+        raise RuntimeError("Native chunk trace did not record the pinned request/ticket actions")
+    if header["truncated"] not in ("true", "false"):
+        raise RuntimeError("Native chunk trace truncation flag is invalid")
+    truncated = counts["events_total"] + counts["actions_total"] > counts["events_retained"]
+    if (header["truncated"] == "true") != truncated:
+        raise RuntimeError("Native chunk trace truncation receipt disagrees with event counters")
+    if len(lines) != 11 + counts["events_retained"]:
+        raise RuntimeError("Native chunk trace event count disagrees with saved lines")
+    phases = []
+    for row in lines[11:]:
+        parts = row.split("|")
+        try:
+            elapsed_ms = int(parts[0])
+        except (ValueError, IndexError) as exc:
+            raise RuntimeError("Native chunk trace has an invalid elapsed timestamp") from exc
+        if elapsed_ms < 0 or len(parts) not in (3, 8):
+            raise RuntimeError("Native chunk trace has a malformed event")
+        if parts[1] == "ACTION":
+            if len(parts) != 3:
+                raise RuntimeError("Native chunk trace action has malformed fields")
+            phases.append(parts[2].split(" ", 1)[0])
+        else:
+            if len(parts) != 8 or parts[1] not in ("LOAD", "POPULATE"):
+                raise RuntimeError("Native chunk trace has an unexpected event kind")
+            try:
+                uuid.UUID(parts[2])
+                x, z = int(parts[3]), int(parts[4])
+            except (ValueError, TypeError) as exc:
+                raise RuntimeError("Native chunk trace event identity is malformed") from exc
+            if abs(x - 256) > 16 or abs(z - 256) > 16:
+                raise RuntimeError("Native chunk trace event lies outside observation bounds")
+            if parts[5] not in ("true", "false") or parts[6] not in ("true", "false"):
+                raise RuntimeError("Native chunk trace event thread/generation fields are invalid")
+    if "REQUEST_BEGIN" not in phases:
+        raise RuntimeError("Native chunk trace omitted the original generation request start")
+    evidence["chunk_trace"] = {
+        "path": "plugins/R135FluffyNetworksProbe/chunk-observations.txt",
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "size": len(payload),
+        "world_uuid": observed_world,
+        "world_seed": world_seed,
+        "events_total": counts["events_total"],
+        "generated_loads": counts["generated_loads"],
+        "populates": counts["populates"],
+        "actions_total": counts["actions_total"],
+        "events_retained": counts["events_retained"],
+        "truncated": truncated,
+    }
 
 
 def validate_completed_log(log: str) -> None:
