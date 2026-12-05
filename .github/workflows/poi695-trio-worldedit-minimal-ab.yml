@@ -1,0 +1,94 @@
+name: POI 695 Original Trio Plus WorldEdit Minimal Ticket A/B (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-trio-worldedit-minimal-ab.yml'
+      - 'scripts/diagnostics/poi695/trio_worldedit_ab.py'
+      - 'scripts/diagnostics/poi695/test_trio_worldedit_ab.py'
+      - 'scripts/diagnostics/poi695/TRIO_WORLDEDIT_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-trio-worldedit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trio-worldedit:
+    name: Original core Networks Fluffy and WorldEdit, no machines
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-trio-worldedit-minimal-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-networks-fluffy-minimal-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify offline source, WorldEdit pin, false-success and stopped-world contracts
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_trio_worldedit_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_trio_worldedit_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_trio_ticket_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Retrieve original genuinely failed stopped Paper 26.3 runtime
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Retrieve original official 45-addon manifest and exact source bytes
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Run pinned four-production-plugin minimal ticket comparison
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/trio_worldedit_ab.py \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out build/poi695-trio-worldedit \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Retain original console logs and exact trace/source proof
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-trio-worldedit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-trio-worldedit/result.json
+            build/poi695-trio-worldedit/**/*.console.log
+            build/poi695-trio-worldedit/compiled-minimal/javac.log
+            build/poi695-trio-worldedit/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Preserve genuine failed world with SHA inventory if created
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-trio-worldedit-frozen-worlds-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-trio-worldedit/on_demand-stopped-failure.zip
+            build/poi695-trio-worldedit/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: No issue/release clearance from this test-only control
+        if: always()
+        run: |
+          {
+            echo 'Diagnostic only: EXACT original Paper, Slimefun Core, Networks, FluffyMachines, WorldEdit.'
+            echo 'No other 43 addons, no R135 machine/item actions, no historic world/DB.'
+            echo 'A real post-STOP POI error must fail, never retry or ignore it.'
+            echo 'Do not merge diagnostics, close #695, or publish v4.1.84 based on one clean run.'
+          } >> "$GITHUB_STEP_SUMMARY"
