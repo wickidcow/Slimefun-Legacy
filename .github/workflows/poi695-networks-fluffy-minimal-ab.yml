@@ -1,0 +1,95 @@
+name: POI 695 Original Core Networks Fluffy Minimal Ticket A/B (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-networks-fluffy-minimal-ab.yml'
+      - 'scripts/diagnostics/poi695/trio_ticket_ab.py'
+      - 'scripts/diagnostics/poi695/test_trio_ticket_ab.py'
+      - 'scripts/diagnostics/poi695/TRIO_TICKET_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-trio-minimal-ticket-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trio-minimal:
+    name: Exact original core + Networks + Fluffy, no machine operations
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-networks-fluffy-minimal-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-core-only-ticket-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify source pins, no extras, real POI error parsing and native control contracts
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_trio_ticket_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_trio_ticket_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_core_only_ticket_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_minimal_ticket_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Retrieve immutable original failed Paper26.3 runtime evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Retrieve byte-identical maintained addon source bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Run exact core Networks Fluffy dependency-valid minimal-ticket A/B
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/trio_ticket_ab.py \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out build/poi695-trio-minimal \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Retain all consoles, input hashes and stopped region results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-trio-minimal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-trio-minimal/result.json
+            build/poi695-trio-minimal/**/*.console.log
+            build/poi695-trio-minimal/compiled-minimal/javac.log
+            build/poi695-trio-minimal/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Retain any genuinely failed stopped world
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-trio-frozen-worlds-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-trio-minimal/on_demand-stopped-failure.zip
+            build/poi695-trio-minimal/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: Keep this control separate from core release or addon acceptance
+        if: always()
+        run: |
+          {
+            echo 'Pinned Paper26.3/273, original core + official Networks1.0.70 and FluffyMachines26.2.26 only.'
+            echo 'No WorldEdit, other 43 addons, historical world, or Networks/Fluffy/Paxel machine operation.'
+            echo 'A true late POI or watchdog error remains failed, and genuine failures are never retried.'
+            echo 'Do not merge diagnostic PRs, close #695 or publish Slimefun Legacy v4.1.84.'
+          } >> "$GITHUB_STEP_SUMMARY"
