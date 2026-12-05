@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -639,6 +641,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
     def completed_process(self, shutdown_log):
         """Model late child output without launching Java or waiting on a timer."""
         process = Mock()
+        process.pid = 12345
         process.returncode = None
         process.poll.side_effect = lambda: process.returncode
         result_file = self.plugins / "R135FluffyNetworksProbe/result.txt"
@@ -703,6 +706,133 @@ class NativeStorageProbeContracts(unittest.TestCase):
         log_file = self.work / "native-r135.console.log"
         self.assertIn("Closing Server", log_file.read_text(encoding="utf-8"))
         self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
+
+    def retention_fixture(self, shutdown_log=POI_SHUTDOWN_FAILURE):
+        evidence = self.prepare()
+        config = self.plugins / "Slimefun/configSFLAddons.yml"
+        config.parent.mkdir()
+        before = b"# exact original\r\nenabled: false\r\nresource-pack:\r\n  enabled: false\r\n"
+        config.write_bytes(before)
+        process = self.completed_process(shutdown_log)
+        retention = Mock()
+        retention.capture_failure.return_value = {"status": "CAPTURED_FAILURE"}
+        retention.finalize_restoration.return_value = {"status": "RESTORED", "original_equal": True}
+        return evidence, config, before, process, retention
+
+    def test_failed_runtime_is_captured_after_exit_before_config_restoration(self):
+        evidence, config, before, process, retention = self.retention_fixture()
+        sequence = []
+
+        def capture(work, **kwargs):
+            sequence.append("capture")
+            self.assertEqual(before.replace(b"enabled: false", b"enabled: true", 1), config.read_bytes())
+            self.assertEqual(before, kwargs["original_config"])
+            failed = kwargs["evidence"]
+            self.assertEqual("FAIL", failed["result"])
+            self.assertEqual("PASS", failed["probe_reported_result"])
+            self.assertEqual("COMPLETED_LOG_VALIDATION", failed["failure_stage"])
+            self.assertTrue(failed["process"]["terminated"])
+            self.assertTrue(failed["process"]["log_closed"])
+            self.assertEqual(0, failed["process"]["exit_code"])
+            self.assertIn("Closing Server", (work / "native-r135.console.log").read_text())
+            return {"status": "CAPTURED_FAILURE"}
+
+        def restored(capture, work, original):
+            sequence.append("restoration")
+            self.assertEqual(before, original)
+            self.assertEqual(before, config.read_bytes())
+            return {"status": "RESTORED", "original_equal": True}
+
+        retention.capture_failure.side_effect = capture
+        retention.finalize_restoration.side_effect = restored
+        with patch.object(probe, "load_failure_retention", return_value=retention), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "recorded a runtime failure"):
+                probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, True, True)
+        self.assertEqual(["capture", "restoration"], sequence)
+        self.assertEqual(before, config.read_bytes())
+        final = json.loads((self.work / "native-r135-result.json").read_text())
+        self.assertEqual("FAIL", final["result"])
+        self.assertEqual("PASS", final["probe_reported_result"])
+        self.assertEqual("RESTORED", final["failure_retention"]["restoration"]["status"])
+        process.kill.assert_not_called()
+
+    def test_collection_error_keeps_original_native_failure_and_restores_config(self):
+        evidence, config, before, process, retention = self.retention_fixture()
+        retention.capture_failure.side_effect = OSError("simulated archive disk full")
+        with patch.object(probe, "load_failure_retention", return_value=retention), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "recorded a runtime failure"):
+                probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, True, True)
+        self.assertEqual(before, config.read_bytes())
+        self.assertEqual("FAIL", evidence["result"])
+        self.assertEqual("RETENTION_FAILED", evidence["failure_retention"]["status"])
+        self.assertIn("disk full", evidence["failure_retention"]["error"])
+        retention.finalize_restoration.assert_not_called()
+        process.kill.assert_not_called()
+
+    def test_restoration_evidence_error_does_not_replace_native_failure(self):
+        evidence, config, before, process, retention = self.retention_fixture()
+        retention.finalize_restoration.side_effect = OSError("simulated receipt disk full")
+        with patch.object(probe, "load_failure_retention", return_value=retention), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "recorded a runtime failure"):
+                probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, True, True)
+        self.assertEqual(before, config.read_bytes())
+        self.assertEqual("FAIL", evidence["result"])
+        self.assertEqual("RESTORATION_EVIDENCE_FAILED", evidence["failure_retention"]["restoration"]["status"])
+        process.kill.assert_not_called()
+
+    def test_clean_control_does_not_capture_failure_or_change_stop_behavior(self):
+        receipts = "\n".join(("PAXEL_NATIVE_RECIPE_SELECTION PASS:",
+                               "PAXEL_NATIVE_INPUT_CONSUMPTION PASS: ADVENTURERS_PAXEL;",
+                               "PAXEL_NATIVE_INPUT_CONSUMPTION PASS: PAXEL;"))
+        evidence, config, before, process, retention = self.retention_fixture(receipts + "\n")
+        with patch.object(probe, "load_failure_retention", return_value=retention), redirect_stdout(io.StringIO()):
+            probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, True, True)
+        self.assertEqual("PASS", evidence["result"])
+        self.assertEqual(before, config.read_bytes())
+        retention.capture_failure.assert_not_called()
+        retention.finalize_restoration.assert_not_called()
+        process.wait.assert_called_once_with(timeout=90)
+        process.kill.assert_not_called()
+
+    def test_early_startup_failure_still_records_closed_log_and_process_exit(self):
+        evidence = self.prepare()
+        process = self.completed_process("[03:45:54 INFO]: Saved all chunks\n")
+        original_launch = self.launch.side_effect
+
+        def fail_start(*args, **kwargs):
+            child = original_launch(*args, **kwargs)
+            output = kwargs["stdout"]
+            output.seek(0)
+            output.truncate()
+            output.write("Error occurred while enabling R135FluffyNetworksProbe\n")
+            output.flush()
+            return child
+
+        self.launch.side_effect = fail_start
+        with self.assertRaisesRegex(RuntimeError, "did not enable and start"):
+            probe.run(self.work, self.java, evidence, 1)
+        self.assertEqual("STARTUP", evidence["failure_stage"])
+        self.assertTrue(evidence["process"]["terminated"])
+        self.assertTrue(evidence["process"]["log_closed"])
+        self.assertEqual(0, evidence["process_exit_code"])
+        self.assertEqual(probe.sha256(self.work / "native-r135.console.log"), evidence["server_log_sha256"])
+
+    def test_cleanup_timeout_preserves_startup_failure_without_stopped_state_claim(self):
+        evidence = self.prepare()
+        process = self.completed_process("")
+        process.wait.side_effect = subprocess.TimeoutExpired("synthetic child", 20)
+        with self.assertRaisesRegex(RuntimeError, "did not enable and start"):
+            probe.run(self.work, self.java, evidence, 0)
+        self.assertEqual("STARTUP", evidence["failure_stage"])
+        self.assertFalse(evidence["process"]["terminated"])
+        self.assertTrue(evidence["process"]["log_closed"])
+        self.assertTrue(evidence["process"]["forced_kill"])
+        self.assertIsNone(evidence["process_exit_code"])
+        self.assertIn("timed out", evidence["process"]["shutdown_error"])
+        self.assertEqual([90, 20], [call.kwargs["timeout"] for call in process.wait.call_args_list])
+        process.kill.assert_called_once_with()
 
     def test_completed_log_rejects_lifecycle_thread_errors_and_exception_stacks(self):
         messages = [

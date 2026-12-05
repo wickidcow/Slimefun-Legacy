@@ -13,6 +13,9 @@ on:
     paths:
       - '.github/workflows/paper-26.3-full-stack.yml'
       - 'scripts/full_stack_runtime_smoke.sh'
+      - 'scripts/runtime/r135_fluffy_networks/**'
+      - 'scripts/test_native_storage_probe_contracts.py'
+      - 'scripts/test_failed_runtime_retention.py'
       - 'scripts/runtime/black_market/**'
       - 'scripts/test_black_market_probe_contracts.py'
       - 'scripts/test_full_stack_purpur_26_3.py'
@@ -62,6 +65,11 @@ jobs:
         run: python3 -m unittest discover -s scripts -p 'test_full_stack_purpur_26_3.py' -v
       - name: Verify native Black Market admission contracts
         run: python3 -m unittest discover -s scripts -p 'test_black_market_probe_contracts.py' -v
+      - name: Verify stopped-runtime failure retention contracts
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_native_storage_probe_contracts.py' -v
+          python3 -m unittest discover -s scripts -p 'test_failed_runtime_retention.py' -v
+          python3 -O -m unittest discover -s scripts -p 'test_failed_runtime_retention.py' -v
       - name: Resolve latest Paper 26.3 API
         id: paper
         shell: bash
@@ -225,8 +233,16 @@ jobs:
         run: |
           python3 scripts/runtime/r135_fluffy_networks/run_probe.py \
             --verify-paxel-recipes \
+            --retain-failure-evidence \
             --runtime-dir build/full-stack-26.3 \
             --bundle bundle/SF_Addons_1.21.11-26.3.zip
+      - name: Retain failed native Paper runtime and configuration
+        if: ${{ always() && matrix.minecraft == '26.3' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-r135-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/full-stack-26.3-failure-evidence/
+          if-no-files-found: ignore
       - name: Probe native Black Market receipts across four JVM boots
         run: |
           python3 scripts/runtime/black_market/run_probe.py \

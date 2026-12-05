@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager, nullcontext
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -212,7 +213,7 @@ def enabled_curios_fixture(work: Path):
         raise RuntimeError("Curios fixture requires exactly one explicit root enabled boolean")
     try:
         config.write_bytes(re.sub(pattern, b"enabled: true", before))
-        yield
+        yield before
     finally:
         config.write_bytes(before)
 
@@ -241,55 +242,96 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
                "-Dterminal.jline=false", "-Dterminal.ansi=false",
                "-Xms768M", "-Xmx3G", "-jar", "server.jar", "--nogui"]
 
-    with log_file.open("w", encoding="utf-8") as output:
-        proc = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE,
-                                stdout=output, stderr=subprocess.STDOUT, text=True)
-        try:
-            deadline = time.monotonic() + timeout
-            started = False
-            while time.monotonic() < deadline and proc.poll() is None:
-                log = log_file.read_text(encoding="utf-8", errors="replace")
-                if "Done (" in log and "R135 native integration probe ready" in log:
-                    started = True
-                    break
-                if "Error occurred while enabling" in log or "Could not load plugin" in log:
-                    break
-                time.sleep(1)
-            if not started:
-                raise RuntimeError("R135 integration plugin did not enable and start; inspect native-r135.console.log")
-            assert proc.stdin is not None
-            proc.stdin.write("r135probe run\n")
-            proc.stdin.flush()
-            while time.monotonic() < deadline and proc.poll() is None and not result_file.is_file():
-                time.sleep(1)
-            if not result_file.is_file():
-                raise RuntimeError("R135 native integration command did not produce evidence")
-            result = result_file.read_text(encoding="utf-8").splitlines()
-            evidence["result"] = result[0] if result else "FAIL"
-            evidence["detail"] = result[1] if len(result) > 1 else "no reason reported"
-        finally:
-            if proc.poll() is None:
-                if proc.stdin:
-                    try:
-                        proc.stdin.write("stop\n")
-                        proc.stdin.flush()
-                    except (BrokenPipeError, OSError):
-                        pass
+    proc = None
+    output = None
+    evidence["stage"] = "PROCESS_START"
+    evidence["process"] = {
+        "started": False, "pid": None, "terminated": False,
+        "exit_code": None, "log_closed": True, "forced_kill": False,
+        "command": command,
+    }
+    try:
+        with log_file.open("w", encoding="utf-8") as output:
+            evidence["process"]["log_closed"] = False
+            proc = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE,
+                                    stdout=output, stderr=subprocess.STDOUT, text=True)
+            evidence["process"].update(started=True, pid=proc.pid)
+            try:
+                evidence["stage"] = "STARTUP"
+                deadline = time.monotonic() + timeout
+                started = False
+                while time.monotonic() < deadline and proc.poll() is None:
+                    log = log_file.read_text(encoding="utf-8", errors="replace")
+                    if "Done (" in log and "R135 native integration probe ready" in log:
+                        started = True
+                        break
+                    if "Error occurred while enabling" in log or "Could not load plugin" in log:
+                        break
+                    time.sleep(1)
+                if not started:
+                    raise RuntimeError("R135 integration plugin did not enable and start; inspect native-r135.console.log")
+                evidence["stage"] = "NATIVE_COMMAND"
+                assert proc.stdin is not None
+                proc.stdin.write("r135probe run\n")
+                proc.stdin.flush()
+                while time.monotonic() < deadline and proc.poll() is None and not result_file.is_file():
+                    time.sleep(1)
+                if not result_file.is_file():
+                    raise RuntimeError("R135 native integration command did not produce evidence")
+                result = result_file.read_text(encoding="utf-8").splitlines()
+                evidence["result"] = result[0] if result else "FAIL"
+                evidence["detail"] = result[1] if len(result) > 1 else "no reason reported"
+            except Exception:
+                evidence["failure_stage"] = evidence["stage"]
+                raise
+            finally:
+                evidence["stage"] = "PROCESS_SHUTDOWN"
+                pending_error = sys.exc_info()[1]
                 try:
-                    proc.wait(timeout=90)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=20)
-            if proc.stdin:
-                proc.stdin.close()
+                    if proc.poll() is None:
+                        if proc.stdin:
+                            try:
+                                proc.stdin.write("stop\n")
+                                proc.stdin.flush()
+                            except (BrokenPipeError, OSError):
+                                pass
+                        try:
+                            proc.wait(timeout=90)
+                        except subprocess.TimeoutExpired:
+                            evidence["process"]["forced_kill"] = True
+                            proc.kill()
+                            proc.wait(timeout=20)
+                    if proc.stdin:
+                        proc.stdin.close()
+                except Exception as shutdown_error:
+                    evidence["process"]["shutdown_error"] = str(shutdown_error)
+                    if pending_error is None:
+                        raise
+    finally:
+        # This runs after the output context closes, including startup/command
+        # errors. Recording provenance must not replace the native failure.
+        pending_error = sys.exc_info()[1]
+        try:
+            evidence["process"]["log_closed"] = output is None or output.closed
+            if proc is not None:
+                code = proc.poll()
+                evidence["process"].update(terminated=code is not None, exit_code=code)
+                evidence["process_exit_code"] = code
+            if evidence["process"]["log_closed"] and log_file.is_file():
+                evidence["server_log_sha256"] = sha256(log_file)
+        except Exception as provenance_error:
+            evidence["process_provenance_error"] = str(provenance_error)
+            if pending_error is None:
+                raise
 
-    evidence["process_exit_code"] = proc.returncode
-    evidence["server_log_sha256"] = sha256(log_file)
+    evidence["stage"] = "COMPLETED_LOG_VALIDATION"
     completed_log = log_file.read_text(encoding="utf-8", errors="replace")
     validate_completed_log(completed_log)
+    evidence["stage"] = "NATIVE_RECEIPT_VALIDATION"
     record_paxel_receipts(completed_log, evidence, verify_paxel)
     if proc.returncode != 0 or evidence.get("result") != "PASS":
         raise RuntimeError(f"Native Networks-Fluffy integration failed: {evidence.get('detail', 'unknown')}; see {log_file}")
+    evidence["stage"] = "COMPLETE"
 
 
 def validate_completed_log(log: str) -> None:
@@ -312,6 +354,83 @@ def record_paxel_receipts(log: str, evidence: dict, required: bool) -> None:
     evidence["paxel_input_consumption"] = "PASS"
 
 
+def load_failure_retention():
+    """Load the adjacent test-only collector without changing import search paths."""
+    name = "slimefun_r135_failure_evidence"
+    spec = importlib.util.spec_from_file_location(name, HERE / "failure_evidence.py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Native failure-evidence collector is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def execute_probe(work: Path, java: Path, bundle: Path, evidence: dict,
+                  timeout: int, verify_paxel: bool, retain_failure: bool = False) -> None:
+    """Retain a failed stopped fixture before restoring its active configuration."""
+    retention = load_failure_retention() if retain_failure else None
+    original_config = None
+    capture = None
+    primary_error = None
+    try:
+        with enabled_curios_fixture(work) if verify_paxel else nullcontext() as original_config:
+            try:
+                run(work, java, evidence, timeout, verify_paxel)
+            except Exception as error:
+                primary_error = error
+                evidence["probe_reported_result"] = evidence.get("result")
+                evidence.update(result="FAIL", error=str(error), error_type=type(error).__name__)
+                evidence.setdefault("failure_stage", evidence.get("stage", "UNKNOWN"))
+                if retention is not None:
+                    try:
+                        capture = retention.capture_failure(
+                            work, repo_root=HERE.parents[2], java=java, bundle=bundle,
+                            evidence=evidence, original_config=original_config,
+                        )
+                        evidence["failure_retention"] = capture
+                    except Exception as retention_error:
+                        evidence["failure_retention"] = {
+                            "status": "RETENTION_FAILED", "error": str(retention_error),
+                            "error_type": type(retention_error).__name__,
+                        }
+                        print(f"Failure evidence retention failed: {retention_error}", file=sys.stderr)
+                raise
+    except Exception as error:
+        if primary_error is None:
+            evidence["probe_reported_result"] = evidence.get("result")
+            evidence.update(result="FAIL", error=str(error), error_type=type(error).__name__)
+            evidence.setdefault("failure_stage", "FIXTURE_CONFIGURATION")
+        elif error is not primary_error:
+            evidence.setdefault("secondary_errors", []).append({
+                "stage": "FIXTURE_RESTORATION", "error": str(error),
+                "error_type": type(error).__name__,
+            })
+            raise primary_error from error
+        raise
+    finally:
+        # Restoration is deliberately outside the immutable stopped-tree tar.
+        # Any archival/writeback problem remains secondary to the failed probe.
+        pending_error = sys.exc_info()[1]
+        if retention is not None and capture is not None:
+            try:
+                capture["restoration"] = retention.finalize_restoration(capture, work, original_config)
+            except Exception as restoration_error:
+                capture["restoration"] = {
+                    "status": "RESTORATION_EVIDENCE_FAILED", "error": str(restoration_error),
+                    "error_type": type(restoration_error).__name__,
+                }
+                print(f"Restored configuration evidence failed: {restoration_error}", file=sys.stderr)
+        try:
+            (work / "native-r135-result.json").write_text(
+                json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps(evidence, indent=2), flush=True)
+        except Exception as write_error:
+            if pending_error is None:
+                raise
+            print(f"Native failure receipt write failed: {write_error}", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
@@ -323,23 +442,16 @@ def main() -> int:
     )
     parser.add_argument("--verify-paxel-recipes", action="store_true",
                         help="Require new candidate Paxel patterns; never use for historical released core")
+    parser.add_argument("--retain-failure-evidence", action="store_true",
+                        help="Retain the stopped disposable runtime on native probe failure")
     args = parser.parse_args()
     work = args.runtime_dir.resolve()
     java = Path(os.environ["JAVA_HOME"]) / "bin" / "java"
     if not java.is_file():
         raise RuntimeError("The native r135 test requires a complete JDK 25")
     evidence = prepare(work, args.bundle.resolve(), java, args.expected_core_version)
-    out = work / "native-r135-result.json"
-    try:
-        with enabled_curios_fixture(work) if args.verify_paxel_recipes else nullcontext():
-            run(work, java, evidence, args.timeout, args.verify_paxel_recipes)
-    except Exception as error:
-        evidence["result"] = "FAIL"
-        evidence["error"] = str(error)
-        raise
-    finally:
-        out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps(evidence, indent=2), flush=True)
+    execute_probe(work, java, args.bundle.resolve(), evidence,
+                  args.timeout, args.verify_paxel_recipes, args.retain_failure_evidence)
     return 0
 
 
