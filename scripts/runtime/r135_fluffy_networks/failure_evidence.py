@@ -207,6 +207,34 @@ def _hash_file(root_fd, relative, limit=MAX_JDK_FILE_BYTES):
         return {"bytes": count, "sha256": digest.hexdigest()}
 
 
+def _jdk_identity(java):
+    # Tool caches may expose JAVA_HOME through an architecture-directory alias.
+    # Resolve only this caller-supplied JDK root. Runtime/source/bundle paths and
+    # every file beneath the resolved JDK retain their no-follow protections.
+    requested_home = java.parent.parent
+    resolved_home = requested_home.resolve(strict=True)
+    with _absolute_directory(resolved_home) as jdk_fd:
+        def check_home():
+            _require(requested_home.resolve(strict=True) == resolved_home,
+                     "JDK home alias target changed during provenance capture")
+            _same_directory(resolved_home, jdk_fd)
+
+        check_home()
+        identity = {
+            "provenance": "Observed JDK release and executable/modules bytes; no Java process launched",
+            "java_path": str(java), "requested_home": str(requested_home),
+            "resolved_home": str(resolved_home),
+            "resolved_java_path": str(resolved_home / "bin" / java.name),
+            "directory_identity": _directory_identity(jdk_fd),
+            "java": _hash_file(jdk_fd, "bin/" + java.name),
+            "modules": _hash_file(jdk_fd, "lib/modules"),
+        }
+        release = _read_small(jdk_fd, "release")
+        identity["release"] = {"bytes": len(release), "sha256": _digest(release)}
+        check_home()
+        return identity, release
+
+
 def _git_identity(repo_root):
     result = subprocess.run(
         ["git", "--no-optional-locks", "-C", str(repo_root), "rev-parse", "HEAD", "HEAD^{tree}"],
@@ -385,12 +413,7 @@ def capture_failure(work: Path, *, repo_root: Path, java: Path, bundle: Path,
                         before = _scan(runtime_fd)
                         active_config = _read_small(runtime_fd, CONFIG_PATH)
                         source_identity = _git_identity(repo_root)
-                        with _absolute_directory(java.parent.parent) as jdk_fd:
-                            jdk = {"provenance": "JDK release and executable/modules bytes; no Java process launched",
-                                   "java_path": str(java), "java": _hash_file(jdk_fd, "bin/" + java.name),
-                                   "modules": _hash_file(jdk_fd, "lib/modules")}
-                            release = _read_small(jdk_fd, "release")
-                            jdk["release"] = {"bytes": len(release), "sha256": _digest(release)}
+                        jdk, release = _jdk_identity(java)
                         context = {"schema": 1, "runtime_result": "FAIL", "process_state": process_state,
                                    "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                    "evidence": frozen_evidence, "source": source_identity,

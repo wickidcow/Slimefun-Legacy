@@ -297,6 +297,90 @@ class FailedRuntimeRetentionTest(unittest.TestCase):
             self.capture()
         self.incomplete()
 
+    def test_jdk_home_alias_retains_requested_and_resolved_identity(self):
+        actual = self.java.parent.parent
+        alias = self.base / "hostedtoolcache/Java_Temurin-Hotspot_jdk/25.0.5-2/x64"
+        alias.parent.mkdir(parents=True)
+        alias.symlink_to(actual, target_is_directory=True)
+        capture = self.capture(java=alias / "bin/java")
+        archived = self.archived(capture)
+        identity = json.loads(archived["provenance/jdk/identity.json"])
+        self.assertEqual(str(alias / "bin/java"), identity["java_path"])
+        self.assertEqual(str(alias), identity["requested_home"])
+        self.assertEqual(str(actual), identity["resolved_home"])
+        self.assertEqual(str(self.java), identity["resolved_java_path"])
+        self.assertEqual(digest(self.java.read_bytes()), identity["java"]["sha256"])
+        self.assertEqual((actual / "release").read_bytes(), archived["provenance/jdk/release"])
+        for name, raw in self.runtime_files.items():
+            self.assertEqual(raw, archived["runtime/" + name])
+        self.assertEqual("CAPTURED_FAILURE", capture["status"])
+
+    def test_jdk_alias_retarget_during_identity_read_rejects_capture(self):
+        alias = self.base / "x64"
+        alias.symlink_to(self.java.parent.parent, target_is_directory=True)
+        replacement = self.base / "replacement-jdk"
+        replacement.mkdir()
+        original = retention._hash_file
+
+        def retarget(fd, relative, *args, **kwargs):
+            result = original(fd, relative, *args, **kwargs)
+            if relative == "bin/java":
+                alias.unlink()
+                alias.symlink_to(replacement, target_is_directory=True)
+            return result
+
+        with patch.object(retention, "_hash_file", side_effect=retarget):
+            with self.assertRaisesRegex(retention.RetentionError, "JDK home alias target changed"):
+                self.capture(java=alias / "bin/java")
+        self.incomplete()
+
+    def test_resolved_jdk_root_replacement_rejects_capture(self):
+        actual = self.java.parent.parent
+        moved = self.base / "original-jdk-moved"
+        original = retention._hash_file
+
+        def replace(fd, relative, *args, **kwargs):
+            result = original(fd, relative, *args, **kwargs)
+            if relative == "bin/java":
+                actual.rename(moved)
+                actual.mkdir()
+            return result
+
+        with patch.object(retention, "_hash_file", side_effect=replace):
+            with self.assertRaisesRegex(retention.RetentionError, "directory path was replaced"):
+                self.capture()
+        self.incomplete()
+
+    def test_jdk_home_alias_does_not_allow_symlinked_jdk_files(self):
+        import shutil
+        alias = self.base / "x64"
+        alias.symlink_to(self.java.parent.parent, target_is_directory=True)
+        external = self.base / "outside-jdk-secret"
+        external.write_bytes(b"outside bytes must not be archived")
+        for relative in ("bin/java", "lib/modules", "release"):
+            with self.subTest(relative=relative):
+                target = self.java.parent.parent / relative
+                original = target.read_bytes()
+                target.unlink()
+                target.symlink_to(external)
+                with self.assertRaisesRegex(retention.RetentionError, "regular"):
+                    self.capture(java=alias / "bin/java")
+                self.incomplete()
+                self.assertFalse((self.output / "runtime-state.tar.gz.partial").exists())
+                target.unlink()
+                target.write_bytes(original)
+                shutil.rmtree(self.output)
+
+    def test_jdk_home_alias_does_not_allow_symlinked_jdk_subdirectories(self):
+        actual = self.java.parent.parent
+        alias = self.base / "x64"
+        alias.symlink_to(actual, target_is_directory=True)
+        (actual / "lib").rename(self.base / "outside-jdk-lib")
+        (actual / "lib").symlink_to(self.base / "outside-jdk-lib", target_is_directory=True)
+        with self.assertRaises(OSError):
+            self.capture(java=alias / "bin/java")
+        self.incomplete()
+
     def test_existing_capture_is_never_overwritten(self):
         capture = self.capture()
         snapshots = {name: (self.output / name).read_bytes() for name in
@@ -468,6 +552,10 @@ class FailedRuntimeRetentionTest(unittest.TestCase):
 
     def test_real_runner_and_collector_preserve_failed_lifecycle_and_restoration(self):
         """Join real implementations; replace only Java, using real temporary Git identity."""
+        alias = self.base / "hostedtoolcache/Java_Temurin-Hotspot_jdk/25.0.5-2/x64"
+        alias.parent.mkdir(parents=True)
+        alias.symlink_to(self.java.parent.parent, target_is_directory=True)
+        self.java = alias / "bin/java"
         runner_source = SOURCE.with_name("run_probe.py")
         fixture_here = self.repo / "scripts/runtime/r135_fluffy_networks"
         (fixture_here / "run_probe.py").write_bytes(runner_source.read_bytes())

@@ -52,7 +52,14 @@ The startup smoke leaves two control FIFOs, `first.stdin` and `second.stdin`.
 They are inventoried as non-content entries and are never opened for reading or
 recreated as data files. Symlinks, hardlinks, unexpected special files, changed
 files, an existing output directory or exceeded collection limits prevent a
-complete capture. No outside file is followed to fill a missing entry.
+complete capture. No outside file is followed to fill a missing runtime entry.
+
+The caller-supplied JDK home may be a tool-cache directory alias. For JDK
+provenance only, the collector records the supplied path and its strict resolved
+directory, checks that target and directory identity before and after reading,
+and hashes `bin/java`, `lib/modules` and `release` through the resolved directory.
+Those files and their subdirectories still cannot be symlinks or hardlinks.
+This does not relax the runtime, source, bundle or output path checks.
 
 ### Configuration and immutable archive identity
 
