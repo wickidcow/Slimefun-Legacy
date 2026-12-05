@@ -101,6 +101,30 @@ class PaperOnlyContracts(unittest.TestCase):
         self.assertFalse(probe.audit_log(
             log, 0, False, "UNSEEN_MARKER")["marker_seen"])
 
+    def test_pregen_is_acknowledged_one_chunk_at_a_time(self):
+        commands = probe.pregeneration_commands()
+        self.assertEqual(81 * 4 + 2, len(commands))
+        self.assertEqual("say POI695_PREP_DONE", commands[-1])
+        self.assertEqual("save-all flush", commands[-2])
+        markers = [s for s in commands if s.startswith("say POI695_STEP_")]
+        additions = [s for s in commands if s.startswith("forceload add")]
+        removals = [s for s in commands if s.startswith("forceload remove")]
+        queries = [s for s in commands if s.startswith("forceload query")]
+        self.assertEqual((81, 81, 81, 81),
+                         tuple(map(len, (markers, additions, removals, queries))))
+        self.assertEqual(81, len(set(additions)))
+        self.assertEqual(81, len(set(markers)))
+        self.assertEqual("forceload add 4096 4096", additions[0])
+        self.assertFalse(any("4032 4032 4160 4160" in x for x in commands))
+        for index in range(81):
+            group = commands[index * 4:index * 4 + 4]
+            self.assertTrue(group[0].startswith("forceload add "))
+            self.assertTrue(group[1].startswith("forceload remove "))
+            self.assertTrue(group[2].startswith("forceload query "))
+            self.assertEqual(f"say POI695_STEP_{index:03d}", group[3])
+            self.assertEqual(group[0].split()[-2:], group[1].split()[-2:])
+            self.assertEqual(group[1].split()[-2:], group[2].split()[-2:])
+
     def test_prepared_control_requires_all_81_full(self):
         not_full = {"minecraft:full": 80, "minecraft:initialize_light": 1}
         self.assertNotEqual({"minecraft:full": 81}, not_full)
