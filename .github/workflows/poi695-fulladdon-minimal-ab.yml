@@ -1,0 +1,96 @@
+name: POI 695 Original Full-Addon Load + Minimal Ticket A/B (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-fulladdon-minimal-ab.yml'
+      - 'scripts/diagnostics/poi695/fulladdon_minimal_ab.py'
+      - 'scripts/diagnostics/poi695/test_fulladdon_minimal_ab.py'
+      - 'scripts/diagnostics/poi695/FULLADDON_MINIMAL_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-fulladdon-minimal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fulladdon-minimal:
+    name: Compare pinned 45-addon idle stack + minimal Paper ticket without machine ops
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-fulladdon-minimal-ticket-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-minimal-paper-ticket-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify full-stack immutable inputs, false-success rejection and offline controls
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_fulladdon_minimal_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_fulladdon_minimal_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_native_fullstack_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_minimal_ticket_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Retrieve real failed Paper 26.3 frozen world provenance
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Retrieve exact 45-addon revision 160 bundle from same failing run
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Run full-addon loaded minimal ticket arms (no Slimefun gameplay)
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/fulladdon_minimal_ab.py \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out build/poi695-fulladdon-minimal \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Retain all completed consoles, frozen identities and region receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-fulladdon-minimal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-fulladdon-minimal/result.json
+            build/poi695-fulladdon-minimal/**/*.console.log
+            build/poi695-fulladdon-minimal/compiled-minimal/javac.log
+            build/poi695-fulladdon-minimal/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Retain separately frozen stopped worlds if a genuine native failure occurs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-fulladdon-minimal-failed-worlds-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-fulladdon-minimal/on_demand-stopped-failure.zip
+            build/poi695-fulladdon-minimal/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: State diagnostic limits without masking a red Paper shutdown
+        if: always()
+        run: |
+          {
+            echo 'Diagnostic only: exact original 45 maintained addons, Slimefun core, WorldEdit and pinned Paper/seed.'
+            echo 'NO registered Networks/Fluffy/Paxel item or machine operations are executed.'
+            echo 'Both arms use a single minimal getChunkAt, addPluginChunkTicket and onDisable removal.'
+            echo 'A genuine POI-thread fault is a FAILURE even if the command printed PASS or Java exited zero.'
+            echo 'Do not retry a native fault, waive error logs, merge diagnostics or publish Slimefun Legacy v4.1.84.'
+          } >> "$GITHUB_STEP_SUMMARY"
