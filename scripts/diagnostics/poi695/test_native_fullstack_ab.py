@@ -104,6 +104,39 @@ class NativeABContracts(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not empty"):
             ab.stage_original_plugins(self.tarball, self.template, self.expected)
 
+    def test_native_arms_reuse_exact_collector_path_without_overwrite(self):
+        root_build = self.root / "build"
+        staged = root_build / "poi695-native-fulladdon/on_demand/full-stack-26.3"
+        staged.mkdir(parents=True)
+        (staged / "seed-proof.txt").write_text("original", encoding="utf-8")
+        active = root_build / "full-stack-26.3"
+        capture = root_build / "full-stack-26.3-failure-evidence"
+        calls = []
+
+        def fake_native(work, java, bundle):
+            self.assertEqual(active, work)
+            self.assertEqual("original", (active / "seed-proof.txt").read_text())
+            calls.append(work)
+            capture.mkdir()
+            (capture / "manifest.json").write_text("frozen first fault")
+            return {"status": "FAIL", "poi_thread_errors": 2}
+
+        with patch.object(ab.Path, "cwd", return_value=self.root):
+            with patch.object(ab, "run_real_native", side_effect=fake_native):
+                result = ab.run_staged_native(staged, self.root / "java", self.bundle)
+        self.assertEqual([active], calls)
+        self.assertFalse(active.exists())
+        self.assertFalse(capture.exists())
+        self.assertEqual("original", (staged / "seed-proof.txt").read_text())
+        self.assertEqual("frozen first fault",
+                         (staged.parent / "full-stack-26.3-failure-evidence/manifest.json").read_text())
+        self.assertEqual("on_demand", result["arm"])
+        self.assertIsNotNone(result["captured_failure_path"])
+        # A staged run must never overwrite its earlier frozen capture.
+        with patch.object(ab.Path, "cwd", return_value=self.root):
+            with self.assertRaisesRegex(RuntimeError, "already occupied"):
+                ab.run_staged_native(staged, self.root / "java", self.bundle)
+
     def test_decision_preserves_native_failures_and_never_promotes_prep(self):
         good_boot = {"complete_clean": True}
         good_native = {"status": "PASS", "shutdown_clean": True,
