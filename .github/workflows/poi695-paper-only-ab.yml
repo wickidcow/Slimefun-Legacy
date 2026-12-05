@@ -18,7 +18,7 @@ concurrency:
 jobs:
   paper-only-ab:
     name: Seed-fixed Paper 26.3/273 control experiment (not a release gate)
-    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'exp/poi695-') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'exp/poi695-pinned-paper-only-ab-20261205' && github.event.pull_request.base.ref == 'ci/poi695-chunk-lifecycle-trace-20261204') }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
