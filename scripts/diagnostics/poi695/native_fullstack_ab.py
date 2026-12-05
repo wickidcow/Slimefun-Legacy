@@ -188,6 +188,39 @@ def run_real_native(work: Path, java: Path, bundle: Path) -> dict:
     return result
 
 
+def run_staged_native(staged: Path, java: Path, bundle: Path) -> dict:
+    """Use the exact native collector's canonical disposable path, one arm at a time.
+
+    The real stopped-runtime collector intentionally refuses any other runtime
+    path. Never weaken it to support this experiment. Move finished trees
+    and frozen capture bytes OUT of canonical build/ before the other arm.
+    """
+    root = (Path.cwd() / "build").resolve()
+    active = root / "full-stack-26.3"
+    capture = root / "full-stack-26.3-failure-evidence"
+    saved_capture = staged.parent / "full-stack-26.3-failure-evidence"
+    require(staged.name == "full-stack-26.3"
+            and staged.resolve().is_relative_to(root)
+            and staged.is_dir() and not staged.is_symlink(),
+            "invalid staged native arm")
+    require(not active.exists() and not capture.exists()
+            and not saved_capture.exists(),
+            "canonical native runtime or failure capture is already occupied")
+    shutil.move(str(staged), str(active))
+    try:
+        outcome = run_real_native(active, java, bundle)
+    finally:
+        # An abnormal native result is preserved, not rerun and not discarded.
+        if active.is_dir():
+            shutil.move(str(active), str(staged))
+        if capture.is_dir():
+            shutil.move(str(capture), str(saved_capture))
+    outcome["arm"] = staged.parent.name
+    outcome["captured_failure_path"] = (
+        str(saved_capture.relative_to(root)) if saved_capture.is_dir() else None)
+    return outcome
+
+
 def decide_outcome(cases: dict) -> str:
     required = ("bootstrap_first", "bootstrap_second",
                 "on_demand", "pregeneration", "pre_generated")
@@ -275,7 +308,7 @@ def execute(artifact: Path, bundle: Path, destination: Path, java: Path) -> dict
         result["bootstrap_level_dat_sha256"] = paper.sha(a_world)
         # Run on-demand first as a genuine negative-control fixture. A real
         # shutdown failure is recorded and its stopped world retained, not retried.
-        cases["on_demand"] = run_real_native(on_demand, java, bundle)
+        cases["on_demand"] = run_staged_native(on_demand, java, bundle)
         # On the independent copy, prepare EXACTLY the same 9x9 chunk area
         # with 81 paced, individually acknowledged vanilla forceload commands.
         prep = paper.run_server(prepared, java, paper.pregeneration_commands(),
@@ -289,7 +322,7 @@ def execute(artifact: Path, bundle: Path, destination: Path, java: Path) -> dict
                     and prep["forceload_remove_observed"]
                     and prep["forceload_clear_observed"])
         if complete:
-            cases["pre_generated"] = run_real_native(prepared, java, bundle)
+            cases["pre_generated"] = run_staged_native(prepared, java, bundle)
         result["outcome"] = decide_outcome(cases)
     except Exception as error:
         result["outcome"] = "EXPERIMENT_SETUP_OR_COLLECTION_FAILED"
