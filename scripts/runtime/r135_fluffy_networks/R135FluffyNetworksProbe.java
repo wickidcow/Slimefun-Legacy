@@ -50,6 +50,7 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
     private final List<String> chunkTrace = new ArrayList<>();
     private final long traceOrigin = System.nanoTime();
     private int observedChunks;
+    private int attemptedNotes;
     private int generatedChunks;
     private int populatedChunks;
     private String observedWorld;
@@ -361,6 +362,7 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
 
     private void traceNote(String note) {
         synchronized (traceLock) {
+            attemptedNotes++;
             if (chunkTrace.size() < TRACE_LIMIT) {
                 chunkTrace.add(elapsedMs() + "|ACTION|" + note);
             }
@@ -381,10 +383,11 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
             snapshot.add("world_seed=" + observedSeed);
             synchronized (traceLock) {
                 snapshot.add("events_total=" + observedChunks);
+                snapshot.add("actions_total=" + attemptedNotes);
                 snapshot.add("generated_loads=" + generatedChunks);
                 snapshot.add("populates=" + populatedChunks);
                 snapshot.add("events_retained=" + chunkTrace.size());
-                snapshot.add("truncated=" + (observedChunks > TRACE_LIMIT));
+                snapshot.add("truncated=" + ((long) observedChunks + attemptedNotes > chunkTrace.size()));
                 snapshot.addAll(chunkTrace);
             }
             Path folder = getDataFolder().toPath();
