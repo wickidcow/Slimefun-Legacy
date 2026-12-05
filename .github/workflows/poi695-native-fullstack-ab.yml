@@ -1,0 +1,95 @@
+name: POI 695 Exact Native Full-Addon A/B (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-native-fullstack-ab.yml'
+      - 'scripts/diagnostics/poi695/native_fullstack_ab.py'
+      - 'scripts/diagnostics/poi695/test_native_fullstack_ab.py'
+      - 'scripts/diagnostics/poi695/NATIVE_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-fulladdon-ab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-ab:
+    name: Compare actual r160 Slimefun native on-demand and prepared chunks
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-native-fullstack-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-pinned-paper-only-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify offline immutability, source and fail-closed A/B controls
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_native_fullstack_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_native_fullstack_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_paper_only_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Download immutable genuine Paper 26.3 stopped-world failure
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Download exact 45-addon bundle under original failing native test
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Run real fixed-seed native comparison, preserve any genuine faults
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/native_fullstack_ab.py \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out build/poi695-native-fulladdon \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Upload exact completed consoles, paired receipts and region summaries
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-native-fulladdon-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-native-fulladdon/result.json
+            build/poi695-native-fulladdon/**/*.console.log
+            build/poi695-native-fulladdon/**/native-r135-result.json
+            build/poi695-native-fulladdon/**/native-r135-compile.log
+            build/poi695-native-fulladdon/**/chunk-observations.txt
+            build/poi695-native-fulladdon/**/smoke-result.txt
+          if-no-files-found: warn
+      - name: Upload original failed-world captures from canonical collector
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-native-fulladdon-frozen-worlds-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-native-fulladdon/**/full-stack-26.3-failure-evidence/**
+          if-no-files-found: ignore
+      - name: Explicitly keep this diagnostic outside release approval
+        if: always()
+        run: |
+          {
+            echo 'POI #695 native diagnostic only: all inputs pinned to genuine run 47517682994.'
+            echo 'A genuine shutdown exception is a failing check, even after item-conservation PASS and process exit 0.'
+            echo 'Do not retry native failures, waive Paper errors, merge #698/#699, close #695, or release v4.1.84 from this experiment.'
+            echo 'Compare pre-stop traces, saved world-generation Status, receipt SHA and full post-stop logs before assigning cause.'
+          } >> "$GITHUB_STEP_SUMMARY"
