@@ -987,6 +987,39 @@ class NativeStorageProbeContracts(unittest.TestCase):
                     probe.run(self.work, self.java, evidence, 1)
                 self.launch.assert_not_called()
 
+    def test_chunk_trace_is_passive_bounded_and_source_identified(self):
+        java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
+        # A diagnostic hook must not add a second generating request, async
+        # request, plugin ticket or changed removal lifecycle to the test.
+        self.assertEqual(1, java.count("world.getChunkAt("))
+        self.assertEqual(1, java.count("heldChunk.addPluginChunkTicket(this);"))
+        self.assertEqual(1, java.count("heldChunk.removePluginChunkTicket(this);"))
+        self.assertNotIn("getChunkAtAsync(", java)
+        self.assertIn("TRACE_LIMIT = 256", java)
+        self.assertIn("TRACE_RADIUS = 16", java)
+        self.assertIn("Math.abs((long) x - TARGET_CHUNK)", java)
+        self.assertIn("Math.abs((long) z - TARGET_CHUNK)", java)
+        self.assertIn("@EventHandler(priority = EventPriority.MONITOR)", java)
+        self.assertIn("observeChunk(\"LOAD\", event.getChunk(), event.isNewChunk());", java)
+        self.assertIn("observeChunk(\"POPULATE\", event.getChunk(), false);", java)
+        self.assertIn("Bukkit.isPrimaryThread()", java)
+
+    def test_chunk_trace_preserves_failure_and_original_shutdown_guard(self):
+        java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
+        self.assertIn("R135_CHUNK_TRACE_V1", java)
+        self.assertIn("world_seed=", java)
+        self.assertIn("world_uuid=", java)
+        self.assertIn("actions_total=", java)
+        self.assertIn('snapshot.add("truncated=" + ((long) observedChunks + attemptedNotes > chunkTrace.size()));', java)
+        self.assertIn('folder.resolve("chunk-observations.txt")', java)
+        self.assertIn("} finally {\n            saveChunkTrace();", java)
+        self.assertIn("R135_CHUNK_TRACE_SHUTDOWN ticket_removed=", java)
+        self.assertIn("R135_INTEGRATION_RESULT FAIL", java)
+        reader = SOURCE.read_text(encoding="utf-8")
+        self.assertIn("COMPLETED_LOG_VALIDATION", reader)
+        self.assertIn("validate_completed_log(completed_log)", reader)
+        self.assertIn("retention.capture_failure(", reader)
+
     def test_java_still_requires_the_declared_version_and_exact_equality(self):
         java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
         self.assertIn('requireVersion("Slimefun", System.getProperty("albion.probe.slimefun.version"));', java)
