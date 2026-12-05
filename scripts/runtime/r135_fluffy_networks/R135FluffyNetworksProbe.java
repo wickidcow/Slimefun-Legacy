@@ -11,6 +11,7 @@ import io.ncbpfluffybear.fluffymachines.items.Barrel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
@@ -24,6 +25,11 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.ChunkPopulateEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
@@ -36,17 +42,48 @@ import org.bukkit.plugin.java.JavaPlugin;
  */
 public final class R135FluffyNetworksProbe extends JavaPlugin {
     private static final int[] REAL_SLOTS = {19, 20, 24, 25};
+    // Passive telemetry only: observe the original requested chunk's vicinity.
+    private static final int TARGET_CHUNK = 256;
+    private static final int TRACE_RADIUS = 16;
+    private static final int TRACE_LIMIT = 256;
+    private final Object traceLock = new Object();
+    private final List<String> chunkTrace = new ArrayList<>();
+    private final long traceOrigin = System.nanoTime();
+    private int observedChunks;
+    private int generatedChunks;
+    private int populatedChunks;
+    private String observedWorld;
+    private Long observedSeed;
     private Chunk heldChunk;
 
     @Override
     public void onEnable() {
+        // Do not initiate or extend chunk loads, schedule tasks or create tickets.
+        Bukkit.getPluginManager().registerEvents(new Listener() {
+            @EventHandler(priority = EventPriority.MONITOR)
+            public void onChunkLoad(ChunkLoadEvent event) {
+                observeChunk("LOAD", event.getChunk(), event.isNewChunk());
+            }
+
+            @EventHandler(priority = EventPriority.MONITOR)
+            public void onChunkPopulate(ChunkPopulateEvent event) {
+                observeChunk("POPULATE", event.getChunk(), false);
+            }
+        }, this);
         getLogger().info("R135 native integration probe ready");
     }
 
     @Override
     public void onDisable() {
         if (heldChunk != null) {
-            heldChunk.removePluginChunkTicket(this);
+            // Retain the existing release point; record its actual return value.
+            boolean released = heldChunk.removePluginChunkTicket(this);
+            getLogger().info("R135_CHUNK_TRACE_SHUTDOWN ticket_removed=" + released);
+        }
+        synchronized (traceLock) {
+            getLogger().info("R135_CHUNK_TRACE_END events=" + observedChunks
+                    + " generated=" + generatedChunks + " populated=" + populatedChunks
+                    + " retained=" + chunkTrace.size());
         }
     }
 
@@ -64,6 +101,8 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
             getLogger().log(Level.SEVERE, "R135 native integration failed", failure);
             publish("FAIL", failure.toString());
             getLogger().severe("R135_INTEGRATION_RESULT FAIL");
+        } finally {
+            saveChunkTrace();
         }
         return true;
     }
@@ -78,9 +117,15 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
         }
 
         World world = Bukkit.getWorlds().getFirst();
+        observedWorld = world.getUID().toString();
+        observedSeed = world.getSeed();
         Location location = new Location(world, 4096, 72, 4096);
+        traceNote("REQUEST_BEGIN chunk=" + TARGET_CHUNK + "," + TARGET_CHUNK
+                + " world=" + observedWorld + " seed=" + observedSeed);
         heldChunk = world.getChunkAt(location.getBlockX() >> 4, location.getBlockZ() >> 4);
+        traceNote("REQUEST_COMPLETE chunk=" + heldChunk.getX() + "," + heldChunk.getZ());
         heldChunk.addPluginChunkTicket(this);
+        traceNote("TICKET_ADDED chunk=" + heldChunk.getX() + "," + heldChunk.getZ());
 
         BlockDataController blocks = Slimefun.getDatabaseManager().getBlockDataController();
         blocks.getChunkData(heldChunk);
@@ -287,6 +332,69 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
                 PersistentDataType.LONG, 9_007_199_254_741_111L);
         item.setItemMeta(meta);
         return item;
+    }
+
+    private void observeChunk(String phase, Chunk chunk, boolean generated) {
+        int x = chunk.getX();
+        int z = chunk.getZ();
+        if (Math.abs((long) x - TARGET_CHUNK) > TRACE_RADIUS
+                || Math.abs((long) z - TARGET_CHUNK) > TRACE_RADIUS) {
+            return;
+        }
+        synchronized (traceLock) {
+            observedChunks++;
+            if ("LOAD".equals(phase) && generated) {
+                generatedChunks++;
+            }
+            if ("POPULATE".equals(phase)) {
+                populatedChunks++;
+            }
+            if (chunkTrace.size() < TRACE_LIMIT) {
+                String thread = Thread.currentThread().getName()
+                        .replace('|', '_').replace('\n', '_').replace('\r', '_');
+                chunkTrace.add(elapsedMs() + "|" + phase + "|" + chunk.getWorld().getUID()
+                        + "|" + x + "|" + z + "|" + generated
+                        + "|" + Bukkit.isPrimaryThread() + "|" + thread);
+            }
+        }
+    }
+
+    private void traceNote(String note) {
+        synchronized (traceLock) {
+            if (chunkTrace.size() < TRACE_LIMIT) {
+                chunkTrace.add(elapsedMs() + "|ACTION|" + note);
+            }
+        }
+    }
+
+    private long elapsedMs() {
+        return (System.nanoTime() - traceOrigin) / 1_000_000L;
+    }
+
+    private void saveChunkTrace() {
+        try {
+            List<String> snapshot = new ArrayList<>();
+            snapshot.add("R135_CHUNK_TRACE_V1");
+            snapshot.add("target_chunk=" + TARGET_CHUNK + "," + TARGET_CHUNK);
+            snapshot.add("radius=" + TRACE_RADIUS);
+            snapshot.add("world_uuid=" + observedWorld);
+            snapshot.add("world_seed=" + observedSeed);
+            synchronized (traceLock) {
+                snapshot.add("events_total=" + observedChunks);
+                snapshot.add("generated_loads=" + generatedChunks);
+                snapshot.add("populates=" + populatedChunks);
+                snapshot.add("events_retained=" + chunkTrace.size());
+                snapshot.add("truncated=" + (observedChunks > TRACE_LIMIT));
+                snapshot.addAll(chunkTrace);
+            }
+            Path folder = getDataFolder().toPath();
+            Files.createDirectories(folder);
+            Files.write(folder.resolve("chunk-observations.txt"), snapshot, StandardCharsets.UTF_8);
+            getLogger().info("R135_CHUNK_TRACE_SAVED events=" + observedChunks);
+        } catch (Exception failure) {
+            // Missing diagnostics are never silently presented as a clean runtime.
+            getLogger().log(Level.SEVERE, "Could not save R135 chunk diagnostics", failure);
+        }
     }
 
     private static void check(boolean condition, String explanation) {
