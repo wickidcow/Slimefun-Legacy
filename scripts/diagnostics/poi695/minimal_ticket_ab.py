@@ -36,7 +36,7 @@ REQUIRED_MARKERS = (
     "POI695_MINIMAL_TICKET_REMOVED=true",
 )
 POI_PRIMARY = re.compile(
-    r"(?m)^\[[^\r\n]*\]\s+\[ca\.spottedleaf\.moonrise\.common\.util\.TickThread\]"
+    r"(?m)^\[[^\r\n]*\](?::)?\s+\[ca\.spottedleaf\.moonrise\.common\.util\.TickThread\]"
     r"\s+Thread failed main thread check: Accessing poi chunk off-main"
 )
 MAX_FROZEN_FILE_BYTES = 128 * 1024 * 1024
