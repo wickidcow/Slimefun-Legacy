@@ -249,6 +249,29 @@ def audit_log(log: Path, process_code: int, forced_kill: bool,
               and (marker is None or marker in s) and not errors}
 
 
+def pregeneration_commands() -> list[str]:
+    """Require one uniquely acknowledged small chunk request per main-thread turn."""
+    coords = [(TARGET_CHUNK + dx, TARGET_CHUNK + dz)
+              for dx in range(-GRID_RADIUS, GRID_RADIUS + 1)
+              for dz in range(-GRID_RADIUS, GRID_RADIUS + 1)]
+    coords.sort(key=lambda pos: (
+        max(abs(pos[0] - TARGET_CHUNK), abs(pos[1] - TARGET_CHUNK)),
+        pos[0], pos[1]))
+    require(len(coords) == 81 and len(set(coords)) == 81,
+            "the bounded 9x9 chunk grid changed")
+    commands = []
+    for index, (x, z) in enumerate(coords):
+        px, pz = x * 16, z * 16
+        commands.extend((
+            f"forceload add {px} {pz}",
+            f"forceload remove {px} {pz}",
+            f"forceload query {px} {pz}",
+            f"say POI695_STEP_{index:03d}",
+        ))
+    commands.extend(("save-all flush", "say POI695_PREP_DONE"))
+    return commands
+
+
 def run_server(work: Path, java: Path, commands: list[str],
                label: str, timeout: int = 480) -> dict:
     log = work / (label + ".console.log")
@@ -257,8 +280,10 @@ def run_server(work: Path, java: Path, commands: list[str],
                "-jar", "server.jar", "--nogui"]
     stop_sent = False
     killed = False
+    paced = any(item.startswith("say POI695_STEP_") for item in commands)
     result = {"command": command, "label": label,
-              "input_commands": commands}
+              "input_commands": commands, "paced": paced,
+              "paced_steps_complete": 0}
     with log.open("w", encoding="utf-8") as output:
         proc = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE,
                                 stdout=output, stderr=subprocess.STDOUT,
@@ -277,15 +302,30 @@ def run_server(work: Path, java: Path, commands: list[str],
                 for item in commands:
                     proc.stdin.write(item + "\n")
                     proc.stdin.flush()
-                sentinel = next((s.split(" ", 1)[1] for s in commands
-                                if s.startswith("say POI695_")), None)
+                    if item.startswith("say POI695_STEP_"):
+                        # Never queue the next generating chunk until this
+                        # independent console acknowledgement has completed.
+                        step_marker = item.split(" ", 1)[1]
+                        while time.monotonic() < deadline and proc.poll() is None:
+                            if step_marker in log.read_text(
+                                    encoding="utf-8", errors="replace"):
+                                break
+                            time.sleep(0.2)
+                        else:
+                            raise RuntimeError(
+                                "Paper did not acknowledge individual chunk "
+                                + step_marker)
+                        result["paced_steps_complete"] += 1
+                sentinel = next((s.split(" ", 1)[1]
+                                 for s in reversed(commands)
+                                 if s.startswith("say POI695_")), None)
                 require(sentinel is not None,
                         "each experimental arm requires a completion sentinel")
                 while time.monotonic() < deadline and proc.poll() is None:
                     if sentinel in log.read_text(encoding="utf-8",
                                                  errors="replace"):
                         break
-                    time.sleep(1)
+                    time.sleep(0.2)
                 else:
                     raise RuntimeError(
                         "Paper did not process all experiment commands")
@@ -307,7 +347,7 @@ def run_server(work: Path, java: Path, commands: list[str],
             if proc.stdin:
                 proc.stdin.close()
             result.update(audit_log(log, proc.returncode, killed,
-                next((s.split(" ", 1)[1] for s in commands
+                next((s.split(" ", 1)[1] for s in reversed(commands)
                       if s.startswith("say POI695_")), None)))
             result["stop_sent"] = stop_sent
     return result
@@ -352,11 +392,7 @@ def execute(artifact: Path, destination: Path, java: Path) -> dict:
 
         # Preparation is a separate, explicitly audited server boot.
         pregeneration = run_server(
-            prepared, java,
-            ["forceload add 4032 4032 4160 4160", "save-all flush",
-             "forceload remove 4032 4032 4160 4160", "save-all flush",
-             "forceload query 4096 4096",
-             "say POI695_PREP_DONE"], "pregeneration")
+            prepared, java, pregeneration_commands(), "pregeneration")
         pregeneration["regions"] = region_statuses(
             prepared / WORLD_NAME, GRID_RADIUS)
         results["cases"]["pregeneration"] = pregeneration
@@ -366,6 +402,7 @@ def execute(artifact: Path, destination: Path, java: Path) -> dict:
             and row["forceload_remove_observed"]
             and row["forceload_clear_observed"])
         if (pregeneration["complete_clean"]
+                and pregeneration["paced_steps_complete"] == 81
                 and receipts_ok(pregeneration)
                 and pregeneration["regions"]["histogram"]
                     == {"minecraft:full": 81}):
