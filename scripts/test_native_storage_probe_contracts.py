@@ -1020,6 +1020,85 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertIn("validate_completed_log(completed_log)", reader)
         self.assertIn("retention.capture_failure(", reader)
 
+    def trace_text(self, overrides=None):
+        world = "123e4567-e89b-12d3-a456-426614174000"
+        header = {
+            "target_chunk": "256,256", "radius": "16", "world_uuid": world,
+            "world_seed": "42", "events_total": "2", "actions_total": "3",
+            "generated_loads": "1", "populates": "1", "events_retained": "5",
+            "truncated": "false",
+        }
+        header.update(overrides or {})
+        rows = ["R135_CHUNK_TRACE_V1"]
+        rows.extend(f"{key}={value}" for key, value in header.items())
+        rows.extend([
+            f"0|ACTION|REQUEST_BEGIN chunk=256,256 world={world} seed=42",
+            f"1|LOAD|{world}|256|255|true|true|Server thread",
+            f"2|POPULATE|{world}|256|255|false|true|Server thread",
+            "3|ACTION|REQUEST_COMPLETE chunk=256,256",
+            "4|ACTION|TICKET_ADDED chunk=256,256",
+        ])
+        return "\n".join(rows) + "\n"
+
+    def write_chunk_trace(self, value=None):
+        path = self.plugins / "R135FluffyNetworksProbe" / "chunk-observations.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value if value is not None else self.trace_text(), encoding="utf-8")
+        return path
+
+    def test_bounded_chunk_trace_receipt_accepts_real_shape_and_truncation(self):
+        path = self.write_chunk_trace()
+        evidence = {}
+        probe.verify_chunk_trace(self.work, evidence)
+        record = evidence["chunk_trace"]
+        self.assertEqual("123e4567-e89b-12d3-a456-426614174000", record["world_uuid"])
+        self.assertEqual(42, record["world_seed"])
+        self.assertEqual(2, record["events_total"])
+        self.assertEqual(1, record["generated_loads"])
+        self.assertEqual(3, record["actions_total"])
+        self.assertFalse(record["truncated"])
+        self.assertEqual(probe.sha256(path), record["sha256"])
+        self.write_chunk_trace(self.trace_text({"events_total": "260", "truncated": "true"}))
+        evidence = {}
+        probe.verify_chunk_trace(self.work, evidence)
+        self.assertTrue(evidence["chunk_trace"]["truncated"])
+
+    def test_chunk_trace_refuses_missing_tampered_or_unsafe_receipts(self):
+        record = {}
+        with self.assertRaisesRegex(RuntimeError, "missing or not a regular"):
+            probe.verify_chunk_trace(self.work, record)
+        self.assertEqual({}, record)
+        self.write_chunk_trace()
+        bad = (
+            ({"target_chunk": "255,255"}, "pinned original request"),
+            ({"radius": "17"}, "pinned original request"),
+            ({"world_uuid": "not-a-uuid"}, "identity/count"),
+            ({"world_seed": str(2**64)}, "world identity or seed"),
+            ({"generated_loads": "3"}, "generation counters"),
+            ({"events_total": "-1"}, "bounded contract"),
+            ({"actions_total": "1"}, "pinned request/ticket actions"),
+            ({"events_retained": "257"}, "bounded contract"),
+            ({"truncated": "true"}, "truncation receipt"),
+            ({"truncated": "garbled"}, "truncation flag"),
+        )
+        for edit, message in bad:
+            with self.subTest(fields=edit):
+                self.write_chunk_trace(self.trace_text(edit))
+                with self.assertRaisesRegex(RuntimeError, message):
+                    probe.verify_chunk_trace(self.work, {})
+        path = self.write_chunk_trace(self.trace_text().replace("|256|255|", "|300|255|"))
+        with self.assertRaisesRegex(RuntimeError, "outside observation bounds"):
+            probe.verify_chunk_trace(self.work, {})
+        path.write_bytes(b"\xff")
+        with self.assertRaisesRegex(RuntimeError, "not UTF-8"):
+            probe.verify_chunk_trace(self.work, {})
+        target = path.parent / "external.txt"
+        target.write_text(self.trace_text(), encoding="utf-8")
+        path.unlink()
+        path.symlink_to(target)
+        with self.assertRaisesRegex(RuntimeError, "regular local"):
+            probe.verify_chunk_trace(self.work, {})
+
     def test_java_still_requires_the_declared_version_and_exact_equality(self):
         java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
         self.assertIn('requireVersion("Slimefun", System.getProperty("albion.probe.slimefun.version"));', java)
