@@ -95,6 +95,7 @@ def select_and_stage(bundle: Path, template: Path, cohort: str) -> dict:
                     "cohort has invalid or overlapping official JAR")
             contents = archive.read(name)
             require(0 < len(contents) <= MAX_ADDON_BYTES
+                    and row["sha256"] == expected[name]
                     and hashlib.sha256(contents).hexdigest() == row["sha256"],
                     "cohort source checksum/size mismatch: " + name)
             plugin_name, version = plugin_descriptor(contents)
