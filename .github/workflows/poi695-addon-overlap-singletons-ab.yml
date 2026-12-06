@@ -1,0 +1,102 @@
+name: POI 695 Original Single-Addon Cross-Group Controls (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-addon-overlap-singletons-ab.yml'
+      - 'scripts/diagnostics/poi695/addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_addon_overlap_singletons_ab.py'
+      - 'scripts/diagnostics/poi695/ADDON_OVERLAP_SINGLETONS_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-addon-overlap-singletons-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  singleton-overlap:
+    name: Original A22+Bfirst3 plus source-pinned ${{ matrix.group }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-addon-overlap-singletons-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-addon-overlap-triples-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [A_B_FIRST3_LUCKY, A_B_FIRST3_MAGIC, A_B_FIRST3_MILITARY]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify fixed one-JAR additions, original source SHA and strict POI failure controls
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_singletons_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_singletons_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_triples_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_narrow_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Retrieve immutable original genuinely failed Paper 26.3 stopped world
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Retrieve original 45-addon immutable r160 bundle from same negative
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Run one-at-a-time original addon addition and full pre-generation control
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/addon_overlap_ab.py \
+            --group "${{ matrix.group }}" \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out "build/poi695-addon-overlap-${{ matrix.group }}" \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Preserve all real server consoles and source-checksum receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/result.json
+            build/poi695-addon-overlap-${{ matrix.group }}/**/*.console.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/javac.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Retain real failed-world contents with byte-inventory if required
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-frozen-world-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/on_demand-stopped-failure.zip
+            build/poi695-addon-overlap-${{ matrix.group }}/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: Diagnostic only; never suppress an original POI crash
+        if: always()
+        run: |
+          {
+            echo 'POI #695 one at a time: original A22+Bfirst3 plus LuckyBlocks OR MagicExpansion OR MilitaryArsenal.'
+            echo 'Same frozen Paper 26.3/273, Slimefun 4.1.83, core/addon SHA, seed and Java25 helper.'
+            echo 'Each real post-STOP POI or watchdog is FAILED and frozen; no retry or waiver.'
+            echo 'No diagnostic can close #695, merge into production or publish v4.1.84.'
+          } >> "$GITHUB_STEP_SUMMARY"
