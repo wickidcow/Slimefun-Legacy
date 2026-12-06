@@ -119,6 +119,8 @@ jobs:
       - name: Verify published and unpublished pair staging rejection controls
         run: |
           python3 -m unittest scripts/test_stage_published_pair.py scripts/test_stage_unpublished_pair_candidate.py -v
+      - name: Validate isolated Maven bootstrap artifact controls
+        run: python3 -m unittest scripts.test_prime_maven_install_plugin -v
       - name: Validate retired addon exclusion
         run: python3 scripts/test_retired_addon_exclusion.py
       - name: Guard low-noise CI triggers without weakening release evidence
@@ -260,6 +262,25 @@ jobs:
           path: candidate-core/Slimefun-Legacy-candidate.jar
           if-no-files-found: error
 
+      - name: Install checksum-pinned Maven for dependency bootstrap
+        run: bash scripts/install_maven_3_10.sh
+      - name: Prime pinned Maven install plugin once from Central
+        run: python3 scripts/prime_maven_install_plugin.py prepare "$RUNNER_TEMP/sfl-maven-install-seed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sfl-maven-install-seed
+          path: |
+            ${{ runner.temp }}/sfl-maven-install-seed/repository/
+            ${{ runner.temp }}/sfl-maven-install-seed/manifest.json
+          if-no-files-found: error
+      - name: Retain Maven bootstrap logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sfl-maven-install-bootstrap-logs
+          path: ${{ runner.temp }}/sfl-maven-install-seed/*.log
+          if-no-files-found: warn
+
   compile-addons:
     name: Verify ${{ matrix.repository }}
     needs: [prepare, core]
@@ -290,6 +311,12 @@ jobs:
         with:
           name: sfl-26.3-candidate-core
           path: candidate-core
+      - uses: actions/download-artifact@v8
+        with:
+          name: sfl-maven-install-seed
+          path: ${{ runner.temp }}/sfl-maven-install-seed
+      - name: Verify and restore same-run Maven plugin dependencies
+        run: python3 tools/scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/sfl-maven-install-seed" "$HOME/.m2/repository"
       - name: Clone maintained addon
         env:
           ADDON_REPOSITORY: ${{ matrix.repository }}
