@@ -2,8 +2,8 @@
 # Client resource pack:
 # https://github.com/wickidcow/SFL_RP_Official/releases/latest/download/SlimefunLegacyRP.zip
 #
-# Reference map for explicit adoption and historical recovery only.
-# Missing server mappings are initialized to 0, including IDs listed here.
+# Reference map for fresh-install defaults, explicit adoption and historical recovery.
+# Missing mappings on existing installations are initialized to 0.
 # Existing zero and non-zero server mappings are preserved.
 
 SLIMEFUN_GUIDE: 2200001
