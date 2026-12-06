@@ -131,7 +131,9 @@ class OverlapAdmissionTests(unittest.TestCase):
                           "A_B_FIRST3": 25, "A_B_NEXT3": 25,
                           "A_B_FIRST3_LUCKY": 26,
                           "A_B_FIRST3_MAGIC": 26,
-                          "A_B_FIRST3_MILITARY": 26}, overlap.OVERLAPS)
+                          "A_B_FIRST3_MILITARY": 26,
+                          "A_B_LUCKY_ONLY": 23,
+                          "A_B_MAGIC_ONLY": 23}, overlap.OVERLAPS)
         self.assertEqual(-5989838413632257055, overlap.paper.SEED)
 
 
