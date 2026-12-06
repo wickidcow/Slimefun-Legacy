@@ -1,0 +1,119 @@
+name: Paper 26.4 Experimental Preflight
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-experimental.yml'
+      - 'compatibility/paper-26.4-experimental-runtime.json'
+      - 'scripts/paper_26_4_runtime_smoke.py'
+      - 'scripts/test_paper_26_4_runtime_smoke.py'
+      - 'scripts/paper_candidate_versions.py'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+  schedule:
+    - cron: '37 9 * * 4'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-264-experimental-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: Compile against official Paper 26.4 candidate API
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Validate experimental resolver and strict smoke controls
+        run: python3 -m unittest scripts.test_paper_26_4_runtime_smoke -v
+      - name: Detect official Paper 26.4 API
+        id: api
+        run: |
+          set -euo pipefail
+          mkdir -p build/paper264-discovery
+          source scripts/runtime_download.sh
+          runtime_download 'https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml' build/paper264-discovery/maven-metadata.xml
+          VERSION="$(python3 scripts/paper_candidate_versions.py --target 26.4 < build/paper264-discovery/maven-metadata.xml)"
+          if [[ -z "$VERSION" ]]; then
+            echo 'API_NOT_AVAILABLE: official Paper 26.4 API not published; compatibility not tested' | tee build/paper264-discovery/status.txt
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected API: $VERSION (separate from pinned runtime build)" | tee build/paper264-discovery/status.txt
+      - name: Compile and exercise version boundaries
+        env:
+          PAPER_API_VERSION: ${{ steps.api.outputs.version }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew compileJava -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon 2>&1 | tee build/paper264-discovery/compile.log
+          ./gradlew test -PpaperApiVersion="$PAPER_API_VERSION" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon 2>&1 | tee build/paper264-discovery/test.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: paper264-api-evidence
+          path: build/paper264-discovery/
+          if-no-files-found: warn
+
+  runtime:
+    name: Paper 26.4 RC1 build 32 - exact two-boot core smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Run offline rejection controls
+        run: python3 -m unittest scripts.test_paper_26_4_runtime_smoke -v
+      - name: Build exact candidate using existing supported API baseline
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          ./gradlew clean shadowJar --no-daemon
+          JAR="$(find build/libs -maxdepth 1 -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          test -n "$JAR" && test -s "$JAR"
+          python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
+          python3 scripts/verify_release_artifact.py "$JAR" --root .
+          mkdir -p candidate
+          cp "$JAR" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+      - name: Fetch exactly the owner-selected Paper launcher
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-experimental-runtime.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -r '.url' "$PIN")" candidate/paper.jar
+          printf '%s  candidate/paper.jar\n' "$(jq -r '.sha256' "$PIN")" | sha256sum --check --strict
+      - name: Exercise two clean native boots and Doctor readiness
+        run: |
+          set -euo pipefail
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin compatibility/paper-26.4-experimental-runtime.json \
+            --launcher candidate/paper.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper264-experimental"
+      - name: Retain completed runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper264-rc1-build32-runtime-evidence
+          path: |
+            ${{ runner.temp }}/paper264-experimental/*.log
+            ${{ runner.temp }}/paper264-experimental/evidence.json
+            candidate/source.txt
+            compatibility/paper-26.4-experimental-runtime.json
+          if-no-files-found: warn
