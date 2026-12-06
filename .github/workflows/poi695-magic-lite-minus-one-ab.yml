@@ -1,0 +1,108 @@
+name: POI 695 Magic/Lite With A22 Minus One Member (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-magic-lite-minus-one-ab.yml'
+      - 'scripts/diagnostics/poi695/addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_magic_lite_minus_one_ab.py'
+      - 'scripts/diagnostics/poi695/MAGIC_LITE_MINUS_ONE_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-magic-lite-minus-one-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolate-a22-minus-one:
+    name: Original quartet + ${{ matrix.group }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-magic-lite-minus-one-ab-20261206' &&
+           github.event.pull_request.base.ref == 'exp/poi695-magic-lite-a22-minus-quarter-ab-20261206') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: [A_MINUS_ALCHIMIA_MAGIC_LITE, A_MINUS_EXTRAHEADS_MAGIC_LITE, A_MINUS_FLOWERPOWER_MAGIC_LITE, A_MINUS_HOTBARPETS_MAGIC_LITE]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify all exact source groups, original SHA, strict late-failure controls
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_magic_lite_minus_one_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_magic_lite_minus_one_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_single_alone_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_single_partners_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_lucky_double_partners_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_magic_lite_minimal_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_magic_lite_a11_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_magic_lite_minus_quarter_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Download immutable original failed Paper26.3/273 world and binary
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Download exact r160 official 45-addon pinned source bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Run isolated Magic/Lite A22-minus-one A/B with real native shutdown
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/addon_overlap_ab.py \
+            --group "${{ matrix.group }}" \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out "build/poi695-addon-overlap-${{ matrix.group }}" \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Preserve exact raw completed consoles, identities and NBT statuses
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/result.json
+            build/poi695-addon-overlap-${{ matrix.group }}/**/*.console.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/javac.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Retain any genuine post-STOP failed-world archive
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-frozen-world-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/on_demand-stopped-failure.zip
+            build/poi695-addon-overlap-${{ matrix.group }}/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: Preserve diagnostic only, never release clearance
+        if: always()
+        run: |
+          {
+            echo 'Exactly original quartet, original Magic/Lite pair and A22 minus exactly one fixed member; each condition has 23 extra addons.'
+            echo 'No genuine native failure retry, POI allowlist, checksum replacement, server-pin change or sleep-only workaround.'
+            echo 'Each selected original JAR and core comes from the same red run source and full offline manifest.'
+            echo 'A false-success command with later off-main POI remains a FAILED diagnostic.'
+            echo 'Never merge diagnostics, close #695 or publish Slimefun Legacy v4.1.84 based on one clean subset.'
+          } >> "$GITHUB_STEP_SUMMARY"
