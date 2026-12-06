@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.bakedlibs.dough.config.Config;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.bukkit.Material;
@@ -35,7 +36,7 @@ class TestCustomTextureDefaults {
     }
 
     @Test
-    void cleanInstallDoesNotOptIntoBundledModels() {
+    void unknownInstallationStateDoesNotOptIntoBundledModels() {
         Config config = configuration();
         CustomTextureService service = new CustomTextureService(config);
         assertTrue(config.contains("STEEL_INGOT"));
@@ -47,6 +48,66 @@ class TestCustomTextureDefaults {
                 assertEquals(0, config.getInt(id), id);
             }
         }
+    }
+
+    @Test
+    void freshInstallSeedsBundledItemsAndGuideBeforeRegistration() {
+        Config config = configuration();
+        CustomTextureService service = new CustomTextureService(config, true);
+        assertEquals(2200080, service.getModelData("STEEL_INGOT"));
+        assertEquals(2200001, service.getModelData("SLIMEFUN_GUIDE"));
+        assertEquals(2200003, service.getModelData("_UI_BACK"));
+        assertEquals(2300000, service.getModelData("CLT_BANANA"));
+        assertEquals(0, service.getModelData("UNMAPPED_ADDON_ITEM"));
+        assertTrue(service.isActive());
+
+        ItemStack item = identifiedItem();
+        service.setTexture(item, "STEEL_INGOT");
+        assertEquals(List.of(2200080F), item.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(32, item.getAmount());
+        assertEquals(
+                "STEEL_INGOT",
+                item.getItemMeta().getPersistentDataContainer()
+                        .get(NamespacedKey.fromString("slimefun:slimefun_item"), PersistentDataType.STRING));
+
+        CustomTextureService restarted = new CustomTextureService(new Config(config.getFile()));
+        assertEquals(2200080, restarted.getModelData("STEEL_INGOT"));
+        assertEquals(2200003, restarted.getModelData("_UI_BACK"));
+    }
+
+    @Test
+    void explicitValuesArePreservedEvenWhenFreshDefaultsAreRequested() {
+        Config config = configuration();
+        config.setValue("STEEL_INGOT", 0);
+        config.setValue("_UI_BACK", 73421);
+        CustomTextureService service = new CustomTextureService(config, true);
+        assertEquals(0, service.getModelData("STEEL_INGOT"));
+        assertEquals(73421, service.getModelData("_UI_BACK"));
+        assertEquals(2200001, service.getModelData("SLIMEFUN_GUIDE"));
+    }
+
+    @Test
+    void freshDetectionRequiresNoConfigurationOrStorageEvidence() throws Exception {
+        Path pluginDirectory = directory.resolve("plugins/Slimefun");
+        Path storageDirectory = directory.resolve("data-storage/Slimefun");
+        assertTrue(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.createDirectories(pluginDirectory);
+        assertTrue(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+
+        Path existingConfig = Files.createFile(pluginDirectory.resolve("config.yml"));
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.delete(existingConfig);
+
+        Files.createDirectories(storageDirectory);
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.delete(storageDirectory);
+
+        Path existingModels = Files.createFile(pluginDirectory.resolve("item-models.yml"));
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.delete(existingModels);
+        Files.delete(pluginDirectory);
+        Files.createFile(pluginDirectory);
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
     }
 
     @Test
