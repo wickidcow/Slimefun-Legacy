@@ -29,7 +29,8 @@ OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28,
             "A_B_LUCKY_ONLY": 23, "A_B_MAGIC_ONLY": 23,
             "A_B_LUCKY_IE2": 24, "A_B_LUCKY_JEG": 24,
             "A_B_LUCKY_LITE": 24, "A_B_MAGIC_IE2": 24,
-            "A_B_MAGIC_JEG": 24, "A_B_MAGIC_LITE": 24}
+            "A_B_MAGIC_JEG": 24, "A_B_MAGIC_LITE": 24,
+            "A_B_LUCKY_IE2_JEG": 25, "A_B_LUCKY_IE2_LITE": 25, "A_B_LUCKY_JEG_LITE": 25}
 BASE_TOTAL = 4
 
 
@@ -77,6 +78,10 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
         "A_B_MAGIC_IE2": b[4:5] + b[0:1],
         "A_B_MAGIC_JEG": b[4:5] + b[1:2],
         "A_B_MAGIC_LITE": b[4:5] + b[2:3],
+        # Lucky single-partner conditions passed; isolate each two-member subset.
+        "A_B_LUCKY_IE2_JEG": b[3:4] + b[0:2],
+        "A_B_LUCKY_IE2_LITE": b[3:4] + b[0:1] + b[2:3],
+        "A_B_LUCKY_JEG_LITE": b[3:4] + b[1:3],
     }
     selected = a + b_partitions[group]
     require(len(selected) == OVERLAPS[group]
