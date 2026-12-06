@@ -112,11 +112,16 @@ def main() -> None:
     parser.add_argument("--protocol-module", type=Path,
                         help="Pinned Minecraft 26.2 client module; enables real connected-player checks")
     parser.add_argument("--verify-paxel-player", action="store_true")
+    parser.add_argument("--fresh-model-defaults-only", action="store_true",
+                        help="Four disposable boots: fresh, restart, explicit overrides, missing file")
     parser.add_argument("--quickshop-jar", type=Path,
                         help="Verified official QuickShop-Hikari binary in disposable server")
     parser.add_argument("--quickshop-api-only", action="store_true",
                         help="Two-boot read-only real QuickShop-Hikari public API activation check")
     args = parser.parse_args()
+    if args.fresh_model_defaults_only and (args.protocol_module or args.verify_paxel_player
+                                            or args.quickshop_jar or args.quickshop_api_only):
+        parser.error("fresh defaults fixture must not preconfigure Slimefun or other integrations")
     if args.verify_paxel_player and not args.protocol_module:
         parser.error("--verify-paxel-player requires --protocol-module")
     if args.server_cache and not args.server_jar:
@@ -170,10 +175,11 @@ def main() -> None:
         "simulation-distance=2\nspawn-protection=0\npause-when-empty-seconds=-1\n"
         "enable-query=false\nenable-rcon=false\n", encoding="utf-8")
     (root / "bukkit.yml").write_text("settings:\n  allow-end: false\n", encoding="utf-8")
-    (root / "plugins/Slimefun/config.yml").write_text(
-        "options:\n  auto-update: false\nstability:\n  item-doctor:\n    enabled: false\n", encoding="utf-8")
-    (root / "plugins/Slimefun/item-models.yml").write_text(
-        "STEEL_INGOT: 2200080\nSLIMEFUN_GUIDE: 2200001\n", encoding="utf-8")
+    if not args.fresh_model_defaults_only:
+        (root / "plugins/Slimefun/config.yml").write_text(
+            "options:\n  auto-update: false\nstability:\n  item-doctor:\n    enabled: false\n", encoding="utf-8")
+        (root / "plugins/Slimefun/item-models.yml").write_text(
+            "STEEL_INGOT: 2200080\nSLIMEFUN_GUIDE: 2200001\n", encoding="utf-8")
     classes = root / "probe-classes"
     classes.mkdir()
     classpath = [str(core)] + [str(p) for p in (root / "libraries").rglob("*.jar")]
@@ -262,6 +268,59 @@ def main() -> None:
                 raise RuntimeError("Native probe reported a task/ownership failure; inspect " + log.name)
 
     try:
+        if args.fresh_model_defaults_only:
+            data = root / "plugins/Slimefun"
+            mappings = data / "item-models.yml"
+            if any(data.iterdir()) or (root / "data-storage/Slimefun").exists():
+                raise RuntimeError("Fresh model probe found existing Slimefun state")
+            phases = ("fresh-defaults-first", "fresh-defaults-restart",
+                      "fresh-defaults-custom", "fresh-defaults-missing")
+            snapshots = {}
+            for number, phase in enumerate(phases, 1):
+                if number == 3:
+                    # Explicit operator-style edits only in the stopped, disposable server.
+                    original = mappings.read_text(encoding="utf-8")
+                    for key, old, new in (("STEEL_INGOT", 2200080, 0),
+                                          ("_UI_BACK", 2200003, 73421)):
+                        original, count = re.subn(
+                            rf"(?m)^{re.escape(key)}: {old}[ \t]*$",
+                            f"{key}: {new}", original)
+                        if count != 1:
+                            raise RuntimeError("Expected exactly one saved mapping: " + key)
+                    mappings.write_text(original, encoding="utf-8")
+                elif number == 4:
+                    # Delete only the model file in a known existing test installation.
+                    if not (data / "config.yml").is_file():
+                        raise RuntimeError("Missing existing installation evidence")
+                    mappings.unlink()
+                process, log = boot(number)
+                probe(process, number, phase)
+                stop(process, log)
+                complete = Path(log.name).read_text(encoding="utf-8", errors="replace")
+                if re.search(r"Accessing poi chunk off-main|\[.*(?:ERROR|FATAL)\]:|Watchdog", complete):
+                    raise RuntimeError("Fresh-model probe has a completed-log error: " + log.name)
+                marker = (proof / (phase + ".pass")).read_text(encoding="utf-8").strip()
+                if not marker.startswith("RESOURCE_PACK_DOCTOR_PROBE_PASS " + phase + " | ") or complete.count(marker) != 1:
+                    raise RuntimeError("Missing unique native model proof: " + phase)
+                if not mappings.is_file():
+                    raise RuntimeError("Expected persisted model mapping file: " + phase)
+                snapshot = root / (phase + ".yml")
+                shutil.copy2(mappings, snapshot)
+                snapshots[phase] = {
+                    "mapping_sha256": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+                    "console_sha256": hashlib.sha256(Path(log.name).read_bytes()).hexdigest(),
+                    "native_marker": marker,
+                }
+            evidence = {
+                "result": "PASS", "boots": 4, "initial_slimefun_state": "absent_or_empty",
+                "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
+                "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
+                "phases": snapshots,
+            }
+            (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            (root / "PASS.txt").write_text("Native fresh model defaults and restart/upgrade protection PASS\n",
+                                          encoding="utf-8")
+            return
         if args.quickshop_api_only:
             # This entire server and its QuickShop SQLite DB were created in
             # a new disposable work directory. Native in-memory projection
