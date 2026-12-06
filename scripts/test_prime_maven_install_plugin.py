@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts import prime_maven_install_plugin as seed
 
@@ -70,6 +71,54 @@ class MavenSeedTests(unittest.TestCase):
         (self.jar.parent / "linked.jar").symlink_to(self.jar)
         with self.assertRaisesRegex(RuntimeError, "Symlink"):
             seed.inventory(self.repo)
+
+    def test_missing_parent_marker_requires_independent_verification(self):
+        raw = self.root / "raw"
+        import shutil
+        shutil.copytree(self.repo, raw)
+        parent = raw / "org/apache/apache/32/apache-32.pom"
+        parent.parent.mkdir(parents=True)
+        parent.write_bytes(b"parent pom")
+        rebuilt = self.root / "rebuilt"
+        rebuilt.mkdir()
+        with patch.object(seed, "verify_central_bytes") as verify:
+            entries = seed.build_seed(raw, rebuilt)
+        verify.assert_called_once_with(parent, parent.relative_to(raw))
+        self.assertIn(parent.relative_to(raw).as_posix(), entries)
+
+    def test_unverified_parent_does_not_enter_seed(self):
+        raw = self.root / "raw"
+        import shutil
+        shutil.copytree(self.repo, raw)
+        parent = raw / "org/apache/apache/32/apache-32.pom"
+        parent.parent.mkdir(parents=True)
+        parent.write_bytes(b"unknown")
+        rebuilt = self.root / "rebuilt"
+        rebuilt.mkdir()
+        with patch.object(seed, "verify_central_bytes", side_effect=RuntimeError("Independent Central bytes differ")):
+            with self.assertRaisesRegex(RuntimeError, "Independent Central bytes differ"):
+                seed.build_seed(raw, rebuilt)
+        self.assertFalse((rebuilt / parent.relative_to(raw)).exists())
+
+    def test_central_fallback_checks_exact_bytes_and_url(self):
+        rel = self.pom.relative_to(self.repo)
+        url = seed.CENTRAL + rel.as_posix()
+        from unittest.mock import MagicMock
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.geturl.return_value = url
+        response.read.return_value = self.pom.read_bytes()
+        with patch.object(seed.urllib.request, "urlopen", return_value=response) as request:
+            seed.verify_central_bytes(self.pom, rel)
+        self.assertEqual(url, request.call_args.args[0].full_url)
+        response.read.return_value = b"wrong bytes"
+        with patch.object(seed.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "Independent Central bytes differ"):
+                seed.verify_central_bytes(self.pom, rel)
+        response.geturl.return_value = "https://example.invalid/other.pom"
+        with patch.object(seed.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected Central redirect"):
+                seed.verify_central_bytes(self.pom, rel)
 
     def test_prepare_excludes_fixture_and_negative_cache(self):
         raw = self.root / "raw"
