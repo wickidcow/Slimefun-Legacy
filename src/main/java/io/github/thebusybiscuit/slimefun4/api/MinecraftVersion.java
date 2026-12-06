@@ -80,6 +80,12 @@ public enum MinecraftVersion {
     MINECRAFT_26_3(26, 3, "26.3.x"),
 
     /**
+     * Experimental 26.4 version recognition for the isolated Paper preflight candidate.
+     * This enum entry does not certify production support or world upgrades.
+     */
+    MINECRAFT_26_4(26, 4, "26.4.x"),
+
+    /**
      * This constant represents an exceptional state in which we were unable
      * to identify the Minecraft Version we are using
      */
