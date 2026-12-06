@@ -22,7 +22,7 @@ import trio_ticket_ab as trio
 import trio_worldedit_ab as quartet
 import addon_cohort_ab as cohort
 
-OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32}
+OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28, "A_B_NEXT5": 27}
 BASE_TOTAL = 4
 
 
@@ -42,7 +42,16 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
             "original official source roster changed")
     a, b = rows[:22], rows[22:]
     require(len(a) == 22 and len(b) == 21, "original frozen cohort split differs")
-    selected = a + (b[:11] if group == "A_B_FIRST" else b[11:])
+    # Bfirst11 was the actual red loaded-stack negative, while B-last10
+    # was clean. These two new predeclared conditions partition ONLY Bfirst11
+    # into six/five original source-ordered addon JARs with A22 held fixed.
+    b_partitions = {
+        "A_B_FIRST": b[:11],
+        "A_B_LAST": b[11:],
+        "A_B_FIRST6": b[:6],
+        "A_B_NEXT5": b[6:11],
+    }
+    selected = a + b_partitions[group]
     require(len(selected) == OVERLAPS[group]
             and len({row["repository"] for row in selected}) == len(selected),
             "overlap contains duplicate official source row")
