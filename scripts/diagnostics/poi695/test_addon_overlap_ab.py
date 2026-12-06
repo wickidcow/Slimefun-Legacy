@@ -126,7 +126,8 @@ class OverlapAdmissionTests(unittest.TestCase):
         self.assertNotIn("allow-poi", src)
         self.assertNotIn("rerun_workflow", src)
         self.assertNotIn("time.sleep(", src)
-        self.assertEqual({"A_B_FIRST": 33, "A_B_LAST": 32}, overlap.OVERLAPS)
+        self.assertEqual({"A_B_FIRST": 33, "A_B_LAST": 32,
+                          "A_B_FIRST6": 28, "A_B_NEXT5": 27}, overlap.OVERLAPS)
         self.assertEqual(-5989838413632257055, overlap.paper.SEED)
 
 

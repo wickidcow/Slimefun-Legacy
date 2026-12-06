@@ -1,0 +1,100 @@
+name: POI 695 Narrow 28/27 Addon-Overlap Controls (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-addon-overlap-narrow-ab.yml'
+      - 'scripts/diagnostics/poi695/addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_addon_overlap_narrow_ab.py'
+      - 'scripts/diagnostics/poi695/ADDON_OVERLAP_NARROW_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-addon-overlap-narrow-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  narrow-overlap:
+    name: Failing original A22 + Bfirst11 subgroup ${{ matrix.group }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-addon-overlap-narrow-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-addon-overlap-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [A_B_FIRST6, A_B_NEXT5]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Validate exactly 28/27, Bfirst11 six/five partition, fail-closed stop
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_narrow_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_narrow_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Retrieve original genuine failed Paper 26.3 run and seed
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Retrieve immutable original revision 160 addon JARs
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Execute real 28/27 addon minimal-ticket paired A/B
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/addon_overlap_ab.py \
+            --group "${{ matrix.group }}" \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out "build/poi695-addon-overlap-${{ matrix.group }}" \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Preserve actual consoles and exact byte source receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/result.json
+            build/poi695-addon-overlap-${{ matrix.group }}/**/*.console.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/javac.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Freeze and retain any true failed-world state, never retry it
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-frozen-world-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/on_demand-stopped-failure.zip
+            build/poi695-addon-overlap-${{ matrix.group }}/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: Explicitly prohibit release or issue clearance from this diagnostic
+        if: always()
+        run: |
+          {
+            echo 'Diagnostic only: original Paper26.3/273, seed, core, all original addon source hashes.'
+            echo 'The source-pinned first11 B group genuinely failed only when combined with A22.'
+            echo 'Separate predeclared six/five conditions, unchanged one-class getChunkAt/ticket API.'
+            echo 'Any real post-stop POI error is FAILED, recorded, never retried or suppressed.'
+            echo 'Do not merge PRs, close #695 or publish Slimefun Legacy v4.1.84.'
+          } >> "$GITHUB_STEP_SUMMARY"
