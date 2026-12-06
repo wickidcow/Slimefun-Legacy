@@ -22,7 +22,8 @@ import trio_ticket_ab as trio
 import trio_worldedit_ab as quartet
 import addon_cohort_ab as cohort
 
-OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28, "A_B_NEXT5": 27}
+OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28,
+            "A_B_NEXT5": 27, "A_B_FIRST3": 25, "A_B_NEXT3": 25}
 BASE_TOTAL = 4
 
 
@@ -50,6 +51,8 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
         "A_B_LAST": b[11:],
         "A_B_FIRST6": b[:6],
         "A_B_NEXT5": b[6:11],
+        "A_B_FIRST3": b[:3],
+        "A_B_NEXT3": b[3:6],
     }
     selected = a + b_partitions[group]
     require(len(selected) == OVERLAPS[group]
