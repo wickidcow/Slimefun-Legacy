@@ -100,7 +100,7 @@ jobs:
     name: Doctor migration on ${{ matrix.label }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.ie2_geo_native && 25 || 15 }}
+    timeout-minutes: ${{ matrix.ie2_geo_native && 35 || (matrix.label == 'paper-1.21.11-132' && 25 || 15) }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
@@ -167,6 +167,29 @@ jobs:
             --runtime-java-home "$DOCTOR_RUNTIME_JAVA_HOME" \
             --work-dir "$RUNNER_TEMP/resource-pack-doctor" \
             "${PLAYER_ARGS[@]}" ${{ matrix.folia && '--expect-folia' || '' }}
+      - name: Verify genuinely fresh model defaults and existing-install protection
+        if: matrix.label == 'paper-1.21.11-132' || matrix.label == 'paper-26.3-145'
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --runtime-java-home "$DOCTOR_RUNTIME_JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/fresh-model-defaults" \
+            --fresh-model-defaults-only
+      - name: Upload native fresh-install model evidence
+        if: always() && (matrix.label == 'paper-1.21.11-132' || matrix.label == 'paper-26.3-145')
+        uses: actions/upload-artifact@v7
+        with:
+          name: fresh-model-defaults-${{ matrix.label }}
+          path: |
+            ${{ runner.temp }}/fresh-model-defaults/*.log
+            ${{ runner.temp }}/fresh-model-defaults/fresh-defaults-*.yml
+            ${{ runner.temp }}/fresh-model-defaults/evidence.json
+            ${{ runner.temp }}/fresh-model-defaults/PASS.txt
+            ${{ runner.temp }}/fresh-model-defaults/plugins/ResourcePackDoctorProbe/*.pass
+          if-no-files-found: warn
       - name: Read the exact official IE2 fixture source
         if: matrix.ie2_geo_native
         id: ie2
