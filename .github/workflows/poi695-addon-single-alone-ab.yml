@@ -1,0 +1,102 @@
+name: POI 695 Original A22 Plus Lucky or Magic Alone (Diagnostic Only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/poi695-addon-single-alone-ab.yml'
+      - 'scripts/diagnostics/poi695/addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_addon_overlap_ab.py'
+      - 'scripts/diagnostics/poi695/test_addon_single_alone_ab.py'
+      - 'scripts/diagnostics/poi695/ADDON_SINGLE_ALONE_AB.md'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-addon-single-alone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  one-original-addition:
+    name: Original A22 plus source-pinned ${{ matrix.group }} with no Bfirst3
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.head_ref == 'exp/poi695-addon-single-alone-ab-20261205' &&
+           github.event.pull_request.base.ref == 'exp/poi695-addon-overlap-singletons-ab-20261205') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [A_B_LUCKY_ONLY, A_B_MAGIC_ONLY]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify exact A22-only baselines, no Bfirst3, SHA and strict post-STOP POI gates
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_single_alone_ab.py' -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_single_alone_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_singletons_ab.py' -v
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p 'test_addon_overlap_triples_ab.py' -v
+          python3 -m compileall -q scripts/diagnostics/poi695
+      - name: Download original genuine Paper26.3 stopped-world evidence
+        uses: actions/download-artifact@v8
+        with:
+          name: native-r135-failure-47517682994-2
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-failure
+      - name: Download byte-pinned original 45-addon revision 160 bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: original-bundle
+      - name: Compare original A22 plus one selected B addon against 81 FULL control
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/addon_overlap_ab.py \
+            --group "${{ matrix.group }}" \
+            --artifact original-failure \
+            --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
+            --out "build/poi695-addon-overlap-${{ matrix.group }}" \
+            --java "$(readlink -f "$(command -v java)")"
+      - name: Preserve true complete logs and source/seed/receipt hashes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/result.json
+            build/poi695-addon-overlap-${{ matrix.group }}/**/*.console.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/javac.log
+            build/poi695-addon-overlap-${{ matrix.group }}/compiled-minimal/POI695MinimalTicket.jar
+          if-no-files-found: warn
+      - name: Freeze original stopped-world on any genuine native error
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-addon-overlap-${{ matrix.group }}-frozen-world-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/poi695-addon-overlap-${{ matrix.group }}/on_demand-stopped-failure.zip
+            build/poi695-addon-overlap-${{ matrix.group }}/pre_generated-stopped-failure.zip
+          if-no-files-found: ignore
+      - name: Diagnostic does not waive upstream fault or authorize a release
+        if: always()
+        run: |
+          {
+            echo 'Original A22 plus LuckyBlocks or original MagicExpansion, with entire Bfirst3 omitted.'
+            echo 'Same original Paper26.3/273, core, seed, 45-addon manifest and minimal plugin class.'
+            echo 'A real off-main POI shutdown error is FAILED; never retry or suppress.'
+            echo 'Do not merge diagnostic PRs, close #695, or release Slimefun Legacy v4.1.84.'
+          } >> "$GITHUB_STEP_SUMMARY"
