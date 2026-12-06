@@ -25,7 +25,8 @@ import addon_cohort_ab as cohort
 OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28,
             "A_B_NEXT5": 27, "A_B_FIRST3": 25, "A_B_NEXT3": 25,
             "A_B_FIRST3_LUCKY": 26, "A_B_FIRST3_MAGIC": 26,
-            "A_B_FIRST3_MILITARY": 26}
+            "A_B_FIRST3_MILITARY": 26,
+            "A_B_LUCKY_ONLY": 23, "A_B_MAGIC_ONLY": 23}
 BASE_TOTAL = 4
 
 
@@ -60,6 +61,10 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
         "A_B_FIRST3_LUCKY": b[:3] + b[3:4],
         "A_B_FIRST3_MAGIC": b[:3] + b[4:5],
         "A_B_FIRST3_MILITARY": b[:3] + b[5:6],
+        # Remove all of Bfirst3 from the genuine conditional Lucky/Magic
+        # negatives. These two arms hold A22 fixed, adding only one of B.
+        "A_B_LUCKY_ONLY": b[3:4],
+        "A_B_MAGIC_ONLY": b[4:5],
     }
     selected = a + b_partitions[group]
     require(len(selected) == OVERLAPS[group]
