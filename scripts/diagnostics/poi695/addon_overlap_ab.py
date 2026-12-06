@@ -32,7 +32,11 @@ OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28,
             "A_B_MAGIC_JEG": 24, "A_B_MAGIC_LITE": 24,
             "A_B_LUCKY_IE2_JEG": 25, "A_B_LUCKY_IE2_LITE": 25, "A_B_LUCKY_JEG_LITE": 25,
             "B_MAGIC_ONLY": 1, "B_LITE_ONLY": 1, "B_MAGIC_LITE": 2,
-            "A_FIRST11_MAGIC_LITE": 13, "A_LAST11_MAGIC_LITE": 13}
+            "A_FIRST11_MAGIC_LITE": 13, "A_LAST11_MAGIC_LITE": 13,
+            "A_MINUS_Q1_MAGIC_LITE": 19,
+            "A_MINUS_Q2_MAGIC_LITE": 18,
+            "A_MINUS_Q3_MAGIC_LITE": 19,
+            "A_MINUS_Q4_MAGIC_LITE": 18}
 MINIMAL_B_REPOS = {
     "B_MAGIC_ONLY": {"wickidcow/SF_MagicExpansion"},
     "B_LITE_ONLY": {"wickidcow/SF_LiteXpansion"},
@@ -51,6 +55,14 @@ A_HALF_REPOS = {
         "SF_Gastronomicon", "SF_GeneticChickEngineering", "SF_HotbarPets",
         "SF_IDreamOfEasy", "SF_InfernalExpansion",
     ),
+}
+# Fixed disjoint omitted blocks of the original A22 alphabetical roster.
+# Their union is A22; each remaining cohort spans both former clean halves.
+A_OMITTED_QUARTERS = {
+    "A_MINUS_Q1_MAGIC_LITE": (0, 5),
+    "A_MINUS_Q2_MAGIC_LITE": (5, 11),
+    "A_MINUS_Q3_MAGIC_LITE": (11, 16),
+    "A_MINUS_Q4_MAGIC_LITE": (16, 22),
 }
 BASE_TOTAL = 4
 
@@ -109,6 +121,10 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
         "B_MAGIC_LITE": b[4:5] + b[2:3],
         "A_FIRST11_MAGIC_LITE": b[4:5] + b[2:3],
         "A_LAST11_MAGIC_LITE": b[4:5] + b[2:3],
+        "A_MINUS_Q1_MAGIC_LITE": b[4:5] + b[2:3],
+        "A_MINUS_Q2_MAGIC_LITE": b[4:5] + b[2:3],
+        "A_MINUS_Q3_MAGIC_LITE": b[4:5] + b[2:3],
+        "A_MINUS_Q4_MAGIC_LITE": b[4:5] + b[2:3],
     }
     selected_b = b_partitions[group]
     selected_a = [] if group in MINIMAL_B_REPOS else a
@@ -122,6 +138,16 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
                 "A11 source identity differs from predeclared selection")
         require({row["repository"] for row in selected_b} == MINIMAL_B_REPOS["B_MAGIC_LITE"],
                 "Magic/Lite pair source identity differs from predeclared selection")
+    if group in A_OMITTED_QUARTERS:
+        expected_a = (A_HALF_REPOS["A_FIRST11_MAGIC_LITE"]
+                      + A_HALF_REPOS["A_LAST11_MAGIC_LITE"])
+        require(tuple(row["repository"] for row in a) ==
+                tuple("wickidcow/" + repo for repo in expected_a),
+                "A22 source identity differs from predeclared selection")
+        require({row["repository"] for row in selected_b} == MINIMAL_B_REPOS["B_MAGIC_LITE"],
+                "Magic/Lite pair source identity differs from predeclared selection")
+        first, end = A_OMITTED_QUARTERS[group]
+        selected_a = a[:first] + a[end:]
     selected = selected_a + selected_b
     require(len(selected) == OVERLAPS[group]
             and len({row["repository"] for row in selected}) == len(selected),
