@@ -1,0 +1,37 @@
+name: POI695 preserved-world structural audit (diagnostic only)
+on:
+  pull_request:
+    paths:
+      - 'scripts/diagnostics/poi695/verify_frozen_region_archive.py'
+      - 'scripts/diagnostics/poi695/test_verify_frozen_region_archive.py'
+      - '.github/workflows/poi695-frozen-region-audit.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    if: github.head_ref == 'exp/poi695-frozen-region-audit-20261206'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest discover -s scripts/diagnostics/poi695 -p test_verify_frozen_region_archive.py -v
+          python3 -O -m unittest discover -s scripts/diagnostics/poi695 -p test_verify_frozen_region_archive.py -v
+      - name: Download exact preserved failure archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/wickidcow/Slimefun-Legacy/actions/artifacts/15961664439/zip > preserved-negative.zip
+          printf '%s  %s\n' ed10dcbf729daf390b805c4c10d806093c9e861eaa9072e88ba7e175ad55271b preserved-negative.zip | sha256sum --check
+      - name: Audit without extraction or native rerun
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/verify_frozen_region_archive.py preserved-negative.zip --sha256 ed10dcbf729daf390b805c4c10d806093c9e861eaa9072e88ba7e175ad55271b | tee structural-audit.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: poi695-preserved-structural-audit
+          path: structural-audit.json
+          if-no-files-found: error
