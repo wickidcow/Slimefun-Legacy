@@ -11,8 +11,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
+import time
+import urllib.error
+import urllib.request
 import zipfile
 
 if __package__:
@@ -23,6 +27,8 @@ else:
 PLUGIN = "org/apache/maven/plugins/maven-install-plugin/3.1.4/maven-install-plugin-3.1.4"
 MAX_FILES = 4096
 MAX_BYTES = 256 * 1024 * 1024
+CENTRAL = "https://repo.maven.apache.org/maven2/"
+MAX_MEMBER_BYTES = 64 * 1024 * 1024
 
 
 def require(ok, message):
@@ -76,6 +82,35 @@ def inventory(repo):
     return entries
 
 
+def verify_central_bytes(path, rel):
+    """Independently establish Central origin when Maven's tracker is absent.
+
+    Some Maven resolver paths, including parent POM resolution, do not leave
+    an ordinary Central marker. Never manufacture one from that absence alone.
+    Fetch the exact immutable coordinate from the official HTTPS repository,
+    reject redirects, and compare its bytes before creating a seed marker.
+    """
+    relative = rel.as_posix()
+    require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", part) and part not in (".", "..")
+                for part in rel.parts), "Unsafe Central dependency coordinate")
+    require(path.stat().st_size <= MAX_MEMBER_BYTES, "Central member exceeds bound")
+    url = CENTRAL + relative
+    request = urllib.request.Request(url, headers={"User-Agent": "Slimefun-Legacy-CI"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                require(response.geturl() == url, "Unexpected Central redirect")
+                data = response.read(MAX_MEMBER_BYTES + 1)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 502, 503, 504) or attempt == 2:
+                raise
+            time.sleep(10 * (attempt + 1))
+    require(len(data) <= MAX_MEMBER_BYTES and data == path.read_bytes(),
+            "Independent Central bytes differ: " + relative)
+    print("Independently verified Central bytes for " + relative, flush=True)
+
+
 def build_seed(raw_repo, seed_repo):
     """Copy only regular jar/pom files with exact Central origin evidence."""
     for path in files_in(raw_repo):
@@ -86,9 +121,12 @@ def build_seed(raw_repo, seed_repo):
         if rel.parts[0] == "sfl":
             continue
         marker = path.parent / "_remote.repositories"
-        require(marker.is_file() and not marker.is_symlink()
-                and path.name + ">central=" in marker.read_text(encoding="utf-8").splitlines(),
-                "Unexpected non-Central dependency: " + str(rel))
+        require(not marker.is_symlink(), "Symlink origin marker")
+        lines = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
+        if path.name + ">central=" not in lines:
+            # A missing or differently formatted tracker is not proof of origin.
+            # The independently fetched exact Central bytes must match.
+            verify_central_bytes(path, rel)
         target = seed_repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as output, path.open("rb") as original:
