@@ -31,11 +31,26 @@ OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28,
             "A_B_LUCKY_LITE": 24, "A_B_MAGIC_IE2": 24,
             "A_B_MAGIC_JEG": 24, "A_B_MAGIC_LITE": 24,
             "A_B_LUCKY_IE2_JEG": 25, "A_B_LUCKY_IE2_LITE": 25, "A_B_LUCKY_JEG_LITE": 25,
-            "B_MAGIC_ONLY": 1, "B_LITE_ONLY": 1, "B_MAGIC_LITE": 2}
+            "B_MAGIC_ONLY": 1, "B_LITE_ONLY": 1, "B_MAGIC_LITE": 2,
+            "A_FIRST11_MAGIC_LITE": 13, "A_LAST11_MAGIC_LITE": 13}
 MINIMAL_B_REPOS = {
     "B_MAGIC_ONLY": {"wickidcow/SF_MagicExpansion"},
     "B_LITE_ONLY": {"wickidcow/SF_LiteXpansion"},
     "B_MAGIC_LITE": {"wickidcow/SF_MagicExpansion", "wickidcow/SF_LiteXpansion"},
+}
+A_HALF_REPOS = {
+    "A_FIRST11_MAGIC_LITE": (
+        "SF_AlchimiaVitae", "SF_BetterChests", "SF_BetterFarming",
+        "SF_CrystamaeHistoria", "SF_CultivationLegacy", "SF_DankTech2",
+        "SF_DracFun2", "SF_DynaTech", "SF_ElectricSpawners",
+        "SF_ExoticGarden", "SF_ExtraHeads",
+    ),
+    "A_LAST11_MAGIC_LITE": (
+        "SF_FNAmplifications", "SF_FastMachines", "SF_FinalTECH",
+        "SF_FlowerPower", "SF_FoxyMachines", "SF_Galactifun",
+        "SF_Gastronomicon", "SF_GeneticChickEngineering", "SF_HotbarPets",
+        "SF_IDreamOfEasy", "SF_InfernalExpansion",
+    ),
 }
 BASE_TOTAL = 4
 
@@ -92,12 +107,21 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
         "B_MAGIC_ONLY": b[4:5],
         "B_LITE_ONLY": b[2:3],
         "B_MAGIC_LITE": b[4:5] + b[2:3],
+        "A_FIRST11_MAGIC_LITE": b[4:5] + b[2:3],
+        "A_LAST11_MAGIC_LITE": b[4:5] + b[2:3],
     }
     selected_b = b_partitions[group]
     selected_a = [] if group in MINIMAL_B_REPOS else a
     if group in MINIMAL_B_REPOS:
         require({row["repository"] for row in selected_b} == MINIMAL_B_REPOS[group],
                 "minimal Magic/Lite source identity differs from predeclared selection")
+    if group in A_HALF_REPOS:
+        selected_a = a[:11] if group == "A_FIRST11_MAGIC_LITE" else a[11:]
+        require(tuple(row["repository"] for row in selected_a) ==
+                tuple("wickidcow/" + repo for repo in A_HALF_REPOS[group]),
+                "A11 source identity differs from predeclared selection")
+        require({row["repository"] for row in selected_b} == MINIMAL_B_REPOS["B_MAGIC_LITE"],
+                "Magic/Lite pair source identity differs from predeclared selection")
     selected = selected_a + selected_b
     require(len(selected) == OVERLAPS[group]
             and len({row["repository"] for row in selected}) == len(selected),
