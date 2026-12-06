@@ -23,7 +23,9 @@ import trio_worldedit_ab as quartet
 import addon_cohort_ab as cohort
 
 OVERLAPS = {"A_B_FIRST": 33, "A_B_LAST": 32, "A_B_FIRST6": 28,
-            "A_B_NEXT5": 27, "A_B_FIRST3": 25, "A_B_NEXT3": 25}
+            "A_B_NEXT5": 27, "A_B_FIRST3": 25, "A_B_NEXT3": 25,
+            "A_B_FIRST3_LUCKY": 26, "A_B_FIRST3_MAGIC": 26,
+            "A_B_FIRST3_MILITARY": 26}
 BASE_TOTAL = 4
 
 
@@ -53,6 +55,11 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
         "A_B_NEXT5": b[6:11],
         "A_B_FIRST3": b[:3],
         "A_B_NEXT3": b[3:6],
+        # Each condition changes ONE additional official addon. No runtime
+        # retries or production jar substitutions; all source pins retained.
+        "A_B_FIRST3_LUCKY": b[:3] + b[3:4],
+        "A_B_FIRST3_MAGIC": b[:3] + b[4:5],
+        "A_B_FIRST3_MILITARY": b[:3] + b[5:6],
     }
     selected = a + b_partitions[group]
     require(len(selected) == OVERLAPS[group]
