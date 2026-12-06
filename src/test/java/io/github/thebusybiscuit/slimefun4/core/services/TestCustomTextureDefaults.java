@@ -10,6 +10,8 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.components.CustomModelDataComponent;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,7 +63,7 @@ class TestCustomTextureDefaults {
         assertEquals(0, service.getModelData("UNMAPPED_ADDON_ITEM"));
         assertTrue(service.isActive());
 
-        ItemStack item = identifiedItem();
+        ItemStack item = new ModernMetaStack(identifiedItem());
         service.setTexture(item, "STEEL_INGOT");
         assertEquals(List.of(2200080F), item.getItemMeta().getCustomModelDataComponent().getFloats());
         assertEquals(32, item.getAmount());
@@ -151,7 +153,7 @@ class TestCustomTextureDefaults {
     @Test
     void zeroMappingPreservesAllExternalModelDataAndItemIdentity() {
         CustomTextureService service = new CustomTextureService(configuration());
-        ItemStack item = identifiedItem();
+        ItemStack item = new ModernMetaStack(identifiedItem());
         var meta = item.getItemMeta();
         var component = meta.getCustomModelDataComponent();
         component.setFloats(List.of(9123F, 7F));
@@ -160,8 +162,13 @@ class TestCustomTextureDefaults {
         meta.setCustomModelDataComponent(component);
         item.setItemMeta(meta);
         ItemStack before = item.clone();
+        assertEquals(List.of(9123F, 7F), before.getItemMeta().getCustomModelDataComponent().getFloats());
         service.setTexture(item, "STEEL_INGOT");
         assertEquals(before, item);
+        var preserved = item.getItemMeta().getCustomModelDataComponent();
+        assertEquals(List.of(9123F, 7F), preserved.getFloats());
+        assertEquals(List.of("itemsadder:existing_item"), preserved.getStrings());
+        assertEquals(List.of(true), preserved.getFlags());
     }
 
     private ItemStack identifiedItem() {
@@ -173,5 +180,49 @@ class TestCustomTextureDefaults {
                 .set(NamespacedKey.fromString("other:preserve"), PersistentDataType.INTEGER, 17);
         item.setItemMeta(meta);
         return item;
+    }
+
+    /** MockBukkit 4.110 drops modern model lanes on clone; native Paper validation remains a separate gate. */
+    private static final class ModernMetaStack extends ItemStack {
+        private ItemMeta modernMeta;
+
+        ModernMetaStack(ItemStack source) {
+            super(source.getType(), source.getAmount());
+            this.setItemMeta(source.getItemMeta());
+        }
+
+        public ItemMeta getItemMeta() {
+            return ModernMetaStack.copyMeta(this.modernMeta);
+        }
+
+        public boolean hasItemMeta() {
+            return this.modernMeta != null;
+        }
+
+        public boolean setItemMeta(ItemMeta meta) {
+            this.modernMeta = ModernMetaStack.copyMeta(meta);
+            return super.setItemMeta(meta);
+        }
+
+        public ItemStack clone() {
+            return new ModernMetaStack(this);
+        }
+
+        private static ItemMeta copyMeta(ItemMeta source) {
+            if (source == null) {
+                return null;
+            }
+            ItemMeta copy = source.clone();
+            if (source.hasCustomModelDataComponent()) {
+                CustomModelDataComponent original = source.getCustomModelDataComponent();
+                CustomModelDataComponent component = copy.getCustomModelDataComponent();
+                component.setFloats(original.getFloats());
+                component.setFlags(original.getFlags());
+                component.setStrings(original.getStrings());
+                component.setColors(original.getColors());
+                copy.setCustomModelDataComponent(component);
+            }
+            return copy;
+        }
     }
 }
