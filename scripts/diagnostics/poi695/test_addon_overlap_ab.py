@@ -148,7 +148,11 @@ class OverlapAdmissionTests(unittest.TestCase):
                           "A_MINUS_Q1_MAGIC_LITE": 19,
                           "A_MINUS_Q2_MAGIC_LITE": 18,
                           "A_MINUS_Q3_MAGIC_LITE": 19,
-                          "A_MINUS_Q4_MAGIC_LITE": 18}, overlap.OVERLAPS)
+                          "A_MINUS_Q4_MAGIC_LITE": 18,
+                          "A_MINUS_ALCHIMIA_MAGIC_LITE": 23,
+                          "A_MINUS_EXTRAHEADS_MAGIC_LITE": 23,
+                          "A_MINUS_FLOWERPOWER_MAGIC_LITE": 23,
+                          "A_MINUS_HOTBARPETS_MAGIC_LITE": 23}, overlap.OVERLAPS)
         self.assertEqual(-5989838413632257055, overlap.paper.SEED)
 
 
