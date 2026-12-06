@@ -177,31 +177,48 @@ def select_and_stage(bundle: Path, runtime: Path, group: str) -> dict:
             *(v[0] for v in trio.SELECTED.values())}
     require({p.name for p in plugins.glob("*.jar")} == base,
             "overlap requires exact clean core/Networks/Fluffy/WorldEdit base")
+    # Validate the entire pinned selection before changing the disposable runtime.
+    # The original bundle SHA and per-JAR size limits bound the selected inputs.
     stored = {}
+    prepared = {}
     with zipfile.ZipFile(bundle) as archive:
         for row in selected:
             filename = row["jar"]
             require(filename.endswith(".jar") and "/" not in filename
                     and "\\" not in filename and filename not in base
-                    and filename in source and source[filename] == row["sha256"],
+                    and filename not in stored and filename in source and source[filename] == row["sha256"],
                     "frozen official overlap row/manifest mismatch")
             contents = archive.read(filename)
             require(0 < len(contents) <= cohort.MAX_ADDON_BYTES
                     and hashlib.sha256(contents).hexdigest() == row["sha256"],
                     "overlap source JAR differs from its immutable SHA")
             plugin, version = cohort.plugin_descriptor(contents)
-            with (plugins / filename).open("xb") as dest:
-                dest.write(contents)
-            require(paper.sha(plugins / filename) == row["sha256"],
-                    "overlap addon staged bytes changed")
+            prepared[filename] = contents
             stored[filename] = {
                 "repository": row["repository"], "name": plugin,
                 "version": version, "sha256": row["sha256"],
                 "commit": row["commit"],
             }
-    require(len(stored) == OVERLAPS[group]
-            and len(list(plugins.glob("*.jar"))) == BASE_TOTAL + OVERLAPS[group],
-            "source-pinned overlap loaded wrong plugin count")
+    require(len(stored) == len(prepared) == OVERLAPS[group],
+            "source-pinned overlap prepared wrong plugin count")
+    # All input validation succeeded. Only now create new files exclusively.
+    created = []
+    try:
+        for filename, contents in prepared.items():
+            output = plugins / filename
+            with output.open("xb") as dest:
+                created.append(output)
+                dest.write(contents)
+            require(paper.sha(output) == stored[filename]["sha256"],
+                    "overlap addon staged bytes changed")
+        require({p.name for p in plugins.glob("*.jar")} == base | set(prepared),
+                "source-pinned overlap loaded wrong plugin inventory")
+    except Exception:
+        # Remove only paths successfully created by this staging operation;
+        # never touch baseline files or an existing path that refused creation.
+        for output in reversed(created):
+            output.unlink()
+        raise
     return {
         "cohort": group, "count": len(stored), "plugins": stored,
         "source_commit_order": [x["repository"] for x in selected],
