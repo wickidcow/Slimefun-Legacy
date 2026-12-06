@@ -140,7 +140,9 @@ class OverlapAdmissionTests(unittest.TestCase):
                           "A_B_MAGIC_IE2": 24,
                           "A_B_MAGIC_JEG": 24,
                           "A_B_MAGIC_LITE": 24,
-                          "A_B_LUCKY_IE2_JEG": 25, "A_B_LUCKY_IE2_LITE": 25, "A_B_LUCKY_JEG_LITE": 25}, overlap.OVERLAPS)
+                          "A_B_LUCKY_IE2_JEG": 25, "A_B_LUCKY_IE2_LITE": 25, "A_B_LUCKY_JEG_LITE": 25,
+                          "B_MAGIC_ONLY": 1, "B_LITE_ONLY": 1,
+                          "B_MAGIC_LITE": 2}, overlap.OVERLAPS)
         self.assertEqual(-5989838413632257055, overlap.paper.SEED)
 
 
