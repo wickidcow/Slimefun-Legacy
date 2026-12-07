@@ -27,6 +27,7 @@ def reject(value: bool, message: str) -> None:
 
 
 textures = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/CustomTextureService.java")
+bootstrap = read("src/main/java/io/github/thebusybiscuit/slimefun4/implementation/Slimefun.java")
 executor = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemModelRepairExecutor.java")
 enable_executor = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemModelEnableExecutor.java")
 presentation = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemPresentationDoctor.java")
@@ -104,10 +105,16 @@ require("MAX_CONTAINER_DEPTH = 4" in enable_executor
 reject("migrateHostedPackModels" in textures,
        "item-model startup must never force-upgrade existing zero mappings to bundled hosted-pack values")
 startup_defaults = textures[textures.find("private void loadDefaultValues()"):textures.find("private void migrateAccidentalDeepcorePaxelMappings()")]
-require("config.setValue(key, 0)" in startup_defaults,
-        "missing mappings must default to zero without implicitly opting into texture metadata")
-reject("config.setValue(key, bundledModel)" in startup_defaults,
-       "startup must not populate absent mappings with bundled model numbers")
+require("if (!config.contains(key))" in startup_defaults
+        and "seedBundledModels ? cfg.getInt(key) : 0" in startup_defaults,
+        "only missing mappings on verified fresh installs may receive bundled model numbers")
+require("Files.notExists(storageDirectory, LinkOption.NOFOLLOW_LINKS)" in textures
+        and "entries.findAny().isEmpty()" in textures
+        and "this(config, false)" in textures
+        and "CustomTextureService.isFreshInstallation(" in bootstrap
+        and bootstrap.find("freshModelDefaults =") < bootstrap.find("new SlimefunConfigManager(this)")
+        and 'new CustomTextureService(new Config(this, "item-models.yml"), freshModelDefaults)' in bootstrap,
+        "fresh-default eligibility must be captured before config/storage creation and fail closed for upgrades")
 require("wasHostedPackModelMigrationApplied()" in textures
         and "getHostedPackRollbackCandidateCount()" in textures
         and "rollbackHostedPackMigrationMappings()" in textures,

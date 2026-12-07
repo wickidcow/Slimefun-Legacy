@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "repository": "wickidcow/SFL_RP_Official",
-  "release_tag": "v4.0.1",
-  "release_id": 406001432,
+  "release_tag": "v4.0.3",
+  "release_id": 471408046,
   "asset_name": "SlimefunLegacyRP.zip",
-  "asset_id": 619496149,
-  "size": 9143959,
-  "sha256": "1b856fff90fe78b7d5964a86a8ed281517d073a082db485d73f31cd07aa64a83",
+  "asset_id": 841960067,
+  "size": 9125965,
+  "sha256": "794f4d325ad09f2a6984e2cb3830edeba4994022e582992e4d1de1014aaa79b7",
   "minecraft_minimum": "1.21.11",
   "minecraft_supported_through": "26.3",
   "stability": "stable",
-  "note": "Manually approved RP baseline with the final 256x256 root pack.png; use this exact v4.0.1 asset for future Slimefun Legacy releases."
+  "note": "Official published stable v4.0.3 Java pack; fixes 825 player-head model mappings in both compatibility layers while preserving model IDs and vanilla/intentional 3D fallbacks. Pin these exact bytes for v4.1.84; credit Dexter_4. Prior published Legacy and resource-pack assets remain immutable."
 }
