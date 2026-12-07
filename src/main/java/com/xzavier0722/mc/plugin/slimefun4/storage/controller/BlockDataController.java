@@ -459,9 +459,6 @@ public class BlockDataController extends ADataController {
 
             return;
         }
-        // fix issue # 992 # 1099
-        invSnapshots.remove(removed.getKey());
-
         if (!removed.isDataLoaded()) {
             return;
         }
@@ -601,6 +598,16 @@ public class BlockDataController extends ADataController {
         var removed = chunk.removeBlockDataCacheInternal(LocationUtils.getLocKey(location));
         if (removed == null && chunk.isDataLoaded()) {
             return null;
+        }
+        // Retire this exact inventory generation before the parent delete is queued.
+        // Any already submitted writes precede deletion; a chained save that has
+        // not submitted yet must never write into the replacement generation.
+        if (removed != null) {
+            synchronized (removed.inventoryPersistenceLock()) {
+                removed.retireInventoryPersistence();
+                invSnapshots.remove(removed.getKey());
+                uncertainInventoryBaselines.remove(removed.getKey());
+            }
         }
         // Preserve the existing cache tombstone and record-cascade behavior. Only a
         // private, fully preflighted migration may reach this with its source guard set.
@@ -1504,6 +1511,9 @@ public class BlockDataController extends ADataController {
      * changed-slot write batch has reached the database queue completion boundary.
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        if (blockData.isInventoryPersistenceRetired()) {
+            return CompletableFuture.completedFuture(null);
+        }
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
@@ -1515,16 +1525,22 @@ public class BlockDataController extends ADataController {
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
-            return chainInventorySave(
-                    chainKey,
-                    () -> persistInventoryStage(
+            return chainInventorySave(chainKey, () -> {
+                synchronized (blockData.inventoryPersistenceLock()) {
+                    if (blockData.isInventoryPersistenceRetired()) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    return persistInventoryStage(
                             snapshotKey,
                             new LocationKey(DataScope.NONE, blockData.getLocation()),
                             contents,
                             stagedSnapshot,
                             stagedWrites,
                             menu,
-                            changeSequence));
+                            changeSequence,
+                            blockData);
+                }
+            });
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
             // Keep the previous persisted baseline and let a later save retry this state.
@@ -1630,7 +1646,8 @@ public class BlockDataController extends ADataController {
                             stagedSnapshot,
                             stagedWrites,
                             menu,
-                            changeSequence));
+                            changeSequence,
+                            null));
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
             // Keep the previous persisted baseline and let a later save retry this state.
@@ -1663,7 +1680,8 @@ public class BlockDataController extends ADataController {
             @Nullable InvSnapshot stagedSnapshot,
             @Nonnull Map<Integer, InventoryWrite> stagedWrites,
             @Nullable DirtyChestMenu menu,
-            long changeSequence) {
+            long changeSequence,
+            @Nullable SlimefunBlockData blockOwner) {
         requireCompleteInventoryLoad(snapshotKey);
         InvSnapshot acknowledged = invSnapshots.get(snapshotKey);
         Set<Integer> changed = uncertainInventoryBaselines.contains(snapshotKey)
@@ -1695,17 +1713,34 @@ public class BlockDataController extends ADataController {
 
         CompletableFuture<Void> batch = CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
         return batch.whenComplete((ignored, failure) -> {
-            if (failure == null) {
-                acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
-                uncertainInventoryBaselines.remove(snapshotKey);
+            if (blockOwner == null) {
+                completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
             } else {
-                // A failed/partially submitted batch has an unknown database
-                // baseline. Force the next retry to rewrite/delete every staged
-                // slot, including the contents == null deletion case.
-                invSnapshots.remove(snapshotKey);
-                uncertainInventoryBaselines.add(snapshotKey);
+                synchronized (blockOwner.inventoryPersistenceLock()) {
+                    if (!blockOwner.isInventoryPersistenceRetired()) {
+                        completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
+                    }
+                }
             }
         });
+    }
+
+    private void completeInventoryStage(
+            @Nonnull String snapshotKey,
+            @Nullable InvSnapshot stagedSnapshot,
+            @Nullable DirtyChestMenu menu,
+            long changeSequence,
+            @Nullable Throwable failure) {
+        if (failure == null) {
+            acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
+            uncertainInventoryBaselines.remove(snapshotKey);
+        } else {
+            // A failed/partially submitted batch has an unknown database
+            // baseline. Force the next retry to rewrite/delete every staged
+            // slot, including the contents == null deletion case.
+            invSnapshots.remove(snapshotKey);
+            uncertainInventoryBaselines.add(snapshotKey);
+        }
     }
 
     private void acknowledgeInventoryStage(
