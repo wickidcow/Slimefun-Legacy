@@ -465,6 +465,29 @@ class InventoryLifecycleSafetyTest {
     }
 
     @Test
+    void occupiedMoveDestinationPreservesBothMachineOwners() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        Location target = location.clone().add(1, 0, 0);
+        var existing = controller.createBlock(target, "LIFECYCLE_BLOCK");
+        var sourceMenu = data.getBlockMenu();
+        var targetMenu = existing.getBlockMenu();
+        assertNotNull(sourceMenu);
+        assertNotNull(targetMenu);
+        targetMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(existing, controller.getBlockDataFromCache(target));
+        assertEquals(37, sourceMenu.getItemInSlot(8).getAmount());
+        assertEquals(9, targetMenu.getItemInSlot(8).getAmount());
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+    }
+
+    @Test
     void staleMenuSaveCannotAcknowledgeReplacementInventory() throws Exception {
         store.put(validBytes());
         controller.loadBlockData(data);

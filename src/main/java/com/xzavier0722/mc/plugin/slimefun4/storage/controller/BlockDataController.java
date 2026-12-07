@@ -869,6 +869,12 @@ public class BlockDataController extends ADataController {
                 || getBlockDataFromCache(blockData.getLocation()) != blockData) {
             throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
         }
+        // A parent primary-key update cannot replace an existing machine record.
+        // Refuse a known occupied destination before removing either cached owner.
+        if (getBlockDataFromCache(target) != null) {
+            throw new IllegalStateException("Cannot move Slimefun block data onto an occupied location: "
+                    + LocationUtils.getLocKey(target));
+        }
 
         var hasTicker = false;
 
@@ -1659,22 +1665,35 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private CompletableFuture<Void> chainInventorySave(
+    CompletableFuture<Void> chainInventorySave(
             @Nonnull String chainKey, @Nonnull java.util.function.Supplier<CompletableFuture<Void>> saveAttempt) {
+        var next = new CompletableFuture<Void>();
+        CompletableFuture<Void> previous;
         synchronized (inventorySaveChains) {
-            CompletableFuture<Void> previous = inventorySaveChains.get(chainKey);
-            CompletableFuture<Void> start = previous == null
-                    ? CompletableFuture.completedFuture(null)
-                    : previous.handle((ignored, failure) -> null);
-            CompletableFuture<Void> next = start.thenCompose(ignored -> saveAttempt.get());
-            inventorySaveChains.put(chainKey, next);
-            next.whenComplete((ignored, failure) -> {
-                synchronized (inventorySaveChains) {
-                    inventorySaveChains.remove(chainKey, next);
-                }
-            });
-            return next;
+            // Reserve the successor before running any continuation. A completed
+            // predecessor can invoke thenCompose inline on the submitting thread.
+            previous = inventorySaveChains.put(chainKey, next);
         }
+
+        // Never invoke a stage, per-container lock or writer submission while
+        // holding the global inventory-chain monitor. Unrelated owners must be
+        // able to submit independently.
+        CompletableFuture<Void> start = previous == null
+                ? CompletableFuture.completedFuture(null)
+                : previous.handle((ignored, failure) -> null);
+        start.thenCompose(ignored -> saveAttempt.get()).whenComplete((ignored, failure) -> {
+            synchronized (inventorySaveChains) {
+                inventorySaveChains.remove(chainKey, next);
+            }
+            if (failure == null) {
+                next.complete(null);
+            } else {
+                next.completeExceptionally(failure);
+            }
+        });
+        // An addon completing or cancelling its returned future must not release
+        // another save before the actual database stage is acknowledged.
+        return next.copy();
     }
 
     private CompletableFuture<Void> persistInventoryStage(
