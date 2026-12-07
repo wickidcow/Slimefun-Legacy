@@ -10,6 +10,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.task.DelayedTask;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
@@ -181,6 +182,59 @@ class InventoryLifecycleSafetyTest {
         assertFalse(last.deletion());
         assertTrue(last.forceScope());
         assertEquals("last", data.getData("energy-charge"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retiredMetadataSnapshotCannotSubmitOrReplaceNewGenerationTask() throws Exception {
+        data.setIsDataLoaded(true);
+        controller.setDelayedSavingEnable(true);
+        data.setData("generation", "old");
+        var delayed = (Map<LinkedKey, DelayedTask>)
+                field(BlockDataController.class, "delayedWriteTasks").get(controller);
+        assertEquals(1, delayed.size());
+        var capturedOldTask = delayed.values().iterator().next();
+
+        controller.removeBlock(location);
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertTrue(delayed.isEmpty());
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        replacement.setData("generation", "replacement");
+        var replacementTask = delayed.values().iterator().next();
+
+        // Model a looper snapshot taken before removal, then a stale caller
+        // attempting both metadata set and delete after the new task is registered.
+        assertTrue(capturedOldTask.runNow());
+        data.setData("generation", "stale");
+        data.removeData("generation");
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertEquals(1, delayed.size());
+        assertSame(replacementTask, delayed.values().iterator().next());
+
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertFalse(controller.metadataSubmissions.getFirst().deletion());
+        var lastWrite = controller.writes.getLast();
+        assertEquals("replacement", DataUtils.blockDataDebase64(lastWrite.getString(FieldKey.DATA_VALUE)));
+    }
+
+    @Test
+    void immediateMetadataWritesFromRemovedContainerDoNotReachReplacement() {
+        data.setIsDataLoaded(true);
+        data.setData("generation", "old");
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        replacement.setData("generation", "replacement");
+
+        data.setData("generation", "stale");
+        data.removeData("generation");
+
+        assertEquals(2, controller.metadataSubmissions.size());
+        assertEquals("replacement", replacement.getData("generation"));
+        assertEquals(
+                "replacement",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
     }
 
     @Test

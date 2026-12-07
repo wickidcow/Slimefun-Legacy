@@ -1985,6 +1985,9 @@ public class BlockDataController extends ADataController {
     }
 
     void scheduleDelayedBlockDataUpdate(SlimefunBlockData blockData, String key) {
+        if (blockData.isInventoryPersistenceRetired()) {
+            return;
+        }
         requireNoPendingUniversalMigration(blockData.getKey());
         var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);
@@ -1993,12 +1996,26 @@ public class BlockDataController extends ADataController {
         // Set and delete target the same persisted field. Build the complete key
         // before indexing the delayed task, and keep it immutable afterwards.
         reqKey.addField(FieldKey.DATA_VALUE);
+        Runnable update = () -> {
+            synchronized (blockData.inventoryPersistenceLock()) {
+                // A looper snapshot can retain an old task even after removal clears
+                // the delayed-task map. Only the still-live generation may submit it.
+                if (!blockData.isInventoryPersistenceRetired()) {
+                    scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key));
+                }
+            }
+        };
         if (enableDelayedSaving) {
-            scheduleDelayedUpdateTask(
-                    new LinkedKey(scopeKey, reqKey),
-                    () -> scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key)));
+            synchronized (delayedWriteTasks) {
+                // Removal sets the volatile retired flag before clearing this map.
+                // Check again here so an old caller cannot replace a new task.
+                // Do not hold the per-block lock while acquiring the delayed-task monitor.
+                if (!blockData.isInventoryPersistenceRetired()) {
+                    scheduleDelayedUpdateTask(new LinkedKey(scopeKey, reqKey), update);
+                }
+            }
         } else {
-            scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key));
+            update.run();
         }
     }
 
