@@ -1,0 +1,67 @@
+name: Paper 26.4 Experimental JEG 2.1.77 Replay
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-jeg-versioned-replay.yml'
+      - 'compatibility/paper-26.4-jeg-2.1.77-replay.json'
+      - 'scripts/paper_26_4_jeg_versioned_replay.py'
+      - 'scripts/test_paper_26_4_jeg_versioned_replay.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && (github.event_name == 'workflow_dispatch' || github.head_ref == 'exp/paper-26.4-jeg-2.1.77-replay')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify admission and version-only comparison controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_addon_smoke scripts.test_paper_26_4_repaired_addon_smoke scripts.test_paper_26_4_jeg_versioned_replay -v
+          python3 -O -m unittest scripts.test_paper_26_4_jeg_versioned_replay -v
+      - name: Retrieve exact original inputs and passing cohort evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          ORIGINAL=compatibility/paper-26.4-experimental-addon-cohort.json
+          LOCK=compatibility/paper-26.4-jeg-2.1.77-replay.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(jq -r '.core.artifact_id' "$ORIGINAL")/zip" > candidate/core-artifact.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(jq -r '.bundle.artifact_id' "$ORIGINAL")/zip" > candidate/bundle-artifact.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(jq -r '.previous_pass.artifact_id' "$LOCK")/zip" > candidate/previous-pass.zip
+          gh api "repos/wickidcow/SF_JustEnoughGuide/actions/artifacts/$(jq -r '.previous_pass.old_jeg_artifact_id' "$LOCK")/zip" > candidate/old-jeg.jar
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -r '.url' compatibility/paper-26.4-experimental-runtime.json)" candidate/paper.jar
+      - name: Qualify new-version JEG against exactly preserved repaired cohort
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/paper_26_4_jeg_versioned_replay.py \
+            --lock compatibility/paper-26.4-jeg-2.1.77-replay.json \
+            --original-pin compatibility/paper-26.4-experimental-addon-cohort.json \
+            --runtime-pin compatibility/paper-26.4-experimental-runtime.json \
+            --previous-evidence candidate/previous-pass.zip --old-jeg candidate/old-jeg.jar \
+            --launcher candidate/paper.jar --core-artifact candidate/core-artifact.zip \
+            --bundle-artifact candidate/bundle-artifact.zip \
+            --matrix compatibility/sfl-addon-release-matrix.json \
+            --inputs-dir "$RUNNER_TEMP/paper264-jeg-versioned-inputs" \
+            --work-dir "$RUNNER_TEMP/paper264-jeg-versioned-runtime"
+      - name: Retain native receipts and exact versioned admission
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper264-jeg-2.1.77-versioned-replay
+          path: |
+            ${{ runner.temp }}/paper264-jeg-versioned-inputs/versioned-admission.json
+            ${{ runner.temp }}/paper264-jeg-versioned-runtime/*.log
+            ${{ runner.temp }}/paper264-jeg-versioned-runtime/evidence.json
+            compatibility/paper-26.4-jeg-2.1.77-replay.json
+          if-no-files-found: error
