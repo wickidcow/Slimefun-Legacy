@@ -193,7 +193,8 @@ def check_installed_addons(plugins, addons):
                 "Installed addon changed: " + addon["jar"])
 
 
-def execute(pin, launcher, core, root, java, *, addons=(), cohort=None):
+def execute(pin, launcher, core, root, java, *, addons=(), cohort=None,
+            cohort_scope="EXPERIMENTAL_44_ADDON_SMOKE_ONLY"):
     require(launcher.is_file() and sha(launcher) == pin["sha256"], "Wrong Paper launcher bytes")
     require(core.is_file(), "Missing candidate core")
     expected = core_version(core)
@@ -201,7 +202,10 @@ def execute(pin, launcher, core, root, java, *, addons=(), cohort=None):
     report = {"scope": "EXPERIMENTAL_CORE_SMOKE_ONLY", "result": "FAIL", "pin": pin,
               "core_sha256": sha(core), "plugin_version": expected, "boots": {}}
     if cohort is not None:
-        report["scope"] = "EXPERIMENTAL_44_ADDON_SMOKE_ONLY"
+        require(cohort_scope in ("EXPERIMENTAL_44_ADDON_SMOKE_ONLY",
+                                "EXPERIMENTAL_WORLDEDIT_PAIR_SMOKE_ONLY"),
+                "Unsupported experimental cohort report scope")
+        report["scope"] = cohort_scope
         report["cohort"] = cohort
     try:
         shutil.copy2(launcher, root / "server.jar")
