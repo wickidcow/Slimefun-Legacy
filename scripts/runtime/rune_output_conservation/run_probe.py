@@ -231,25 +231,45 @@ def run(args) -> dict:
                  "eight shared transaction cases", 90)
         finally:
             common.stop(process)
-    data = json.loads(evidence.read_text())
-    validate_result(data, source=args.expected_source, version=version, software=args.software,
-                    minecraft=args.minecraft, build=args.build, token=token)
-    validate_captures(proof, data["captures"])
-    shutdown = proof / "normal-shutdown.json"
-    completion = json.loads(shutdown.read_text())
-    common.validate_completion(completion, token, process.returncode)
-    output(native_log, console)
-    require(native_log.is_file() and "RUNE_OUTPUT_PROBE PASS" in native_log.read_text(), "Native file log proof missing")
-    require(digest(core) == metadata["core_sha256"] and digest(work / "server.jar") == args.server_sha256
-            and digest(probe) == probe_hash and digest(HERE / "NativeRuneOutputProbe.java") == source_hash
-            and digest(work / "NativeRuneOutputProbe.java") == source_hash, "Native inputs changed during execution")
-    return {"schema": 1, "status": "PASS", "source_commit": args.expected_source,
-            "core_sha256": metadata["core_sha256"], "core_version": version, "server_sha256": args.server_sha256,
-            "probe_sha256": probe_hash, "probe_source_sha256": source_hash, "native": data,
-            "normal_shutdown": completion, "normal_shutdown_exit_code": process.returncode,
-            "console_sha256": digest(console), "native_log_sha256": digest(native_log),
-            "native_result_sha256": digest(evidence), "normal_shutdown_sha256": digest(shutdown),
-            "limits": "Native shared commit and controlled spawn/removal listeners only; no player/drop-handler/delay, moving-region, historical-data or general third-party transaction claim."}
+    try:
+        data = json.loads(evidence.read_text())
+        validate_result(data, source=args.expected_source, version=version, software=args.software,
+                        minecraft=args.minecraft, build=args.build, token=token)
+        validate_captures(proof, data["captures"])
+        shutdown = proof / "normal-shutdown.json"
+        completion = json.loads(shutdown.read_text())
+        common.validate_completion(completion, token, process.returncode)
+        output(native_log, console)
+        require(native_log.is_file() and "RUNE_OUTPUT_PROBE PASS" in native_log.read_text(), "Native file log proof missing")
+        require(digest(core) == metadata["core_sha256"] and digest(work / "server.jar") == args.server_sha256
+                and digest(probe) == probe_hash and digest(HERE / "NativeRuneOutputProbe.java") == source_hash
+                and digest(work / "NativeRuneOutputProbe.java") == source_hash, "Native inputs changed during execution")
+        return {"schema": 1, "status": "PASS", "source_commit": args.expected_source,
+                "core_sha256": metadata["core_sha256"], "core_version": version, "server_sha256": args.server_sha256,
+                "probe_sha256": probe_hash, "probe_source_sha256": source_hash, "native": data,
+                "normal_shutdown": completion, "normal_shutdown_exit_code": process.returncode,
+                "console_sha256": digest(console), "native_log_sha256": digest(native_log),
+                "native_result_sha256": digest(evidence), "normal_shutdown_sha256": digest(shutdown),
+                "limits": "Native shared commit and controlled spawn/removal listeners only; no player/drop-handler/delay, moving-region, historical-data or general third-party transaction claim."}
+    except Exception as failure:
+        if getattr(args, "retain_stopped_failure", False):
+            # This block runs only after common.stop returned and the console
+            # stream closed. Capture the original failure without rerunning it.
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "rune_failure_capture", HERE / "capture_failure.py")
+                capture = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(capture)
+                capture.retain_without_masking(
+                    work, repo_root=HERE.parents[2], java=java, process=process,
+                    failure=failure, expected={"core": metadata,
+                        "server_sha256": args.server_sha256, "probe_sha256": probe_hash,
+                        "probe_source_sha256": source_hash, "software": args.software,
+                        "minecraft": args.minecraft, "build": args.build,
+                        "source_commit": args.expected_source})
+            except Exception as secondary:
+                print("Rune stopped failure retention could not initialize: " + str(secondary), flush=True)
+        raise
 
 
 def main() -> int:
@@ -264,6 +284,7 @@ def main() -> int:
     parser.add_argument("--minecraft", choices=("1.21.11", "26.3"), required=True)
     parser.add_argument("--build", required=True)
     parser.add_argument("--allow-disposable-writes", action="store_true", required=True)
+    parser.add_argument("--retain-stopped-failure", action="store_true")
     args = parser.parse_args()
     require(re.fullmatch(r"[1-9][0-9]*", args.build) is not None, "Native build must be a positive integer")
     report = run(args)
