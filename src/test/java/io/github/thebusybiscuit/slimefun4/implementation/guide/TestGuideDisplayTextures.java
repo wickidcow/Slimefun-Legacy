@@ -75,6 +75,42 @@ class TestGuideDisplayTextures {
     }
 
     @Test
+    void detachedDisplayCopiesSourceMetadataAndNeverCallsVirtualClone() {
+        ItemStack source = new ItemStack(Material.DIAMOND_PICKAXE, 1) {
+            @Override
+            public ItemStack clone() {
+                throw new AssertionError("Guide must not invoke the source stack's virtual clone");
+            }
+        };
+        itemData.setItemData(source, "GPS_TRANSMITTER");
+        var meta = source.getItemMeta();
+        meta.displayName(net.kyori.adventure.text.Component.text("Cached guide item"));
+        meta.lore(List.of(net.kyori.adventure.text.Component.text("Keep this lore")));
+        var component = meta.getCustomModelDataComponent();
+        component.setFloats(List.of(19F, 7F));
+        component.setStrings(List.of("other:component"));
+        meta.setCustomModelDataComponent(component);
+        source.setItemMeta(meta);
+
+        assertEquals(2200387, textures.getModelData("GPS_TRANSMITTER"));
+        assertEquals("GPS_TRANSMITTER", itemData.getItemData(source).orElseThrow());
+        var before = source.getItemMeta();
+        ItemStack display = SurvivalSlimefunGuide.copyWithConfiguredTexture(source, itemData, textures);
+
+        assertNotSame(source, display);
+        assertEquals(ItemStack.class, display.getClass());
+        assertEquals(source.getType(), display.getType());
+        assertEquals(source.getAmount(), display.getAmount());
+        assertEquals(before, source.getItemMeta());
+        var after = display.getItemMeta();
+        assertEquals(before.displayName(), after.displayName());
+        assertEquals(before.lore(), after.lore());
+        assertEquals("GPS_TRANSMITTER", itemData.getItemData(display).orElseThrow());
+        assertEquals(List.of(2200387F, 7F), after.getCustomModelDataComponent().getFloats());
+        assertEquals(List.of("other:component"), after.getCustomModelDataComponent().getStrings());
+    }
+
+    @Test
     void unmappedAndUnidentifiedIconsKeepTheirExistingAppearance() {
         ItemStack icon = new ItemStack(Material.PLAYER_HEAD);
         var meta = icon.getItemMeta();
