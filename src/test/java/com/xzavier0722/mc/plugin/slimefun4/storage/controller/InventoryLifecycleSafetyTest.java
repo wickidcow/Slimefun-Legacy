@@ -182,6 +182,80 @@ class InventoryLifecycleSafetyTest {
         assertEquals("last", data.getData("energy-charge"));
     }
 
+    @ParameterizedTest
+    @EnumSource(value = DataScope.class, names = {"UNIVERSAL_DATA", "CHUNK_DATA"})
+    void otherMetadataSetDeleteAndRewriteUseStableQueueIdentity(DataScope scope) {
+        var owner = metadataOwner(scope);
+        owner.setData("custom-metadata", "first");
+        owner.removeData("custom-metadata");
+        owner.setData("custom-metadata", "last");
+
+        assertMetadataSubmissions(scope, owner, List.of(false, true, false));
+        assertEquals("last", owner.getData("custom-metadata"));
+        assertEquals(
+                "last",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = DataScope.class, names = {"UNIVERSAL_DATA", "CHUNK_DATA"})
+    void otherDelayedMetadataRetiresEachFlushAndKeepsLatestMutation(DataScope scope) {
+        var owner = metadataOwner(scope);
+        controller.setDelayedSavingEnable(true);
+        var looper = controller.createDelayedSavingLooper(0);
+
+        owner.setData("custom-metadata", "first");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        owner.removeData("custom-metadata");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        owner.setData("custom-metadata", "obsolete");
+        owner.removeData("custom-metadata");
+        owner.setData("custom-metadata", "last");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        assertMetadataSubmissions(scope, owner, List.of(false, true, false));
+        assertEquals("last", owner.getData("custom-metadata"));
+        assertEquals(
+                "last",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    private ADataContainer metadataOwner(DataScope scope) {
+        if (scope == DataScope.UNIVERSAL_DATA) {
+            var owner = new SlimefunUniversalData(UUID.randomUUID(), "LIFECYCLE_UNIVERSAL");
+            owner.setIsDataLoaded(true);
+            return owner;
+        }
+        assertEquals(DataScope.CHUNK_DATA, scope);
+        return chunk;
+    }
+
+    private void assertMetadataSubmissions(DataScope scope, ADataContainer owner, List<Boolean> operations) {
+        var submissions = controller.metadataSubmissions;
+        assertEquals(operations, submissions.stream().map(MetadataSubmission::deletion).toList());
+        var key = submissions.getFirst().key();
+        boolean forceScope = scope == DataScope.UNIVERSAL_DATA;
+        ScopeKey expectedScope = forceScope
+                ? new UUIDKey(DataScope.NONE, owner.getKey())
+                : new ChunkKey(DataScope.NONE, owner.getKey());
+        assertEquals(scope, key.getScope());
+        assertEquals(java.util.Set.of(FieldKey.DATA_VALUE), key.getFields());
+        for (var submission : submissions) {
+            assertEquals(expectedScope, submission.scope());
+            assertEquals(forceScope, submission.forceScope());
+            assertEquals(key, submission.key());
+            assertEquals(key.hashCode(), submission.key().hashCode());
+        }
+    }
+
     @Test
     void failedReadPreventsDirectChunkRemovalBeforeCacheMutation() throws Exception {
         failBlockLoad();
@@ -547,7 +621,7 @@ class InventoryLifecycleSafetyTest {
                 ScopeKey scope, RecordKey key, RecordSet record, boolean serial) {
             if (key.getScope() == DataScope.UNIVERSAL_RECORD && beforeUniversalRecord != null)
                 beforeUniversalRecord.run();
-            if (key.getScope() == DataScope.BLOCK_DATA) {
+            if (isMetadataScope(key.getScope())) {
                 metadataSubmissions.add(new MetadataSubmission(scope, key, serial, false));
             }
             writes.add(record);
@@ -557,11 +631,17 @@ class InventoryLifecycleSafetyTest {
         @Override
         protected CompletableFuture<Void> scheduleDeleteTaskWithCompletion(
                 ScopeKey scope, RecordKey key, boolean serial) {
-            if (key.getScope() == DataScope.BLOCK_DATA) {
+            if (isMetadataScope(key.getScope())) {
                 metadataSubmissions.add(new MetadataSubmission(scope, key, serial, true));
             }
             deleted.add(key);
             return CompletableFuture.completedFuture(null);
+        }
+
+        private static boolean isMetadataScope(DataScope scope) {
+            return scope == DataScope.BLOCK_DATA
+                    || scope == DataScope.UNIVERSAL_DATA
+                    || scope == DataScope.CHUNK_DATA;
         }
 
         @Override
