@@ -835,10 +835,17 @@ public class SurvivalSlimefunGuide implements SlimefunGuideImplementation {
             return null;
         }
 
-        // Use a plain copy: SlimefunItemStack.clone() constructs a new identified stack.
-        // Select the model using the stored identity, not a registry compatibility alias.
-        ItemStack display = new ItemStack(stack);
-        itemData.getItemData(display).ifPresent(id -> textures.setTexture(display, id));
+        // Allocate a fresh material/amount stack, not the source-stack copy
+        // constructor (which can retain a custom stack delegate on Paper 26.2).
+        // SlimefunItemStack.clone() also reconstructs the registered identity.
+        // Apply the stored identity's configured model to detached metadata once,
+        // preserving all the other metadata without changing the original stack.
+        ItemStack display = new ItemStack(stack.getType(), stack.getAmount());
+        if (stack.hasItemMeta()) {
+            var meta = stack.getItemMeta();
+            itemData.getItemData(meta).ifPresent(id -> textures.setTexture(meta, id));
+            display.setItemMeta(meta);
+        }
         return display;
     }
 
