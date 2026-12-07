@@ -290,6 +290,10 @@ public class ItemGroup implements Keyed {
                 name = legacyString(item.getItemMeta().displayName());
             }
 
+            // The category icon can have been cached before texture adoption.
+            // Apply only its own configured identity to the display metadata.
+            Slimefun.getItemDataService().getItemData(meta)
+                    .ifPresent(id -> Slimefun.getItemTextureService().setTexture(meta, id));
             meta.displayName(legacyText(name)
                     .color(this instanceof SeasonalItemGroup ? NamedTextColor.GOLD : NamedTextColor.YELLOW));
             meta.lore(List.of(
