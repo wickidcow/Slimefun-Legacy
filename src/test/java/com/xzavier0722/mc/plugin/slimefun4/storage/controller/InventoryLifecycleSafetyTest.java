@@ -419,6 +419,78 @@ class InventoryLifecycleSafetyTest {
         assertFalse(chunk.hasBlockCache(data.getKey()));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void newBlockParentPrecedesMenuInitializerMetadata(boolean delayedSaving) {
+        controller.removeBlock(location);
+        controller.setDelayedSavingEnable(delayedSaving);
+        var preset = new BlockPreset();
+        preset.onInitialize = () -> {
+            var live = controller.getBlockDataFromCache(location);
+            assertNotNull(live);
+            live.setData("initializer", "ready");
+        };
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        assertEquals("ready", replacement.getData("initializer"));
+        if (delayedSaving) {
+            assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+            controller.createDelayedSavingLooper(0).run();
+            assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        }
+
+        assertEquals(2, controller.writes.size());
+        var parent = controller.writes.getFirst();
+        var metadata = controller.writes.getLast();
+        assertEquals("LIFECYCLE_BLOCK", parent.getString(FieldKey.SLIMEFUN_ID));
+        assertEquals("initializer", metadata.getString(FieldKey.DATA_KEY));
+        assertEquals("ready", DataUtils.blockDataDebase64(metadata.getString(FieldKey.DATA_VALUE)));
+    }
+
+    @Test
+    void staleSourceMoveCannotDetachReplacementOrCreateGhostDestination() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        Location target = location.clone().add(1, 0, 0);
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+    }
+
+    @Test
+    void staleMenuSaveCannotAcknowledgeReplacementInventory() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var oldMenu = data.getBlockMenu();
+        assertNotNull(oldMenu);
+        oldMenu.markDirty();
+        controller.removeBlock(location);
+        int submitted = controller.inventorySubmissions.size();
+        oldMenu.save(location);
+        assertEquals(submitted, controller.inventorySubmissions.size());
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var liveMenu = replacement.getBlockMenu();
+        assertNotNull(liveMenu);
+        liveMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        assertTrue(liveMenu.isDirty());
+        oldMenu.save(location);
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertTrue(liveMenu.isDirty());
+
+        liveMenu.save(location);
+        assertTrue(controller.inventorySubmissions.size() > submitted);
+        assertFalse(liveMenu.isDirty());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+    }
+
     @Test
     void ordinaryMoveStillPreservesIdentityAndOnlyUpdatesItsExistingRecord() throws Exception {
         Location target = location.clone().add(1, 0, 0);
@@ -709,6 +781,8 @@ class InventoryLifecycleSafetyTest {
     }
 
     private static final class BlockPreset extends BlockMenuPreset {
+        Runnable onInitialize;
+
         BlockPreset() {
             super("LIFECYCLE_BLOCK", "Existing machine");
         }
@@ -729,7 +803,11 @@ class InventoryLifecycleSafetyTest {
         }
 
         @Override
-        public void newInstance(BlockMenu menu, Location location) {}
+        public void newInstance(BlockMenu menu, Location location) {
+            if (onInitialize != null) {
+                onInitialize.run();
+            }
+        }
     }
 
     private static final class UniversalPreset extends UniversalMenuPreset {

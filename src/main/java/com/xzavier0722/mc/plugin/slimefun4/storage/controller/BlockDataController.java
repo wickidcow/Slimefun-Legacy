@@ -865,6 +865,10 @@ public class BlockDataController extends ADataController {
         if (LocationUtils.isSameLoc(blockData.getLocation(), target)) {
             return;
         }
+        if (blockData.isInventoryPersistenceRetired()
+                || getBlockDataFromCache(blockData.getLocation()) != blockData) {
+            throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
+        }
 
         var hasTicker = false;
 

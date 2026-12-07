@@ -93,9 +93,15 @@ public class BlockMenu extends DirtyChestMenu {
             return;
         }
 
+        SlimefunBlockData blockData = StorageCacheUtils.getBlock(location);
+        // A delayed save from an old menu must not save a replacement menu or
+        // materialize a removed block's inventory. This menu owns only its generation.
+        if (blockData == null || blockData.getBlockMenu() != this) {
+            return;
+        }
+
         // To force CS-CoreLib to build the Inventory
         this.getContents();
-        SlimefunBlockData blockData = StorageCacheUtils.getBlock(location);
         Slimefun.getDatabaseManager().getBlockDataController().saveBlockInventory(blockData);
     }
 
