@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "scope": "experimental-44-addon-cohort",
+  "source_run": 47716265500,
+  "core_source_commit": "5f711dd78e3db623f98f7966aa23f40a44be9807",
+  "bundle_revision": 160,
+  "excluded_repository": "wickidcow/WorldEditSlimefun",
+  "excluded_reason": "WorldEdit provider must be independently qualified for 26.4",
+  "bundle": {
+    "artifact_id": 16015809707,
+    "outer_sha256": "3b3f91b19dabebd2e14f2dc2c720a3dab72120fd07c70bed9b4a9b9a40f7b22c",
+    "filename": "SF_Addons_1.21.11-26.3.zip",
+    "sha256": "ac8b0a323c962a94f87225a90519a77508065194380f7ce6c8d124c2ed5208ca"
+  },
+  "core": {
+    "artifact_id": 16016315139,
+    "outer_sha256": "6b0af83b881be24a7755f33dc7a555356fba830c03b0f30e001e4aba3493696a",
+    "filename": "Slimefun-Legacy-candidate.jar",
+    "sha256": "41e780372ebdad320751ed759499ef299d921d29fb291f686f1b0024a94ccc36"
+  }
+}
