@@ -37,6 +37,22 @@ class Experimental264Test(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 load_pin(path)
 
+    def test_actual_compact_rc1_launcher_output(self):
+        pin = load_pin(ROOT / "compatibility/paper-26.4-experimental-runtime.json")
+        output = ("Downloading mojang_26.4-rc-1.jar\nApplying patches\n"
+                  "Starting org.bukkit.craftbukkit.Main\n26.4-rc-1-32-905acab\n")
+        self.assertEqual(check_launcher_version(output, pin), "26.4-rc-1-32-905acab")
+
+    def test_launcher_rejects_wrong_build_and_conflicting_identity(self):
+        pin = load_pin(ROOT / "compatibility/paper-26.4-experimental-runtime.json")
+        for output in ("26.4-rc-1-320-905acab", "26.4-rc-2-32-905acab",
+                       "wrong-prefix-26.4-rc-1-32-905acab",
+                       "26.4-rc-1-32-905acab (MC: 26.3)",
+                       "26.4-rc-1-32-905acab\n(MC: 26.3)",
+                       "26.4-rc-1-32-905acab\n26.4-rc-1-32-905acab"):
+            with self.subTest(output=output), self.assertRaises(RuntimeError):
+                check_launcher_version(output, pin)
+
     def test_future_api_resolution(self):
         versions = ["26.3.build.273-stable", "26.4-rc-1.build.31-alpha",
                     "26.4-rc-1.build.32-alpha", "26.5.build.1-alpha"]
