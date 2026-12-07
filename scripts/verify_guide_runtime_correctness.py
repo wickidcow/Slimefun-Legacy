@@ -208,8 +208,11 @@ def main() -> int:
     require(enhanced, "item.error(", "enhanced item-open exception reporting")
     require(classic, "refreshRecipeDisplayStack(output)", "classic recipe output texture refresh")
     require(classic, "ItemStack displayItem = refreshRecipeDisplayStack(item);", "classic recipe ingredient texture refresh")
-    require(classic, "ItemStack display = stack.clone();", "recipe display refresh must clone cached addon stacks")
-    require(classic, "Slimefun.getItemTextureService().setTexture(display, slimefunItem.getId());", "recipe display texture refresh")
+    require(classic, "ItemStack display = new ItemStack(stack);", "guide refresh must copy cached addon stacks")
+    require(classic, "itemData.getItemData(display).ifPresent(id -> textures.setTexture(display, id));", "exact stored identity texture refresh")
+    require(classic, "refreshRecipeDisplayStack(group.getItem(player))", "category icon texture refresh")
+    require(classic, "refreshRecipeDisplayStack(sfitem.getItem())", "classic category entry texture refresh")
+    require(enhanced, "refreshRecipeDisplayStack(item.getItem())", "enhanced category entry texture refresh")
     reject(classic, "setTexture(stack,", "recipe display must not mutate cached addon recipe stacks")
 
     bootstrap = read(

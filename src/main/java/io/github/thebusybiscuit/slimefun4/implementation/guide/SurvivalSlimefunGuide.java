@@ -7,6 +7,8 @@ import io.github.bakedlibs.dough.recipes.MinecraftRecipe;
 import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.services.CustomItemDataService;
+import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
 import io.github.thebusybiscuit.slimefun4.api.items.groups.FlexItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.groups.LockedItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerProfile;
@@ -377,7 +379,7 @@ public class SurvivalSlimefunGuide implements SlimefunGuideImplementation {
                 return false;
             });
         } else {
-            menu.addItem(index, sfitem.getItem());
+            menu.addItem(index, refreshRecipeDisplayStack(sfitem.getItem()));
             menu.addMenuClickHandler(index, (pl, slot, item, action) -> {
                 try {
                     if (isSurvivalMode()) {
@@ -443,7 +445,7 @@ public class SurvivalSlimefunGuide implements SlimefunGuideImplementation {
             if (!slimefunItem.isHidden()
                     && isItemGroupAccessible(p, slimefunItem)
                     && isSearchFilterApplicable(slimefunItem, searchTerm)) {
-                ItemStack itemstack = new CustomItemStack(slimefunItem.getItem(), meta -> {
+                ItemStack itemstack = new CustomItemStack(refreshRecipeDisplayStack(slimefunItem.getItem()), meta -> {
                     ItemGroup itemGroup = slimefunItem.getItemGroup();
                     meta.lore(List.of(
                             Component.empty(),
@@ -712,7 +714,7 @@ public class SurvivalSlimefunGuide implements SlimefunGuideImplementation {
                         "",
                         "&7This addon category could not be rendered.",
                         "&7Check the server console for details."),
-                () -> group.getItem(player));
+                () -> refreshRecipeDisplayStack(group.getItem(player)));
     }
 
     @ParametersAreNonnullByDefault
@@ -823,16 +825,20 @@ public class SurvivalSlimefunGuide implements SlimefunGuideImplementation {
     }
 
     @ParametersAreNonnullByDefault
-    private static ItemStack refreshRecipeDisplayStack(ItemStack stack) {
+    protected static ItemStack refreshRecipeDisplayStack(ItemStack stack) {
+        return copyWithConfiguredTexture(stack, Slimefun.getItemDataService(), Slimefun.getItemTextureService());
+    }
+
+    static ItemStack copyWithConfiguredTexture(
+            ItemStack stack, CustomItemDataService itemData, CustomTextureService textures) {
         if (stack == null) {
             return null;
         }
 
-        ItemStack display = stack.clone();
-        SlimefunItem slimefunItem = SlimefunItem.getByItem(display);
-        if (slimefunItem != null) {
-            Slimefun.getItemTextureService().setTexture(display, slimefunItem.getId());
-        }
+        // Use a plain copy: SlimefunItemStack.clone() constructs a new identified stack.
+        // Select the model using the stored identity, not a registry compatibility alias.
+        ItemStack display = new ItemStack(stack);
+        itemData.getItemData(display).ifPresent(id -> textures.setTexture(display, id));
         return display;
     }
 
