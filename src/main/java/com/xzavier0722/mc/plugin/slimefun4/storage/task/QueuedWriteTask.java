@@ -1,5 +1,6 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.task;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import java.util.HashMap;
 import java.util.LinkedList;
@@ -10,8 +11,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class QueuedWriteTask implements Runnable {
-    private final Queue<RecordKey> queue = new LinkedList<>();
-    private final Map<RecordKey, Runnable> tasks = new HashMap<>();
+    private final Queue<WriteEntry> queue = new LinkedList<>();
+    private final Map<RecordKey, WriteEntry> tasks = new HashMap<>();
     private final CompletableFuture<Void> completion = new CompletableFuture<>();
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean finished = new AtomicBoolean();
@@ -66,10 +67,22 @@ public class QueuedWriteTask implements Runnable {
             return false;
         }
 
-        if (tasks.put(key, next) == null) {
-            return queue.offer(key);
+        // A block parent mutation is a lifecycle boundary. Keep it in FIFO order and
+        // never compact a later child or parent write into the preceding generation.
+        if (key.getScope() == DataScope.BLOCK_RECORD) {
+            tasks.clear();
+            return queue.offer(new WriteEntry(key, next));
         }
-        return true;
+
+        var existing = tasks.get(key);
+        if (existing != null) {
+            existing.task = next;
+            return true;
+        }
+
+        var entry = new WriteEntry(key, next);
+        tasks.put(key, entry);
+        return queue.offer(entry);
     }
 
     public void abort() {
@@ -92,12 +105,29 @@ public class QueuedWriteTask implements Runnable {
     }
 
     private synchronized Runnable next() {
-        var key = queue.poll();
-        if (key == null) {
+        var entry = queue.poll();
+        if (entry == null) {
             done = true;
             return null;
         }
-        return tasks.remove(key);
+        // Older segments can still contain the same key. Only remove this entry's index.
+        tasks.remove(entry.key, entry);
+        return entry.task;
+    }
+
+    private static final class WriteEntry {
+        private final RecordKey key;
+        private Runnable task;
+
+        private WriteEntry(RecordKey key, Runnable task) {
+            this.key = key;
+            this.task = task;
+        }
+
+        @Override
+        public String toString() {
+            return key.toString();
+        }
     }
 
     private void recordFailure(Throwable failure) {
