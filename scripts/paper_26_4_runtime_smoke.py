@@ -17,7 +17,7 @@ import time
 import zipfile
 
 FAILURES = re.compile(
-    r"\[(?:[^\]\r\n]* )?(?:ERROR|FATAL|SEVERE)\]"
+    r"\[(?:[^\]\r\n]*[ /])?(?:ERROR|FATAL|SEVERE)\]"
     r"|Accessing poi chunk off-main|Watchdog"
     r"|Error occurred while enabling Slimefun|Could not load .*Slimefun"
     r"|NoClassDefFoundError|NoSuchMethodError|NoSuchFieldError|UnsupportedClassVersionError"
