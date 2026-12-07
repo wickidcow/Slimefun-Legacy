@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Prime the pinned Maven install plugin once per addon-bundle workflow.
+
+Only Central-resolved dependency files from a new isolated repository are
+shared. No addon, candidate core, Maven settings, or prior-run cache is shared.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+if __package__:
+    from .compile_addon_paper_26_3 import MAVEN_INSTALL_GOAL, stream_maven_command
+else:
+    from compile_addon_paper_26_3 import MAVEN_INSTALL_GOAL, stream_maven_command
+
+PLUGIN = "org/apache/maven/plugins/maven-install-plugin/3.1.4/maven-install-plugin-3.1.4"
+MAX_FILES = 4096
+MAX_BYTES = 256 * 1024 * 1024
+CENTRAL = "https://repo.maven.apache.org/maven2/"
+MAX_MEMBER_BYTES = 64 * 1024 * 1024
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def files_in(repo):
+    require(repo.is_dir() and not repo.is_symlink(), "Invalid seed repository")
+    for path in sorted(repo.rglob("*")):
+        require(not path.is_symlink(), "Symlink in seed repository")
+        if not path.is_dir():
+            require(path.is_file(), "Nonregular file in seed repository")
+            yield path
+
+
+def inventory(repo):
+    """Validate and hash the seed payload, not a mutable Maven cache."""
+    entries = {}
+    total = 0
+    for path in files_in(repo):
+        rel = path.relative_to(repo).as_posix()
+        require(not rel.startswith(("sfl/", "com/github/slimefun/", "com/github/wickidcow/")),
+                "Local fixture or candidate artifact in seed")
+        require(path.suffix in (".jar", ".pom") or path.name == "_remote.repositories",
+                "Unexpected Maven dependency seed member: " + rel)
+        total += path.stat().st_size
+        require(len(entries) < MAX_FILES and total <= MAX_BYTES, "Dependency seed exceeds bound")
+        entries[rel] = {"size": path.stat().st_size, "sha256": digest(path)}
+        if path.name == "_remote.repositories":
+            lines = [line for line in path.read_text(encoding="utf-8").splitlines()
+                     if line.strip() and not line.startswith("#")]
+            require(bool(lines), "Empty Central origin marker")
+            for line in lines:
+                name, separator, origin = line.partition(">")
+                require(separator and origin == "central=" and "/" not in name
+                        and "\\" not in name and name.endswith((".jar", ".pom"))
+                        and (path.parent / name).is_file(),
+                        "Non-Central or invalid dependency origin marker")
+        else:
+            marker = path.parent / "_remote.repositories"
+            require(marker.is_file() and not marker.is_symlink()
+                    and path.name + ">central=" in marker.read_text(encoding="utf-8").splitlines(),
+                    "Missing Central origin marker for " + rel)
+    require(PLUGIN + ".jar" in entries and PLUGIN + ".pom" in entries,
+            "Pinned Maven install plugin not in seed")
+    return entries
+
+
+def verify_central_bytes(path, rel):
+    """Independently establish Central origin when Maven's tracker is absent.
+
+    Some Maven resolver paths, including parent POM resolution, do not leave
+    an ordinary Central marker. Never manufacture one from that absence alone.
+    Fetch the exact immutable coordinate from the official HTTPS repository,
+    reject redirects, and compare its bytes before creating a seed marker.
+    """
+    relative = rel.as_posix()
+    require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", part) and part not in (".", "..")
+                for part in rel.parts), "Unsafe Central dependency coordinate")
+    require(path.stat().st_size <= MAX_MEMBER_BYTES, "Central member exceeds bound")
+    url = CENTRAL + relative
+    request = urllib.request.Request(url, headers={"User-Agent": "Slimefun-Legacy-CI"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=45) as response:
+                require(response.geturl() == url, "Unexpected Central redirect")
+                data = response.read(MAX_MEMBER_BYTES + 1)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 502, 503, 504) or attempt == 2:
+                raise
+            time.sleep(10 * (attempt + 1))
+    require(len(data) <= MAX_MEMBER_BYTES and data == path.read_bytes(),
+            "Independent Central bytes differ: " + relative)
+    print("Independently verified Central bytes for " + relative, flush=True)
+
+
+def build_seed(raw_repo, seed_repo):
+    """Copy only regular jar/pom files with exact Central origin evidence."""
+    for path in files_in(raw_repo):
+        if path.suffix not in (".jar", ".pom"):
+            continue
+        rel = path.relative_to(raw_repo)
+        # The synthetic artifact installed to resolve the plugin is never shipped.
+        if rel.parts[0] == "sfl":
+            continue
+        marker = path.parent / "_remote.repositories"
+        require(not marker.is_symlink(), "Symlink origin marker")
+        lines = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
+        if path.name + ">central=" not in lines:
+            # A missing or differently formatted tracker is not proof of origin.
+            # The independently fetched exact Central bytes must match.
+            verify_central_bytes(path, rel)
+        target = seed_repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output, path.open("rb") as original:
+            shutil.copyfileobj(original, output)
+        with (target.parent / "_remote.repositories").open("a", encoding="utf-8") as origin:
+            origin.write(path.name + ">central=\n")
+    return inventory(seed_repo)
+
+
+def prime(output):
+    output.mkdir(parents=True, exist_ok=False)
+    repo = output / "repository"
+    repo.mkdir()
+    with tempfile.TemporaryDirectory() as raw:
+        work = Path(raw)
+        local = work / "m2"
+        local.mkdir()
+        pom = work / "pom.xml"
+        pom.write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0">'
+            '<modelVersion>4.0.0</modelVersion><groupId>sfl.ci</groupId>'
+            '<artifactId>bootstrap</artifactId><version>1</version></project>\n',
+            encoding="utf-8")
+        settings = work / "settings.xml"
+        settings.write_text('<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"/>\n',
+                            encoding="utf-8")
+        fixture = work / "probe.jar"
+        with zipfile.ZipFile(fixture, "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n")
+        command = ["mvn", "-B", "-C", "-ntp", "-s", str(settings), "-gs", str(settings),
+                   "-f", str(pom), "-Dmaven.repo.local=" + str(local),
+                   MAVEN_INSTALL_GOAL, "-Dfile=" + str(fixture),
+                   "-DgroupId=sfl.ci.install.bootstrap", "-DartifactId=probe",
+                   "-Dversion=1", "-Dpackaging=jar", "-DgeneratePom=true"]
+        with (output / "bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(command, cwd=work, env=dict(os.environ), log=log)
+        require(code == 0, "Pinned Maven plugin bootstrap failed")
+        require((local / "sfl/ci/install/bootstrap/probe/1/probe-1.jar").is_file(),
+                "Expected synthetic install did not complete")
+        entries = build_seed(local, repo)
+        # A second isolated install in offline mode proves the seed actually
+        # contains the full plugin dependency closure, not just its main JAR.
+        validation = work / "validation"
+        shutil.copytree(repo, validation)
+        offline = [part if not part.startswith("-Dmaven.repo.local=")
+                   else "-Dmaven.repo.local=" + str(validation) for part in command]
+        offline.insert(1, "-o")
+        with (output / "offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline, cwd=work, env=dict(os.environ), log=log,
+                                        max_attempts=1)
+        require(code == 0, "Maven install plugin seed does not work offline")
+    (output / "manifest.json").write_text(
+        json.dumps({"schema": 1, "goal": MAVEN_INSTALL_GOAL, "files": entries},
+                   sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    print(f"Prepared {len(entries)} verified Central dependency files")
+
+
+def restore(seed, destination):
+    require(seed.is_dir() and not seed.is_symlink(), "Invalid seed root")
+    manifest_path = seed / "manifest.json"
+    require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    require(manifest.get("schema") == 1 and manifest.get("goal") == MAVEN_INSTALL_GOAL,
+            "Incorrect Maven seed schema or plugin version")
+    repo = seed / "repository"
+    entries = inventory(repo)
+    require(entries == manifest.get("files"), "Maven seed inventory or digest differs")
+    require(not destination.is_symlink(), "Symlink destination repository")
+    pending = []
+    # Check every target before writing. Preserve all existing local artifacts.
+    for rel, identity in entries.items():
+        target = destination / rel
+        require(not any(p.is_symlink() for p in (target, *target.parents)),
+                "Symlink in Maven restore destination")
+        if target.exists():
+            require(target.is_file(), "Nonregular Maven destination")
+            if target.name != "_remote.repositories":
+                require(digest(target) == identity["sha256"],
+                        "Conflicting Maven dependency bytes: " + rel)
+            # Never overwrite runner-specific Maven origin metadata. Any
+            # missing Central provenance must be resolved normally by Maven.
+        else:
+            pending.append((repo / rel, target, identity))
+    for source, target, identity in pending:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output, source.open("rb") as original:
+            shutil.copyfileobj(original, output)
+        require(digest(target) == identity["sha256"], "Restored dependency digest differs")
+    print(f"Restored {len(pending)} missing files from {len(entries)} verified seed members")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    first = sub.add_parser("prepare")
+    first.add_argument("output", type=Path)
+    second = sub.add_parser("restore")
+    second.add_argument("seed", type=Path)
+    second.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    if args.action == "prepare":
+        prime(args.output.absolute())
+    else:
+        restore(args.seed.absolute(), args.destination.absolute())
+
+
+if __name__ == "__main__":
+    main()

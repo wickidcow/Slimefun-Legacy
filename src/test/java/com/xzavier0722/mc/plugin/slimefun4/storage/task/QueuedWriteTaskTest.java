@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
@@ -99,6 +101,71 @@ class QueuedWriteTaskTest {
 
         assertEquals(2, value.get());
         task.getCompletionFuture().join();
+    }
+
+    @Test
+    void parentLifecycleKeepsCreationDeletionAndChildWritesInGenerationOrder() {
+        var trace = new ArrayList<String>();
+        var task = new QueuedWriteTask();
+        var create = new RecordKey(DataScope.BLOCK_RECORD);
+        var delete = new RecordKey(DataScope.BLOCK_RECORD);
+        delete.addCondition(FieldKey.LOCATION, "world;1:2:3");
+        var metadata = key("energy-charge");
+        var inventory = new RecordKey(DataScope.BLOCK_INVENTORY);
+        inventory.addCondition(FieldKey.LOCATION, "world;1:2:3");
+        inventory.addCondition(FieldKey.INVENTORY_SLOT, "48");
+
+        task.queue(create, () -> trace.add("create-old"));
+        task.queue(metadata, () -> trace.add("metadata-old-obsolete"));
+        task.queue(metadata, () -> trace.add("metadata-old"));
+        task.queue(inventory, () -> trace.add("inventory-old"));
+        task.queue(delete, () -> trace.add("delete-old"));
+        task.queue(create, () -> trace.add("create-new"));
+        task.queue(metadata, () -> trace.add("metadata-new-obsolete"));
+        task.queue(metadata, () -> trace.add("metadata-new"));
+        task.queue(inventory, () -> trace.add("inventory-new"));
+        task.queue(delete, () -> trace.add("delete-new"));
+        task.queue(create, () -> trace.add("create-final"));
+        task.queue(inventory, () -> trace.add("inventory-final"));
+
+        task.run();
+        task.getCompletionFuture().join();
+
+        assertEquals(
+                List.of(
+                        "create-old",
+                        "metadata-old",
+                        "inventory-old",
+                        "delete-old",
+                        "create-new",
+                        "metadata-new",
+                        "inventory-new",
+                        "delete-new",
+                        "create-final",
+                        "inventory-final"),
+                trace);
+    }
+
+    @Test
+    void drainingAnOlderSegmentDoesNotRemoveTheNewSegmentCompactionIndex() {
+        var trace = new ArrayList<String>();
+        var task = new QueuedWriteTask();
+        var parent = new RecordKey(DataScope.BLOCK_RECORD);
+        var child = key("energy-charge");
+
+        task.queue(child, () -> {
+            trace.add("old");
+            // This submission occurs after the old entry has been polled, while the
+            // newer segment is still pending.
+            assertTrue(task.queue(child, () -> trace.add("latest")));
+        });
+        task.queue(parent, () -> trace.add("parent"));
+        task.queue(child, () -> trace.add("obsolete"));
+
+        task.run();
+        task.getCompletionFuture().join();
+
+        assertEquals(List.of("old", "parent", "latest"), trace);
     }
 
     private static RecordKey key(String value) {
