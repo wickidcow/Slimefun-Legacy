@@ -39,6 +39,43 @@ def require_before(text: str, first: str, second: str, label: str) -> None:
         )
 
 
+def verify_reserved_chain(storage: str) -> None:
+    """Require serialization without invoking inline continuation under the global monitor."""
+    # Match only the actual method, remove line/block comments before inspecting
+    # its lexical structure (comments must not satisfy a safety assertion).
+    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", storage, flags=re.S)
+    chain = re.search(
+        r"CompletableFuture<Void>\s+chainInventorySave\s*\([^{}]*\)\s*\{"
+        r"(?P<body>.*?)\n\s*\}\s*\n\s*private CompletableFuture<Void> persistInventoryStage",
+        source, flags=re.S,
+    )
+    if chain is None:
+        raise SystemExit("Inventory persistence correctness failed: missing reserved-chain method")
+    body = compact(chain.group("body"))
+    reservation = (
+        "var next = new CompletableFuture<Void>(); CompletableFuture<Void> previous; "
+        "synchronized (inventorySaveChains) { previous = inventorySaveChains.put(chainKey, next); }"
+    )
+    require(body, reservation, "reserve successor under monitor before executing a stage")
+    predecessor = (
+        "CompletableFuture<Void> start = previous == null "
+        "? CompletableFuture.completedFuture(null) : previous.handle((ignored, failure) -> null);"
+    )
+    require(body, predecessor, "serialize behind predecessor even after failed stage")
+    stage = "start.thenCompose(ignored -> saveAttempt.get()).whenComplete((ignored, failure) -> {"
+    require_before(body, reservation, predecessor, "reserve before constructing predecessor continuation")
+    require_before(body, predecessor, stage, "invoke stage outside closed reservation monitor")
+    require(body,
+            "synchronized (inventorySaveChains) { inventorySaveChains.remove(chainKey, next); }",
+            "conditional successor cleanup")
+    require_before(body, stage, "next.complete(null)", "successful stage completes internal future")
+    require_before(body, stage, "next.completeExceptionally(failure)", "failed stage completes internal future")
+    require(body, "return next.copy();", "prevent external cancellation/completion from releasing internal stage")
+    forbid(body, "return next;", "expose internal chain future")
+    if body.count("saveAttempt.get()") != 1:
+        raise SystemExit("Inventory persistence correctness failed: unexpected duplicate save-stage invocation")
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 
@@ -77,9 +114,10 @@ def main() -> int:
         "new queue completion captured before executor submission",
     )
 
-    storage = compact(
-        read(root, "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java")
+    storage_source = read(
+        root, "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java"
     )
+    storage = compact(storage_source)
     require(storage, "private final Map<String, CompletableFuture<Void>> inventorySaveChains", "per-inventory save chains")
     require(storage, "private final Set<String> uncertainInventoryBaselines", "failed inventory baseline marker")
     require(storage, "public CompletableFuture<Void> saveBlockInventoryAsync", "async block inventory save")
@@ -101,11 +139,7 @@ def main() -> int:
         "data.put(FieldKey.INVENTORY_ITEM, item)",
         "ItemStack serialization before async save chain",
     )
-    require(
-        storage,
-        "CompletableFuture<Void> next = start.thenCompose(ignored -> saveAttempt.get())",
-        "serialized per-inventory save attempts",
-    )
+    verify_reserved_chain(storage_source)
     require(storage, "InvSnapshot acknowledged = invSnapshots.get(snapshotKey)", "last acknowledged snapshot baseline")
     require(
         storage,
