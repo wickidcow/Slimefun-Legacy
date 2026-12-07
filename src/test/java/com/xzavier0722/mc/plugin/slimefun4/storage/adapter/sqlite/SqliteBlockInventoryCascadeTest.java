@@ -1,10 +1,16 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.task.QueuedWriteTask;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -64,6 +70,93 @@ class SqliteBlockInventoryCascadeTest {
             assertEquals(0, countRows(connection, DataScope.BLOCK_INVENTORY, oldLocation));
             assertEquals(1, countRows(connection, DataScope.BLOCK_DATA, newLocation));
             assertEquals(1, countRows(connection, DataScope.BLOCK_INVENTORY, newLocation));
+        }
+    }
+
+    @Test
+    void queuedSameIdReplacementPreservesNewParentAndChildren() throws Exception {
+        queuedReplacement("queued-same-id.db", "TEST_MACHINE");
+    }
+
+    @Test
+    void queuedChangedIdReplacementPreservesNewParentAndChildren() throws Exception {
+        queuedReplacement("queued-changed-id.db", "REPLACEMENT_MACHINE");
+    }
+
+    private void queuedReplacement(String database, String replacementId) throws Exception {
+        String location = "world;10:64:-3";
+        String chunk = "world;0:-1";
+        byte[] replacementItem = {4, 5, 6};
+        try (Connection connection = openDatabase(database)) {
+            createBlockStorageSchema(connection);
+
+            var queue = new QueuedWriteTask();
+            var create = new RecordKey(DataScope.BLOCK_RECORD);
+            var delete = new RecordKey(DataScope.BLOCK_RECORD);
+            delete.addCondition(FieldKey.LOCATION, location);
+            var metadata = new RecordKey(DataScope.BLOCK_DATA);
+            metadata.addCondition(FieldKey.LOCATION, location);
+            metadata.addCondition(FieldKey.DATA_KEY, "generation");
+            var slot = new RecordKey(DataScope.BLOCK_INVENTORY);
+            slot.addCondition(FieldKey.LOCATION, location);
+            slot.addCondition(FieldKey.INVENTORY_SLOT, "48");
+            var oldOnlySlot = new RecordKey(DataScope.BLOCK_INVENTORY);
+            oldOnlySlot.addCondition(FieldKey.LOCATION, location);
+            oldOnlySlot.addCondition(FieldKey.INVENTORY_SLOT, "0");
+
+            // Every write is pending before the queue starts. The old implementation
+            // moved the replacement parent and children ahead of the deletion.
+            queue.queue(
+                    create, () -> assertDoesNotThrow(() -> insertBlock(connection, location, chunk, "TEST_MACHINE")));
+            queue.queue(
+                    metadata, () -> assertDoesNotThrow(() -> insertBlockData(connection, location, "generation", "old")));
+            queue.queue(
+                    slot, () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 48, new byte[] {1})));
+            queue.queue(
+                    oldOnlySlot, () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 0, new byte[] {2})));
+            queue.queue(
+                    delete, () -> assertDoesNotThrow(() -> deleteBlock(connection, location)));
+            queue.queue(
+                    create, () -> assertDoesNotThrow(() -> insertBlock(connection, location, chunk, replacementId)));
+            queue.queue(
+                    metadata, () -> assertDoesNotThrow(() -> insertBlockData(connection, location, "generation", "new")));
+            queue.queue(
+                    slot, () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 48, replacementItem)));
+
+            queue.run();
+            queue.getCompletionFuture().join();
+
+            assertEquals(1, countRows(connection, DataScope.BLOCK_RECORD, location));
+            assertEquals(1, countRows(connection, DataScope.BLOCK_DATA, location));
+            assertEquals(1, countRows(connection, DataScope.BLOCK_INVENTORY, location));
+
+            try (Statement statement = connection.createStatement();
+                    ResultSet result = statement.executeQuery("SELECT " + SqlUtils.mapField(FieldKey.SLIMEFUN_ID)
+                            + " FROM " + SqlUtils.mapTable(DataScope.BLOCK_RECORD))) {
+                assertTrue(result.next());
+                assertEquals(replacementId, result.getString(1));
+                assertFalse(result.next());
+            }
+            try (Statement statement = connection.createStatement();
+                    ResultSet result = statement.executeQuery("SELECT " + SqlUtils.mapField(FieldKey.DATA_VALUE)
+                            + " FROM " + SqlUtils.mapTable(DataScope.BLOCK_DATA))) {
+                assertTrue(result.next());
+                assertEquals("new", result.getString(1));
+                assertFalse(result.next());
+            }
+            try (Statement statement = connection.createStatement();
+                    ResultSet result = statement.executeQuery("SELECT " + SqlUtils.mapField(FieldKey.INVENTORY_SLOT)
+                            + ", " + SqlUtils.mapField(FieldKey.INVENTORY_ITEM)
+                            + " FROM " + SqlUtils.mapTable(DataScope.BLOCK_INVENTORY))) {
+                assertTrue(result.next());
+                assertEquals(48, result.getInt(1));
+                assertArrayEquals(replacementItem, result.getBytes(2));
+                assertFalse(result.next());
+            }
+            try (Statement statement = connection.createStatement();
+                    ResultSet result = statement.executeQuery("PRAGMA foreign_key_check;")) {
+                assertFalse(result.next());
+            }
         }
     }
 

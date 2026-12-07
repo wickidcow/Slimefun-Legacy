@@ -1,0 +1,89 @@
+name: Paper 26.4 RC2 Storage Core Comparison
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-rc2-storage-core.yml'
+      - 'scripts/paper_26_4_rc2_storage_replay.py'
+      - 'scripts/test_paper_26_4_rc2_storage_replay.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && (github.event_name == 'workflow_dispatch' || github.head_ref == 'exp/paper-26.4-rc2-storage-core')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Verify integrated production source and diagnostic controls
+        run: |
+          set -euo pipefail
+          REVIEWED=766364ef097ac75b78d5a58cf8ddfda8eec6d575
+          git fetch --no-tags --depth=1 origin "$REVIEWED"
+          git diff --exit-code "$REVIEWED" HEAD -- src build.gradle.kts gradle.properties gradle settings.gradle.kts
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_addon_smoke scripts.test_paper_26_4_repaired_addon_smoke scripts.test_paper_26_4_jeg_versioned_replay scripts.test_paper_26_4_rc2_replay scripts.test_paper_26_4_rc2_storage_replay -v
+          python3 -O -m unittest scripts.test_paper_26_4_rc2_storage_replay -v
+      - name: Build and test exact integrated core
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          python3 scripts/verify_legacy.py .
+          ./gradlew clean test --tests '*QueuedWriteTaskTest' --tests '*InventoryLifecycleSafetyTest' --tests '*SqliteBlockInventoryCascadeTest' --tests '*TestMinecraftVersion' --no-daemon --no-build-cache --no-configuration-cache
+          ./gradlew shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          test -s "$JAR"
+          python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
+          python3 scripts/verify_release_artifact.py "$JAR" --root .
+          git diff --exit-code -- src build.gradle.kts gradle.properties gradle settings.gradle.kts
+          mkdir -p candidate
+          cp "$JAR" candidate/Slimefun-rc2-storage-candidate.jar
+          sha256sum candidate/Slimefun-rc2-storage-candidate.jar > candidate/core.sha256
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/core-source.txt
+      - name: Retrieve original fixed RC2 launcher and cohort reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ORIGINAL=compatibility/paper-26.4-experimental-addon-cohort.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(jq -r '.bundle.artifact_id' "$ORIGINAL")/zip" > candidate/bundle-artifact.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16114871942/zip" > candidate/rc2-reference.zip
+          source scripts/runtime_download.sh
+          runtime_download "https://fill-data.papermc.io/v1/objects/d6a8c8f2a9856da689ff3a702c280591cc33384fef41c246f0850153ee8f214a/paper-26.4-rc-2-48.jar" candidate/paper.jar
+          printf '%s  candidate/paper.jar\n' d6a8c8f2a9856da689ff3a702c280591cc33384fef41c246f0850153ee8f214a | sha256sum --check --strict
+      - name: Boot integrated core with 44 exact RC2 addon binaries twice
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/paper_26_4_rc2_storage_replay.py \
+            --lock compatibility/paper-26.4-jeg-2.1.77-replay.json \
+            --original-pin compatibility/paper-26.4-experimental-addon-cohort.json \
+            --reference candidate/rc2-reference.zip \
+            --core candidate/Slimefun-rc2-storage-candidate.jar --expected-source "$(git rev-parse HEAD)" \
+            --launcher candidate/paper.jar --bundle-artifact candidate/bundle-artifact.zip \
+            --matrix compatibility/sfl-addon-release-matrix.json \
+            --inputs-dir "$RUNNER_TEMP/paper264-rc2-storage-inputs" \
+            --work-dir "$RUNNER_TEMP/paper264-rc2-storage-runtime"
+      - name: Retain exact candidate, tests and native evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper264-rc2-storage-core-evidence
+          path: |
+            candidate/Slimefun-rc2-storage-candidate.jar
+            candidate/core.sha256
+            candidate/core-source.txt
+            build/test-results/test/*.xml
+            ${{ runner.temp }}/paper264-rc2-storage-inputs/storage-core-admission.json
+            ${{ runner.temp }}/paper264-rc2-storage-runtime/*.log
+            ${{ runner.temp }}/paper264-rc2-storage-runtime/evidence.json
+          if-no-files-found: warn
