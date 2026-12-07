@@ -732,10 +732,61 @@ final class ResourcePackPlayerProbe implements Listener {
         }
     }
 
+    /** Exercise the actual guide copy helper on native custom-stack metadata and inventory admission. */
+    private void verifyDetachedGuideDisplay() throws Exception {
+        var texturesConfig = new io.github.bakedlibs.dough.config.Config(
+                plugin.getDataFolder().toPath().resolve("guide-display-model-fixture.yml").toFile(),
+                new org.bukkit.configuration.file.YamlConfiguration());
+        texturesConfig.setValue("GPS_TRANSMITTER", 2200387);
+        texturesConfig.setValue("IE_ADVANCED_NETHER_STAR_REACTOR", 2302008);
+        var textures = new io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService(texturesConfig);
+        var itemData = Slimefun.getItemDataService();
+        var copy = io.github.thebusybiscuit.slimefun4.implementation.guide.SurvivalSlimefunGuide.class
+                .getDeclaredMethod(
+                        "copyWithConfiguredTexture",
+                        ItemStack.class,
+                        io.github.thebusybiscuit.slimefun4.core.services.CustomItemDataService.class,
+                        io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService.class);
+        copy.setAccessible(true);
+        var inventory = Bukkit.createInventory(null, 9);
+        int slot = 0;
+        for (String id : java.util.List.of("GPS_TRANSMITTER", "IE_ADVANCED_NETHER_STAR_REACTOR")) {
+            var source = new io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack(
+                    id, org.bukkit.Material.PLAYER_HEAD, meta -> {
+                        meta.displayName(Component.text("Cached " + id));
+                        meta.lore(java.util.List.of(Component.text("Retained lore")));
+                        var model = meta.getCustomModelDataComponent();
+                        model.setFloats(java.util.List.of(19F, 7F));
+                        model.setStrings(java.util.List.of("external:retained"));
+                        meta.setCustomModelDataComponent(model);
+                    });
+            var before = source.serializeAsBytes();
+            var display = (ItemStack) copy.invoke(null, source, itemData, textures);
+            require(display != source, "Guide reused the source stack");
+            inventory.setItem(slot, display);
+            var admitted = inventory.getItem(slot++);
+            require(admitted != null && admitted.getType() == source.getType()
+                            && admitted.getAmount() == source.getAmount(),
+                    "Native guide display stack could not be admitted");
+            require(id.equals(itemData.getItemData(admitted).orElse(null)),
+                    "Guide lost exact stored identity: " + id);
+            var actualMeta = admitted.getItemMeta();
+            var model = actualMeta.getCustomModelDataComponent();
+            require(model.getFloats().equals(java.util.List.of((float) textures.getModelData(id), 7F))
+                            && model.getStrings().equals(java.util.List.of("external:retained")),
+                    "Guide did not retain external model data: " + id);
+            require(java.util.Objects.equals(actualMeta.displayName(), source.getItemMeta().displayName())
+                            && java.util.Objects.equals(actualMeta.lore(), source.getItemMeta().lore()),
+                    "Guide lost original display metadata: " + id);
+            require(Arrays.equals(before, source.serializeAsBytes()), "Guide mutated source identity: " + id);
+        }
+    }
+
     /** Inspect the actual opened core survival guide, not a reconstructed recipe inventory. */
     private void verifyPaxelGuide(Player player) throws Exception {
         require(stage.equals("seed"), "Paxel guide outside disposable seed phase");
         owned(player);
+        verifyDetachedGuideDisplay();
         var paxel = SlimefunItem.getById("ADVENTURERS_PAXEL");
         require(paxel != null, "Core Curios Paxel missing for guide");
         var profile = io.github.thebusybiscuit.slimefun4.api.player.PlayerProfile.find(player).orElseThrow();
