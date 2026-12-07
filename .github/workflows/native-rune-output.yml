@@ -10,6 +10,8 @@ on:
       - 'scripts/runtime/rune_output_conservation/**'
       - 'scripts/runtime/entity_retirement/run_probe.py'
       - 'scripts/test_rune_output_probe.py'
+      - 'scripts/test_rune_failure_retention.py'
+      - 'scripts/runtime/r135_fluffy_networks/failure_evidence.py'
       - 'scripts/runtime_download.sh'
       - '.github/workflows/native-rune-output.yml'
   push:
@@ -22,6 +24,8 @@ on:
       - 'scripts/runtime/rune_output_conservation/**'
       - 'scripts/runtime/entity_retirement/run_probe.py'
       - 'scripts/test_rune_output_probe.py'
+      - 'scripts/test_rune_failure_retention.py'
+      - 'scripts/runtime/r135_fluffy_networks/failure_evidence.py'
       - 'scripts/runtime_download.sh'
       - '.github/workflows/native-rune-output.yml'
   workflow_dispatch:
@@ -49,6 +53,8 @@ jobs:
         run: |
           python3 -m unittest scripts.test_rune_output_probe -v
           python3 -O -m unittest scripts.test_rune_output_probe -v
+          python3 -m unittest scripts.test_rune_failure_retention -v
+          python3 -O -m unittest scripts.test_rune_failure_retention -v
       - name: Build and identify exact core
         shell: bash
         run: |
@@ -142,7 +148,7 @@ jobs:
             --minecraft '${{ matrix.minecraft }}' \
             --build '${{ matrix.build }}' \
             --work-dir "$RUNNER_TEMP/native-rune-output" \
-            --allow-disposable-writes
+            --allow-disposable-writes --retain-stopped-failure
       - name: Summarize exact native cases
         if: always()
         run: |
@@ -163,3 +169,14 @@ jobs:
             ${{ runner.temp }}/native-rune-output/plugins/NativeRuneOutputProbe/*.json
             ${{ runner.temp }}/native-rune-output/plugins/NativeRuneOutputProbe/*.bin
           if-no-files-found: error
+      - name: Retain frozen failed stopped runtime (when captured)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rune-output-failure-world-${{ matrix.software }}-${{ matrix.minecraft }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/native-rune-output-failure-evidence/capture-status.json
+            ${{ runner.temp }}/native-rune-output-failure-evidence/manifest.json
+            ${{ runner.temp }}/native-rune-output-failure-evidence/archive-inventory.json
+            ${{ runner.temp }}/native-rune-output-failure-evidence/runtime-state.tar.gz
+          if-no-files-found: ignore
