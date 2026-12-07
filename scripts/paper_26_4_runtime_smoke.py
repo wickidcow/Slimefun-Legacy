@@ -60,10 +60,18 @@ def load_pin(path):
 def check_launcher_version(output, pin):
     version = re.escape(pin["minecraft"])
     build = pin["build"]
-    require(re.search(rf"\b{version}-{build}(?:-[a-zA-Z0-9]+)?\b", output) is not None,
-            "Launcher did not identify the pinned Paper version/build")
-    require(re.search(rf"\(MC:\s*{version}\)", output) is not None,
-            "Launcher did not identify the pinned Minecraft version")
+    # Paper RC1 build 32 actually emits just "26.4-rc-1-32-905acab".
+    # Accept that exact standalone format or the explicit matching MC suffix.
+    # Do not accept a substring of a different build or a contradictory MC label.
+    pattern = re.compile(
+        rf"{version}-{build}(?:-[a-zA-Z0-9]+)?(?: \(MC:\s*{version}\))?"
+    )
+    matches = [line.strip() for line in output.splitlines() if pattern.fullmatch(line.strip())]
+    require(len(matches) == 1, "Launcher did not identify exactly one pinned Paper version/build")
+    declared = re.findall(r"\(MC:\s*([^\r\n)]+)\)", output)
+    require(all(value.strip() == pin["minecraft"] for value in declared),
+            "Launcher reported a contradictory Minecraft version")
+    return matches[0]
 
 
 def core_version(jar):
@@ -177,10 +185,14 @@ def execute(pin, launcher, core, root, java):
         with (root / "bootstrap.log").open("x", encoding="utf-8") as log:
             subprocess.run([java, "-jar", "server.jar", "--version"], cwd=root, stdout=log,
                            stderr=subprocess.STDOUT, timeout=360, check=True)
-        check_launcher_version((root / "bootstrap.log").read_text(encoding="utf-8", errors="replace"), pin)
-        require(sha(root / "server.jar") == pin["sha256"], "Launcher changed")
+        report["launcher_version"] = check_launcher_version(
+            (root / "bootstrap.log").read_text(encoding="utf-8", errors="replace"), pin)
         for label in ("first", "second"):
+            require(sha(root / "server.jar") == pin["sha256"], "Launcher changed before " + label)
             report["boots"][label] = run_boot(root, java, expected, label)
+            require(sha(root / "server.jar") == pin["sha256"], "Launcher changed after " + label)
+            require(sha(plugins / "Slimefun.jar") == report["core_sha256"],
+                    "Installed core changed after " + label)
         require(sha(plugins / "Slimefun.jar") == report["core_sha256"], "Installed core changed")
         report["result"] = "PASS"
     except Exception as exc:
