@@ -1,0 +1,73 @@
+name: Paper 26.4 Experimental RC2 Exact Cohort
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-rc2-cohort.yml'
+      - 'scripts/paper_26_4_rc2_replay.py'
+      - 'scripts/test_paper_26_4_rc2_replay.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && (github.event_name == 'workflow_dispatch' || github.head_ref == 'exp/paper-26.4-rc2-cohort-replay')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify prior and RC2 admission controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_addon_smoke scripts.test_paper_26_4_repaired_addon_smoke scripts.test_paper_26_4_jeg_versioned_replay scripts.test_paper_26_4_rc2_replay -v
+          python3 -O -m unittest scripts.test_paper_26_4_rc2_replay -v
+      - name: Select exact official RC2 launcher from retained metadata
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          source scripts/runtime_download.sh
+          runtime_download "https://fill.papermc.io/v3/projects/paper/versions/26.4-rc-2/builds" candidate/rc2-builds.json
+          python3 scripts/paper_26_4_rc2_replay.py select candidate/rc2-builds.json candidate/rc2-pin.json
+          runtime_download "$(jq -r '.url' candidate/rc2-pin.json)" candidate/paper.jar
+          printf '%s  candidate/paper.jar\n' "$(jq -r '.sha256' candidate/rc2-pin.json)" | sha256sum --check --strict
+          test "$(stat -c %s candidate/paper.jar)" = "$(jq -r '.launcher_bytes' candidate/rc2-pin.json)"
+      - name: Retrieve exact prior qualified core, bundle and RC1 reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ORIGINAL=compatibility/paper-26.4-experimental-addon-cohort.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(jq -r '.core.artifact_id' "$ORIGINAL")/zip" > candidate/core-artifact.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$(jq -r '.bundle.artifact_id' "$ORIGINAL")/zip" > candidate/bundle-artifact.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16021842936/zip" > candidate/rc1-reference.zip
+      - name: Boot exact RC1-qualified addon cohort on RC2 twice
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/paper_26_4_rc2_replay.py replay \
+            --lock compatibility/paper-26.4-jeg-2.1.77-replay.json \
+            --original-pin compatibility/paper-26.4-experimental-addon-cohort.json \
+            --rc1-pin compatibility/paper-26.4-experimental-runtime.json \
+            --runtime-pin candidate/rc2-pin.json --metadata candidate/rc2-builds.json \
+            --reference candidate/rc1-reference.zip --launcher candidate/paper.jar \
+            --core-artifact candidate/core-artifact.zip --bundle-artifact candidate/bundle-artifact.zip \
+            --matrix compatibility/sfl-addon-release-matrix.json \
+            --inputs-dir "$RUNNER_TEMP/paper264-rc2-inputs" \
+            --work-dir "$RUNNER_TEMP/paper264-rc2-runtime"
+      - name: Retain metadata selection, admission and completed native evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper264-rc2-exact-cohort-evidence
+          path: |
+            candidate/rc2-builds.json
+            candidate/rc2-pin.json
+            ${{ runner.temp }}/paper264-rc2-inputs/rc2-admission.json
+            ${{ runner.temp }}/paper264-rc2-runtime/*.log
+            ${{ runner.temp }}/paper264-rc2-runtime/evidence.json
+            compatibility/paper-26.4-jeg-2.1.77-replay.json
+          if-no-files-found: error
