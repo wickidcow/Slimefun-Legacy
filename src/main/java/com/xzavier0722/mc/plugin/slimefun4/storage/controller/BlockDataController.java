@@ -2047,6 +2047,9 @@ public class BlockDataController extends ADataController {
         var reqKey = new RecordKey(DataScope.UNIVERSAL_DATA);
         reqKey.addCondition(FieldKey.UNIVERSAL_UUID, universalData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
+        // Set and delete share one persisted field identity. Complete the key before
+        // putting it in the delayed-task index; do not mutate its hash afterwards.
+        reqKey.addField(FieldKey.DATA_VALUE);
 
         if (enableDelayedSaving) {
             scheduleDelayedUpdateTask(
@@ -2083,10 +2086,10 @@ public class BlockDataController extends ADataController {
 
     private void scheduleUniversalDataUpdate(ScopeKey scopeKey, RecordKey reqKey, String uuid, String key, String val) {
         if (val == null) {
-            scheduleDeleteTask(scopeKey, reqKey, false);
+            // Use the same UUID queue as the write and universal parent operations.
+            scheduleDeleteTask(scopeKey, reqKey, true);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.UNIVERSAL_UUID, uuid);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
@@ -2099,6 +2102,8 @@ public class BlockDataController extends ADataController {
         var reqKey = new RecordKey(DataScope.CHUNK_DATA);
         reqKey.addCondition(FieldKey.CHUNK, chunkData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
+        // Preserve the existing per-field chunk queue for both set and delete.
+        reqKey.addField(FieldKey.DATA_VALUE);
 
         if (enableDelayedSaving) {
             scheduleDelayedUpdateTask(
@@ -2128,7 +2133,6 @@ public class BlockDataController extends ADataController {
             scheduleDeleteTask(scopeKey, reqKey, false);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.CHUNK, cKey);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
