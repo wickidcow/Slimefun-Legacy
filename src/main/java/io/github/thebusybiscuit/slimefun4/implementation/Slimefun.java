@@ -209,6 +209,10 @@ public final class Slimefun extends JavaPlugin implements SlimefunAddon, ICompat
      */
     private boolean isNewlyInstalled = false;
 
+    // Capture installation evidence before any service creates configuration or storage files.
+    private final boolean freshModelDefaults = CustomTextureService.isFreshInstallation(
+            getDataFolder().toPath(), new File("data-storage/Slimefun").toPath());
+
     // Various things we need
     private final SlimefunConfigManager cfgManager = new SlimefunConfigManager(this);
     private final SlimefunDatabaseManager databaseManager = new SlimefunDatabaseManager(this);
@@ -220,7 +224,8 @@ public final class Slimefun extends JavaPlugin implements SlimefunAddon, ICompat
     // Services - Systems that fulfill certain tasks, treat them as a black box
     private final CustomItemDataService itemDataService = new CustomItemDataService(this, "slimefun_item");
     private final BlockDataService blockDataService = new BlockDataService(this, "slimefun_block");
-    private final CustomTextureService textureService = new CustomTextureService(new Config(this, "item-models.yml"));
+    private final CustomTextureService textureService =
+            new CustomTextureService(new Config(this, "item-models.yml"), freshModelDefaults);
     private final GitHubService gitHubService = new GitHubService("wickidcow/Slimefun-Legacy");
     private final UpdaterService updaterService =
             new UpdaterService(this, getPluginMeta().getVersion(), getFile());

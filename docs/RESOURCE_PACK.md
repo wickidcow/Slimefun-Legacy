@@ -37,7 +37,7 @@ For packs that select numeric models, these two separate files must stay synchro
 
 Minecraft clients receive only the ZIP. The YAML is never sent as the resource pack; Slimefun reads it on the server and applies the matching model IDs to item stacks.
 
-Slimefun Legacy retains the bundled non-zero mapping as a reference for explicit adoption and historical recovery. **All missing server mappings default to `0`**, including on a clean install and when an existing file lacks an entry. Existing saved zero and non-zero values are preserved. Pack delivery does not opt items into model metadata, even when the sender is enabled or a server uses ItemsAdder.
+Starting with v4.1.84, **genuinely fresh installations initialize the bundled numeric model IDs automatically**, including guide and UI mappings. This is done before templates are constructed, and only when there is no prior Slimefun configuration or storage evidence. Entries without a bundled mapping remain `0`. On existing installations, missing mappings still default to `0`, even if `item-models.yml` was deleted, and all existing saved zero and non-zero values are preserved. Pack delivery remains a separate opt-in; enabling the sender never changes model metadata on an established server. Fresh servers do not need Doctor to adopt the bundled numeric map before creating items.
 
 Resource packs can instead match an item's existing `slimefun:slimefun_item` identity using modern client component predicates. Such a pack does not require model-number adoption or a saved-item conversion. This requires a compatible pack and client; it does not retroactively fix mismatched metadata already on items. The companion pack preview must pass its own client testing before a stable release.
 
@@ -153,7 +153,7 @@ The official client pack is published separately at:
 
 `https://github.com/wickidcow/SFL_RP_Official/releases/latest/download/SlimefunLegacyRP.zip`
 
-For numeric packs, the client ZIP and the server-side `plugins/Slimefun/item-models.yml` mapping must stay synchronized. Slimefun Legacy bundles the matching non-zero model IDs, but existing zero mappings are preserved unless the owner explicitly adopts the pack through the guarded `enable-pack` Doctor workflow. Existing non-zero server customizations are preserved. The ID-pack preview described below uses existing item identities with mappings at zero.
+For numeric packs, the client ZIP and the server-side `plugins/Slimefun/item-models.yml` mapping must stay synchronized. Slimefun Legacy bundles the matching non-zero model IDs and seeds them on verified fresh installations, but existing zero mappings are preserved unless the owner explicitly adopts the pack through the guarded `enable-pack` Doctor workflow. Existing non-zero server customizations are preserved. The ID-pack preview described below uses existing item identities with mappings at zero.
 
 ## Slimefun Legacy release mirror
 
