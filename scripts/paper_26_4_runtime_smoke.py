@@ -104,7 +104,7 @@ def audit_log(output, expected, label, exit_code, forced):
             "result": "PASS", "exit_code": exit_code, "forced_kill": forced}
 
 
-def run_boot(root, java, expected, label):
+def run_boot(root, java, expected, label, addons=()):
     path = root / f"{label}.console.log"
     process = None
     forced = False
@@ -153,21 +153,65 @@ def run_boot(root, java, expected, label):
     result = audit_log(path.read_text(encoding="utf-8", errors="replace"),
                        expected, label, process.returncode, forced)
     result["log_sha256"] = sha(path)
+    if addons:
+        result["addon_enable_receipts"] = audit_addon_log(
+            path.read_text(encoding="utf-8", errors="replace"), addons)
     return result
 
 
-def execute(pin, launcher, core, root, java):
+def audit_addon_log(output, addons):
+    ready = READY.search(output)
+    require(ready is not None, "Missing addon boot readiness")
+    stop = output.find("Stopping server", ready.end())
+    require(stop >= 0, "Missing normal shutdown")
+    before_ready = output[:ready.start()]
+    before_stop = output[:stop]
+    after_stop = output[stop:]
+    receipts = {}
+    for addon in addons:
+        name, version = addon["name"], addon["version"]
+        key = re.escape(name)
+        exact_version = re.escape(version)
+        enable = rf"Enabling {key} v{exact_version}(?=\s|$)"
+        disable = rf"Disabling {key} v[^\s]+"
+        require(len(re.findall(enable, before_ready)) == 1
+                and len(re.findall(rf"Enabling {key} v[^\s]+", output)) == 1,
+                "Missing, duplicate or incorrect addon enable: " + name)
+        require(not re.search(disable, before_stop), "Addon disabled before normal STOP: " + name)
+        require(len(re.findall(rf"Disabling {key} v{exact_version}(?=\s|$)", after_stop)) == 1,
+                "Missing exact addon disable receipt: " + name)
+        receipts[name] = version
+    return receipts
+
+
+def check_installed_addons(plugins, addons):
+    expected = {"Slimefun.jar", *(addon["jar"] for addon in addons)}
+    require({p.name for p in plugins.glob("*.jar")} == expected,
+            "Installed addon JAR inventory changed")
+    for addon in addons:
+        require(sha(plugins / addon["jar"]) == addon["sha256"],
+                "Installed addon changed: " + addon["jar"])
+
+
+def execute(pin, launcher, core, root, java, *, addons=(), cohort=None):
     require(launcher.is_file() and sha(launcher) == pin["sha256"], "Wrong Paper launcher bytes")
     require(core.is_file(), "Missing candidate core")
     expected = core_version(core)
     root.mkdir(parents=True, exist_ok=False)
     report = {"scope": "EXPERIMENTAL_CORE_SMOKE_ONLY", "result": "FAIL", "pin": pin,
               "core_sha256": sha(core), "plugin_version": expected, "boots": {}}
+    if cohort is not None:
+        report["scope"] = "EXPERIMENTAL_44_ADDON_SMOKE_ONLY"
+        report["cohort"] = cohort
     try:
         shutil.copy2(launcher, root / "server.jar")
         plugins = root / "plugins"
         plugins.mkdir()
         shutil.copy2(core, plugins / "Slimefun.jar")
+        for addon in addons:
+            with (plugins / addon["jar"]).open("xb") as destination:
+                destination.write(addon["bytes"])
+        check_installed_addons(plugins, addons)
         metrics = plugins / "bStats"
         metrics.mkdir()
         (metrics / "config.yml").write_text("enabled: false\n", encoding="utf-8")
@@ -189,7 +233,9 @@ def execute(pin, launcher, core, root, java):
             (root / "bootstrap.log").read_text(encoding="utf-8", errors="replace"), pin)
         for label in ("first", "second"):
             require(sha(root / "server.jar") == pin["sha256"], "Launcher changed before " + label)
-            report["boots"][label] = run_boot(root, java, expected, label)
+            check_installed_addons(plugins, addons)
+            report["boots"][label] = run_boot(root, java, expected, label, addons)
+            check_installed_addons(plugins, addons)
             require(sha(root / "server.jar") == pin["sha256"], "Launcher changed after " + label)
             require(sha(plugins / "Slimefun.jar") == report["core_sha256"],
                     "Installed core changed after " + label)
