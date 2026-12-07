@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "scope": "experimental-44-repaired-replay",
+  "original_cohort_source": "29dee0c1838c156571919562d7f6b4d18c744510",
+  "original_negative": {
+    "run_id": 47722741731,
+    "artifact_id": 16018396445,
+    "sha256": "accc28314d06fec45943c5dff09b02803738f6b42409e4d863b4653f3ced769d"
+  },
+  "source_bundle": {
+    "core_source_commit": "5f711dd78e3db623f98f7966aa23f40a44be9807",
+    "bundle_sha256": "ac8b0a323c962a94f87225a90519a77508065194380f7ce6c8d124c2ed5208ca",
+    "core_sha256": "41e780372ebdad320751ed759499ef299d921d29fb291f686f1b0024a94ccc36"
+  },
+  "replacements": [
+    {
+      "repository": "wickidcow/SF_FluffyMachines",
+      "plugin": "FluffyMachines",
+      "old_version": "26.2.26",
+      "old_jar": "SF_FluffyMachines26.2.26.jar",
+      "old_sha256": "e60628ecde23b4149b386e7ab0b9ee5a684e105cb5fc9e396455218393d988a8",
+      "version": "26.2.27",
+      "jar": "SF_FluffyMachines26.2.27.jar",
+      "source": "be913ca63f1c9afabcc287ade9d9b5515f12b2b3",
+      "run_id": 47723698235,
+      "attempt": 1,
+      "artifact_id": null,
+      "sha256": null,
+      "size": null,
+      "parser_class": "io/ncbpfluffybear/fluffymachines/utils/MinecraftReleaseVersion.class",
+      "selection": "resolve-only-from-exact-successful-run"
+    },
+    {
+      "repository": "wickidcow/SF_JustEnoughGuide",
+      "plugin": "JustEnoughGuide",
+      "old_version": "2.1.76",
+      "old_jar": "SF_JustEnoughGuide2.1.76.jar",
+      "old_sha256": "03a4660bf81f95f3ce36bfbe3ddeb474785aec344e1125ddd28adb4a9b17528e",
+      "version": "2.1.76",
+      "jar": "SF_JustEnoughGuide2.1.76.jar",
+      "source": "7f6bb81d58a935267605533190a07b78c1672378",
+      "run_id": 47723702495,
+      "attempt": 1,
+      "artifact_id": 16018362987,
+      "sha256": "ff16b0df305ebc55d453073c89a54f09f14a6de812479c7a45ff19e451394697",
+      "size": 5391221,
+      "parser_class": "com/balugaq/jeg/utils/MinecraftReleaseVersion.class",
+      "selection": "exact-raw-artifact"
+    },
+    {
+      "repository": "wickidcow/SF_NetworksExp",
+      "plugin": "Networks",
+      "old_version": "1.0.70",
+      "old_jar": "SF_Networks1.0.70.jar",
+      "old_sha256": "c5cdedb21ca013bfde37e2b345255b725c95c7fde04a562e7942d5897ea9c436",
+      "version": "1.0.71",
+      "jar": "SF_Networks1.0.71.jar",
+      "source": "990bbeb9a4a09e675b1c03f4d20540c44cac0e3d",
+      "run_id": 47723705974,
+      "attempt": 1,
+      "artifact_id": 16018547081,
+      "sha256": "fb40091edb65c2f23194b8e2d5ab57ca7e9414df327cc31928114d2dfbf70acb",
+      "size": 1695183,
+      "parser_class": "com/balugaq/netex/api/enums/MinecraftReleaseVersion.class",
+      "selection": "exact-raw-artifact"
+    }
+  ]
+}
