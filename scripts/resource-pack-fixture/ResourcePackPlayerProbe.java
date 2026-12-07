@@ -734,7 +734,7 @@ final class ResourcePackPlayerProbe implements Listener {
 
     /** Exercise the actual guide copy helper on native custom-stack metadata and inventory admission. */
     private void verifyDetachedGuideDisplay() throws Exception {
-        var texturesConfig = new io.github.bakedlibs.dough.config.Config(
+        var texturesConfig = new io.github.thebusybiscuit.slimefun4.libraries.dough.config.Config(
                 plugin.getDataFolder().toPath().resolve("guide-display-model-fixture.yml").toFile(),
                 new org.bukkit.configuration.file.YamlConfiguration());
         texturesConfig.setValue("GPS_TRANSMITTER", 2200387);
