@@ -135,6 +135,54 @@ class InventoryLifecycleSafetyTest {
     }
 
     @Test
+    void blockMetadataWriteDeleteAndRewriteUseOneStableLocationQueueKey() {
+        data.setIsDataLoaded(true);
+        data.setData("energy-charge", "first");
+        data.removeData("energy-charge");
+        data.setData("energy-charge", "last");
+
+        var submissions = controller.metadataSubmissions;
+        assertEquals(3, submissions.size());
+        assertEquals(List.of(false, true, false), submissions.stream().map(MetadataSubmission::deletion).toList());
+        var expectedScope = new LocationKey(DataScope.NONE, location);
+        var key = submissions.getFirst().key();
+        assertEquals(java.util.Set.of(FieldKey.DATA_VALUE), key.getFields());
+        for (var submission : submissions) {
+            assertEquals(expectedScope, submission.scope());
+            assertTrue(submission.forceScope());
+            assertEquals(key, submission.key());
+            assertEquals(key.hashCode(), submission.key().hashCode());
+        }
+        assertEquals("last", data.getData("energy-charge"));
+    }
+
+    @Test
+    void delayedBlockMetadataKeyRemainsStableAcrossFlushAndSubsequentRemoval() {
+        data.setIsDataLoaded(true);
+        controller.setDelayedSavingEnable(true);
+        var looper = controller.createDelayedSavingLooper(0);
+        data.setData("energy-charge", "first");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        data.removeData("energy-charge");
+        data.setData("energy-charge", "last");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        assertEquals(2, controller.metadataSubmissions.size());
+        var first = controller.metadataSubmissions.getFirst();
+        var last = controller.metadataSubmissions.getLast();
+        assertEquals(first.key(), last.key());
+        assertEquals(first.key().hashCode(), last.key().hashCode());
+        assertFalse(last.deletion());
+        assertTrue(last.forceScope());
+        assertEquals("last", data.getData("energy-charge"));
+    }
+
+    @Test
     void failedReadPreventsDirectChunkRemovalBeforeCacheMutation() throws Exception {
         failBlockLoad();
         assertThrows(IllegalStateException.class, () -> chunk.removeBlockData(location));
@@ -435,9 +483,12 @@ class InventoryLifecycleSafetyTest {
         return field;
     }
 
+    private record MetadataSubmission(ScopeKey scope, RecordKey key, boolean forceScope, boolean deletion) {}
+
     private static final class RecordingController extends BlockDataController {
         final Store store;
         final List<RecordSet> writes = new ArrayList<>();
+        final List<MetadataSubmission> metadataSubmissions = new ArrayList<>();
         final List<RecordKey> deleted = new ArrayList<>();
         final List<RecordKey> directDeletes = new ArrayList<>();
         final List<Runnable> queued = new ArrayList<>();
@@ -496,6 +547,9 @@ class InventoryLifecycleSafetyTest {
                 ScopeKey scope, RecordKey key, RecordSet record, boolean serial) {
             if (key.getScope() == DataScope.UNIVERSAL_RECORD && beforeUniversalRecord != null)
                 beforeUniversalRecord.run();
+            if (key.getScope() == DataScope.BLOCK_DATA) {
+                metadataSubmissions.add(new MetadataSubmission(scope, key, serial, false));
+            }
             writes.add(record);
             return CompletableFuture.completedFuture(null);
         }
@@ -503,6 +557,9 @@ class InventoryLifecycleSafetyTest {
         @Override
         protected CompletableFuture<Void> scheduleDeleteTaskWithCompletion(
                 ScopeKey scope, RecordKey key, boolean serial) {
+            if (key.getScope() == DataScope.BLOCK_DATA) {
+                metadataSubmissions.add(new MetadataSubmission(scope, key, serial, true));
+            }
             deleted.add(key);
             return CompletableFuture.completedFuture(null);
         }

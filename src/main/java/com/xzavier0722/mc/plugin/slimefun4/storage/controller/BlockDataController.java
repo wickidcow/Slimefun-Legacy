@@ -1955,6 +1955,9 @@ public class BlockDataController extends ADataController {
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);
         reqKey.addCondition(FieldKey.LOCATION, blockData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
+        // Set and delete target the same persisted field. Build the complete key
+        // before indexing the delayed task, and keep it immutable afterwards.
+        reqKey.addField(FieldKey.DATA_VALUE);
         if (enableDelayedSaving) {
             scheduleDelayedUpdateTask(
                     new LinkedKey(scopeKey, reqKey),
@@ -1991,10 +1994,11 @@ public class BlockDataController extends ADataController {
     private void scheduleBlockDataUpdate(ScopeKey scopeKey, RecordKey reqKey, String lKey, String key, String val) {
         requireNoPendingUniversalMigration(lKey);
         if (val == null) {
-            scheduleDeleteTask(scopeKey, reqKey, false);
+            // Deletion must share the location queue with parent lifecycle mutations
+            // and field writes, not race them in a separate record-key queue.
+            scheduleDeleteTask(scopeKey, reqKey, true);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.LOCATION, lKey);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
