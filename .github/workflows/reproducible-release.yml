@@ -570,6 +570,20 @@ jobs:
           # Existing releases are immutable, even when their layout is unexpected.
           # Validate and fail closed; never delete, replace or normalize assets.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > assets-after.txt
+          ASSET_COUNT="$(wc -l < assets-after.txt | tr -d ' ')"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            if [[ "$ASSET_COUNT" -ne 5 ]]; then
+              echo "Expected exactly five v84 release assets; found ${ASSET_COUNT}." >&2
+              cat assets-after.txt >&2
+              exit 1
+            fi
+          else
+            if [[ "$ASSET_COUNT" -ne 4 ]]; then
+              echo "Expected exactly four release assets (Java core + addon bundle + player pack + unchanged server drop-in); found ${ASSET_COUNT}." >&2
+              cat assets-after.txt >&2
+              exit 1
+            fi
+          fi
           grep -Fxq "$CORE_JAR" assets-after.txt
           grep -Fxq "$BUNDLE" assets-after.txt
           grep -Fxq "$RESOURCE_PACK" assets-after.txt
@@ -578,7 +592,11 @@ jobs:
             grep -Fxq "$MODELS_PACK" assets-after.txt
           fi
           printf '%s\n' "${FILES[@]}" | sort > expected-assets.txt
-          cmp expected-assets.txt assets-after.txt
+          cmp expected-assets.txt assets-after.txt || {
+            echo "Published release asset names differ from the expected exact layout." >&2
+            cat assets-after.txt >&2
+            exit 1
+          }
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "$RUNNER_TEMP/published-java-assets.json"
           for file in "${FILES[@]}"; do
             local_sha="$(sha256sum "dist/$file" | awk '{print $1}')"
@@ -608,20 +626,6 @@ jobs:
             exit 1
           fi
 
-          ASSET_COUNT="$(wc -l < assets-after.txt | tr -d ' ')"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
-            if [[ "$ASSET_COUNT" -ne 5 ]]; then
-              echo "Expected exactly five v84 release assets; found ${ASSET_COUNT}." >&2
-              cat assets-after.txt >&2
-              exit 1
-            fi
-          else
-            if [[ "$ASSET_COUNT" -ne 4 ]]; then
-              echo "Expected exactly four release assets (Java core + addon bundle + player pack + unchanged server drop-in); found ${ASSET_COUNT}." >&2
-              cat assets-after.txt >&2
-              exit 1
-            fi
-          fi
 
           {
             echo '## Release asset layout'

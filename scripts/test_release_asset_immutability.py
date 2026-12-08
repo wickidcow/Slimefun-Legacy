@@ -89,6 +89,8 @@ class ReleaseAssetImmutability(unittest.TestCase):
             "CANONICAL_ADDON_BUNDLE": "SF_Addons_1.21.11-26.3.zip",
             "CANONICAL_RESOURCE_PACK": "SlimefunLegacyRP.zip",
             "CANONICAL_GEYSER_PACK": "SlimefunLegacyRP_Geyser.zip",
+            "V84_JAVA_PACK": "SlimefunLegacyRPv2.zip",
+            "V84_MODEL_PACK": "SlimefunRP-item-models-yml.zip",
             "GH_TOKEN": "fixture-only-no-network",
         }
         (self.root / "docs/releases/4.1.78.md").write_text("Fixture notes", encoding="utf-8")
@@ -137,8 +139,28 @@ class ReleaseAssetImmutability(unittest.TestCase):
     def assert_read_only(self, snapshot):
         self.assertEqual(snapshot, self.remote_snapshot(), "Published asset bytes or metadata changed")
         calls = [json.loads(line) for line in (self.root / "gh-calls.jsonl").read_text().splitlines()]
+        tag = "v" + self.env["LEGACY_ARTIFACT_VERSION"]
         for call in calls:
-            self.assertIn(call[:2], [["release", "view"], ["release", "download"], ["api", "repos/fixture/not-a-real-repository/releases/tags/v4.1.78"], ["api", "repos/fixture/not-a-real-repository/git/ref/heads/master"]])
+            self.assertIn(call[:2], [
+                ["release", "view"], ["release", "download"],
+                ["api", "repos/fixture/not-a-real-repository/releases/tags/" + tag],
+                ["api", "repos/fixture/not-a-real-repository/git/ref/heads/master"],
+            ])
+
+    def select_v84_fixture(self):
+        # Replace only synthetic test inputs; this is not a real release operation.
+        for folder in ("dist", "remote"):
+            for path in (self.root / folder).iterdir():
+                path.unlink()
+        self.env["LEGACY_ARTIFACT_VERSION"] = "4.1.84"
+        self.env["OUTPUT_NAME"] = "Slimefun-Legacy4.1.84.jar"
+        self.state["assets"] = []
+        for key in ("OUTPUT_NAME", "CANONICAL_ADDON_BUNDLE", "V84_JAVA_PACK",
+                    "V84_MODEL_PACK", "CANONICAL_GEYSER_PACK"):
+            name = self.env[key]
+            data = ("immutable v84 fixture: " + name).encode("utf-8")
+            (self.root / "dist" / name).write_bytes(data)
+            self.add_asset(name, data)
 
     def test_existing_release_and_obsolete_assets_are_untouched(self):
         self.add_asset("SFL_AddonsNDependencies.zip", b"original historical archive")
@@ -157,6 +179,45 @@ class ReleaseAssetImmutability(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assert_read_only(before)
         self.assertEqual(4, len(list((self.root / "verify-release-bytes").iterdir())))
+
+    def test_v84_exact_five_assets_pass_without_mutation(self):
+        self.select_v84_fixture()
+        before = self.remote_snapshot()
+        result = self.verify_assets()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assert_read_only(before)
+        self.assertEqual(5, len(list((self.root / "verify-release-bytes").iterdir())))
+
+    def test_v84_extra_asset_fails_before_downloading(self):
+        self.select_v84_fixture()
+        self.add_asset("operator-notes.txt", b"preserve this extra published file")
+        before = self.remote_snapshot()
+        result = self.verify_assets()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Expected exactly five v84 release assets", result.stderr)
+        self.assert_read_only(before)
+        self.assertFalse((self.root / "verify-release-bytes").exists())
+
+    def test_v84_same_count_wrong_pack_is_refused(self):
+        self.select_v84_fixture()
+        removed = self.env["V84_JAVA_PACK"]
+        self.state["assets"] = [row for row in self.state["assets"] if row["name"] != removed]
+        (self.root / "remote" / removed).unlink()
+        self.add_asset(self.env["CANONICAL_RESOURCE_PACK"], b"historical pack")
+        before = self.remote_snapshot()
+        result = self.verify_assets()
+        self.assertNotEqual(0, result.returncode)
+        self.assert_read_only(before)
+        self.assertFalse((self.root / "verify-release-bytes").exists())
+
+    def test_v84_wrong_model_download_is_refused_without_mutation(self):
+        self.select_v84_fixture()
+        (self.root / "remote" / self.env["V84_MODEL_PACK"]).write_bytes(b"different model ZIP")
+        before = self.remote_snapshot()
+        result = self.verify_assets()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Published Java release bytes changed", result.stderr)
+        self.assert_read_only(before)
 
     def test_extra_custom_asset_fails_without_mutation(self):
         self.add_asset("operator-notes.txt", b"keep this exact published file")
