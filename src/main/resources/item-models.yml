@@ -1,8 +1,8 @@
 # Slimefun Legacy v4.1.84 - Java resource pack v2 reference mapping
 # Candidate: publish only with the exact matching approved core and Java pack.
-# Existing servers: use Doctor enable-pack; do NOT blindly overwrite your live configuration.
+# Existing servers: use Doctor resource-pack refresh; do NOT blindly overwrite your live configuration.
 # Unlisted IDs use the core default behavior. Existing nonzero custom values are preserved by Doctor.
-# Java pack SHA-256: 225b62a8ee1c02386a02b50435719a2ce5eeb069a9633909dbe87401d13a131d
+# Java pack SHA-256: 45006a2bcaf99655826b1c7281f45465ab81dfcd79debd335ac5afaea45ff6ff
 
 SLIMEFUN_GUIDE: 2200001
 _UI_BACKGROUND: 2200002
@@ -2441,7 +2441,7 @@ IE_INFINITY_CHESTPLATE: 2302048
 IE_INFINITY_LEGGINGS: 2302060
 IE_INFINITY_BOOTS: 2302042
 IE_INFINITY_SHIELD: 2302070
-IE_INFINITY_SWORD: 2305143
+IE_INFINITY_SWORD: 2302210
 IE_INFINITY_BOW: 2302044
 IE_INFINITY_CROSSBOW: 2302050
 IE_INFINITY_WORKBENCH: 2302074

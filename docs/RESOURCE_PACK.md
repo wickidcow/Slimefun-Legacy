@@ -263,7 +263,10 @@ It preserves resource-pack delivery settings, changes only missing/recognized fi
 values, and does not replace items, reset quantities, change material, or remove other metadata.
 The same registered Slimefun ID, correct material, current canonical template, and exact paired
 mapping must match. Unknown custom nonzero values are preserved and reported. The historical
-allowlist covers the 105 differing IE2 IDs from the supplied earlier numeric reference, not arbitrary IDs.
+allowlist covers the 105 differing IE2 IDs from the supplied earlier numeric reference and the explicit
+Infinity Sword alias `2305143` → `2302210` (106 entries total), not arbitrary IDs. Supreme Sword
+retains `2201900`; the paired Java/Bedrock selectors support both Infinity numbers with separate
+Supreme artwork. Existing custom values remain protected.
 Future join and chunk-load updates reuse the journaled storage traversal, including ordinary loaded
 inventories, persisted Slimefun inventories/backpacks, and supported nested containers. Offline players
 and unloaded vanilla chunks are deferred until loaded; unsupported addon-private storage, unresolved

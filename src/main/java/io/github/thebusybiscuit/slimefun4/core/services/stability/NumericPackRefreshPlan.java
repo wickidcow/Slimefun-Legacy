@@ -17,7 +17,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 /** Exact, immutable numeric migration policy; never infer an old ID from a numeric range. */
 record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer> previous, String fingerprint) {
     // Advance only together with the approved release pack/reference map.
-    static final String V84_MAP_SHA256 = "9addb861ee39fbcd20cae2e0fec11ad657405ccca6d0183dcff220669424f0f1";
+    static final String V84_MAP_SHA256 = "f97d75b33b1348d41acc26a8899d724d2ecc18364156fd027f623999c1dd3836";
 
     NumericPackRefreshPlan {
         targets = Map.copyOf(targets);

@@ -418,6 +418,25 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void bundledNumericRefreshPlanKeepsInfinityAndSupremeModelsDistinct() throws IOException {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        Assertions.assertEquals(2585, plan.targets().size());
+        Assertions.assertEquals(106, plan.previous().size());
+        Assertions.assertEquals(2302210, plan.targets().get("IE_INFINITY_SWORD").intValue());
+        Assertions.assertEquals(2201900, plan.targets().get("SUPREME_SWORD_SUPREME").intValue());
+        Assertions.assertEquals(2305143, plan.previous().get("IE_INFINITY_SWORD").intValue());
+        Assertions.assertTrue(plan.isPrevious("IE_INFINITY_SWORD", 2305143.0f));
+        Assertions.assertFalse(plan.isPrevious("IE_INFINITY_SWORD", 2305144.0f));
+        Assertions.assertFalse(plan.isPrevious("SUPREME_SWORD_SUPREME", 2305143.0f));
+        Assertions.assertTrue(plan.allowsConfig("IE_INFINITY_SWORD", 2305143, false));
+        Assertions.assertFalse(plan.allowsConfig("IE_INFINITY_SWORD", 2305143, true));
+        Assertions.assertTrue(plan.allowsConfig("IE_INFINITY_SWORD", 2302210, true));
+        Assertions.assertFalse(plan.allowsConfig("IE_INFINITY_SWORD", 2201900, false));
+        Assertions.assertFalse(plan.allowsConfig("IE_INFINITY_SWORD", 99123, false));
+        Assertions.assertTrue(plan.fingerprint().startsWith(NumericPackRefreshPlan.V84_MAP_SHA256 + ":"));
+    }
+
+    @Test
     void numericRefreshScanAndRestartBarrierNeverRewrite() {
         NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
                 Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
