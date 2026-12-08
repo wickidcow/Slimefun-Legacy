@@ -1,0 +1,105 @@
+name: Paper 26.4 Final Minecraft Diagnostic
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-final-diagnostic.yml'
+      - 'scripts/resolve_paper_26_4_final.py'
+      - 'scripts/test_resolve_paper_26_4_final.py'
+      - 'scripts/paper_26_4_runtime_smoke.py'
+      - 'scripts/test_paper_26_4_runtime_smoke.py'
+      - 'scripts/runtime_download.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-264-final-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  final-diagnostic:
+    name: Exact final Minecraft 26.4 API and two native core boots
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest scripts.test_resolve_paper_26_4_final scripts.test_paper_26_4_runtime_smoke -v
+          python3 -O -m unittest scripts.test_resolve_paper_26_4_final scripts.test_paper_26_4_runtime_smoke -v
+      - name: Resolve exact final-version server and API metadata before building
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          source scripts/runtime_download.sh
+          runtime_download 'https://fill.papermc.io/v3/projects/paper/versions/26.4/builds' candidate/builds.json
+          runtime_download 'https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml' candidate/maven-metadata.xml
+          python3 scripts/resolve_paper_26_4_final.py \
+            --builds candidate/builds.json --maven candidate/maven-metadata.xml --pin candidate/paper-pin.json
+          cat candidate/paper-pin.json
+      - name: Build baseline API core and preserve exact artifact
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun.jar > candidate/core.sha256
+      - name: Compile and test recognition against exact final-version API
+        run: |
+          set -euo pipefail
+          API="$(jq -er '.api_coordinate' candidate/paper-pin.json)"
+          [[ "$API" =~ ^26\.4\.build\.[0-9]+(-alpha|-beta|-stable)?$ ]]
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/final-api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
+          sha256sum --check --strict candidate/core.sha256
+      - name: Run exact launcher and strict native shutdown checks twice
+        run: |
+          set -euo pipefail
+          PIN=candidate/paper-pin.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -er '.url' "$PIN")" candidate/paper.jar
+          test "$(stat -c %s candidate/paper.jar)" -eq "$(jq -er '.launcher_bytes' "$PIN")"
+          printf '%s  %s\n' "$(jq -er '.sha256' "$PIN")" candidate/paper.jar | sha256sum --check --strict
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from scripts.paper_26_4_runtime_smoke import execute
+          # The historical runner's smoke scope stays diagnostic even if
+          # upstream has a stable build. No publication or support promotion.
+          pin = json.loads(Path("candidate/paper-pin.json").read_text())
+          execute(pin, Path("candidate/paper.jar").resolve(), Path("candidate/Slimefun.jar").resolve(),
+                  Path(os.environ["RUNNER_TEMP"]) / "paper264-final-diagnostic", "java")
+          PY
+          sha256sum --check --strict candidate/core.sha256
+      - name: Retain metadata, exact source and core-only diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper264-final-diagnostic-evidence
+          path: |
+            candidate/*.json
+            candidate/*.log
+            candidate/*.txt
+            candidate/*.xml
+            candidate/core.sha256
+            ${{ runner.temp }}/paper264-final-diagnostic/*.log
+            ${{ runner.temp }}/paper264-final-diagnostic/evidence.json
+          if-no-files-found: warn
