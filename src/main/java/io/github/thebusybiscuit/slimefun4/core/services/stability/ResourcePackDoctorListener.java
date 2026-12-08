@@ -156,7 +156,7 @@ final class ResourcePackDoctorListener implements Listener {
         }
         for (Entity entity : event.getEntities()) {
             if (entity instanceof ItemFrame) {
-                Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+                Slimefun.getSchedulerService().runForLater(entity, () -> inspectEntity(entity), 1L);
             }
         }
     }

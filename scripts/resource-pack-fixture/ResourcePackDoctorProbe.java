@@ -389,7 +389,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Location location = new Location(world, x + 0.5, 81.5, z + 0.5);
         ItemStack display = expected("old-0");
         display.setAmount(1);
-        ItemFrame frame = world.spawn(location, glow ? GlowItemFrame.class : ItemFrame.class, entity -> {
+        Class<? extends ItemFrame> frameType = glow ? GlowItemFrame.class : ItemFrame.class;
+        ItemFrame frame = world.spawn(location, frameType, entity -> {
             entity.setFacingDirection(BlockFace.SOUTH, true);
             entity.setFixed(true);
             entity.setVisible(false);
