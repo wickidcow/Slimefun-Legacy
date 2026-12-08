@@ -189,6 +189,101 @@ class PersistedItemStorageMaintenanceTest {
     }
 
     @Test
+    void ownerBoundRewriteDoesNotCountAnUnacknowledgedPersistedValue() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", new byte[] {0, -1, 42});
+        fixture.values.put("1", "legacy text envelope");
+        var requests = fixture.ownedRequests();
+        fixture.ignoredWrites = Set.of(2);
+
+        var result = fixture.maintenance.rewriteOwned(requests);
+
+        assertEquals(0, result.rewritten());
+        assertEquals(1, result.failures());
+        assertTrue(result.rollbackComplete());
+        assertArrayEquals(new byte[] {0, -1, 42}, (byte[]) fixture.values.get("0"));
+        assertEquals("legacy text envelope", fixture.values.get("1"));
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
+    void ownerBoundRollbackMustBeVerifiedIndependently() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "original first");
+        fixture.values.put("1", "original second");
+        var requests = fixture.ownedRequests();
+        fixture.ignoredWrites = Set.of(2, 3);
+
+        var result = fixture.maintenance.rewriteOwned(requests);
+
+        assertEquals(0, result.rewritten());
+        assertEquals(1, result.failures());
+        assertFalse(result.rollbackComplete());
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+        assertEquals("original second", fixture.values.get("1"));
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
+    void ownerBoundRollbackPreservesAnUnrelatedObservedValue() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "original first");
+        fixture.values.put("1", "original second");
+        var requests = fixture.ownedRequests();
+        fixture.foreignWrite = 2;
+
+        var result = fixture.maintenance.rewriteOwned(requests);
+
+        assertEquals(0, result.rewritten());
+        assertEquals(1, result.failures());
+        assertFalse(result.rollbackComplete());
+        assertEquals("original first", fixture.values.get("0"));
+        assertEquals("independent value", fixture.values.get("1"));
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
+    void ownerBoundReadbackDoesNotRestoreIntoAReplacedOwner() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "original first");
+        var requests = fixture.ownedRequests();
+        fixture.replaceOwnerAfterWrite = 1;
+
+        var result = fixture.maintenance.rewriteOwned(requests);
+
+        assertEquals(0, result.rewritten());
+        assertEquals(1, result.failures());
+        assertFalse(result.rollbackComplete());
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+        assertEquals(List.of("REPLACED"), fixture.universalParents);
+        assertEquals(1, fixture.writes);
+    }
+
+    @Test
+    void ownerBoundRollbackAcceptsRestorationEvenIfAcknowledgementThrows() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "original first");
+        fixture.values.put("1", "original second");
+        var requests = fixture.ownedRequests();
+        fixture.ignoredWrites = Set.of(2);
+        fixture.failAfterWrite = 3;
+
+        var result = fixture.maintenance.rewriteOwned(requests);
+
+        assertEquals(0, result.rewritten());
+        assertEquals(1, result.failures());
+        assertTrue(result.rollbackComplete());
+        assertEquals("original first", fixture.values.get("0"));
+        assertEquals("original second", fixture.values.get("1"));
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
     void coldCachedRowsAreCountedWithoutBecomingRewriteCandidates() {
         var fixture = new Fixture();
         fixture.universalParents = List.of("NETWORK_STORAGE");
@@ -232,7 +327,8 @@ class PersistedItemStorageMaintenanceTest {
         List<String> universalParents = List.of();
         List<String> blockParents = List.of();
         Set<SlimefunUniversalData> loaded = Set.of();
-        int writes, reads, failAfterWrite;
+        int writes, reads, failAfterWrite, foreignWrite, replaceOwnerAfterWrite;
+        Set<Integer> ignoredWrites = Set.of();
         boolean idle = true;
 
         @Override
@@ -296,6 +392,7 @@ class PersistedItemStorageMaintenanceTest {
             boolean block = key.getScope() == DataScope.BLOCK_INVENTORY;
             FieldKey ownerField = block ? FieldKey.LOCATION : FieldKey.UNIVERSAL_UUID;
             Map<String, Object> target = block ? blockValues : values;
+            int attempt = ++writes;
             if (key.getFields().contains(FieldKey.INVENTORY_ITEM)) {
                 assertEquals(2, key.getConditions().size());
                 assertTrue(key.getConditions().stream()
@@ -304,11 +401,16 @@ class PersistedItemStorageMaintenanceTest {
                 assertTrue(key.getConditions().stream()
                         .anyMatch(condition -> condition.getFirstValue() == FieldKey.INVENTORY_SLOT
                                 && slot.equals(condition.getSecondValue())));
-                target.put(slot, copy);
+                if (!ignoredWrites.contains(attempt)) target.put(slot, copy);
             } else {
-                target.putIfAbsent(slot, copy);
+                if (!ignoredWrites.contains(attempt)) target.putIfAbsent(slot, copy);
             }
-            if (++writes == failAfterWrite) throw new IllegalStateException("Write committed, acknowledgement failed");
+            if (attempt == foreignWrite) target.put(slot, "independent value");
+            if (attempt == replaceOwnerAfterWrite) {
+                if (block) blockParents = List.of("REPLACED");
+                else universalParents = List.of("REPLACED");
+            }
+            if (attempt == failAfterWrite) throw new IllegalStateException("Write committed, acknowledgement failed");
         }
 
         List<PersistedItemStorageMaintenance.OwnedRewriteRequest> ownedRequests() {

@@ -212,10 +212,7 @@ public final class PersistedItemStorageMaintenance {
             List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners) {
         Map<InventoryOwner, String> currentOwners =
                 expectedOwners == null ? Map.of() : readInventoryOwnerIds();
-        Map<String, PersistedItemRecord> live = new HashMap<>();
-        for (PersistedItemRecord record : readAllItemsIncludingLoaded()) {
-            live.put(record.identity(), record);
-        }
+        Map<String, PersistedItemRecord> live = readPersistedRows(expectedOwners != null);
 
         Set<String> loadedBlocks = loadedBlockKeys();
         Set<String> loadedUniversal = loadedUniversalKeys();
@@ -223,6 +220,7 @@ public final class PersistedItemStorageMaintenance {
         int loaded = 0;
         int missing = 0;
         List<PersistedItemRecord> applied = new ArrayList<>();
+        Map<String, StoredItemValue> intended = new HashMap<>();
 
         try {
             for (RewriteRequest request : requests) {
@@ -249,10 +247,28 @@ public final class PersistedItemStorageMaintenance {
 
                 applied.add(current);
                 // An adapter may commit before its acknowledgement throws.
+                if (expectedOwners != null) {
+                    intended.put(current.identity(), request.replacement());
+                }
                 writeValue(current, request.replacement());
+            }
+            if (expectedOwners != null && !applied.isEmpty()) {
+                Map<String, PersistedItemRecord> verified = readEligibleOwnedRows(expectedOwners);
+                for (PersistedItemRecord original : applied) {
+                    PersistedItemRecord observed = verified.get(original.identity());
+                    if (observed == null
+                            || !intended.get(original.identity()).sameValue(observed.storedValue())) {
+                        throw new IllegalStateException("Owner-bound inventory write could not be verified: "
+                                + original.identity());
+                    }
+                }
             }
             return new RewriteSummary(false, applied.size(), stale, loaded, missing, 0, true);
         } catch (RuntimeException | LinkageError failure) {
+            if (expectedOwners != null) {
+                boolean restored = restoreOwnedWrites(applied, intended, expectedOwners);
+                return new RewriteSummary(false, 0, stale, loaded, missing, 1, restored);
+            }
             boolean rollbackComplete = true;
             for (int i = applied.size() - 1; i >= 0; i--) {
                 PersistedItemRecord original = applied.get(i);
@@ -263,6 +279,75 @@ public final class PersistedItemStorageMaintenance {
                 }
             }
             return new RewriteSummary(false, 0, stale, loaded, missing, 1, rollbackComplete);
+        }
+    }
+
+    /** Read once per batch, rejecting ambiguous rows on the owner-bound path. */
+    private Map<String, PersistedItemRecord> readPersistedRows(boolean requireUnique) {
+        Map<String, PersistedItemRecord> rows = new HashMap<>();
+        Set<String> ambiguous = new HashSet<>();
+        for (PersistedItemRecord row : readAllItemsIncludingLoaded()) {
+            String id = row.identity();
+            if (requireUnique && (ambiguous.contains(id) || rows.containsKey(id))) {
+                rows.remove(id);
+                ambiguous.add(id);
+            } else {
+                rows.put(id, row);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * Verify the persisted value, saved owner and uncached status together while
+     * the controller gates remain held. An absent or ambiguous row is not proof
+     * of either publication or rollback.
+     */
+    private Map<String, PersistedItemRecord> readEligibleOwnedRows(Map<String, String> expectedOwners) {
+        Map<InventoryOwner, String> owners = readInventoryOwnerIds();
+        Map<String, PersistedItemRecord> rows = readPersistedRows(true);
+        Set<String> blocks = loadedBlockKeys();
+        Set<String> universal = loadedUniversalKeys();
+        rows.entrySet().removeIf(entry -> !expectedOwners.containsKey(entry.getKey())
+                || !Objects.equals(expectedOwners.get(entry.getKey()),
+                        owners.get(InventoryOwner.of(entry.getValue())))
+                || isLoaded(entry.getValue(), blocks, universal));
+        return rows;
+    }
+
+    private boolean restoreOwnedWrites(
+            List<PersistedItemRecord> attempted,
+            Map<String, StoredItemValue> intended,
+            Map<String, String> expectedOwners) {
+        if (attempted.isEmpty()) return true;
+        try {
+            Map<String, PersistedItemRecord> observed = readEligibleOwnedRows(expectedOwners);
+            for (int i = attempted.size() - 1; i >= 0; i--) {
+                PersistedItemRecord original = attempted.get(i);
+                PersistedItemRecord current = observed.get(original.identity());
+                // Preserve a missing, replaced or independently changed row.
+                // An unchanged row needs no write, even if its setter threw.
+                if (current == null || original.storedValue().sameValue(current.storedValue())
+                        || !intended.get(original.identity()).sameValue(current.storedValue())) {
+                    continue;
+                }
+                try {
+                    writeValue(original, original.storedValue());
+                } catch (RuntimeException | LinkageError rollbackFailure) {
+                    // The adapter may restore the value and then throw. Only
+                    // the final independent readback establishes restoration.
+                }
+            }
+            Map<String, PersistedItemRecord> verified = readEligibleOwnedRows(expectedOwners);
+            for (PersistedItemRecord original : attempted) {
+                PersistedItemRecord current = verified.get(original.identity());
+                if (current == null || !original.storedValue().sameValue(current.storedValue())) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (RuntimeException | LinkageError readbackFailure) {
+            return false;
         }
     }
 
