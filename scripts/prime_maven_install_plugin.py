@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prime pinned Maven install, resources and compiler plugins once per workflow.
+"""Prime pinned Maven install, resources, compiler and antrun plugins once per workflow.
 
 Only Central-resolved dependency files from a new isolated repository are
 shared. No addon, candidate core, Maven settings, or prior-run cache is shared.
@@ -29,6 +29,8 @@ RESOURCES_PLUGIN = "org/apache/maven/plugins/maven-resources-plugin/3.5.0/maven-
 RESOURCES_GOAL = "org.apache.maven.plugins:maven-resources-plugin:3.5.0:resources"
 COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.16.0/maven-compiler-plugin-3.16.0"
 COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile"
+ANTRUN_PLUGIN = "org/apache/maven/plugins/maven-antrun-plugin/3.1.0/maven-antrun-plugin-3.1.0"
+ANTRUN_GOAL = "org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run"
 MAX_FILES = 4096
 MAX_BYTES = 256 * 1024 * 1024
 CENTRAL = "https://repo.maven.apache.org/maven2/"
@@ -87,6 +89,8 @@ def inventory(repo):
             "Pinned Maven resources plugin not in seed")
     require(COMPILER_PLUGIN + ".jar" in entries and COMPILER_PLUGIN + ".pom" in entries,
             "Pinned Maven compiler plugin not in seed")
+    require(ANTRUN_PLUGIN + ".jar" in entries and ANTRUN_PLUGIN + ".pom" in entries,
+            "Pinned Maven antrun plugin not in seed")
     return entries
 
 
@@ -198,6 +202,22 @@ def prime(output):
             code = stream_maven_command(compiler_command, cwd=work, env=dict(os.environ), log=log)
         require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
                 "Pinned Maven compiler plugin bootstrap failed")
+        # MilitaryArsenal's next failure was Central 429 resolving antrun 3.1.0.
+        # Exercise a real Ant target in the disposable project, not a metadata fetch.
+        synthetic_target = '<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>' \
+            '<artifactId>maven-antrun-plugin</artifactId><version>3.1.0</version>' \
+            '<configuration><target><mkdir dir="${project.build.directory}"/>' \
+            '<echo file="${project.build.directory}/antrun-proof.txt" message="SFL Ant seed proof"/>' \
+            '</target></configuration></plugin></plugins></build>'
+        original_pom = pom.read_text(encoding="utf-8")
+        require(original_pom.count("</project>") == 1, "Unexpected synthetic POM")
+        pom.write_text(original_pom.replace("</project>", synthetic_target + "</project>"), encoding="utf-8")
+        proof = work / "target/antrun-proof.txt"
+        ant_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [ANTRUN_GOAL]
+        with (output / "antrun-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(ant_command, cwd=work, env=dict(os.environ), log=log)
+        require(code == 0 and proof.is_file() and proof.read_text(encoding="utf-8").strip() == "SFL Ant seed proof",
+                "Pinned Maven antrun plugin bootstrap failed")
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -231,9 +251,17 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
                 "Maven compiler plugin seed does not work offline")
+        require(not proof.exists(), "Stale synthetic Ant proof")
+        offline_ant = [part if not part.startswith("-Dmaven.repo.local=")
+                       else "-Dmaven.repo.local=" + str(validation) for part in ant_command]
+        offline_ant.insert(1, "-o")
+        with (output / "antrun-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_ant, cwd=work, env=dict(os.environ), log=log, max_attempts=1)
+        require(code == 0 and proof.is_file() and proof.read_text(encoding="utf-8").strip() == "SFL Ant seed proof",
+                "Maven antrun plugin seed does not work offline")
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 3, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
-                    "compiler_goal": COMPILER_GOAL, "files": entries},
+        json.dumps({"schema": 4, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+                    "compiler_goal": COMPILER_GOAL, "antrun_goal": ANTRUN_GOAL, "files": entries},
                    sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(entries)} verified Central dependency files")
 
@@ -243,9 +271,10 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 3 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 4 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
-            and manifest.get("compiler_goal") == COMPILER_GOAL,
+            and manifest.get("compiler_goal") == COMPILER_GOAL
+            and manifest.get("antrun_goal") == ANTRUN_GOAL,
             "Incorrect Maven seed schema or plugin version")
     repo = seed / "repository"
     entries = inventory(repo)
