@@ -31,6 +31,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.GlowItemFrame;
@@ -323,6 +324,97 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(2, backups.get());
         Assertions.assertEquals(2L, report.getItemModelRepairs());
         Assertions.assertEquals(1L, report.getItemModelConflicts());
+    }
+
+    @Test
+    void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of("accept", "ignore", "throw-before", "throw-after")) {
+            ItemStack original = modeled(this.item(), 2305060.0f);
+            AtomicReference<ItemStack> live = new AtomicReference<>(original);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                        return switch (method.getName()) {
+                            case "getHolder", "getLocation" -> null;
+                            case "getSize" -> 1;
+                            case "getItem" -> live.get();
+                            case "setItem" -> {
+                                int attempt = writes.incrementAndGet();
+                                if (mode.equals("throw-before")) throw new IllegalStateException("rejected");
+                                if (!mode.equals("ignore")) live.set((ItemStack) args[1]);
+                                if (mode.equals("throw-after") && attempt == 1) {
+                                    throw new IllegalStateException("installed, then rejected");
+                                }
+                                yield null;
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    });
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true, (identity, backup) -> {
+                Assertions.assertEquals("numeric-test:0", identity);
+                Assertions.assertEquals(List.of(2305060.0f),
+                        live.get().getItemMeta().getCustomModelDataComponent().getFloats());
+                Assertions.assertEquals(original, backup);
+                backups.incrementAndGet();
+            }, new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            boolean accepted = mode.equals("accept");
+            Assertions.assertEquals(accepted, executor.inspectInventory(inventory, report, "numeric-test"), mode);
+            Assertions.assertEquals(1, backups.get(), mode);
+            Assertions.assertEquals(mode.equals("throw-after") ? 2 : 1, writes.get(), mode);
+            Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
+            Assertions.assertEquals(accepted ? 1L : 0L, report.getItemModelRepairs(), mode);
+            Assertions.assertEquals(accepted ? 0L : 1L, report.getFailures(), mode);
+            Assertions.assertEquals(List.of(accepted ? 2200080.0f : 2305060.0f),
+                    live.get().getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+            Assertions.assertEquals(32, live.get().getAmount(), mode);
+            Assertions.assertEquals(original.getItemMeta().getPersistentDataContainer(),
+                    live.get().getItemMeta().getPersistentDataContainer(), mode);
+            Assertions.assertEquals(List.of(2305060.0f),
+                    original.getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+        }
+    }
+
+    @Test
+    void numericRefreshDoesNotOverwriteSlotChangedDuringJournalWrite() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack original = modeled(this.item(), 2305060.0f);
+        ItemStack replacement = new ItemStack(Material.DIAMOND, 7);
+        AtomicReference<ItemStack> live = new AtomicReference<>(original);
+        AtomicInteger writes = new AtomicInteger();
+        Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                    return switch (method.getName()) {
+                        case "getHolder", "getLocation" -> null;
+                        case "getSize" -> 1;
+                        case "getItem" -> live.get();
+                        case "setItem" -> {
+                            writes.incrementAndGet();
+                            live.set((ItemStack) args[1]);
+                            yield null;
+                        }
+                        default -> throw new UnsupportedOperationException(method.getName());
+                    };
+                });
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
+                (identity, backup) -> live.set(replacement), new ItemModelEnableExecutor(true, plan));
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectInventory(inventory, report, "numeric-test"));
+        Assertions.assertSame(replacement, live.get());
+        Assertions.assertEquals(0, writes.get());
+        Assertions.assertEquals(1L, report.getItemModelCandidates());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+        Assertions.assertEquals(1L, report.getFailures());
+        Assertions.assertEquals(List.of(2305060.0f),
+                original.getItemMeta().getCustomModelDataComponent().getFloats());
     }
 
     @Test
