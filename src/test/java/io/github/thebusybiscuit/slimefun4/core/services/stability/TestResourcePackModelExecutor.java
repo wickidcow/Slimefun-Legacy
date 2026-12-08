@@ -513,6 +513,48 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void numericNestedMetaRejectsIgnoredOrRejectedOuterSetters() {
+        ItemStack bundle = new ItemStack(Material.BUNDLE);
+        BundleMeta before = (BundleMeta) bundle.getItemMeta();
+        before.setItems(List.of(new ItemStack(Material.IRON_INGOT, 3)));
+        bundle.setItemMeta(before);
+        BundleMeta expected = (BundleMeta) bundle.getItemMeta();
+        expected.setItems(List.of(new ItemStack(Material.IRON_INGOT, 5)));
+        for (boolean ignore : List.of(false, true)) {
+            ItemStack rejected = new ItemStack(Material.BUNDLE) {
+                {
+                    super.setItemMeta(before);
+                }
+
+                @Override
+                public boolean setItemMeta(ItemMeta meta) {
+                    return ignore;
+                }
+            };
+            Assertions.assertThrows(IllegalStateException.class,
+                    () -> ItemModelEnableExecutor.publishNumericNestedMeta(rejected, expected));
+            Assertions.assertEquals(3, ((BundleMeta) rejected.getItemMeta()).getItems().getFirst().getAmount());
+        }
+        ItemModelEnableExecutor.publishNumericNestedMeta(bundle, expected);
+        Assertions.assertEquals(5, ((BundleMeta) bundle.getItemMeta()).getItems().getFirst().getAmount());
+    }
+
+    @Test
+    void numericNestedContentsPreserveOrderQuantityAndEmptySlots() {
+        ItemStack first = modeled(this.item(), 2305060.0f);
+        ItemStack second = new ItemStack(Material.DIAMOND, 3);
+        var expected = java.util.Arrays.asList(first, null, second);
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(first.clone(), new ItemStack(Material.AIR), second.clone()), 1));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(second, null, first), 1));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(first, second, null), 1));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(first, null, new ItemStack(Material.DIAMOND, 2)), 1));
+    }
+
+    @Test
     void bundledNumericRefreshPlanKeepsInfinityAndSupremeModelsDistinct() throws IOException {
         NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
         Assertions.assertEquals(2585, plan.targets().size());

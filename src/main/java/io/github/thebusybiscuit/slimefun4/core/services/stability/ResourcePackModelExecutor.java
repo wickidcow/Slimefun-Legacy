@@ -3,6 +3,8 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -10,6 +12,7 @@ import java.util.function.Supplier;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
 import org.bukkit.Location;
+import org.bukkit.block.Container;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
@@ -17,6 +20,9 @@ import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.BundleMeta;
+import org.bukkit.inventory.meta.ItemMeta;
 
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
@@ -123,16 +129,58 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     // Keep the native equality check and explicitly compare all model lanes;
     // a legacy or incomplete ItemMeta implementation must not report a false success.
     static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {
-        if (actual == null || !expected.equals(actual)) return false;
-        var first = expected.getItemMeta();
-        var second = actual.getItemMeta();
-        if (first == null || second == null) return Objects.equals(first, second);
+        return sameNumericSlot(expected, actual, 0);
+    }
+
+    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
+        return actual != null && expected.equals(actual)
+                && sameNumericMeta(expected.getItemMeta(), actual.getItemMeta(), depth);
+    }
+
+    static boolean sameNumericMeta(@Nullable ItemMeta first, @Nullable ItemMeta second, int depth) {
+        if (!Objects.equals(first, second)) return false;
+        if (first == null) return true;
         var firstModel = first.getCustomModelDataComponent();
         var secondModel = second.getCustomModelDataComponent();
-        return firstModel.getFloats().equals(secondModel.getFloats())
-                && firstModel.getFlags().equals(secondModel.getFlags())
-                && firstModel.getStrings().equals(secondModel.getStrings())
-                && firstModel.getColors().equals(secondModel.getColors());
+        if (!firstModel.getFloats().equals(secondModel.getFloats())
+                || !firstModel.getFlags().equals(secondModel.getFlags())
+                || !firstModel.getStrings().equals(secondModel.getStrings())
+                || !firstModel.getColors().equals(secondModel.getColors())) return false;
+        // Native equality above still applies beyond the supported traversal
+        // depth; never recursively inspect an unbounded nested payload.
+        if (depth >= ItemModelEnableExecutor.MAX_CONTAINER_DEPTH) return true;
+        if (first instanceof BundleMeta bundle) {
+            return second instanceof BundleMeta other
+                    && sameNumericContents(bundle.getItems(), other.getItems(), depth + 1);
+        }
+        if (first instanceof BlockStateMeta block && block.hasBlockState()
+                && block.getBlockState() instanceof Container container) {
+            if (!(second instanceof BlockStateMeta other) || !other.hasBlockState()
+                    || !(other.getBlockState() instanceof Container otherContainer)) return false;
+            boolean firstLoot = DoctorPhysicalInventoryAccess.hasAttachedLootTable(container);
+            boolean secondLoot = DoctorPhysicalInventoryAccess.hasAttachedLootTable(otherContainer);
+            if (firstLoot || secondLoot) return firstLoot == secondLoot;
+            return sameNumericContents(
+                    Arrays.asList(container.getSnapshotInventory().getContents()),
+                    Arrays.asList(otherContainer.getSnapshotInventory().getContents()), depth + 1);
+        }
+        return true;
+    }
+
+    static boolean sameNumericContents(List<ItemStack> expected, List<ItemStack> actual, int depth) {
+        if (expected.size() != actual.size()) return false;
+        for (int slot = 0; slot < expected.size(); slot++) {
+            ItemStack first = expected.get(slot);
+            ItemStack second = actual.get(slot);
+            if (isEmptyNumericSlot(first) && isEmptyNumericSlot(second)) continue;
+            if (isEmptyNumericSlot(first) || isEmptyNumericSlot(second)
+                    || !sameNumericSlot(first, second, depth)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isEmptyNumericSlot(@Nullable ItemStack item) {
+        return item == null || item.getType().isAir() || item.getAmount() <= 0;
     }
 
     // The two built-in filtered nodes share this fixed layout. Never touch
@@ -220,6 +268,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 this.backup.save(identity, item.clone());
                 if (!item.setItemMeta(staged.getItemMeta())) {
                     throw new IOException("The server rejected repaired item metadata");
+                }
+                if (isNumericRefresh() && !sameNumericSlot(staged, item)) {
+                    throw new IOException("Prepared numeric item metadata could not be verified");
                 }
                 applied = true;
             }
