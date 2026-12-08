@@ -1,6 +1,8 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.PersistedItemStorageMaintenance;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
 import io.github.thebusybiscuit.slimefun4.core.services.ExternalResourcePackService;
 import io.github.thebusybiscuit.slimefun4.core.services.ResourcePackOwnershipMode;
@@ -11,6 +13,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -256,56 +261,172 @@ public final class ResourcePackDoctorService {
         return new BeginResult(true, "Numeric texture refresh started. Future join/load refresh remains authorized.", directory);
     }
 
-    /**
-     * Owner-only preparation for IE2's private storage template. The caller is
-     * responsible for comparing the exact live slot, committing the menu and
-     * cache together, and keeping the separately persisted balance unchanged.
-     * No live inventory or cache is mutated here. The actual encoded before-image
-     * must be journaled before a detached replacement can be returned.
-     */
-    public synchronized ItemStack prepareIe2StorageTextureRefresh(
-            Location location, ItemStack encoded, ItemStack cached) {
+    private static final int[] IE2_TEXTURE_SLOTS = {13, 10, 16};
+    private static final String IE2_STORAGE_CLASS =
+            "net.guizhanss.infinityexpansion2.implementation.items.storage.StorageUnit";
+
+    /** Cheap authorization check for owning storage tickers. No item reads or world access. */
+    public boolean isNumericStorageRefreshActive() {
         Job current = this.job;
-        NumericPackRefreshPlan plan = this.activeNumericPlan;
-        if (this.stopping || current == null || !current.operation().equals("refresh")
-                || !current.phase().equals("active") || this.deferredExecutor == null || plan == null
-                || location == null || location.getWorld() == null
+        return !this.stopping && current != null && current.operation().equals("refresh")
+                && current.phase().equals("active") && this.deferredExecutor != null && this.activeNumericPlan != null;
+    }
+
+    /**
+     * Prepare one IE2 owner-scoped, metadata-only group. Input slots are
+     * [encoded private template, physical input, physical output]; return
+     * [canonical cache, encoded private template, physical input, physical output].
+     * The owning ticker holds its transfer guard and publishes all changed slots
+     * before replacing its cache. No balances, flags or slots are written here.
+     *
+     * <p>Null means no change or an unqualified group. The owner must not fall
+     * back to an unconstrained repair. All before-images are durable before a
+     * candidate is returned, even if the live output is occupied.
+     */
+    public synchronized ItemStack[] prepareIe2StorageTextureGroup(
+            Location location, ItemStack[] before, ItemStack cached, int storedAmount) {
+        if (!isNumericStorageRefreshActive() || location == null || location.getWorld() == null
                 || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
                 || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                || encoded == null || cached == null || encoded.getAmount() != 1
-                || !encoded.hasItemMeta() || encoded.getType() != cached.getType()) {
+                || before == null || before.length != IE2_TEXTURE_SLOTS.length || storedAmount <= 0
+                || cached == null || cached.getAmount() != 1 || cached.getType().isAir()) {
             return null;
         }
+        Job current = this.job;
+        NumericPackRefreshPlan plan = this.activeNumericPlan;
         try {
-            ItemStack original = new ItemStack(encoded.getType(), encoded.getAmount());
-            if (!original.setItemMeta(encoded.getItemMeta()) || !original.equals(encoded)) {
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            var data = controller.getBlockDataFromCache(location);
+            if (data == null || !data.isDataLoaded() || data.isPendingRemove()
+                    || controller.isInventoryMutationBlocked(location)
+                    || !Integer.toString(storedAmount).equals(data.getData("stored_amount"))) {
                 return null;
             }
-            ItemStack decoded = new ItemStack(original);
+            SlimefunItem owner = SlimefunItem.getById(data.getSfId());
+            var menu = data.getBlockMenu();
+            if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
+                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName()) || menu == null
+                    || menu.toInventory().getSize() <= IE2_TEXTURE_SLOTS[2]) {
+                return null;
+            }
+            // Match the actual menu slots, not merely the caller's encoded copy.
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
+            }
+            ItemStack encoded = before[0];
+            if (encoded == null || encoded.getAmount() != 1 || !encoded.hasItemMeta()
+                    || encoded.getType() != cached.getType()) return null;
+            ItemStack decoded = exactDetached(encoded);
             var meta = decoded.getItemMeta();
-            if (!meta.getPersistentDataContainer().has(
-                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE)) {
-                return null;
-            }
+            Byte marker = meta.getPersistentDataContainer().get(
+                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE);
+            if (marker == null) return null;
             meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY);
-            if (!decoded.setItemMeta(meta) || !decoded.isSimilar(cached)) {
+            if (!decoded.setItemMeta(meta) || !decoded.equals(cached)) return null;
+
+            ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
+            ItemStack canonical = prepareSingleModel(models, decoded);
+            if (canonical == null) return null;
+            ItemStack updatedEncoded = exactDetached(canonical);
+            var updatedMeta = updatedEncoded.getItemMeta();
+            updatedMeta.getPersistentDataContainer().set(
+                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, marker);
+            if (!updatedEncoded.setItemMeta(updatedMeta)
+                    || !sameExceptFirstModel(encoded, updatedEncoded)) return null;
+
+            // An unrelated pending input is not storage balance. Preserve it
+            // exactly if its model cannot be independently authorized.
+            ItemStack input = before[1];
+            ItemStack output = before[2];
+            ItemStack updatedInput = isEmptySlot(input) ? input : prepareSingleModel(models, input);
+            if (updatedInput == null && !isEmptySlot(input)) updatedInput = exactDetached(input);
+            ItemStack updatedOutput = isEmptySlot(output) ? output : prepareSingleModel(models, output);
+            // An occupied output has already been debited. Never relabel an
+            // unrelated output or use its amount as proof of the cached identity.
+            // Also accept a verified prior partial texture-only migration.
+            if (!isEmptySlot(output) && (updatedOutput == null || !updatedOutput.isSimilar(canonical))) {
                 return null;
             }
-            String identity = "ie2:private-template:" + location.getWorld().getUID() + ":"
-                    + location.getBlockX() + ":" + location.getBlockY() + ":" + location.getBlockZ();
-            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
-                    (id, item) -> current.backup().item(identity, original),
-                    new ItemModelEnableExecutor(true, plan));
-            ItemDoctorReport report = new ItemDoctorReport(true);
-            if (!executor.inspectItem(decoded, report, identity) || report.getFailures() != 0) {
-                return null;
+            ItemStack[] after = {updatedEncoded, updatedInput, updatedOutput};
+            Map<String, ItemStack> originals = new LinkedHashMap<>();
+            String prefix = "BLOCK_INVENTORY:" + data.getKey() + ":";
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], after[i])) {
+                    if (before[i] == null || after[i] == null || !sameExceptFirstModel(before[i], after[i])) {
+                        return null;
+                    }
+                    originals.put(prefix + IE2_TEXTURE_SLOTS[i], exactDetached(before[i]));
+                }
             }
-            decoded.setAmount(cached.getAmount());
-            return decoded;
-        } catch (RuntimeException | LinkageError failure) {
-            this.plugin.getLogger().log(Level.WARNING, "IE2 storage texture preparation preserved its original template.", failure);
+            if (originals.isEmpty()) return null;
+            current.backup().items(originals);
+            // Journal writes can be slow. Recheck ownership and every actual
+            // slot after journaling; the caller checks again before publication.
+            if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
+                    || controller.getBlockDataFromCache(location) != data || data.getBlockMenu() != menu
+                    || data.isPendingRemove() || !data.isDataLoaded()
+                    || controller.isInventoryMutationBlocked(location)
+                    || !Integer.toString(storedAmount).equals(data.getData("stored_amount"))) return null;
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
+            }
+            return new ItemStack[] {canonical, updatedEncoded, updatedInput, updatedOutput};
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            this.plugin.getLogger().log(Level.WARNING,
+                    "IE2 storage texture preparation preserved its original group.", failure);
             return null;
         }
+    }
+
+    private static boolean isEmptySlot(ItemStack item) {
+        return item == null || item.getType().isAir();
+    }
+
+    private static boolean sameStorageSlot(ItemStack first, ItemStack second) {
+        return isEmptySlot(first) && isEmptySlot(second) || Objects.equals(first, second);
+    }
+
+    private static ItemStack exactDetached(ItemStack source) {
+        ItemStack copy = new ItemStack(source.getType(), source.getAmount());
+        if (!copy.setItemMeta(source.getItemMeta()) || !copy.equals(source)) {
+            throw new IllegalStateException("Storage metadata could not be copied exactly");
+        }
+        return copy;
+    }
+
+    private static ItemStack prepareSingleModel(ItemModelEnableExecutor models, ItemStack source) {
+        ItemStack candidate = exactDetached(source);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        models.inspectItem(candidate, report);
+        if (report.getFailures() != 0 || report.getItemModelConflicts() != 0
+                || !sameExceptFirstModel(source, candidate)) return null;
+        return candidate;
+    }
+
+    // Prove every other model lane and all remaining item data are unchanged.
+    // Comparing only the first float or a Slimefun ID would be insufficient.
+    private static boolean sameExceptFirstModel(ItemStack original, ItemStack candidate) {
+        if (original.equals(candidate)) return true;
+        if (original.getType() != candidate.getType() || original.getAmount() != candidate.getAmount()
+                || !original.hasItemMeta() || !candidate.hasItemMeta()) return false;
+        var first = original.getItemMeta();
+        var second = candidate.getItemMeta();
+        var oldModel = first.getCustomModelDataComponent();
+        var newModel = second.getCustomModelDataComponent();
+        var oldFloats = oldModel.getFloats();
+        var newFloats = newModel.getFloats();
+        if (newFloats.isEmpty() || !Float.isFinite(newFloats.getFirst()) || newFloats.getFirst() <= 0
+                || (!oldFloats.isEmpty() && Objects.equals(oldFloats.getFirst(), newFloats.getFirst()))
+                || !oldFloats.subList(Math.min(1, oldFloats.size()), oldFloats.size())
+                        .equals(newFloats.subList(1, newFloats.size()))
+                || !oldModel.getFlags().equals(newModel.getFlags())
+                || !oldModel.getStrings().equals(newModel.getStrings())
+                || !oldModel.getColors().equals(newModel.getColors())) return false;
+        first.setCustomModelDataComponent(null);
+        second.setCustomModelDataComponent(null);
+        ItemStack firstCopy = new ItemStack(original.getType(), original.getAmount());
+        ItemStack secondCopy = new ItemStack(candidate.getType(), candidate.getAmount());
+        return firstCopy.setItemMeta(first) && secondCopy.setItemMeta(second) && firstCopy.equals(secondCopy);
     }
 
     public boolean scan(String operation, Consumer<SweepResult> completion) {

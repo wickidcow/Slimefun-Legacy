@@ -69,3 +69,18 @@ This staged protection deliberately does not claim repair of these deferred
 owner-managed groups. It needs the owner-specific preparation/commit adapters,
 exact paired producer and storage tests, and a fresh integrated build before
 merge. Core #744's green head remains unchanged.
+
+## IE2 positive-reserve group preparation (staged)
+
+The new paired API checks the actual registered StorageUnit owner and exact
+authoritative slot selection (private 13, input 10, output 16), loaded region,
+positive ledger, private marker and cached identity. It prepares numeric-only
+after-images using the active authorized plan, requires the resulting
+occupied output to match the resulting cache, and journals all changed
+before-images in a single forced append before returning the group. Unknown
+input is retained, not treated as stored balance. Every component other than
+the first numeric model value and every amount is compared. The owner still
+must check the live slots and cache, publish the group with conditional
+rollback, and confirm normal persistence/restart behavior. An empty/zero-balance
+unit and portable nested storage are separate cases. No complete owner adapter
+or production qualification is claimed by this staged core API.

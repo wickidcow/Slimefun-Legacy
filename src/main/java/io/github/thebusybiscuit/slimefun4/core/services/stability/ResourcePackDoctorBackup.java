@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.util.Base64;
+import java.util.Map;
 import java.util.UUID;
 import org.bukkit.inventory.ItemStack;
 
@@ -48,15 +49,29 @@ final class ResourcePackDoctorBackup {
     }
 
     void item(String identity, ItemStack original) throws IOException {
+        this.append("items.tsv", itemLine(identity, original));
+    }
+
+    /** Validate every before-image before appending the bounded owner group in one forced write. */
+    void items(Map<String, ItemStack> originals) throws IOException {
+        if (originals.isEmpty() || originals.size() > 3) {
+            throw new IOException("Invalid resource-pack owner group size");
+        }
+        StringBuilder lines = new StringBuilder();
+        for (var entry : originals.entrySet()) {
+            lines.append(itemLine(entry.getKey(), entry.getValue()));
+        }
+        this.append("items.tsv", lines.toString());
+    }
+
+    private String itemLine(String identity, ItemStack original) throws IOException {
         byte[] bytes = DataUtils.serializeItemStackBytesForStorage(original);
         ItemStack roundTrip = DataUtils.deserializeItemStack(bytes);
         if (bytes.length == 0 || roundTrip == null || !original.equals((Object) roundTrip)) {
             throw new IOException("Item backup did not preserve the original stack: " + identity);
         }
-        this.append(
-                "items.tsv",
-                ResourcePackDoctorBackup.encode(identity.getBytes(StandardCharsets.UTF_8)) + "\tB\t"
-                        + ResourcePackDoctorBackup.encode(bytes) + "\n");
+        return ResourcePackDoctorBackup.encode(identity.getBytes(StandardCharsets.UTF_8)) + "\tB\t"
+                + ResourcePackDoctorBackup.encode(bytes) + "\n";
     }
 
     void row(String identity, PersistedItemStorageMaintenance.StoredItemValue original) throws IOException {
