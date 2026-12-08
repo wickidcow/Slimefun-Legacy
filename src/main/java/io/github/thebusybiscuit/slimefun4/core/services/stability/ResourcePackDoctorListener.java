@@ -21,6 +21,7 @@ import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -143,6 +144,21 @@ final class ResourcePackDoctorListener implements Listener {
                 }
             }
         });
+    }
+
+    // Entity storage can become available after the terrain's ChunkLoadEvent.
+    // A frame is not an InventoryHolder. Schedule it on its own entity owner,
+    // never force-load a chunk or mutate it on the event's foreign thread.
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEntitiesLoad(EntitiesLoadEvent event) {
+        if (this.service.deferredExecutor() == null) {
+            return;
+        }
+        for (Entity entity : event.getEntities()) {
+            if (entity instanceof ItemFrame) {
+                Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

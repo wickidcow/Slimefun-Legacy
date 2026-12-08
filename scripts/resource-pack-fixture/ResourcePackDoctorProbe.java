@@ -8,6 +8,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.Univers
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.ByteArrayOutputStream;
@@ -24,12 +25,16 @@ import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Rotation;
 import org.bukkit.NamespacedKey;
 import org.bukkit.block.Chest;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.Container;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.ItemFrame;
+import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
@@ -89,6 +94,39 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         at(FAR_CHUNK, FAR_CHUNK, 1L, () -> {
                             chest(FAR_BLOCK, FAR_BLOCK).getBlockInventory().setItem(0, expected("old-0"));
                             pass("prepare");
+                        });
+                        return;
+                    }
+                    case "numeric-seed" -> {
+                        prepareNumericRefresh();
+                        at(FAR_CHUNK, FAR_CHUNK, 1L, () -> {
+                            chest(FAR_BLOCK + 8, FAR_BLOCK + 8).getBlockInventory()
+                                    .setItem(0, expected("old-0"));
+                            seedNumericFrame(FAR_BLOCK + 4, FAR_BLOCK + 4, true, "far");
+                            pass("numeric-seed");
+                        });
+                        return;
+                    }
+                    case "numeric-preview" -> verifyNumericCheckpoint(false);
+                    case "numeric-checkpoint" -> verifyNumericCheckpoint(true);
+                    case "numeric-verified" -> verifyNumericRefresh();
+                    case "numeric-idempotent" -> {
+                        verifyNumericRefresh();
+                        require(Slimefun.getItemDoctorService().getLastReport().getItemModelRepairs() == 0,
+                                "Repeated numeric sweep changed already current stacks");
+                    }
+                    case "numeric-deferred" -> {
+                        var world = Bukkit.getWorlds().getFirst();
+                        require(!world.isChunkLoaded(FAR_CHUNK, FAR_CHUNK),
+                                "Far numeric fixture must start unloaded");
+                        at(FAR_CHUNK, FAR_CHUNK, 1L, () -> {
+                            world.getChunkAt(FAR_CHUNK, FAR_CHUNK).addPluginChunkTicket(this);
+                            at(FAR_CHUNK, FAR_CHUNK, 60L, () -> {
+                                require(expected("clean-0").equals(chest(FAR_BLOCK + 8, FAR_BLOCK + 8)
+                                        .getBlockInventory().getItem(0)), "Deferred numeric chest was not refreshed");
+                                verifyNumericFrame("far", true);
+                                pass("numeric-deferred");
+                            });
                         });
                         return;
                     }
@@ -288,6 +326,163 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         profile.put(FieldKey.BACKPACK_NAME, "RXhpc3RpbmcgYmFja3BhY2s=");
         setData(profiles, new RecordKey(DataScope.BACKPACK_PROFILE), profile);
         write(profiles, DataScope.BACKPACK_INVENTORY, FieldKey.BACKPACK_ID, BACKPACK, old, false);
+    }
+
+    /**
+     * A separate disposable numeric migration world. The original three-boot
+     * removal/identity fixture is unchanged and remains a separate gate.
+     */
+    private void prepareNumericRefresh() throws Exception {
+        require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == 0,
+                "Numeric seed must use the original disabled model mapping");
+        require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
+                "Numeric seed must retain its unrelated custom mapping");
+        ItemStack clean = item("STEEL_INGOT");
+        ItemStack updated = modeled(clean, List.of(MODEL), false);
+        save("old-0", clean);
+        save("clean-0", updated);
+        ItemStack[] before = {
+            clean,
+            modeled(clean, List.of(99123F), false),
+            modeled(clean, List.of(), true),
+            bundle(clean),
+            shulker(clean),
+            modeled(item("UNAVAILABLE_ADDON_ID"), List.of(99123F), false),
+            updated,
+            item("BRONZE_INGOT")
+        };
+        ItemStack[] after = {
+            updated,
+            before[1],
+            modeled(clean, List.of(MODEL), true),
+            bundle(updated),
+            shulker(updated),
+            before[5],
+            updated,
+            before[7]
+        };
+        var near = chest(8, 8).getBlockInventory();
+        near.clear();
+        for (int slot = 0; slot < before.length; slot++) {
+            near.setItem(slot, before[slot].clone());
+            save("numeric-before-" + slot, before[slot]);
+            save("numeric-after-" + slot, after[slot]);
+        }
+        seedNumericFrame(4, 4, false, "near");
+        seedNumericFrame(6, 4, true, "glow");
+        prepareMachine(10, 8);
+
+        // A real persisted unloaded block inventory, not just a GUI snapshot.
+        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+        RecordSet blockRecord = new RecordSet();
+        blockRecord.put(FieldKey.LOCATION, machineOwner());
+        blockRecord.put(FieldKey.CHUNK, Bukkit.getWorlds().getFirst().getName() + ";128:128");
+        blockRecord.put(FieldKey.SLIMEFUN_ID, "ELECTRIC_FURNACE");
+        setData(blocks, new RecordKey(DataScope.BLOCK_RECORD), blockRecord);
+        write(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner(), clean, true);
+        write(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, UNIVERSAL, clean, false);
+    }
+
+    private void seedNumericFrame(int x, int z, boolean glow, String name) throws Exception {
+        var world = Bukkit.getWorlds().getFirst();
+        world.getBlockAt(x, 81, z - 1).setType(Material.STONE);
+        Location location = new Location(world, x + 0.5, 81.5, z + 0.5);
+        ItemStack display = expected("old-0");
+        display.setAmount(1);
+        ItemFrame frame = world.spawn(location, glow ? GlowItemFrame.class : ItemFrame.class, entity -> {
+            entity.setFacingDirection(BlockFace.SOUTH, true);
+            entity.setFixed(true);
+            entity.setVisible(false);
+            entity.setRotation(Rotation.CLOCKWISE_45);
+            entity.setItemDropChance(0.25F);
+            entity.setItem(display, false);
+            entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING, name);
+        });
+        require(frame.isValid(), "Native frame fixture did not spawn");
+        Files.writeString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid"),
+                frame.getUniqueId().toString());
+    }
+
+    private void verifyNumericFrame(String name, boolean glow) throws Exception {
+        UUID id = UUID.fromString(Files.readString(
+                getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid")));
+        var entity = Bukkit.getEntity(id);
+        require(entity instanceof ItemFrame && Bukkit.isOwnedByCurrentRegion(entity),
+                "Frame must remain present on its owner region");
+        ItemFrame frame = (ItemFrame) entity;
+        ItemStack expected = expected("clean-0");
+        expected.setAmount(1);
+        require(expected.equals(frame.getItem()), "Frame model refresh did not preserve exact stack " + name);
+        require((frame instanceof GlowItemFrame) == glow && frame.isFixed() && !frame.isVisible()
+                        && frame.getRotation() == Rotation.CLOCKWISE_45
+                        && frame.getFacing() == BlockFace.SOUTH
+                        && Float.compare(frame.getItemDropChance(), 0.25F) == 0
+                        && name.equals(frame.getPersistentDataContainer().get(
+                                key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING)),
+                "Frame rotation, attachment, type, flags or PDC changed");
+    }
+
+    private void verifyNumericCheckpoint(boolean confirmed) throws Exception {
+        idle();
+        require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (confirmed ? (int) MODEL : 0),
+                "Numeric scan/confirmation mapping state is incorrect");
+        require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
+                "Numeric setup overwrote a custom mapping");
+        var near = chest(8, 8).getBlockInventory();
+        for (int slot = 0; slot < 8; slot++) {
+            require(expected("numeric-before-" + slot).equals(near.getItem(slot)),
+                    "Numeric scan or pre-restart confirmation changed slot " + slot);
+        }
+        require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
+                        && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
+                "Numeric refresh changed external resource-pack delivery");
+        if (confirmed) {
+            require(Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("awaiting-restart"),
+                    "Numeric confirm did not save the restart barrier");
+            var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
+            require(backup != null && Files.isRegularFile(backup.resolve("item-models-before-refresh.yml")),
+                    "Numeric configuration backup is missing");
+        } else {
+            require(!Files.exists(Slimefun.instance().getDataFolder().toPath().resolve("resource-pack-doctor.yml")),
+                    "Read-only numeric scan saved authorization");
+            require(Slimefun.getItemDoctorService().getLastReport().getItemModelCandidates() >= 6,
+                    "Numeric scan did not identify the known live candidates");
+        }
+    }
+
+    private void verifyNumericRefresh() throws Exception {
+        idle();
+        require(Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("refresh: active"),
+                "Numeric migration is not active after restart");
+        require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (int) MODEL
+                        && Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
+                "Numeric configuration or custom mapping did not survive restart");
+        require(SlimefunItem.getById("STEEL_INGOT").getItem().getItemMeta()
+                        .getCustomModelDataComponent().getFloats().getFirst() == MODEL,
+                "Registered runtime template is not using the paired model");
+        require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
+                        && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
+                "Numeric migration changed external pack delivery");
+        var near = chest(8, 8).getBlockInventory();
+        for (int slot = 0; slot < 8; slot++) {
+            require(expected("numeric-after-" + slot).equals(near.getItem(slot)),
+                    "Numeric refresh failed exact metadata/quantity check at slot " + slot);
+        }
+        verifyNumericFrame("near", false);
+        verifyNumericFrame("glow", true);
+        verifyMachine(10, 8);
+        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+        require(expected("clean-0").equals(read(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner())),
+                "Unloaded numeric machine row mismatch");
+        require(expected("clean-0").equals(read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, UNIVERSAL)),
+                "Persisted numeric universal row mismatch");
+        var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
+        require(backup != null && Files.isRegularFile(backup.resolve("rows.tsv")),
+                "Numeric migration omitted persisted before-images");
+        require(Files.readAllLines(backup.resolve("items.tsv")).stream().anyMatch(line ->
+                        new String(Base64.getDecoder().decode(line.split("\\t")[0]),
+                                java.nio.charset.StandardCharsets.UTF_8).startsWith("frame:")),
+                "Native frame before-image was not journaled");
     }
 
     private void verifyPreview() throws Exception {

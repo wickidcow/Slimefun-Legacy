@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.BufferedReader;
@@ -143,7 +144,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                 return false;
             }
             var variant = SlimefunItem.getById(variantId);
-            if (variant == null || !variantId.equals(variant.getId()) || variant.isDisabled()
+            if (variant == null || !variantId.equals(variant.getId()) || variant.getState() != ItemState.ENABLED
                     || variant.getItem().getType() != item.getType()
                     || !mob.equals(variant.getItem().getItemMeta().getPersistentDataContainer()
                             .get(IE2_MOB_ID, PersistentDataType.STRING))) {

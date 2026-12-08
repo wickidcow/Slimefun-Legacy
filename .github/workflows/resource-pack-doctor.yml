@@ -67,6 +67,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.matrix.outputs.value }}
+      numeric_matrix: ${{ steps.matrix.outputs.numeric_value }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -78,7 +79,9 @@ jobs:
         run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
       - name: Read pinned runtime matrix
         id: matrix
-        run: echo "value=$(jq -c '{include:.runtimes}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "value=$(jq -c '{include:.runtimes}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
+          echo "numeric_value=$(jq -c '{include:[.runtimes[] | select(.label == "paper-26.3-145" or .label == "folia-26.3-30")]}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
       - name: Build the exact core under test
         run: |
           set -euo pipefail
@@ -289,4 +292,52 @@ jobs:
             candidate/ie2-source/scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java
             candidate/ie2-native-libraries/InfinityExpansion2.jar
             compatibility/doctor-ie2-geo-libraries.json
+          if-no-files-found: warn
+
+
+  numeric-refresh:
+    name: Numeric refresh and frames on ${{ matrix.label }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.numeric_matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: resource-pack-doctor-core
+          path: candidate
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Download the same pinned server and reuse the compiled core
+        env:
+          DOCTOR_SERVER_URL: ${{ matrix.url }}
+          DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$DOCTOR_SERVER_URL" candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$DOCTOR_SERVER_SHA256" | sha256sum --check --strict
+      - name: Exercise numeric scan, confirmation, restart and deferred frame repair
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/numeric-refresh" \
+            --numeric-refresh-only ${{ matrix.folia && '--expect-folia' || '' }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: numeric-refresh-${{ matrix.label }}
+          path: |
+            ${{ runner.temp }}/numeric-refresh/*.log
+            ${{ runner.temp }}/numeric-refresh/PASS.txt
+            ${{ runner.temp }}/numeric-refresh/evidence.json
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
           if-no-files-found: warn

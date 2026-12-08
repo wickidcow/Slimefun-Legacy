@@ -6,6 +6,7 @@ import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
@@ -388,7 +389,7 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
-    void numericRefreshUsesMobPdcNotGenericCardTexture() {
+    void numericRefreshUsesMobPdcNotGenericCardTexture() throws Exception {
         String generic = "IE_MOB_DATA_CARD";
         String cow = "IE_MOB_DATA_CARD_COW";
         String sheep = "IE_MOB_DATA_CARD_SHEEP";
@@ -406,7 +407,9 @@ class TestResourcePackModelExecutor {
         for (float prior : List.of(2305210.0f, 2303000.0f)) {
             ItemStack item = card(generic, "cow", prior);
             ItemDoctorReport report = new ItemDoctorReport(true);
-            Assertions.assertTrue(executor.inspectItem(item, report));
+            Assertions.assertTrue(executor.inspectItem(item, report),
+                    () -> "Mob card " + prior + ": candidates=" + report.getItemModelCandidates()
+                            + ", conflicts=" + report.getItemModelConflicts() + ", failures=" + report.getFailures());
             Assertions.assertEquals(List.of(2302106.0f), item.getItemMeta().getCustomModelDataComponent().getFloats());
             Assertions.assertEquals(generic, Slimefun.getItemDataService().getItemData(item).orElseThrow());
             Assertions.assertEquals("cow", item.getItemMeta().getPersistentDataContainer()
@@ -418,6 +421,28 @@ class TestResourcePackModelExecutor {
         ItemStack original = conflict.clone();
         Assertions.assertFalse(executor.inspectItem(conflict, new ItemDoctorReport(true)));
         Assertions.assertEquals(original, conflict);
+
+        // The registry test fixture has no production plugin lifecycle. Model
+        // both an actually enabled definition and the explicit disabled/unregistered states.
+        for (ItemState state : List.of(ItemState.DISABLED, ItemState.UNREGISTERED)) {
+            setDefinitionState(SlimefunItem.getById(cow), state);
+            ItemStack disabled = card(generic, "cow", 2305210.0f);
+            ItemStack before = disabled.clone();
+            ItemDoctorReport rejected = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(disabled, rejected));
+            Assertions.assertEquals(before, disabled);
+            Assertions.assertEquals(1L, rejected.getItemModelConflicts());
+            Assertions.assertEquals(0L, rejected.getFailures());
+        }
+        setDefinitionState(SlimefunItem.getById(cow), ItemState.ENABLED);
+        for (String mob : List.of("unregistered_mob", "Cow")) {
+            ItemStack unknown = card(generic, mob, 2305210.0f);
+            ItemStack before = unknown.clone();
+            ItemDoctorReport rejected = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(unknown, rejected));
+            Assertions.assertEquals(before, unknown);
+            Assertions.assertEquals(1L, rejected.getItemModelConflicts());
+        }
     }
 
     @Test
@@ -486,7 +511,7 @@ class TestResourcePackModelExecutor {
         return modeled(stack, model);
     }
 
-    private void registerCardTemplate(String id, String mob, float model) {
+    private void registerCardTemplate(String id, String mob, float model) throws Exception {
         ItemStack template = card(id, mob, model);
         SlimefunItem definition = new SlimefunItem(
                 new ItemGroup(new NamespacedKey((Plugin) this.plugin, "doctor_card_test"),
@@ -497,7 +522,15 @@ class TestResourcePackModelExecutor {
                 return template;
             }
         };
+        setDefinitionState(definition, ItemState.ENABLED);
         Slimefun.getRegistry().getSlimefunItemIds().put(id, definition);
+        Assertions.assertEquals(ItemState.ENABLED, definition.getState());
+    }
+
+    private static void setDefinitionState(SlimefunItem definition, ItemState state) throws Exception {
+        Field field = SlimefunItem.class.getDeclaredField("state");
+        field.setAccessible(true);
+        field.set(definition, state);
     }
 
     private void registerTemplate(boolean oldModel) {

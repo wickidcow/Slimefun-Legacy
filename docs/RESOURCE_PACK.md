@@ -280,3 +280,11 @@ The owner preparation API returns a detached candidate only after the actual enc
 Unknown variants, custom model values, old carriers and unqualified adapters remain reported conflicts.
 
 The explicit resource-pack traversal also visits ordinary and glow item frames on their owning entity thread, including deferred chunk loads. It journals the contained item before changing its model metadata; frame placement, rotation, flags and entity data are not rewritten. Native frame persistence and repair tests must pass before release.
+
+The dedicated numeric-refresh native workflow reuses the exact same compiled core JAR as the existing
+resource-pack Doctor migration workflow. Separate disposable Paper 26.3 and Folia 26.3 worlds exercise
+read-only scan, explicit confirmation, the restart barrier, current and conflicting model values,
+additional component lanes, nested items, loaded and unloaded machine/universal rows, ordinary/glowing
+frames (including an unloaded region), idempotence and another normal restart. Entity-load events
+supplement terrain chunk-load events for frame continuation. This core-only fixture is not proof of
+IE2, Networks, Cargo, FluffyMachines private storage or other addon-specific production behavior.
