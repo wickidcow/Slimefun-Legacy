@@ -25,12 +25,20 @@ class MavenSeedTests(unittest.TestCase):
         self.origin = self.jar.parent / "_remote.repositories"
         self.origin.write_text(self.jar.name + ">central=\n" + self.pom.name + ">central=\n",
                                encoding="utf-8")
+        self.resources_jar = self.repo / (seed.RESOURCES_PLUGIN + ".jar")
+        self.resources_pom = self.repo / (seed.RESOURCES_PLUGIN + ".pom")
+        self.resources_jar.parent.mkdir(parents=True)
+        self.resources_jar.write_bytes(b"resources jar")
+        self.resources_pom.write_bytes(b"resources pom")
+        (self.resources_jar.parent / "_remote.repositories").write_text(
+            self.resources_jar.name + ">central=\n" + self.resources_pom.name + ">central=\n",
+            encoding="utf-8")
         self.destination = self.root / "m2"
         self.write_manifest()
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 1, "goal": seed.MAVEN_INSTALL_GOAL,
+            "schema": 2, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
 
     def test_restore_missing_and_identical_bytes(self):
@@ -38,6 +46,24 @@ class MavenSeedTests(unittest.TestCase):
         seed.restore(self.seed, self.destination)
         self.assertEqual(self.jar.read_bytes(),
                          (self.destination / self.jar.relative_to(self.repo)).read_bytes())
+
+    def test_missing_resources_plugin_rejected(self):
+        self.resources_jar.unlink()
+        (self.resources_pom.parent / "_remote.repositories").write_text(
+            self.resources_pom.name + ">central=\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "resources plugin not in seed"):
+            seed.restore(self.seed, self.destination)
+        self.assertFalse(self.destination.exists())
+
+    def test_old_seed_schema_rejected(self):
+        manifest = self.seed / "manifest.json"
+        data = json.loads(manifest.read_text())
+        data["schema"] = 1
+        data.pop("resources_goal")
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
+            seed.restore(self.seed, self.destination)
+        self.assertFalse(self.destination.exists())
 
     def test_tampered_seed_refused_before_copy(self):
         self.jar.write_bytes(b"changed")

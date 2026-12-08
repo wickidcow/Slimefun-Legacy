@@ -121,6 +121,40 @@ def test_maven_retry_backoff_remains_fail_closed() -> None:
         assert calls == [["mvn", "package"]]
 
 
+def test_gradle_resolution_retry_keeps_exact_command_and_fails_closed() -> None:
+    error = ("Could not resolve all artifacts for configuration 'classpath'.\n"
+             "Could not GET 'https://repo.maven.apache.org/maven2/example.pom'.\n"
+             "Received status code 429 from server: Too Many Requests\n")
+    assert probe.is_transient_gradle_resolution_failure(error)
+    assert not probe.is_transient_gradle_resolution_failure("HTTP 429 in an unrelated warning")
+    assert not probe.is_transient_gradle_resolution_failure(error + "Compilation failed")
+    command = ["gradlew", "clean", "assemble", "--no-build-cache"]
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        for outcomes, expected, expected_delays in [
+            ([(error, 1), ("BUILD SUCCESS", 0)], 0, [30]),
+            ([(error, 7)] * 3, 7, [30, 60]),
+            ([(error, 1), ("cannot find symbol SlimefunItem", 17)], 17, [30]),
+            ([("Could not resolve all artifacts: artifact not found", 19)], 19, []),
+        ]:
+            calls, delays = [], []
+
+            def run(args, *, cwd, env, log):
+                calls.append(list(args))
+                message, code = outcomes[len(calls) - 1]
+                log.write(message + "\n")
+                return code
+
+            with (root / "gradle.log").open("w+", encoding="utf-8") as log:
+                with patch.object(probe, "stream_command", side_effect=run), patch(
+                    "time.sleep", side_effect=delays.append
+                ):
+                    code = probe.stream_gradle_command(command, cwd=root, env={}, log=log)
+            assert code == expected
+            assert calls == [command] * len(outcomes)
+            assert delays == expected_delays
+
+
 def test_pinned_candidate_install_avoids_plugin_prefix_resolution() -> None:
     # Avoid the unversioned install:install-file alias: that can request
     # org.apache.maven.plugins/maven-metadata.xml and hit a transient HTTP 429
@@ -581,6 +615,7 @@ def main() -> int:
     test_coordinate_classification()
     test_transient_repository_classification()
     test_maven_retry_backoff_remains_fail_closed()
+    test_gradle_resolution_retry_keeps_exact_command_and_fails_closed()
     test_pinned_candidate_install_avoids_plugin_prefix_resolution()
     test_legacy_runtime_builder_uses_pinned_goal_and_fails_closed()
     test_shared_runtime_install_uses_exact_pinned_goal()
