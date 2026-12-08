@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import java.io.IOException;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
@@ -38,8 +39,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     }
 
     boolean inspectInventory(Inventory inventory, ItemDoctorReport report, String identity) {
-        if (isNumericRefresh() && !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) {
-            return false;
+        if (isNumericRefresh()) {
+            var cargo = NumericRefreshInventoryOwners.findCargoFilterOwner(inventory, identity);
+            if (cargo != null) return inspectCargoFilter(inventory, report, cargo);
+            if (!NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) return false;
         }
         report.inventoryScanned();
         boolean changed = false;
@@ -48,6 +51,72 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             if (!this.inspectItem(item, report, identity + ":" + slot)) continue;
             inventory.setItem(slot, item);
             changed = true;
+        }
+        return changed;
+    }
+
+    // The two built-in filtered nodes share this fixed layout. Never touch
+    // channel, configuration, decoration or addon-defined slots.
+    private static final int[] CARGO_FILTER_SLOTS = {19, 20, 21, 28, 29, 30, 37, 38, 39};
+
+    private boolean inspectCargoFilter(Inventory inventory, ItemDoctorReport report,
+            NumericRefreshInventoryOwners.CargoFilterOwner owner) {
+        String identity = "BLOCK_INVENTORY:" + owner.data().getKey();
+        report.inventoryScanned();
+        boolean changed = false;
+        boolean invalidated = false;
+        for (int slot : CARGO_FILTER_SLOTS) {
+            if (!owner.stillOwns(inventory, identity)) {
+                report.itemModelOwnerDeferred(false);
+                break;
+            }
+            ItemStack current = inventory.getItem(slot);
+            if (current == null || current.getType().isAir()) continue;
+            ItemStack before = current.clone();
+            ItemStack after = current.clone();
+            ItemDoctorReport staged = new ItemDoctorReport(repair);
+            // Prepare a detached stack, including the durable before-image;
+            // the generic matcher/metadata policy is unchanged.
+            boolean prepared = inspectItem(after, staged, identity + ":" + slot);
+            boolean applied = false;
+            boolean attempted = false;
+            try {
+                if (prepared) {
+                    if (!owner.stillOwns(inventory, identity) || !before.equals(inventory.getItem(slot))
+                            || before.getAmount() != after.getAmount() || before.getType() != after.getType()) {
+                        throw new IOException("Cargo filter changed before metadata publication");
+                    }
+                    if (!invalidated) {
+                        // Routing runs on the owning region. Evict old snapshots
+                        // before publication; an outstanding loader can only
+                        // complete into its discarded filter instance.
+                        CargoNet.invalidateNumericFilterSnapshots(owner.data().getLocation());
+                        invalidated = true;
+                    }
+                    attempted = true;
+                    owner.menu().replaceExistingItem(slot, after, false);
+                    if (!after.equals(inventory.getItem(slot))) {
+                        throw new IOException("Cargo filter rejected repaired metadata");
+                    }
+                    applied = true;
+                    changed = true;
+                }
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                try {
+                    if (attempted && owner.stillOwns(inventory, identity)
+                            && after.equals(inventory.getItem(slot))) {
+                        owner.menu().replaceExistingItem(slot, before, false);
+                        if (!before.equals(inventory.getItem(slot))) {
+                            throw new IOException("Cargo filter restoration could not be verified");
+                        }
+                    }
+                } catch (IOException | RuntimeException | LinkageError rollback) {
+                    failure.addSuppressed(rollback);
+                }
+                report.failure();
+                Slimefun.logger().log(Level.WARNING, "Numeric refresh deferred a Cargo filter slot.", failure);
+            }
+            report.mergeItemModels(staged, applied);
         }
         return changed;
     }

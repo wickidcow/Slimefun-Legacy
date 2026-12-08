@@ -2,11 +2,14 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import city.norain.slimefun4.holder.SlimefunInventoryHolder;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.items.cargo.AdvancedCargoOutputNode;
+import io.github.thebusybiscuit.slimefun4.implementation.items.cargo.CargoInputNode;
 import io.github.thebusybiscuit.slimefun4.implementation.items.cargo.CargoNode;
 import java.util.UUID;
 import javax.annotation.Nullable;
@@ -64,6 +67,55 @@ final class NumericRefreshInventoryOwners {
 
     static boolean allowsOwner(@Nullable String ownerId, ItemDoctorReport report) {
         return report(classify(ownerId), report);
+    }
+
+    /**
+     * Only the two reviewed built-in filtered nodes have this live adapter.
+     * Their nine filter slots are not ordinary transfer buffers. Keep the
+     * persisted-owner classification MANAGED, and never infer an addon
+     * filter's slot layout or authorize an unrelated physical container.
+     */
+    static @Nullable CargoFilterOwner findCargoFilterOwner(Inventory inventory, String identity) {
+        try {
+            var holder = inventory.getHolder();
+            Location location;
+            if (holder instanceof BlockMenu menu) {
+                location = menu.getLocation();
+                if (identity.startsWith(UNIVERSAL)
+                        || (identity.startsWith(BLOCK) && (location == null
+                                || !identity.equals(BLOCK + LocationUtils.getLocKey(location))))) return null;
+            } else if (identity.startsWith(BLOCK)) {
+                location = LocationUtils.toLocation(identity.substring(BLOCK.length()));
+            } else {
+                return null;
+            }
+            if (!ownsLoadedLocation(location)) return null;
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            if (controller.isInventoryMutationBlocked(location)) return null;
+            var data = controller.getBlockDataFromCache(location);
+            if (data == null || !data.isDataLoaded() || data.isPendingRemove()) return null;
+            var menu = data.getBlockMenu();
+            if (menu == null || menu.toInventory() != inventory || inventory.getSize() <= 39) return null;
+            if (holder instanceof BlockMenu held && held != menu) return null;
+            SlimefunItem owner = SlimefunItem.getById(data.getSfId());
+            if (owner == null || owner.getState() != ItemState.ENABLED
+                    || !owner.getId().equals(data.getSfId())) return null;
+            boolean builtIn = ("CARGO_NODE_INPUT".equals(data.getSfId())
+                    && owner.getClass() == CargoInputNode.class)
+                    || ("CARGO_NODE_OUTPUT_ADVANCED".equals(data.getSfId())
+                            && owner.getClass() == AdvancedCargoOutputNode.class);
+            if (!builtIn) return null;
+            return new CargoFilterOwner(data, menu);
+        } catch (RuntimeException | LinkageError failure) {
+            return null;
+        }
+    }
+
+    record CargoFilterOwner(SlimefunBlockData data, BlockMenu menu) {
+        boolean stillOwns(Inventory inventory, String identity) {
+            CargoFilterOwner current = findCargoFilterOwner(inventory, identity);
+            return current != null && current.data == data && current.menu == menu;
+        }
     }
 
     static boolean allowsInventory(Inventory inventory, String identity, ItemDoctorReport report) {

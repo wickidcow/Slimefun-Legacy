@@ -10,6 +10,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
+import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
@@ -153,6 +155,23 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         idle();
                         verifyMachine(12, 8);
                         verifyMachine(13, 8);
+                    }
+                    case "numeric-cargo" -> {
+                        var input = seedNumericCargo(10, "CARGO_NODE_INPUT", false);
+                        var output = seedNumericCargo(12, "CARGO_NODE_OUTPUT_ADVANCED", true);
+                        at(0, 0, 60L, () -> {
+                            verifyNumericCargo(input.data(), input.network(), input.oldFilter(), false);
+                            verifyNumericCargo(output.data(), output.network(), output.oldFilter(), true);
+                            Slimefun.getNetworkManager().unregisterNetwork(input.network());
+                            Slimefun.getNetworkManager().unregisterNetwork(output.network());
+                            pass("numeric-cargo");
+                        });
+                        return;
+                    }
+                    case "numeric-cargo-restart" -> {
+                        idle();
+                        verifyNumericCargoRestart(10, false);
+                        verifyNumericCargoRestart(12, true);
                     }
                     case "numeric-idempotent" -> {
                         verifyNumericRefresh();
@@ -424,14 +443,91 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         blockRecord.put(FieldKey.SLIMEFUN_ID, "ELECTRIC_FURNACE");
         setData(blocks, new RecordKey(DataScope.BLOCK_RECORD), blockRecord);
         write(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner(), clean, true);
-        RecordSet parent = new RecordSet();
-        parent.put(FieldKey.UNIVERSAL_UUID, UNIVERSAL);
-        parent.put(FieldKey.SLIMEFUN_ID, "PROGRAMMABLE_ANDROID");
-        parent.put(FieldKey.UNIVERSAL_TRAITS, "INVENTORY");
-        setData(blocks, new RecordKey(DataScope.UNIVERSAL_RECORD), parent);
-        write(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, UNIVERSAL, clean, false);
+        // A real universal parent becomes a cached menu at startup. Reuse
+        // the existing non-preset slot fixture and its Paper/Folia owner policy,
+        // rather than assuming a registered universal always stays uncached.
+        prepareVirtualMenu();
         // Keep an intentionally parentless historical row as a negative control.
         write(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, LEGACY_UNIVERSAL, clean, false);
+    }
+
+    private record NumericCargoFixture(SlimefunBlockData data, CargoNet network, Object oldFilter) {}
+
+    private NumericCargoFixture seedNumericCargo(int x, String id, boolean blacklist) throws Exception {
+        var location = new Location(Bukkit.getWorlds().getFirst(), x, 80, 12);
+        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+        location.getBlock().setType(Material.STONE);
+        require(blocks.getChunkData(location.getChunk()).isDataLoaded(), "Cargo fixture chunk not ready");
+        var data = blocks.createBlock(location, id);
+        require(data.isDataLoaded() && data.getBlockMenu() != null, "Registered Cargo menu did not initialize");
+        data.setData("filter-type", blacklist ? "blacklist" : "whitelist");
+        data.setData("filter-lore", "true");
+        data.setData("filter-durability", "false");
+        data.setData("frequency", "7");
+        data.getBlockMenu().replaceExistingItem(19, expected("old-0"));
+        data.getBlockMenu().replaceExistingItem(20, expected("numeric-before-1"));
+        blocks.saveBlockInventoryAsync(data).get(10, TimeUnit.SECONDS);
+        var network = CargoNet.getNetworkFromLocationOrCreate(location);
+        Object snapshot = cargoSnapshot(network, location);
+        require(cargoModel(snapshot).isEmpty(), "Cargo filter fixture did not cache the old model");
+        Slimefun.getItemDoctorService().getResourcePackDoctor().onBlockInventoryLoaded(data);
+        return new NumericCargoFixture(data, network, snapshot);
+    }
+
+    private static Object cargoSnapshot(CargoNet network, Location location) throws Exception {
+        var method = CargoNet.class.getSuperclass().getDeclaredMethod("getItemFilter", org.bukkit.block.Block.class);
+        method.setAccessible(true);
+        return method.invoke(network, location.getBlock());
+    }
+
+    private static List<Float> cargoModel(Object snapshot) throws Exception {
+        var field = snapshot.getClass().getDeclaredField("items");
+        field.setAccessible(true);
+        var items = (List<?>) field.get(snapshot);
+        require(!items.isEmpty() && items.getFirst() instanceof ItemStack, "Cargo filter snapshot missing");
+        return ((ItemStack) items.getFirst()).getItemMeta().getCustomModelDataComponent().getFloats();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void verifyNumericCargo(SlimefunBlockData data, CargoNet network, Object oldFilter, boolean blacklist)
+            throws Exception {
+        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+        var menu = data.getBlockMenu();
+        require(menu != null, "Cargo menu missing");
+        require(expected("clean-0").equals(menu.getItemInSlot(19)), "Cargo filter texture not refreshed");
+        require(expected("numeric-before-1").equals(menu.getItemInSlot(20)), "Cargo custom model was overwritten");
+        require(expected("clean-0").equals(readSlot(blocks, DataScope.BLOCK_INVENTORY,
+                        FieldKey.LOCATION, data.getKey(), 19).getItemStack(FieldKey.INVENTORY_ITEM)),
+                "Cargo refreshed filter not persisted");
+        require(expected("numeric-before-1").equals(readSlot(blocks, DataScope.BLOCK_INVENTORY,
+                        FieldKey.LOCATION, data.getKey(), 20).getItemStack(FieldKey.INVENTORY_ITEM)),
+                "Cargo custom filter row changed");
+        require((blacklist ? "blacklist" : "whitelist").equals(data.getData("filter-type"))
+                        && "true".equals(data.getData("filter-lore"))
+                        && "false".equals(data.getData("filter-durability"))
+                        && "7".equals(data.getData("frequency")), "Cargo configuration changed");
+        Object snapshot = cargoSnapshot(network, data.getLocation());
+        require(snapshot != oldFilter && cargoModel(snapshot).equals(List.of(MODEL)),
+                "Cargo retained a stale immutable filter snapshot");
+        var predicate = (java.util.function.Predicate<ItemStack>) snapshot;
+        require(predicate.test(expected("clean-0")) == !blacklist
+                        && predicate.test(new ItemStack(Material.DIRT)) == blacklist,
+                "Cargo whitelist/blacklist behavior changed");
+    }
+
+    private void verifyNumericCargoRestart(int x, boolean blacklist) throws Exception {
+        var location = new Location(Bukkit.getWorlds().getFirst(), x, 80, 12);
+        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+        blocks.getChunkData(location.getChunk());
+        var data = blocks.getBlockDataFromCache(location);
+        require(data != null, "Cargo owner lost after restart");
+        if (!data.isDataLoaded()) blocks.loadBlockData(data);
+        var network = CargoNet.getNetworkFromLocationOrCreate(location);
+        try {
+            verifyNumericCargo(data, network, null, blacklist);
+        } finally {
+            Slimefun.getNetworkManager().unregisterNetwork(network);
+        }
     }
 
     private void seedNumericFrame(int x, int z, boolean glow, String name) throws Exception {
@@ -526,8 +622,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var blocks = Slimefun.getDatabaseManager().getBlockDataController();
         require(expected("clean-0").equals(read(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner())),
                 "Unloaded numeric machine row mismatch");
-        require(expected("clean-0").equals(read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, UNIVERSAL)),
-                "Persisted numeric universal row mismatch");
+        verifyVirtualMenu();
         require(expected("old-0").equals(
                         read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, LEGACY_UNIVERSAL)),
                 "Ownerless persisted row was modified by generic numeric refresh");
