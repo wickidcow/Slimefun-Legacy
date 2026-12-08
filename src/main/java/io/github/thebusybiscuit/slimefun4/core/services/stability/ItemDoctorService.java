@@ -37,6 +37,7 @@ import org.bukkit.block.BlockState;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -564,7 +565,8 @@ public final class ItemDoctorService implements Listener {
                 }
             }
             for (Entity entity : chunk.getEntities()) {
-                if (entity instanceof InventoryHolder) {
+                if (entity instanceof InventoryHolder
+                        || (traversalExecutor instanceof ResourcePackModelExecutor && entity instanceof ItemFrame)) {
                     inventoryEntities.add(entity);
                 } else if (entity instanceof Item itemEntity) {
                     droppedItems.add(itemEntity);
@@ -574,7 +576,7 @@ public final class ItemDoctorService implements Listener {
 
         private void collectSlimefunChunk(SlimefunChunkData chunkData) {
             if (traversalExecutor instanceof ResourcePackModelExecutor && !chunkData.isDataLoaded()) {
-                deferModelInventory("chunk " + chunkData.getKey());
+                deferModelInventory("chunk " + chunkData.getKey(), "chunk data not loaded");
                 return;
             }
             BlockDataController controller = Slimefun.getDatabaseManager().getBlockDataController();
@@ -583,7 +585,10 @@ public final class ItemDoctorService implements Listener {
                         && (!blockData.isDataLoaded()
                                 || blockData.isPendingRemove()
                                 || controller.isInventoryMutationBlocked(blockData.getLocation()))) {
-                    deferModelInventory("block " + blockData.getKey());
+                    String reason = blockData.isPendingRemove() ? "block pending removal"
+                            : controller.isInventoryMutationBlocked(blockData.getLocation()) ? "inventory recovery guard"
+                            : "block data not loaded";
+                    deferModelInventory("block " + blockData.getKey(), reason);
                     continue;
                 }
                 // Specialized item-only traversals must not perform placed-block presentation repair.
@@ -609,7 +614,10 @@ public final class ItemDoctorService implements Listener {
                     && (!data.isDataLoaded()
                             || data.isPendingRemove()
                             || Slimefun.getSchedulerService().isFolia())) {
-                this.deferModelInventory("universal " + data.getKey());
+                String reason = data.isPendingRemove() ? "universal pending removal"
+                        : !data.isDataLoaded() ? "universal data not loaded"
+                        : "universal owner region unavailable";
+                this.deferModelInventory("universal " + data.getKey(), reason);
                 return;
             }
             UniversalMenu menu = data.getMenu();
@@ -624,7 +632,17 @@ public final class ItemDoctorService implements Listener {
             }
         }
 
-        private void deferModelInventory(String identity) {
+        private void deferModelInventory(String identity, String reason) {
+            if (traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh()) {
+                long count = report.itemModelReadinessDeferred(reason);
+                // A large server can have thousands of cold cached block records.
+                // Keep the safety barrier and count every deferral, but bound log output.
+                if (count <= 8) {
+                    plugin.getLogger().warning("Numeric texture refresh deferred " + identity + ": " + reason);
+                }
+                return;
+            }
+            // Preserve the existing install/uninstall compatibility contract.
             this.report.failure();
             ItemDoctorService.this
                     .plugin
@@ -841,6 +859,10 @@ public final class ItemDoctorService implements Listener {
             try {
                 if (!DoctorPhysicalInventoryAccess.canInspectEntity(
                         entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
+                if (entity instanceof ItemFrame frame && traversalExecutor instanceof ResourcePackModelExecutor models) {
+                    models.inspectFrame(frame, report);
                     return;
                 }
                 Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
@@ -1103,6 +1125,13 @@ public final class ItemDoctorService implements Listener {
                         + report.getCjkBlocks() + " with Chinese names, "
                         + report.getRepairedBlocks() + " block names repaired; "
                         + report.getFailures() + " failures.");
+
+        if (report.getItemModelReadinessDeferrals() != 0L) {
+            plugin.getLogger().info("Numeric texture refresh deferred "
+                    + report.getItemModelReadinessDeferrals() + " inventory targets: "
+                    + report.getItemModelReadinessDeferralCounts()
+                    + ". These are not item failures. Unready cached data remains protected.");
+        }
 
         if (!report.getUnknownIdSamples().isEmpty()) {
             plugin.getLogger()

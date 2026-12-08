@@ -1239,6 +1239,18 @@ public class BlockDataController extends ADataController {
         } finally {
             lock.unlock(key);
         }
+
+        // Notify only after the normal successful inventory hydration and after
+        // releasing the loader lock. Doctor may schedule owner-thread work, but
+        // must never change the result of a normal database load.
+        if (blockData.getBlockMenu() != null) {
+            try {
+                Slimefun.getItemDoctorService().getResourcePackDoctor().onBlockInventoryLoaded(blockData);
+            } catch (RuntimeException | LinkageError failure) {
+                logger.log(Level.WARNING, "Could not schedule deferred numeric item refresh; inventory load succeeded.",
+                        failure);
+            }
+        }
     }
 
     public void loadDataAsync(ASlimefunDataContainer container, IAsyncReadCallback<ASlimefunDataContainer> callback) {

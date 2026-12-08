@@ -23,6 +23,8 @@ import java.nio.file.attribute.FileAttribute;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nonnull;
@@ -491,6 +493,52 @@ public class CustomTextureService {
             reset.forEach(id -> this.config.setValue((String) id, 0));
         }
         return reset.size();
+    }
+
+    /**
+     * Applies a confirmed numeric-pack plan. Unknown nonzero values remain untouched.
+     * Keep the original config snapshot on retries and persist before changing the live view.
+     */
+    public int refreshHostedPackMappingsChecked(
+            @Nonnull Path backupDirectory, @Nonnull Map<String, Integer> targets,
+            @Nonnull Map<String, Integer> previous) throws IOException {
+        YamlConfiguration staged = YamlConfiguration.loadConfiguration(
+                new StringReader(this.config.getConfiguration().saveToString()));
+        Path backup = backupDirectory.resolve("item-models-before-refresh.yml");
+        if (!Files.exists(backup)) {
+            this.writeAtomically(backup, staged.saveToString());
+        }
+        YamlConfiguration original = new YamlConfiguration();
+        try {
+            original.load(backup.toFile());
+        } catch (org.bukkit.configuration.InvalidConfigurationException e) {
+            throw new IOException("Invalid original numeric refresh configuration", e);
+        }
+        Set<String> guideMappings = Set.of("SLIMEFUN_GUIDE", "_UI_BACKGROUND", "_UI_BACK", "_UI_MENU",
+                "_UI_SEARCH", "_UI_WIKI", "_UI_PREVIOUS_ACTIVE", "_UI_PREVIOUS_INACTIVE",
+                "_UI_NEXT_ACTIVE", "_UI_NEXT_INACTIVE");
+        List<String> changed = new ArrayList<>();
+        for (var entry : targets.entrySet()) {
+            String id = entry.getKey();
+            int target = entry.getValue();
+            if (target <= 0 || (SlimefunItem.getById(id) == null && !guideMappings.contains(id))) {
+                continue;
+            }
+            int configured = staged.getInt(id);
+            if (configured == target || configured != original.getInt(id)) {
+                continue;
+            }
+            if (configured == 0 || configured == previous.getOrDefault(id, -1)) {
+                staged.set(id, target);
+                changed.add(id);
+            }
+        }
+        if (!changed.isEmpty()) {
+            this.writeAtomically(this.config.getFile().toPath(), staged.saveToString());
+            changed.forEach(id -> this.config.setValue(id, targets.get(id)));
+            modified = true;
+        }
+        return changed.size();
     }
 
     public int getHostedPackTemplateMismatchCount() {

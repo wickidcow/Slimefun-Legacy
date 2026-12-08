@@ -1,11 +1,13 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import java.io.IOException;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -14,13 +16,21 @@ import org.bukkit.inventory.ItemStack;
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private final boolean repair;
-    private final ItemModelRepairExecutor models;
+    private final ItemDoctorTraversalExecutor models;
     private final BeforeChange backup;
 
     ResourcePackModelExecutor(boolean repair, BeforeChange backup) {
+        this(repair, backup, new ItemModelRepairExecutor(repair, !repair, true));
+    }
+
+    ResourcePackModelExecutor(boolean repair, BeforeChange backup, ItemDoctorTraversalExecutor models) {
         this.repair = repair;
         this.backup = backup;
-        this.models = new ItemModelRepairExecutor(repair, !repair, true);
+        this.models = models;
+    }
+
+    boolean isNumericRefresh() {
+        return models instanceof ItemModelEnableExecutor enable && enable.isNumericRefresh();
     }
 
     @Override
@@ -29,6 +39,11 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     }
 
     boolean inspectInventory(Inventory inventory, ItemDoctorReport report, String identity) {
+        if (isNumericRefresh()) {
+            var cargo = NumericRefreshInventoryOwners.findCargoFilterOwner(inventory, identity);
+            if (cargo != null) return inspectCargoFilter(inventory, report, cargo);
+            if (!NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) return false;
+        }
         report.inventoryScanned();
         boolean changed = false;
         for (int slot = 0; slot < inventory.getSize(); ++slot) {
@@ -36,6 +51,72 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             if (!this.inspectItem(item, report, identity + ":" + slot)) continue;
             inventory.setItem(slot, item);
             changed = true;
+        }
+        return changed;
+    }
+
+    // The two built-in filtered nodes share this fixed layout. Never touch
+    // channel, configuration, decoration or addon-defined slots.
+    private static final int[] CARGO_FILTER_SLOTS = {19, 20, 21, 28, 29, 30, 37, 38, 39};
+
+    private boolean inspectCargoFilter(Inventory inventory, ItemDoctorReport report,
+            NumericRefreshInventoryOwners.CargoFilterOwner owner) {
+        String identity = "BLOCK_INVENTORY:" + owner.data().getKey();
+        report.inventoryScanned();
+        boolean changed = false;
+        boolean invalidated = false;
+        for (int slot : CARGO_FILTER_SLOTS) {
+            if (!owner.stillOwns(inventory, identity)) {
+                report.itemModelOwnerDeferred(false);
+                break;
+            }
+            ItemStack current = inventory.getItem(slot);
+            if (current == null || current.getType().isAir()) continue;
+            ItemStack before = current.clone();
+            ItemStack after = current.clone();
+            ItemDoctorReport staged = new ItemDoctorReport(repair);
+            // Prepare a detached stack, including the durable before-image;
+            // the generic matcher/metadata policy is unchanged.
+            boolean prepared = inspectItem(after, staged, identity + ":" + slot);
+            boolean applied = false;
+            boolean attempted = false;
+            try {
+                if (prepared) {
+                    if (!owner.stillOwns(inventory, identity) || !before.equals(inventory.getItem(slot))
+                            || before.getAmount() != after.getAmount() || before.getType() != after.getType()) {
+                        throw new IOException("Cargo filter changed before metadata publication");
+                    }
+                    if (!invalidated) {
+                        // Routing runs on the owning region. Evict old snapshots
+                        // before publication; an outstanding loader can only
+                        // complete into its discarded filter instance.
+                        CargoNet.invalidateNumericFilterSnapshots(owner.data().getLocation());
+                        invalidated = true;
+                    }
+                    attempted = true;
+                    owner.menu().replaceExistingItem(slot, after, false);
+                    if (!after.equals(inventory.getItem(slot))) {
+                        throw new IOException("Cargo filter rejected repaired metadata");
+                    }
+                    applied = true;
+                    changed = true;
+                }
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                try {
+                    if (attempted && owner.stillOwns(inventory, identity)
+                            && after.equals(inventory.getItem(slot))) {
+                        owner.menu().replaceExistingItem(slot, before, false);
+                        if (!before.equals(inventory.getItem(slot))) {
+                            throw new IOException("Cargo filter restoration could not be verified");
+                        }
+                    }
+                } catch (IOException | RuntimeException | LinkageError rollback) {
+                    failure.addSuppressed(rollback);
+                }
+                report.failure();
+                Slimefun.logger().log(Level.WARNING, "Numeric refresh deferred a Cargo filter slot.", failure);
+            }
+            report.mergeItemModels(staged, applied);
         }
         return changed;
     }
@@ -73,6 +154,52 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         }
         report.mergeItemModels(stagedReport, applied);
         return applied;
+    }
+
+    /**
+     * Explicit resource-pack maintenance only, on the frame's owning entity thread.
+     * GlowItemFrame extends ItemFrame. Do not touch the frame's rotation, flags,
+     * attachment, PDC or drop chance. The same journal guards the contained stack.
+     */
+    void inspectFrame(ItemFrame frame, ItemDoctorReport report) {
+        if (!frame.isValid()) {
+            return;
+        }
+        ItemStack original = frame.getItem();
+        if (original.getType().isAir() || original.getAmount() <= 0) {
+            return;
+        }
+        ItemStack candidate = original.clone();
+        ItemDoctorReport staged = new ItemDoctorReport(this.repair);
+        boolean changed = this.inspectItem(candidate, staged, "frame:" + frame.getUniqueId());
+        boolean applied = false;
+        try {
+            if (changed) {
+                if (!frame.isValid() || !original.equals(frame.getItem())
+                        || original.getAmount() != candidate.getAmount()
+                        || original.getType() != candidate.getType()) {
+                    throw new IOException("Frame item changed before numeric metadata publication");
+                }
+                frame.setItem(candidate, false);
+                if (!candidate.equals(frame.getItem())) {
+                    throw new IOException("Frame rejected the prepared item metadata");
+                }
+                applied = true;
+            }
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            // Only undo a value this operation actually installed. Never overwrite
+            // an unrelated item placed by another integration.
+            try {
+                if (changed && frame.isValid() && candidate.equals(frame.getItem())) {
+                    frame.setItem(original, false);
+                }
+            } catch (RuntimeException | LinkageError rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            report.failure();
+            Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an item frame.", failure);
+        }
+        report.mergeItemModels(staged, applied);
     }
 
     String inventoryIdentity(Inventory inventory) {

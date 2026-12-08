@@ -239,3 +239,52 @@ install, nested containers, backpack and unloaded SQLite inventory rewrites, def
 and preservation of later external ownership. Native item equality checks preserve opaque ItemsAdder-style PDC,
 charge, identity, quantities and unrelated model-component lanes. This does not validate client rendering, a real
 ItemsAdder installation, historical production-world data, or the Folia/Purpur/minimum-version runtime matrix.
+
+
+## v84 numeric texture refresh (pending release qualification)
+
+The dedicated command for a server adopting the paired v84 numeric Java pack is:
+
+```
+/sf doctor resource-pack refresh scan
+/sf doctor resource-pack refresh confirm
+```
+
+Make a full server and database backup first. Keep the server in maintenance mode and use the exact
+`item-models.yml` bundled with the qualified core. Do not overwrite the current config before the scan:
+Doctor needs to distinguish existing custom mappings from recognized historical assignments. The
+scan makes no changes. Confirm journals the original mappings, stages the supported numeric mappings,
+and requires a normal restart. After the restart, the authorized pass resumes; use
+`/sf doctor resource-pack status` and `/sf doctor resource-pack resume` if necessary.
+Wait for database writes to finish, inspect conflicts and deferred counts, then verify with another scan.
+
+This operation is distinct from install/uninstall (which remove legacy numeric overrides).
+It preserves resource-pack delivery settings, changes only missing/recognized first numeric model
+values, and does not replace items, reset quantities, change material, or remove other metadata.
+The same registered Slimefun ID, correct material, current canonical template, and exact paired
+mapping must match. Unknown custom nonzero values are preserved and reported. The historical
+allowlist covers the 105 differing IE2 IDs from the supplied earlier numeric reference, not arbitrary IDs.
+Future join and chunk-load updates reuse the journaled storage traversal, including ordinary loaded
+inventories, persisted Slimefun inventories/backpacks, and supported nested containers. Offline players
+and unloaded vanilla chunks are deferred until loaded; unsupported addon-private storage, unresolved
+IDs, and conflicting models need separate review. This is not a full-world conversion guarantee.
+An updated core mapping or allowlist invalidates the saved refresh fingerprint until a new explicit operation.
+The final v84 release must ship the matching numeric pack and map and pass native migration tests
+before these directions are promoted to production instructions.
+
+IE2 crafted mob cards retain their generic Slimefun ID and exact mob-data PDC. Numeric refresh resolves
+only an exact registered per-mob template with a matching carrier and PDC. The generic inventory scan
+does not rewrite IE2 private display-marker templates; the owning storage adapter must validate and
+commit the encoded slot and in-memory template together, leaving the balance and void setting alone.
+The owner preparation API returns a detached candidate only after the actual encoded slot is journaled.
+Unknown variants, custom model values, old carriers and unqualified adapters remain reported conflicts.
+
+The explicit resource-pack traversal also visits ordinary and glow item frames on their owning entity thread, including deferred chunk loads. It journals the contained item before changing its model metadata; frame placement, rotation, flags and entity data are not rewritten. Native frame persistence and repair tests must pass before release.
+
+The dedicated numeric-refresh native workflow reuses the exact same compiled core JAR as the existing
+resource-pack Doctor migration workflow. Separate disposable Paper 26.3 and Folia 26.3 worlds exercise
+read-only scan, explicit confirmation, the restart barrier, current and conflicting model values,
+additional component lanes, nested items, loaded and unloaded machine/universal rows, ordinary/glowing
+frames (including an unloaded region), idempotence and another normal restart. Entity-load events
+supplement terrain chunk-load events for frame continuation. This core-only fixture is not proof of
+IE2, Networks, Cargo, FluffyMachines private storage or other addon-specific production behavior.

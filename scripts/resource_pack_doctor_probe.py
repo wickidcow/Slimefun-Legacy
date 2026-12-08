@@ -112,11 +112,16 @@ def main() -> None:
     parser.add_argument("--protocol-module", type=Path,
                         help="Pinned Minecraft 26.2 client module; enables real connected-player checks")
     parser.add_argument("--verify-paxel-player", action="store_true")
+    parser.add_argument("--numeric-refresh-only", action="store_true",
+                        help="Three-boot numeric migration and frame fixture; separate from legacy removal proof")
     parser.add_argument("--quickshop-jar", type=Path,
                         help="Verified official QuickShop-Hikari binary in disposable server")
     parser.add_argument("--quickshop-api-only", action="store_true",
                         help="Two-boot read-only real QuickShop-Hikari public API activation check")
     args = parser.parse_args()
+    if args.numeric_refresh_only and (args.quickshop_jar or args.quickshop_api_only
+                                      or args.protocol_module or args.verify_paxel_player):
+        parser.error("Numeric fixture must use its own disposable, core-only runtime")
     if args.verify_paxel_player and not args.protocol_module:
         parser.error("--verify-paxel-player requires --protocol-module")
     if args.server_cache and not args.server_jar:
@@ -172,8 +177,12 @@ def main() -> None:
     (root / "bukkit.yml").write_text("settings:\n  allow-end: false\n", encoding="utf-8")
     (root / "plugins/Slimefun/config.yml").write_text(
         "options:\n  auto-update: false\nstability:\n  item-doctor:\n    enabled: false\n", encoding="utf-8")
+    if args.numeric_refresh_only:
+        (root / "plugins/Slimefun/configSFLAddons.yml").write_text(
+            "resource-pack:\n  enabled: false\n  ownership-mode: external\n", encoding="utf-8")
     (root / "plugins/Slimefun/item-models.yml").write_text(
-        "STEEL_INGOT: 2200080\nSLIMEFUN_GUIDE: 2200001\n", encoding="utf-8")
+        "STEEL_INGOT: 0\nSLIMEFUN_GUIDE: 0\nBRONZE_INGOT: 99123\n" if args.numeric_refresh_only
+        else "STEEL_INGOT: 2200080\nSLIMEFUN_GUIDE: 2200001\n", encoding="utf-8")
     classes = root / "probe-classes"
     classes.mkdir()
     classpath = [str(core)] + [str(p) for p in (root / "libraries").rglob("*.jar")]
@@ -262,6 +271,64 @@ def main() -> None:
                 raise RuntimeError("Native probe reported a task/ownership failure; inspect " + log.name)
 
     try:
+        if args.numeric_refresh_only:
+            def sweep(process, number, action):
+                path = root / f"console-{number}.log"
+                prior = path.read_text().count("Resource-pack Doctor pass:")
+                command(process, "sf doctor resource-pack " + action)
+                wait(lambda: path.read_text().count("Resource-pack Doctor pass:") > prior,
+                     process, path, timeout=180)
+
+            def await_refresh(process, number):
+                path = root / f"console-{number}.log"
+                wait(lambda: ("Resource-pack Doctor pass:" in path.read_text()
+                              or "Resource-pack Doctor is waiting for item registration" in path.read_text()),
+                     process, path, timeout=180)
+                if "Resource-pack Doctor pass:" not in path.read_text():
+                    sweep(process, number, "resume")
+
+            process, log = boot(1)
+            probe(process, 1, "numeric-seed")
+            sweep(process, 1, "refresh scan")
+            probe(process, 1, "numeric-preview")
+            command(process, "sf doctor resource-pack refresh confirm")
+            path = root / "console-1.log"
+            wait(lambda: "numeric model mappings." in path.read_text(), process, path)
+            probe(process, 1, "numeric-checkpoint")
+            stop(process, log)
+
+            process, log = boot(2)
+            await_refresh(process, 2)
+            probe(process, 2, "numeric-verified")
+            probe(process, 2, "numeric-deferred")
+            probe(process, 2, "numeric-lazy")
+            probe(process, 2, "numeric-cargo")
+            sweep(process, 2, "resume")
+            probe(process, 2, "numeric-idempotent")
+            stop(process, log)
+
+            process, log = boot(3)
+            await_refresh(process, 3)
+            for phase in ("numeric-verified", "numeric-deferred", "numeric-idempotent"):
+                (proof / f"{phase}.pass").unlink()
+            probe(process, 3, "numeric-verified")
+            probe(process, 3, "numeric-deferred")
+            probe(process, 3, "numeric-lazy-restart")
+            probe(process, 3, "numeric-cargo-restart")
+            sweep(process, 3, "resume")
+            probe(process, 3, "numeric-idempotent")
+            stop(process, log)
+            evidence = {
+                "result": "PASS", "mode": "numeric-refresh", "boots": 3,
+                "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
+                "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
+                "folia_ownership_checks": args.expect_folia,
+                "phases": {p.stem: p.read_text().strip() for p in sorted(proof.glob("numeric-*.pass"))},
+            }
+            (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            (root / "PASS.txt").write_text("Native numeric refresh and frame persistence PASS\n", encoding="utf-8")
+            print(json.dumps(evidence, indent=2), flush=True)
+            return
         if args.quickshop_api_only:
             # This entire server and its QuickShop SQLite DB were created in
             # a new disposable work directory. Native in-memory projection

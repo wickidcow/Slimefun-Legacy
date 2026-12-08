@@ -54,6 +54,60 @@ public final class PersistedItemStorageMaintenance {
     }
 
     /**
+     * Captures the owning Slimefun ID in the same gated read as each unloaded
+     * inventory row. A missing or ambiguous parent is deliberately represented
+     * as unknown, so maintenance callers can defer rather than guess its owner.
+     * This does not authorize mutation of addon-private storage.
+     */
+    public @Nonnull OwnedSnapshotResult snapshotOwned() {
+        AtomicReference<OwnedSnapshotResult> snapshot = new AtomicReference<>();
+        AtomicBoolean readGateAcquired = new AtomicBoolean();
+
+        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() ->
+                readGateAcquired.set(controller.runIfReadExecutorIdle(() -> snapshot.set(readOwnedWhileGated()))));
+
+        if (!writeGateAcquired || !readGateAcquired.get() || snapshot.get() == null) {
+            return new OwnedSnapshotResult(false, List.of());
+        }
+        return snapshot.get();
+    }
+
+    private OwnedSnapshotResult readOwnedWhileGated() {
+        Map<InventoryOwner, String> owners = readInventoryOwnerIds();
+        Set<String> cachedBlocks = new HashSet<>();
+        Set<String> coldBlocks = new HashSet<>();
+        Set<String> cachedUniversal = new HashSet<>();
+        Set<String> coldUniversal = new HashSet<>();
+        for (SlimefunChunkData chunk : controller.getAllLoadedChunkData()) {
+            for (SlimefunBlockData block : chunk.getAllBlockData()) {
+                cachedBlocks.add(block.getKey());
+                if (!block.isDataLoaded()) coldBlocks.add(block.getKey());
+            }
+        }
+        for (SlimefunUniversalData data : controller.getAllLoadedUniversalData()) {
+            cachedUniversal.add(data.getKey());
+            if (!data.isDataLoaded()) coldUniversal.add(data.getKey());
+        }
+
+        // Count rows belonging to cold cached owners while reading the same
+        // database snapshot. Never hand their values to the rewrite path.
+        ColdCachedRows cold = new ColdCachedRows();
+        List<PersistedItemRecord> rows = new ArrayList<>();
+        readScope(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, cachedBlocks, rows, coldBlocks, cold);
+        readScope(DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, cachedUniversal, rows,
+                coldUniversal, cold);
+        rows.sort((left, right) -> left.identity().compareTo(right.identity()));
+        return new OwnedSnapshotResult(true,
+                rows.stream().map(row -> new OwnedItemRecord(row, owners.get(InventoryOwner.of(row)))).toList(),
+                cold.rows, cold.owners.size());
+    }
+
+    private static final class ColdCachedRows {
+        private long rows;
+        private final Set<InventoryOwner> owners = new HashSet<>();
+    }
+
+    /**
      * Rewrites a batch of previously snapshotted rows while normal controller reads and writes are gated.
      *
      * <p>Each row is rechecked for exact-value equality and loaded ownership immediately before mutation. Stale,
@@ -61,6 +115,35 @@ public final class PersistedItemStorageMaintenance {
      * exact original representation.
      */
     public @Nonnull RewriteSummary rewrite(@Nonnull List<RewriteRequest> requests) {
+        return rewriteGated(requests, null);
+    }
+
+    /**
+     * Owner-bound variant for callers whose safe maintenance policy depends on
+     * the registered block/universal type. Recheck the saved parent ID under the
+     * same gates as the inventory bytes and loaded-owner test. The existing
+     * rewrite API and historical readers remain unchanged.
+     *
+     * <p>This verifies saved owner IDs, not a block-generation token, a live
+     * addon's private cache, or an addon's transfer/quantity invariants.
+     */
+    public @Nonnull RewriteSummary rewriteOwned(@Nonnull List<OwnedRewriteRequest> requests) {
+        Objects.requireNonNull(requests, "requests");
+        Map<String, String> expectedOwners = new HashMap<>();
+        List<RewriteRequest> plain = new ArrayList<>();
+        for (OwnedRewriteRequest request : requests) {
+            OwnedItemRecord expected = request.expected();
+            PersistedItemRecord row = expected.record();
+            if (expectedOwners.putIfAbsent(row.identity(), expected.ownerSlimefunId()) != null) {
+                throw new IllegalArgumentException("Duplicate owner-bound inventory row: " + row.identity());
+            }
+            plain.add(new RewriteRequest(row, request.replacement()));
+        }
+        return rewriteGated(List.copyOf(plain), Map.copyOf(expectedOwners));
+    }
+
+    private RewriteSummary rewriteGated(
+            List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners) {
         Objects.requireNonNull(requests, "requests");
         if (requests.isEmpty()) {
             return new RewriteSummary(false, 0, 0, 0, 0, 0, true);
@@ -69,7 +152,8 @@ public final class PersistedItemStorageMaintenance {
         AtomicReference<RewriteSummary> result = new AtomicReference<>();
         AtomicBoolean readGateAcquired = new AtomicBoolean();
         boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() ->
-                readGateAcquired.set(controller.runIfReadExecutorIdle(() -> result.set(rewriteWhileGated(requests)))));
+                readGateAcquired.set(controller.runIfReadExecutorIdle(
+                        () -> result.set(rewriteWhileGated(requests, expectedOwners)))));
 
         if (!writeGateAcquired || !readGateAcquired.get()) {
             return RewriteSummary.busyResult();
@@ -90,6 +174,12 @@ public final class PersistedItemStorageMaintenance {
 
     private void readScope(
             DataScope scope, FieldKey ownerField, Set<String> loadedOwners, List<PersistedItemRecord> destination) {
+        readScope(scope, ownerField, loadedOwners, destination, Set.of(), null);
+    }
+
+    private void readScope(
+            DataScope scope, FieldKey ownerField, Set<String> loadedOwners, List<PersistedItemRecord> destination,
+            Set<String> coldOwners, @Nullable ColdCachedRows cold) {
         RecordKey key = new RecordKey(scope);
         key.addField(ownerField);
         key.addField(FieldKey.INVENTORY_SLOT);
@@ -103,6 +193,11 @@ public final class PersistedItemStorageMaintenance {
                 continue;
             }
             if (loadedOwners.contains(owner)) {
+                if (cold != null && coldOwners.contains(owner)
+                        && (rawValue instanceof byte[] || rawValue instanceof String)) {
+                    cold.rows++;
+                    cold.owners.add(new InventoryOwner(scope, owner));
+                }
                 continue;
             }
 
@@ -113,7 +208,10 @@ public final class PersistedItemStorageMaintenance {
         }
     }
 
-    private RewriteSummary rewriteWhileGated(List<RewriteRequest> requests) {
+    private RewriteSummary rewriteWhileGated(
+            List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners) {
+        Map<InventoryOwner, String> currentOwners =
+                expectedOwners == null ? Map.of() : readInventoryOwnerIds();
         Map<String, PersistedItemRecord> live = new HashMap<>();
         for (PersistedItemRecord record : readAllItemsIncludingLoaded()) {
             live.put(record.identity(), record);
@@ -138,6 +236,12 @@ public final class PersistedItemStorageMaintenance {
                     stale++;
                     continue;
                 }
+                if (expectedOwners != null
+                        && !Objects.equals(expectedOwners.get(expected.identity()),
+                                currentOwners.get(InventoryOwner.of(current)))) {
+                    stale++;
+                    continue;
+                }
                 if (isLoaded(current, loadedBlocks, loadedUniversal)) {
                     loaded++;
                     continue;
@@ -159,6 +263,44 @@ public final class PersistedItemStorageMaintenance {
                 }
             }
             return new RewriteSummary(false, 0, stale, loaded, missing, 1, rollbackComplete);
+        }
+    }
+
+    private Map<InventoryOwner, String> readInventoryOwnerIds() {
+        Map<InventoryOwner, String> owners = new HashMap<>();
+        readOwnerIds(DataScope.BLOCK_RECORD, FieldKey.LOCATION, DataScope.BLOCK_INVENTORY, owners);
+        readOwnerIds(DataScope.UNIVERSAL_RECORD, FieldKey.UNIVERSAL_UUID, DataScope.UNIVERSAL_INVENTORY, owners);
+        return Map.copyOf(owners);
+    }
+
+    private void readOwnerIds(
+            DataScope recordScope, FieldKey ownerField, DataScope inventoryScope, Map<InventoryOwner, String> owners) {
+        RecordKey key = new RecordKey(recordScope);
+        key.addField(ownerField);
+        key.addField(FieldKey.SLIMEFUN_ID);
+
+        Set<InventoryOwner> seen = new HashSet<>();
+        for (RecordSet record : controller.getData(key)) {
+            String ownerKey = stringValue(record, ownerField);
+            if (ownerKey == null || ownerKey.isBlank()) {
+                continue;
+            }
+            InventoryOwner owner = new InventoryOwner(inventoryScope, ownerKey);
+            // Never select one of multiple parent rows, even if their IDs agree.
+            if (!seen.add(owner)) {
+                owners.remove(owner);
+                continue;
+            }
+            Object rawId = record.getValue(FieldKey.SLIMEFUN_ID);
+            if (rawId instanceof String id && !id.isBlank()) {
+                owners.put(owner, id);
+            }
+        }
+    }
+
+    private record InventoryOwner(DataScope scope, String ownerKey) {
+        private static InventoryOwner of(PersistedItemRecord record) {
+            return new InventoryOwner(record.scope(), record.ownerKey());
         }
     }
 
@@ -331,6 +473,34 @@ public final class PersistedItemStorageMaintenance {
         public RewriteRequest {
             Objects.requireNonNull(expected, "expected");
             Objects.requireNonNull(replacement, "replacement");
+        }
+    }
+
+    /** An unloaded row and its exact saved owner type, or null if it cannot be established. */
+    public record OwnedItemRecord(PersistedItemRecord record, @Nullable String ownerSlimefunId) {
+        public OwnedItemRecord {
+            Objects.requireNonNull(record, "record");
+        }
+    }
+
+    public record OwnedSnapshotResult(
+            boolean available, List<OwnedItemRecord> records, long coldCachedRows, long coldCachedOwners) {
+        public OwnedSnapshotResult {
+            records = List.copyOf(records);
+        }
+
+        public OwnedSnapshotResult(boolean available, List<OwnedItemRecord> records) {
+            this(available, records, 0L, 0L);
+        }
+    }
+
+    public record OwnedRewriteRequest(OwnedItemRecord expected, StoredItemValue replacement) {
+        public OwnedRewriteRequest {
+            Objects.requireNonNull(expected, "expected");
+            Objects.requireNonNull(replacement, "replacement");
+            if (expected.ownerSlimefunId() == null || expected.ownerSlimefunId().isBlank()) {
+                throw new IllegalArgumentException("Owner-bound rewrite requires an unambiguous saved Slimefun ID");
+            }
         }
     }
 

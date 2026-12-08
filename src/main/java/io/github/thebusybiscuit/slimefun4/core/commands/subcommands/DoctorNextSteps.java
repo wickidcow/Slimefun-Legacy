@@ -84,9 +84,12 @@ final class DoctorNextSteps {
         }
 
         if (report.getItemModelCandidates() > 0) {
-            send(sender, "&eStale bundled item-model candidates: &f" + report.getItemModelCandidates());
+            send(sender, "&eItem-model candidates from the last traversal: &f" + report.getItemModelCandidates());
+            send(sender, "&7To adopt the matching updated numeric resource pack, preview:");
+            send(sender, "&6  /sf doctor resource-pack refresh scan");
+            send(sender, "&7Only if intentionally removing stale bundled model values, preview:");
             send(sender, "&6  /sf doctor item-models scan");
-            send(sender, "&6  /sf doctor item-models repair confirm");
+            send(sender, "&8  These operations are different. Review results before confirming either.");
             send(sender, "&8  Generic /sf doctor repair confirm intentionally does not remove item-model data.");
             any = true;
         }
@@ -125,6 +128,14 @@ final class DoctorNextSteps {
             send(
                     sender,
                     "&8  Doctor will not guess a block identity; review the migration/provider lane shown by the plan.");
+            any = true;
+        }
+
+        if (report.getItemModelReadinessDeferrals() > 0) {
+            send(sender, "&eNumeric refresh inventory readiness deferrals: &f"
+                    + report.getItemModelReadinessDeferrals());
+            send(sender, "&7  " + report.getItemModelReadinessDeferralCounts());
+            send(sender, "&8  These targets were protected, not repaired or counted as failures.");
             any = true;
         }
 

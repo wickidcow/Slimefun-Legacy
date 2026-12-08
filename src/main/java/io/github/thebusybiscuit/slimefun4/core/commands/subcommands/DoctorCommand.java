@@ -1453,9 +1453,24 @@ final class DoctorCommand extends SubCommand {
                     "&7Item-model candidates: &e" + report.getItemModelCandidates() + " &8| &7Model repairs: &a"
                             + report.getItemModelRepairs());
             if (!report.isRepairMode() && report.getItemModelCandidates() > 0) {
-                send(sender, "&eReview with /sf doctor item-models scan, then repair with");
-                send(sender, "&6/sf doctor item-models repair confirm&e after a backup.");
+                send(sender, "&7Candidates from the last traversal are not completed repairs.");
+                send(sender, "&eUpdating textures? Preview with /sf doctor resource-pack refresh scan.");
+                send(sender, "&7Only to remove stale bundled model values: /sf doctor item-models scan.");
             }
+        }
+        if (report.getItemModelReadinessDeferrals() != 0L) {
+            send(sender, "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals()
+                    + " | " + report.getItemModelReadinessDeferralCounts());
+        }
+        long managed = report.getItemModelManagedOwnerDeferrals();
+        long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
+        if (managed != 0L || unresolved != 0L) {
+            send(sender, "&eModel migration owner deferrals: managed " + managed + " | unresolved " + unresolved
+                    + " (inventory/row encounters, not item counts)");
+        }
+        if (report.getFailures() > 0) {
+            send(sender, "&eScan failures are failed operations, not a count of corrupted items.");
+            send(sender, "&7Review /sf doctor report and the console exceptions before confirming repair.");
         }
         if (!report.getUnknownIdSamples().isEmpty()) {
             send(sender, "&7Unknown ID samples: &e" + String.join(", ", report.getUnknownIdSamples()));

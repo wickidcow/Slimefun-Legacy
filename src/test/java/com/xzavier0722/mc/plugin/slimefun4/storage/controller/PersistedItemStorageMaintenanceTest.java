@@ -3,6 +3,8 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -77,10 +79,158 @@ class PersistedItemStorageMaintenanceTest {
         assertEquals("original", fixture.values.get("0"));
     }
 
+    @Test
+    void ownerBoundRewriteRejectsAnIdenticalRowWhoseMachineTypeChanged() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "same inventory bytes");
+        fixture.universalParents = List.of("IE_STORAGE_UNIT_1");
+        var requests = fixture.ownedRequests();
+
+        fixture.universalParents = List.of("OTHER_MACHINE");
+        var result = fixture.maintenance.rewriteOwned(requests);
+        assertEquals(1, result.stale());
+        assertEquals(0, result.rewritten());
+        assertEquals(0, fixture.writes);
+        assertEquals("same inventory bytes", fixture.values.get("0"));
+
+        fixture.universalParents = List.of("IE_STORAGE_UNIT_1");
+        result = fixture.maintenance.rewriteOwned(requests);
+        assertEquals(1, result.rewritten());
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+    }
+
+    @Test
+    void ownerBoundSnapshotDefersMissingBlankOrDuplicateParents() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "unchanged");
+        for (List<String> parents : List.of(
+                List.<String>of(), List.of(" "), List.of("FIRST", "SECOND"), List.of("SAME", "SAME"))) {
+            fixture.universalParents = parents;
+            var snapshot = fixture.maintenance.snapshotOwned();
+            assertTrue(snapshot.available());
+            assertEquals(1, snapshot.records().size());
+            assertNull(snapshot.records().getFirst().ownerSlimefunId());
+            assertThrows(IllegalArgumentException.class, fixture::ownedRequests);
+        }
+        assertEquals(0, fixture.writes);
+        assertEquals("unchanged", fixture.values.get("0"));
+    }
+
+    @Test
+    void ownerBoundRewritePreservesMissingParentsLoadedOwnersAndChangedBytes() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        var requests = fixture.ownedRequests();
+
+        fixture.universalParents = List.of();
+        assertEquals(1, fixture.maintenance.rewriteOwned(requests).stale());
+        fixture.universalParents = List.of("NETWORK_STORAGE", "NETWORK_STORAGE");
+        assertEquals(1, fixture.maintenance.rewriteOwned(requests).stale());
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.loaded = Set.of(new SlimefunUniversalData(UUID.fromString(OWNER), "NETWORK_STORAGE"));
+        assertEquals(1, fixture.maintenance.rewriteOwned(requests).loaded());
+        fixture.loaded = Set.of();
+        fixture.values.put("0", "new gameplay value");
+        assertEquals(1, fixture.maintenance.rewriteOwned(requests).stale());
+        assertEquals("new gameplay value", fixture.values.get("0"));
+        assertEquals(0, fixture.writes);
+    }
+
+    @Test
+    void ownerBoundRowsDistinguishBlockAndUniversalParentNamespaces() {
+        var fixture = new Fixture();
+        // Deliberately use the same synthetic key in both namespaces. The
+        // storage view must resolve scope as well as the owner key.
+        fixture.blockValues.put("0", "block row");
+        fixture.values.put("0", "universal row");
+        fixture.blockParents = List.of("FLUFFY_BARREL");
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+
+        var records = fixture.maintenance.snapshotOwned().records();
+        assertEquals(2, records.size());
+        var requests = fixture.ownedRequests();
+        assertEquals("FLUFFY_BARREL", records.get(0).ownerSlimefunId());
+        assertEquals("NETWORK_STORAGE", records.get(1).ownerSlimefunId());
+        fixture.blockParents = List.of("REPLACED_BLOCK");
+        var result = fixture.maintenance.rewriteOwned(requests);
+        assertEquals(1, result.stale());
+        assertEquals(1, result.rewritten());
+        assertEquals("block row", fixture.blockValues.get("0"));
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+    }
+
+    @Test
+    void ownerBoundRewriteRetainsRollbackAndBusyGatesAndRejectsDuplicateRequests() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", new byte[] {0, -1, 42});
+        fixture.values.put("1", "legacy text envelope");
+        var requests = fixture.ownedRequests();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> fixture.maintenance.rewriteOwned(List.of(requests.getFirst(), requests.getFirst())));
+        fixture.idle = false;
+        int reads = fixture.reads;
+        assertFalse(fixture.maintenance.snapshotOwned().available());
+        assertTrue(fixture.maintenance.rewriteOwned(requests).busy());
+        assertEquals(reads, fixture.reads);
+        assertEquals(0, fixture.writes);
+        fixture.idle = true;
+
+        fixture.failAfterWrite = 2;
+        var result = fixture.maintenance.rewriteOwned(requests);
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertTrue(result.rollbackComplete());
+        assertArrayEquals(new byte[] {0, -1, 42}, (byte[]) fixture.values.get("0"));
+        assertEquals("legacy text envelope", fixture.values.get("1"));
+        assertEquals(4, fixture.writes);
+    }
+
+    @Test
+    void coldCachedRowsAreCountedWithoutBecomingRewriteCandidates() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "persisted first row");
+        fixture.values.put("1", new byte[] {1, 2, 3});
+        fixture.values.put("2", new byte[0]); // Counts are rows, not occupied slots.
+        var cold = new SlimefunUniversalData(UUID.fromString(OWNER), "NETWORK_STORAGE");
+        fixture.loaded = Set.of(cold);
+
+        var snapshot = fixture.maintenance.snapshotOwned();
+        assertTrue(snapshot.available());
+        assertTrue(snapshot.records().isEmpty());
+        assertEquals(3L, snapshot.coldCachedRows());
+        assertEquals(1L, snapshot.coldCachedOwners());
+        assertTrue(fixture.maintenance.snapshot().records().isEmpty());
+        assertEquals(0, fixture.writes);
+
+        cold.setIsDataLoaded(true);
+        snapshot = fixture.maintenance.snapshotOwned();
+        assertEquals(0L, snapshot.coldCachedRows());
+        assertEquals(0L, snapshot.coldCachedOwners());
+        assertTrue(snapshot.records().isEmpty());
+
+        // Only a genuinely uncached owner enters the persisted rewrite lane.
+        fixture.loaded = Set.of();
+        var requests = fixture.ownedRequests();
+        assertEquals(3, requests.size());
+        cold.setIsDataLoaded(false);
+        fixture.loaded = Set.of(cold);
+        assertEquals(3, fixture.maintenance.rewriteOwned(requests).loaded());
+        assertEquals(0, fixture.writes);
+        assertEquals("persisted first row", fixture.values.get("0"));
+        assertArrayEquals(new byte[] {1, 2, 3}, (byte[]) fixture.values.get("1"));
+    }
+
     /** Records the existing adapter contract: update fields/conditions select UPDATE; otherwise INSERT only. */
     private static final class Fixture extends BlockDataController {
         final PersistedItemStorageMaintenance maintenance = new PersistedItemStorageMaintenance(this);
         final Map<String, Object> values = new LinkedHashMap<>();
+        final Map<String, Object> blockValues = new LinkedHashMap<>();
+        List<String> universalParents = List.of();
+        List<String> blockParents = List.of();
         Set<SlimefunUniversalData> loaded = Set.of();
         int writes, reads, failAfterWrite;
         boolean idle = true;
@@ -112,11 +262,24 @@ class PersistedItemStorageMaintenanceTest {
         @Override
         protected List<RecordSet> getData(RecordKey key) {
             reads++;
-            if (key.getScope() != DataScope.UNIVERSAL_INVENTORY) return List.of();
             List<RecordSet> rows = new ArrayList<>();
-            values.forEach((slot, value) -> {
+            if (key.getScope() == DataScope.BLOCK_RECORD || key.getScope() == DataScope.UNIVERSAL_RECORD) {
+                boolean block = key.getScope() == DataScope.BLOCK_RECORD;
+                for (String id : block ? blockParents : universalParents) {
+                    RecordSet row = new RecordSet();
+                    row.put(block ? FieldKey.LOCATION : FieldKey.UNIVERSAL_UUID, OWNER);
+                    row.put(FieldKey.SLIMEFUN_ID, id);
+                    rows.add(row);
+                }
+                return rows;
+            }
+            if (key.getScope() != DataScope.UNIVERSAL_INVENTORY && key.getScope() != DataScope.BLOCK_INVENTORY) {
+                return List.of();
+            }
+            boolean block = key.getScope() == DataScope.BLOCK_INVENTORY;
+            (block ? blockValues : values).forEach((slot, value) -> {
                 RecordSet row = new RecordSet();
-                row.put(FieldKey.UNIVERSAL_UUID, OWNER);
+                row.put(block ? FieldKey.LOCATION : FieldKey.UNIVERSAL_UUID, OWNER);
                 row.put(FieldKey.INVENTORY_SLOT, slot);
                 if (value instanceof byte[] bytes) row.put(FieldKey.INVENTORY_ITEM, bytes.clone());
                 else row.put(FieldKey.INVENTORY_ITEM, (String) value);
@@ -130,19 +293,29 @@ class PersistedItemStorageMaintenanceTest {
             String slot = row.getString(FieldKey.INVENTORY_SLOT);
             Object value = row.getValue(FieldKey.INVENTORY_ITEM);
             Object copy = value instanceof byte[] bytes ? bytes.clone() : value;
+            boolean block = key.getScope() == DataScope.BLOCK_INVENTORY;
+            FieldKey ownerField = block ? FieldKey.LOCATION : FieldKey.UNIVERSAL_UUID;
+            Map<String, Object> target = block ? blockValues : values;
             if (key.getFields().contains(FieldKey.INVENTORY_ITEM)) {
                 assertEquals(2, key.getConditions().size());
                 assertTrue(key.getConditions().stream()
-                        .anyMatch(condition -> condition.getFirstValue() == FieldKey.UNIVERSAL_UUID
+                        .anyMatch(condition -> condition.getFirstValue() == ownerField
                                 && OWNER.equals(condition.getSecondValue())));
                 assertTrue(key.getConditions().stream()
                         .anyMatch(condition -> condition.getFirstValue() == FieldKey.INVENTORY_SLOT
                                 && slot.equals(condition.getSecondValue())));
-                values.put(slot, copy);
+                target.put(slot, copy);
             } else {
-                values.putIfAbsent(slot, copy);
+                target.putIfAbsent(slot, copy);
             }
             if (++writes == failAfterWrite) throw new IllegalStateException("Write committed, acknowledgement failed");
+        }
+
+        List<PersistedItemStorageMaintenance.OwnedRewriteRequest> ownedRequests() {
+            return maintenance.snapshotOwned().records().stream()
+                    .map(record -> new PersistedItemStorageMaintenance.OwnedRewriteRequest(
+                            record, PersistedItemStorageMaintenance.StoredItemValue.copyOf(new byte[] {9, 8, 7})))
+                    .toList();
         }
 
         List<PersistedItemStorageMaintenance.RewriteRequest> requests() {
