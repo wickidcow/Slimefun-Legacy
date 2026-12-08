@@ -1459,14 +1459,18 @@ final class DoctorCommand extends SubCommand {
             }
         }
         if (report.getItemModelReadinessDeferrals() != 0L) {
-            send(sender, "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals()
-                    + " | " + report.getItemModelReadinessDeferralCounts());
+            send(
+                    sender,
+                    "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals() + " | "
+                            + report.getItemModelReadinessDeferralCounts());
         }
         long managed = report.getItemModelManagedOwnerDeferrals();
         long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
         if (managed != 0L || unresolved != 0L) {
-            send(sender, "&eModel migration owner deferrals: managed " + managed + " | unresolved " + unresolved
-                    + " (inventory/row encounters, not item counts)");
+            send(
+                    sender,
+                    "&eModel migration owner deferrals: managed " + managed + " | unresolved " + unresolved
+                            + " (inventory/row encounters, not item counts)");
         }
         if (report.getFailures() > 0) {
             send(sender, "&eScan failures are failed operations, not a count of corrupted items.");
