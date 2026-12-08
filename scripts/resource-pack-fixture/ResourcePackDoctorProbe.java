@@ -110,6 +110,50 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     case "numeric-preview" -> verifyNumericCheckpoint(false);
                     case "numeric-checkpoint" -> verifyNumericCheckpoint(true);
                     case "numeric-verified" -> verifyNumericRefresh();
+                    case "numeric-lazy" -> {
+                        // Simulate a delayed normal loader in the disposable
+                        // fixture, using two real registered machine menus.
+                        prepareMachine(12, 8);
+                        prepareMachine(13, 8);
+                        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+                        var location = new Location(Bukkit.getWorlds().getFirst(), 12, 80, 8);
+                        var cold = blocks.getBlockDataFromCache(location);
+                        require(cold != null && cold.isDataLoaded(), "Cold fixture was not initially saved");
+                        Slimefun.getTickerTask().disableTicker(location);
+                        var setMenu = cold.getClass().getDeclaredMethod("setBlockMenu",
+                                me.mrCookieSlime.Slimefun.api.inventory.BlockMenu.class);
+                        setMenu.setAccessible(true);
+                        setMenu.invoke(cold, new Object[] {null});
+                        var setLoaded = com.xzavier0722.mc.plugin.slimefun4.storage.controller.ADataContainer.class
+                                .getDeclaredMethod("setIsDataLoaded", boolean.class);
+                        setLoaded.setAccessible(true);
+                        setLoaded.invoke(cold, false);
+                        var chunk = blocks.getChunkData(location.getChunk());
+                        Bukkit.getPluginManager().callEvent(
+                                new com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEvent(chunk));
+                        at(0, 0, 60L, () -> {
+                            verifyMachine(13, 8);
+                            require(!cold.isDataLoaded() && cold.getBlockMenu() == null,
+                                    "Doctor forced a cold cached record to load");
+                            require(expected("old-0").equals(readSlot(blocks, DataScope.BLOCK_INVENTORY,
+                                    FieldKey.LOCATION, machineLocation(12, 8), 24).getItemStack(FieldKey.INVENTORY_ITEM)),
+                                    "Cold cached row was rewritten without a live owner");
+                            blocks.loadBlockData(cold);
+                            require(cold.isDataLoaded() && cold.getBlockMenu() != null,
+                                    "Normal delayed inventory load failed");
+                            at(0, 0, 60L, () -> {
+                                verifyMachine(12, 8);
+                                verifyMachine(13, 8);
+                                pass("numeric-lazy");
+                            });
+                        });
+                        return;
+                    }
+                    case "numeric-lazy-restart" -> {
+                        idle();
+                        verifyMachine(12, 8);
+                        verifyMachine(13, 8);
+                    }
                     case "numeric-idempotent" -> {
                         verifyNumericRefresh();
                         require(Slimefun.getItemDoctorService().getLastReport().getItemModelRepairs() == 0,

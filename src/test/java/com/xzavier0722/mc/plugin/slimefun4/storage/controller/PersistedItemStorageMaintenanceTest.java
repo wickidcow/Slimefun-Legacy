@@ -188,6 +188,42 @@ class PersistedItemStorageMaintenanceTest {
         assertEquals(4, fixture.writes);
     }
 
+    @Test
+    void coldCachedRowsAreCountedWithoutBecomingRewriteCandidates() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "persisted first row");
+        fixture.values.put("1", new byte[] {1, 2, 3});
+        fixture.values.put("2", new byte[0]); // Counts are rows, not occupied slots.
+        var cold = new SlimefunUniversalData(UUID.fromString(OWNER), "NETWORK_STORAGE");
+        fixture.loaded = Set.of(cold);
+
+        var snapshot = fixture.maintenance.snapshotOwned();
+        assertTrue(snapshot.available());
+        assertTrue(snapshot.records().isEmpty());
+        assertEquals(3L, snapshot.coldCachedRows());
+        assertEquals(1L, snapshot.coldCachedOwners());
+        assertTrue(fixture.maintenance.snapshot().records().isEmpty());
+        assertEquals(0, fixture.writes);
+
+        cold.setIsDataLoaded(true);
+        snapshot = fixture.maintenance.snapshotOwned();
+        assertEquals(0L, snapshot.coldCachedRows());
+        assertEquals(0L, snapshot.coldCachedOwners());
+        assertTrue(snapshot.records().isEmpty());
+
+        // Only a genuinely uncached owner enters the persisted rewrite lane.
+        fixture.loaded = Set.of();
+        var requests = fixture.ownedRequests();
+        assertEquals(3, requests.size());
+        cold.setIsDataLoaded(false);
+        fixture.loaded = Set.of(cold);
+        assertEquals(3, fixture.maintenance.rewriteOwned(requests).loaded());
+        assertEquals(0, fixture.writes);
+        assertEquals("persisted first row", fixture.values.get("0"));
+        assertArrayEquals(new byte[] {1, 2, 3}, (byte[]) fixture.values.get("1"));
+    }
+
     /** Records the existing adapter contract: update fields/conditions select UPDATE; otherwise INSERT only. */
     private static final class Fixture extends BlockDataController {
         final PersistedItemStorageMaintenance maintenance = new PersistedItemStorageMaintenance(this);

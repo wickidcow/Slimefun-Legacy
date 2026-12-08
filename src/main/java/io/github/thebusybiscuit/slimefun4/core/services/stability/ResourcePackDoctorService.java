@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.PersistedItemStorageMaintenance;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
@@ -35,6 +36,7 @@ public final class ResourcePackDoctorService {
     private final Slimefun plugin;
     private final ItemDoctorService doctor;
     private final AtomicBoolean sweepActive = new AtomicBoolean();
+    private final ItemDoctorReport numericPostLoadReport = new ItemDoctorReport(true);
     private volatile ResourcePackModelExecutor deferredExecutor;
     private volatile Job job;
     private volatile boolean stopping;
@@ -261,6 +263,50 @@ public final class ResourcePackDoctorService {
         return new BeginResult(true, "Numeric texture refresh started. Future join/load refresh remains authorized.", directory);
     }
 
+    /**
+     * Notification from the normal completed block loader. It may be called
+     * by a storage worker: no inventory or world is touched until owner dispatch.
+     * An inactive or replaced refresh cannot authorize this deferred work.
+     */
+    public void onBlockInventoryLoaded(SlimefunBlockData data) {
+        ResourcePackModelExecutor expected = deferredExecutor();
+        if (expected == null || !expected.isNumericRefresh() || data.getBlockMenu() == null) return;
+        Slimefun.getSchedulerService().runAtLater(data.getLocation(),
+                () -> repairReadyNumericMenu(data, expected, numericPostLoadReport), 1L);
+    }
+
+    /** Shared by completed-load, inventory-open and chunk continuation on the owner region. */
+    void repairReadyNumericMenu(SlimefunBlockData data, ResourcePackModelExecutor expected, ItemDoctorReport report) {
+        if (expected != deferredExecutor() || !expected.isNumericRefresh()) return;
+        try {
+            Location location = data.getLocation();
+            var scheduler = Slimefun.getSchedulerService();
+            if (location.getWorld() == null || !scheduler.isOwnedByCurrentRegion(location)
+                    || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) return;
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            if (!data.isDataLoaded() || data.isPendingRemove()
+                    || controller.isInventoryMutationBlocked(location)
+                    || controller.getBlockDataFromCache(location) != data) return;
+            var menu = data.getBlockMenu();
+            if (menu == null || expected != deferredExecutor()) return;
+
+            // The common executor also checks the exact menu and owner policy.
+            // Managed private groups are intentionally not modified here.
+            if (expected.inspectInventory(menu.toInventory(), report, "BLOCK_INVENTORY:" + data.getKey())) {
+                controller.saveBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
+                    if (failure != null) {
+                        report.failure();
+                        plugin.getLogger().log(Level.WARNING,
+                                "Could not persist deferred numeric menu refresh.", failure);
+                    }
+                });
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            report.failure();
+            plugin.getLogger().log(Level.WARNING, "Deferred numeric menu refresh could not finish.", failure);
+        }
+    }
+
     private static final int[] IE2_TEXTURE_SLOTS = {13, 10, 16};
     private static final String IE2_STORAGE_CLASS =
             "net.guizhanss.infinityexpansion2.implementation.items.storage.StorageUnit";
@@ -484,6 +530,8 @@ public final class ResourcePackDoctorService {
             long scanned = 0L;
             long rewritten = 0L;
             long deferred = 0L;
+            long coldCachedRows = 0L;
+            long coldCachedOwners = 0L;
             boolean busy = false;
             try {
                 if (this.stopping) {
@@ -499,6 +547,8 @@ public final class ResourcePackDoctorService {
                     var snapshot = maintenance.snapshotOwned();
                     busy = !snapshot.available();
                     records = snapshot.records();
+                    coldCachedRows = snapshot.coldCachedRows();
+                    coldCachedOwners = snapshot.coldCachedOwners();
                 } else {
                     var snapshot = maintenance.snapshot();
                     busy = !snapshot.available();
@@ -570,7 +620,8 @@ public final class ResourcePackDoctorService {
                 ++deferred;
             }
             persisted.markComplete();
-            SweepResult result = new SweepResult(loaded, persisted, scanned, rewritten, deferred, busy);
+            SweepResult result = new SweepResult(loaded, persisted, scanned, rewritten, deferred, busy,
+                    coldCachedRows, coldCachedOwners);
             Slimefun.getSchedulerService().run(() -> {
                 this.sweepActive.set(false);
                 completion.accept(result);
@@ -638,13 +689,21 @@ public final class ResourcePackDoctorService {
             long persistedRows,
             long rewrittenRows,
             long deferredRows,
-            boolean storageBusy) {
+            boolean storageBusy,
+            long coldCachedRows,
+            long coldCachedOwners) {
+        public SweepResult(ItemDoctorReport loaded, ItemDoctorReport persisted, long persistedRows,
+                long rewrittenRows, long deferredRows, boolean storageBusy) {
+            this(loaded, persisted, persistedRows, rewrittenRows, deferredRows, storageBusy, 0L, 0L);
+        }
+
         public String description() {
             return "Resource-pack Doctor pass: " + this.loaded.getScannedStacks() + " live/backpack stacks scanned, "
                     + this.loaded.getItemModelRepairs() + " model overrides updated; " + this.persistedRows
                     + " unloaded inventory rows scanned, " + this.rewrittenRows + " rows saved, " + this.deferredRows
                     + " rows deferred; " + this.loaded.getItemModelReadinessDeferrals()
                     + " live targets deferred for readiness; "
+                    + this.coldCachedRows + " saved rows across " + this.coldCachedOwners + " cold cached owners protected; "
                     + (this.loaded.getFailures() + this.persisted.getFailures()) + " failures.";
         }
     }

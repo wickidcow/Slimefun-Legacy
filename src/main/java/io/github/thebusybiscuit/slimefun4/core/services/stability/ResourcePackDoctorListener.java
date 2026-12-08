@@ -6,7 +6,9 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunChunkData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEvent;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.util.Iterator;
 import java.util.logging.Level;
+import org.bukkit.Location;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Chunk;
 import org.bukkit.block.BlockState;
@@ -81,7 +83,13 @@ final class ResourcePackDoctorListener implements Listener {
             this.inventory(opened, (String) object);
         };
         if (executor.isNumericRefresh() && holder instanceof BlockMenu menu && menu.getLocation() != null) {
-            Slimefun.getSchedulerService().runAt(menu.getLocation(), repair);
+            Slimefun.getSchedulerService().runAt(menu.getLocation(), () -> {
+                var data = Slimefun.getDatabaseManager().getBlockDataController()
+                        .getBlockDataFromCache(menu.getLocation());
+                if (data != null && data.getBlockMenu() == menu && menu.toInventory() == opened) {
+                    this.service.repairReadyNumericMenu(data, executor, this.report);
+                }
+            });
         } else if (holder instanceof Entity) {
             Entity entity = (Entity) holder;
             Slimefun.getSchedulerService().runFor(entity, repair);
@@ -175,8 +183,16 @@ final class ResourcePackDoctorListener implements Listener {
                 .runAtLater(
                         chunk.getChunk().getBlock(0, 0, 0).getLocation(),
                         () -> {
-                            if (this.service.deferredExecutor() == null
-                                    || !chunk.getChunk().isLoaded()) {
+                            ResourcePackModelExecutor active = this.service.deferredExecutor();
+                            if (active == null || !chunk.getChunk().isLoaded()) {
+                                return;
+                            }
+                            if (active.isNumericRefresh()) {
+                                // A lazy record must not postpone every ready
+                                // inventory in this chunk. The completed-load
+                                // notification handles later successful reads.
+                                repairNumericMenus(chunk.getChunk().getBlock(0, 0, 0).getLocation(),
+                                        chunk.getAllBlockData().iterator(), active);
                                 return;
                             }
                             for (SlimefunBlockData data : chunk.getAllBlockData()) {
@@ -217,6 +233,22 @@ final class ResourcePackDoctorListener implements Listener {
                             }
                         },
                         2L);
+    }
+
+    private void repairNumericMenus(
+            Location anchor, Iterator<SlimefunBlockData> records, ResourcePackModelExecutor expected) {
+        if (this.service.deferredExecutor() != expected || anchor.getWorld() == null
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(anchor)
+                || !anchor.getWorld().isChunkLoaded(anchor.getBlockX() >> 4, anchor.getBlockZ() >> 4)) return;
+        // Bound the continuation work per owner tick. No chunk tickets,
+        // forced data reads or retry loop for naturally cold records.
+        for (int i = 0; i < 4 && records.hasNext(); i++) {
+            this.service.repairReadyNumericMenu(records.next(), expected, this.report);
+        }
+        if (records.hasNext()) {
+            Slimefun.getSchedulerService().runAtLater(anchor,
+                    () -> repairNumericMenus(anchor, records, expected), 1L);
+        }
     }
 
     private boolean inventory(Inventory inventory, String identity) {

@@ -111,6 +111,12 @@ final class DoctorResourcePackCommand {
             DoctorResourcePackCommand.send(sender,
                     "&7Unready cached inventories are protected and are not included in unloaded-row totals.");
         }
+        if (result.coldCachedRows() != 0L) {
+            DoctorResourcePackCommand.send(sender, "&eProtected saved rows: " + result.coldCachedRows()
+                    + " across " + result.coldCachedOwners() + " cached owners not yet loaded.");
+            DoctorResourcePackCommand.send(sender,
+                    "&7These are stored rows, not confirmed item counts. Eligible menus refresh on a normal successful load.");
+        }
         java.util.Map<String, Long> conflicts = new java.util.HashMap<>(result.loaded().getItemModelConflictCounts());
         result.persisted().getItemModelConflictCounts()
                 .forEach((id, count) -> conflicts.merge(id, count, Long::sum));
@@ -134,6 +140,7 @@ final class DoctorResourcePackCommand {
         }
         if (result.storageBusy()
                 || readiness != 0L
+                || result.coldCachedRows() != 0L
                 || managed != 0L
                 || unresolved != 0L
                 || result.deferredRows() != 0L

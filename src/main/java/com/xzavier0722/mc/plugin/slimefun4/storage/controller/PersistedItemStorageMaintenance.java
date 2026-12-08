@@ -60,22 +60,51 @@ public final class PersistedItemStorageMaintenance {
      * This does not authorize mutation of addon-private storage.
      */
     public @Nonnull OwnedSnapshotResult snapshotOwned() {
-        AtomicReference<List<OwnedItemRecord>> snapshot = new AtomicReference<>();
+        AtomicReference<OwnedSnapshotResult> snapshot = new AtomicReference<>();
         AtomicBoolean readGateAcquired = new AtomicBoolean();
 
         boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() ->
-                readGateAcquired.set(controller.runIfReadExecutorIdle(() -> {
-                    Map<InventoryOwner, String> owners = readInventoryOwnerIds();
-                    snapshot.set(readAllUnloadedItems().stream()
-                            .map(record -> new OwnedItemRecord(record, owners.get(InventoryOwner.of(record))))
-                            .toList());
-                })));
+                readGateAcquired.set(controller.runIfReadExecutorIdle(() -> snapshot.set(readOwnedWhileGated()))));
 
-        if (!writeGateAcquired || !readGateAcquired.get()) {
+        if (!writeGateAcquired || !readGateAcquired.get() || snapshot.get() == null) {
             return new OwnedSnapshotResult(false, List.of());
         }
-        List<OwnedItemRecord> records = snapshot.get();
-        return new OwnedSnapshotResult(records != null, records == null ? List.of() : records);
+        return snapshot.get();
+    }
+
+    private OwnedSnapshotResult readOwnedWhileGated() {
+        Map<InventoryOwner, String> owners = readInventoryOwnerIds();
+        Set<String> cachedBlocks = new HashSet<>();
+        Set<String> coldBlocks = new HashSet<>();
+        Set<String> cachedUniversal = new HashSet<>();
+        Set<String> coldUniversal = new HashSet<>();
+        for (SlimefunChunkData chunk : controller.getAllLoadedChunkData()) {
+            for (SlimefunBlockData block : chunk.getAllBlockData()) {
+                cachedBlocks.add(block.getKey());
+                if (!block.isDataLoaded()) coldBlocks.add(block.getKey());
+            }
+        }
+        for (SlimefunUniversalData data : controller.getAllLoadedUniversalData()) {
+            cachedUniversal.add(data.getKey());
+            if (!data.isDataLoaded()) coldUniversal.add(data.getKey());
+        }
+
+        // Count rows belonging to cold cached owners while reading the same
+        // database snapshot. Never hand their values to the rewrite path.
+        ColdCachedRows cold = new ColdCachedRows();
+        List<PersistedItemRecord> rows = new ArrayList<>();
+        readScope(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, cachedBlocks, rows, coldBlocks, cold);
+        readScope(DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, cachedUniversal, rows,
+                coldUniversal, cold);
+        rows.sort((left, right) -> left.identity().compareTo(right.identity()));
+        return new OwnedSnapshotResult(true,
+                rows.stream().map(row -> new OwnedItemRecord(row, owners.get(InventoryOwner.of(row)))).toList(),
+                cold.rows, cold.owners.size());
+    }
+
+    private static final class ColdCachedRows {
+        private long rows;
+        private final Set<InventoryOwner> owners = new HashSet<>();
     }
 
     /**
@@ -145,6 +174,12 @@ public final class PersistedItemStorageMaintenance {
 
     private void readScope(
             DataScope scope, FieldKey ownerField, Set<String> loadedOwners, List<PersistedItemRecord> destination) {
+        readScope(scope, ownerField, loadedOwners, destination, Set.of(), null);
+    }
+
+    private void readScope(
+            DataScope scope, FieldKey ownerField, Set<String> loadedOwners, List<PersistedItemRecord> destination,
+            Set<String> coldOwners, @Nullable ColdCachedRows cold) {
         RecordKey key = new RecordKey(scope);
         key.addField(ownerField);
         key.addField(FieldKey.INVENTORY_SLOT);
@@ -158,6 +193,11 @@ public final class PersistedItemStorageMaintenance {
                 continue;
             }
             if (loadedOwners.contains(owner)) {
+                if (cold != null && coldOwners.contains(owner)
+                        && (rawValue instanceof byte[] || rawValue instanceof String)) {
+                    cold.rows++;
+                    cold.owners.add(new InventoryOwner(scope, owner));
+                }
                 continue;
             }
 
@@ -443,9 +483,14 @@ public final class PersistedItemStorageMaintenance {
         }
     }
 
-    public record OwnedSnapshotResult(boolean available, List<OwnedItemRecord> records) {
+    public record OwnedSnapshotResult(
+            boolean available, List<OwnedItemRecord> records, long coldCachedRows, long coldCachedOwners) {
         public OwnedSnapshotResult {
             records = List.copyOf(records);
+        }
+
+        public OwnedSnapshotResult(boolean available, List<OwnedItemRecord> records) {
+            this(available, records, 0L, 0L);
         }
     }
 
