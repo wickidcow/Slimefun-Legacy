@@ -1,0 +1,3 @@
+# Integrated 26.4 RC2 preflight
+
+The prior #742 source and exact RC2 build 48 qualified an earlier fixed 44-addon diagnostic. This lane imports only the reviewed core-only runtime runner and its regression controls, keeps its original RC1 pin solely for the historical test, and tests the newer integrated core against the exact RC2 build 48 bytes. The native jar remains built on the ordinary supported API baseline; a separate focused test compiles on a published RC2 API coordinate, not final 26.4. Two clean boots and ordered Doctor/stop receipts are mandatory, with actual source/artifact metadata checks. This is not full addon, connected client, existing-world, or final 26.4 evidence. No release gate is waived. No schedule or automatic publisher is introduced.

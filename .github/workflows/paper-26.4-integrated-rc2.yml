@@ -1,0 +1,92 @@
+name: Paper 26.4 Integrated RC2 Preflight
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - 'compatibility/paper-26.4-integrated-rc2.json'
+      - 'scripts/paper_26_4_runtime_smoke.py'
+      - 'scripts/test_paper_26_4_runtime_smoke.py'
+      - 'scripts/test_paper_26_4_integrated_rc2.py'
+      - 'scripts/paper_candidate_versions.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: paper-264-integrated-rc2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rc2:
+    name: Exact integrated core / Paper 26.4 RC2 build 48
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 -v
+          python3 -O -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 -v
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun.jar > candidate/core.sha256
+      - name: Compile against the published RC2 API and verify version recognition
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download 'https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml' candidate/maven-metadata.xml
+          API="$(python3 scripts/paper_candidate_versions.py --target 26.4-rc-2 < candidate/maven-metadata.xml)"
+          test -n "$API"
+          [[ "$API" =~ ^26\.4-rc-2\.build\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf '%s\n' "$API" > candidate/api-coordinate.txt
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/rc2-api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
+          sha256sum --check --strict candidate/core.sha256
+      - name: Fetch exact reviewed experimental launcher and run two native boots
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-integrated-rc2.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -r '.url' "$PIN")" candidate/paper.jar
+          test "$(stat -c %s candidate/paper.jar)" -eq "$(jq -r '.launcher_bytes' "$PIN")"
+          printf '%s  candidate/paper.jar\n' "$(jq -r '.sha256' "$PIN")" | sha256sum --check --strict
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin "$PIN" --launcher candidate/paper.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper264-integrated-rc2"
+          sha256sum --check --strict candidate/core.sha256
+      - name: Retain exact experimental scope and source evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper264-integrated-rc2-evidence
+          path: |
+            candidate/*.log
+            candidate/*.txt
+            candidate/*.xml
+            candidate/core.sha256
+            compatibility/paper-26.4-integrated-rc2.json
+            ${{ runner.temp }}/paper264-integrated-rc2/*.log
+            ${{ runner.temp }}/paper264-integrated-rc2/evidence.json
+          if-no-files-found: warn

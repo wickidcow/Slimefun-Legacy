@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "software": "Paper",
+  "minecraft": "26.4-rc-1",
+  "build": 32,
+  "channel": "experimental",
+  "java": 25,
+  "url": "https://fill-data.papermc.io/v1/objects/722352e5d9c1cec83ea70c708a6633af8d16d9e15425dd891f52479c1f6e6c3f/paper-26.4-rc-1-32.jar",
+  "sha256": "722352e5d9c1cec83ea70c708a6633af8d16d9e15425dd891f52479c1f6e6c3f"
+}
