@@ -118,7 +118,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     // Keep the native equality check and explicitly compare all model lanes;
     // a legacy or incomplete ItemMeta implementation must not report a false success.
-    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {
+    static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {
         if (actual == null || !expected.equals(actual)) return false;
         var first = expected.getItemMeta();
         var second = actual.getItemMeta();
@@ -158,7 +158,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             boolean attempted = false;
             try {
                 if (prepared) {
-                    if (!owner.stillOwns(inventory, identity) || !before.equals(inventory.getItem(slot))
+                    if (!owner.stillOwns(inventory, identity) || !sameNumericSlot(before, inventory.getItem(slot))
                             || before.getAmount() != after.getAmount() || before.getType() != after.getType()) {
                         throw new IOException("Cargo filter changed before metadata publication");
                     }
@@ -171,7 +171,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     }
                     attempted = true;
                     owner.menu().replaceExistingItem(slot, after, false);
-                    if (!after.equals(inventory.getItem(slot))) {
+                    if (!sameNumericSlot(after, inventory.getItem(slot))) {
                         throw new IOException("Cargo filter rejected repaired metadata");
                     }
                     applied = true;
@@ -180,9 +180,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             } catch (IOException | RuntimeException | LinkageError failure) {
                 try {
                     if (attempted && owner.stillOwns(inventory, identity)
-                            && after.equals(inventory.getItem(slot))) {
+                            && sameNumericSlot(after, inventory.getItem(slot))) {
                         owner.menu().replaceExistingItem(slot, before, false);
-                        if (!before.equals(inventory.getItem(slot))) {
+                        if (!sameNumericSlot(before, inventory.getItem(slot))) {
                             throw new IOException("Cargo filter restoration could not be verified");
                         }
                     }

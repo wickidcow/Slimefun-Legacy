@@ -418,6 +418,40 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void numericSlotVerificationRejectsChangesInEveryModelLane() {
+        ItemStack original = modeled(this.item(), 2305060.0f);
+        ItemMeta originalMeta = original.getItemMeta();
+        CustomModelDataComponent originalModel = originalMeta.getCustomModelDataComponent();
+        originalModel.setFloats(List.of(2305060.0f, 99123.0f));
+        originalModel.setFlags(List.of(true));
+        originalModel.setStrings(List.of("custom:opaque"));
+        originalModel.setColors(List.of(Color.RED));
+        originalMeta.setCustomModelDataComponent(originalModel);
+        original.setItemMeta(originalMeta);
+
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, original.clone()));
+        for (String lane : List.of("float", "flag", "string", "color")) {
+            ItemStack changed = original.clone();
+            ItemMeta meta = changed.getItemMeta();
+            CustomModelDataComponent model = meta.getCustomModelDataComponent();
+            switch (lane) {
+                case "float" -> model.setFloats(List.of(2305060.0f, 99124.0f));
+                case "flag" -> model.setFlags(List.of(false));
+                case "string" -> model.setStrings(List.of("custom:foreign"));
+                case "color" -> model.setColors(List.of(Color.BLUE));
+                default -> throw new AssertionError(lane);
+            }
+            meta.setCustomModelDataComponent(model);
+            changed.setItemMeta(meta);
+            Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(original, changed), lane);
+        }
+        ItemStack differentAmount = original.clone();
+        differentAmount.setAmount(31);
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(original, differentAmount));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(original, null));
+    }
+
+    @Test
     void bundledNumericRefreshPlanKeepsInfinityAndSupremeModelsDistinct() throws IOException {
         NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
         Assertions.assertEquals(2585, plan.targets().size());
