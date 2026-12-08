@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Read-only exact-byte validation of the separate v84 resource-pack candidates.
+
+A staging PASS is structural evidence only. It cannot approve publication,
+client rendering, distribution rights or Geyser admission.
+"""
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path, PurePosixPath
+import re
+import zipfile
+
+NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
+         "geyser": "SlimefunLegacyRP_Geyser.zip"}
+LEGACY_GEYSER = "e11e5f8e6ede75a17421039e50178e83e11e9cf7f020e99596cfc078801b8c58"
+MAP_NAME = "item-models.yml"
+SWORDS = {"IE_INFINITY_SWORD": 2302210, "SUPREME_SWORD_SUPREME": 2201900}
+HISTORICAL = 2305143
+REVIEW = {"java_client", "geyser_runtime", "bedrock_client", "distribution_rights", "official_source"}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def unique_json(raw):
+    def pairs(entries):
+        result = {}
+        for key, value in entries:
+            require(key not in result, "Duplicate JSON key: " + key)
+            result[key] = value
+        return result
+    return json.loads(raw, object_pairs_hook=pairs)
+
+
+def read_archive(archive):
+    names = archive.namelist()
+    require(len(names) == len(set(names)), "Duplicate ZIP member")
+    for name in names:
+        path = PurePosixPath(name)
+        require(name and not path.is_absolute() and ".." not in path.parts
+                and "\\" not in name, "Unsafe ZIP member: " + name)
+    require(archive.testzip() is None, "ZIP CRC failure")
+    return set(names)
+
+
+def check_file(path, pin):
+    require(path.is_file() and not path.is_symlink(), "Missing ordinary archive: " + str(path))
+    raw = path.read_bytes()
+    require(type(pin["size"]) is int and len(raw) == pin["size"]
+            and sha(raw) == pin["sha256"], "Exact asset mismatch: " + path.name)
+    return raw
+
+
+def parse_map(raw):
+    result = {}
+    for line in raw.decode("utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        row = re.fullmatch(r"([^:#]+):\s*(\d+)\s*", line)
+        require(row is not None, "Unrecognized numeric model row: " + line)
+        name, value = row.groups()
+        require(name not in result and int(value) > 0, "Invalid or duplicate model: " + name)
+        result[name] = int(value)
+    return result
+
+
+def model_routes(value, target):
+    if isinstance(value, dict):
+        if (str(value.get("type", "")).removeprefix("minecraft:") == "range_dispatch"
+                and str(value.get("property", "")).removeprefix("minecraft:") == "custom_model_data"
+                and value.get("index", 0) == 0 and value.get("scale", 1) == 1):
+            for entry in value.get("entries", []):
+                if entry.get("threshold") == target:
+                    yield entry.get("model")
+        for child in value.values():
+            yield from model_routes(child, target)
+    elif isinstance(value, list):
+        for child in value:
+            yield from model_routes(child, target)
+
+
+def verify(manifest, source, paths, release_dir=None):
+    require(manifest.get("schema") == 1 and manifest.get("release") == "4.1.84",
+            "Wrong pack-set schema or release")
+    pins = manifest["assets"]
+    require(set(pins) == set(NAMES) and all(pins[k]["name"] == v for k, v in NAMES.items()),
+            "Unexpected pack-set filenames")
+    require(pins["geyser"]["sha256"] != LEGACY_GEYSER, "Historical Geyser carry is not a v84 pack")
+    raws = {key: check_file(paths[key], pins[key]) for key in NAMES}
+    with zipfile.ZipFile(io.BytesIO(raws["models"])) as archive:
+        require(read_archive(archive) == {MAP_NAME, "README.txt", "SHA256SUMS.txt"}, "Unexpected model ZIP layout")
+        mapping = archive.read(MAP_NAME)
+        require(mapping == source and sha(mapping) == manifest["model_map_sha256"], "Core/model ZIP mismatch")
+        checks = archive.read("SHA256SUMS.txt").decode().splitlines()
+        require(len(checks) == 2 and set(checks) == {
+            sha(mapping) + "  " + MAP_NAME, sha(raws["java"]) + "  " + NAMES["java"]},
+            "Model ZIP checksum manifest mismatch")
+    models = parse_map(mapping)
+    require(len(models) == manifest["mapping_count"] and all(models.get(k) == v for k, v in SWORDS.items()),
+            "Numeric roster or sword mapping differs")
+    with zipfile.ZipFile(io.BytesIO(raws["java"])) as archive:
+        names = read_archive(archive)
+        require({"pack.mcmeta", "pack.png"} <= names, "Incomplete Java pack")
+        for layer in ("", "sfl_26_1_plus/"):
+            require(layer + "assets/minecraft/items/player_head.json" in names, "Missing head compatibility layer")
+            carrier = "assets/minecraft/items/netherite_sword.json"
+            node = unique_json(archive.read(layer + carrier if layer + carrier in names else carrier))
+            routes = {number: list(model_routes(node, number)) for number in (*SWORDS.values(), HISTORICAL)}
+            require(all(len(rows) == 1 for rows in routes.values()), "Missing or ambiguous sword model route")
+            require(routes[2302210] == routes[HISTORICAL] and routes[2302210] != routes[2201900],
+                    "Java sword routes are not correctly separated")
+    with zipfile.ZipFile(io.BytesIO(raws["geyser"])) as archive:
+        names = read_archive(archive)
+        provenance = unique_json(archive.read("AUDIT/provenance.json"))
+        for field, expected in (("input_java_sha256", sha(raws["java"])),
+                                ("input_models_yaml_sha256", sha(mapping)),
+                                ("input_models_zip_sha256", sha(raws["models"]))):
+            require(provenance.get(field) == expected, "Geyser provenance mismatch: " + field)
+        pairs, identifiers = {}, set()
+        for name in sorted(names):
+            if (not name.startswith("Geyser-Spigot/custom_mappings/") or not name.endswith(".json")
+                    or name.endswith("/albion_valhallammo_mappings.json")):
+                continue
+            for carrier, rows in unique_json(archive.read(name)).get("items", {}).items():
+                for row in rows:
+                    key = (carrier, row["custom_model_data"])
+                    identifier = row["bedrock_identifier"]
+                    require(key not in pairs and identifier not in identifiers, "Duplicate Slimefun mapping or identifier")
+                    pairs[key] = row["bedrock_options"]["icon"]
+                    identifiers.add(identifier)
+        require(len(pairs) == manifest["geyser_mapping_count"], "Unexpected Slimefun Bedrock mapping count")
+        carrier = "minecraft:netherite_sword"
+        require(pairs[(carrier, 2302210)] == pairs[(carrier, HISTORICAL)]
+                and pairs[(carrier, 2302210)] != pairs[(carrier, 2201900)], "Bedrock sword icon mismatch")
+        mcpack = manifest["slimefun_mcpack"]
+        for name in sorted(n for n in names if n.endswith(".mcpack")):
+            raw = archive.read(name)
+            with zipfile.ZipFile(io.BytesIO(raw)) as nested:
+                read_archive(nested)
+                if name == mcpack["path"]:
+                    require(sha(raw) == mcpack["sha256"], "Slimefun mcpack digest mismatch")
+                    atlas = unique_json(nested.read("textures/item_texture.json"))["texture_data"]
+                    require(set(pairs.values()) <= set(atlas), "Missing Bedrock atlas icon")
+        require(mcpack["path"] in names, "Missing Slimefun mcpack")
+    if release_dir is not None:
+        require(manifest.get("status") == "VERIFIED" and set(manifest.get("review_evidence", {})) == REVIEW
+                and all(isinstance(x, str) and x.strip() for x in manifest["review_evidence"].values()),
+                "Pack set is not qualified for publication")
+        core = "Slimefun-Legacy4.1.84.jar"
+        bundle = "SF_Addons_1.21.11-26.3.zip"
+        expected = set(NAMES.values()) | {core, bundle}
+        require({p.name for p in release_dir.iterdir()} == expected, "Unexpected five-asset release layout")
+        for key, name in NAMES.items():
+            require(check_file(release_dir / name, pins[key]) == raws[key], "Release pack differs from validated bytes")
+        for name in (core, bundle):
+            path = release_dir / name
+            require(path.is_file() and not path.is_symlink(), "Missing ordinary release archive")
+            with zipfile.ZipFile(path) as archive:
+                read_archive(archive)
+                if name == core:
+                    require(archive.read(MAP_NAME) == mapping, "Final JAR embedded map mismatch")
+    return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
+            "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
+            "scope": "static pack synchronization only; not client qualification"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("manifest", "source-map", "java", "models", "geyser"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--release-dir", type=Path)
+    args = parser.parse_args()
+    result = verify(unique_json(args.manifest.read_bytes()), args.source_map.read_bytes(),
+                    {key: getattr(args, key) for key in NAMES}, args.release_dir)
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
