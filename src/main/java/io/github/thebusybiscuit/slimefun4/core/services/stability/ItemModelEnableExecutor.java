@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -25,6 +26,7 @@ import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
+import org.bukkit.persistence.PersistentDataType;
 
 /**
  * Safely adopts Slimefun Legacy's bundled resource-pack model map on existing ItemStacks.
@@ -39,10 +41,18 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     private final boolean repair;
     private final Map<String, Integer> bundledModels;
+    private final NumericPackRefreshPlan refresh;
 
     ItemModelEnableExecutor(boolean repair) {
         this.repair = repair;
         this.bundledModels = loadBundledModels();
+        this.refresh = null;
+    }
+
+    ItemModelEnableExecutor(boolean repair, NumericPackRefreshPlan refresh) {
+        this.repair = repair;
+        this.refresh = refresh;
+        this.bundledModels = refresh.targets();
     }
 
     @Override
@@ -80,6 +90,9 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
                 changed = inspectCandidate(item, storedId.get(), report);
+            } else if (refresh != null && guideMode(item) != null) {
+                report.slimefunStackFound();
+                changed = inspectCandidate(item, "SLIMEFUN_GUIDE", report);
             }
 
             if (depth < MAX_CONTAINER_DEPTH) {
@@ -94,7 +107,9 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     }
 
     private boolean inspectCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
-        if (SlimefunItem.getById(slimefunId) == null) {
+        SlimefunItem definition = SlimefunItem.getById(slimefunId);
+        String guide = refresh != null && "SLIMEFUN_GUIDE".equals(slimefunId) ? guideMode(item) : null;
+        if (definition == null && guide == null) {
             return false;
         }
 
@@ -104,7 +119,18 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         }
 
         int configuredModel = Slimefun.getItemTextureService().getModelData(slimefunId);
-        if (configuredModel != 0 && configuredModel != bundledModel) {
+        if (refresh != null) {
+            if (!refresh.allowsConfig(slimefunId, configuredModel, repair)) {
+                report.itemModelConflictFound(slimefunId);
+                return false;
+            }
+            ItemStack template = definition == null ? guideTemplate(guide) : definition.getItem();
+            if (template == null || template.getType() != item.getType()
+                    || (repair && !hasModel(template, bundledModel))) {
+                report.itemModelConflictFound(slimefunId);
+                return false;
+            }
+        } else if (configuredModel != 0 && configuredModel != bundledModel) {
             return false;
         }
 
@@ -114,9 +140,13 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
         if (!floats.isEmpty()) {
             if (Float.compare(floats.get(0), (float) bundledModel) != 0) {
-                report.itemModelConflictFound(slimefunId);
+                if (refresh == null || !refresh.isPrevious(slimefunId, floats.get(0))) {
+                    report.itemModelConflictFound(slimefunId);
+                    return false;
+                }
+            } else {
+                return false;
             }
-            return false;
         }
 
         report.itemModelCandidateFound(slimefunId);
@@ -126,13 +156,20 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
         ItemMeta originalMeta = currentMeta.clone();
         try {
-            floats.add((float) bundledModel);
+            if (floats.isEmpty()) {
+                floats.add((float) bundledModel);
+            } else {
+                floats.set(0, (float) bundledModel);
+            }
             component.setFloats(floats);
             currentMeta.setCustomModelDataComponent(component);
-            item.setItemMeta(currentMeta);
+            if (!item.setItemMeta(currentMeta)) {
+                throw new IllegalStateException("Server rejected numeric model metadata");
+            }
 
             Optional<String> resultingId = Slimefun.getItemDataService().getItemData(item);
-            if (resultingId.isEmpty() || !slimefunId.equals(resultingId.get())) {
+            if (guide != null ? !guide.equals(guideMode(item))
+                    : resultingId.isEmpty() || !slimefunId.equals(resultingId.get())) {
                 item.setItemMeta(originalMeta);
                 report.failure();
                 Slimefun.logger().warning(
@@ -186,6 +223,28 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         }
 
         return changed;
+    }
+
+    private String guideMode(ItemStack item) {
+        if (!item.hasItemMeta() || Slimefun.getRegistry().getGuideDataKey() == null) {
+            return null;
+        }
+        String mode = item.getItemMeta().getPersistentDataContainer()
+                .get(Slimefun.getRegistry().getGuideDataKey(), PersistentDataType.STRING);
+        return "SURVIVAL_MODE".equals(mode) || "CHEAT_MODE".equals(mode) ? mode : null;
+    }
+
+    private ItemStack guideTemplate(String mode) {
+        var guide = Slimefun.getRegistry().getSlimefunGuide(SlimefunGuideMode.valueOf(mode));
+        return guide == null ? null : guide.getItem();
+    }
+
+    private boolean hasModel(ItemStack item, int model) {
+        if (!item.hasItemMeta()) {
+            return false;
+        }
+        List<Float> floats = item.getItemMeta().getCustomModelDataComponent().getFloats();
+        return !floats.isEmpty() && Float.compare(floats.get(0), (float) model) == 0;
     }
 
     private static Map<String, Integer> loadBundledModels() {

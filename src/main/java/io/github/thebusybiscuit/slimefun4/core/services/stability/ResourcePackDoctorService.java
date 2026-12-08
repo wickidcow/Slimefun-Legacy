@@ -31,6 +31,7 @@ public final class ResourcePackDoctorService {
     private volatile ResourcePackModelExecutor deferredExecutor;
     private volatile Job job;
     private volatile boolean stopping;
+    private Path refreshRestartRequired;
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
         this.plugin = plugin;
@@ -51,7 +52,7 @@ public final class ResourcePackDoctorService {
                 throw new IOException("Unsupported Doctor operation state");
             }
             String operation = yaml.getString("operation", "");
-            if (!operation.equals("install") && !operation.equals("uninstall")) {
+            if (!operation.equals("install") && !operation.equals("uninstall") && !operation.equals("refresh")) {
                 throw new IOException("Invalid Doctor operation");
             }
             String phase = yaml.getString("phase", "prepared");
@@ -96,7 +97,7 @@ public final class ResourcePackDoctorService {
     }
 
     public synchronized BeginResult begin(String operation, Consumer<SweepResult> completion) {
-        if (!operation.equals("install") && !operation.equals("uninstall")) {
+        if (!operation.equals("install") && !operation.equals("uninstall") && !operation.equals("refresh")) {
             return new BeginResult(false, "Unknown resource-pack operation.", null);
         }
         if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
@@ -110,13 +111,18 @@ public final class ResourcePackDoctorService {
         boolean authorizationSaved = false;
         this.deferredExecutor = null;
         try {
+            NumericPackRefreshPlan refresh = operation.equals("refresh") ? NumericPackRefreshPlan.load() : null;
             CuriositiesConfig.getConfig();
             ResourcePackDoctorBackup backup =
                     ResourcePackDoctorBackup.create(this.plugin.getDataFolder().toPath(), operation);
             ResourcePackOwnershipMode current = new ExternalResourcePackService(this.plugin).getOwnershipMode();
-            ResourcePackOwnershipMode target = current == ResourcePackOwnershipMode.EXTERNAL
+            ResourcePackOwnershipMode target = refresh != null || current == ResourcePackOwnershipMode.EXTERNAL
                     ? current
                     : (operation.equals("install") ? ResourcePackOwnershipMode.LEGACY : ResourcePackOwnershipMode.NONE);
+            if (refresh != null) {
+                ResourcePackDoctorBackup.atomicWrite(backup.directory().resolve("numeric-refresh.sha256"),
+                        refresh.fingerprint());
+            }
             this.job = new Job(operation, target, "prepared", backup);
             this.saveState();
             authorizationSaved = true;
@@ -160,6 +166,9 @@ public final class ResourcePackDoctorService {
     }
 
     private BeginResult finishSetup(Consumer<SweepResult> completion) throws IOException {
+        if (this.job.operation().equals("refresh")) {
+            return finishRefreshSetup(completion);
+        }
         int mismatches;
         ExternalResourcePackService sender = new ExternalResourcePackService(this.plugin);
         CuriositiesConfig config = CuriositiesConfig.getConfig();
@@ -213,6 +222,53 @@ public final class ResourcePackDoctorService {
                 this.backupPath());
     }
 
+    private BeginResult finishRefreshSetup(Consumer<SweepResult> completion) throws IOException {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        Path directory = this.job.backup().directory();
+        if (!plan.fingerprint().equals(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
+            throw new IOException("Numeric refresh policy changed; review and confirm a new scan.");
+        }
+        if (this.job.phase().equals("prepared")) {
+            int changed = Slimefun.getItemTextureService()
+                    .refreshHostedPackMappingsChecked(directory, plan.targets(), plan.previous());
+            this.refreshRestartRequired = directory;
+            this.job = this.job.withPhase("awaiting-restart");
+            this.saveState();
+            return new BeginResult(true, "Prepared " + changed + " numeric model mappings. "
+                    + "Stop normally and restart before item refresh. Pack delivery is unchanged.", directory);
+        }
+        if (directory.equals(this.refreshRestartRequired)) {
+            return new BeginResult(true, "Restart required before refreshing existing items.", directory);
+        }
+        if (!this.job.phase().equals("active")) {
+            this.job = this.job.withPhase("active");
+            this.saveState();
+        }
+        this.deferredExecutor = new ResourcePackModelExecutor(true, this.job.backup()::item,
+                new ItemModelEnableExecutor(true, plan));
+        if (!this.startSweep(true, completion)) {
+            return new BeginResult(false, "Refresh authorization saved; use resource-pack resume when Doctor is idle.", directory);
+        }
+        return new BeginResult(true, "Numeric texture refresh started. Future join/load refresh remains authorized.", directory);
+    }
+
+    public boolean scan(String operation, Consumer<SweepResult> completion) {
+        if (!operation.equals("refresh")) {
+            return scan(completion);
+        }
+        if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
+            return false;
+        }
+        try {
+            NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+            return this.startSweep(false, new ResourcePackModelExecutor(false, (id, item) -> {},
+                    new ItemModelEnableExecutor(false, plan)), completion);
+        } catch (IOException | RuntimeException failure) {
+            this.plugin.getLogger().log(Level.WARNING, "Numeric pack scan unavailable", failure);
+            return false;
+        }
+    }
+
     public boolean scan(Consumer<SweepResult> completion) {
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             return false;
@@ -221,11 +277,15 @@ public final class ResourcePackDoctorService {
     }
 
     private boolean startSweep(boolean repair, Consumer<SweepResult> completion) {
-        if (this.stopping || !this.sweepActive.compareAndSet(false, true)) {
-            return false;
-        }
         ResourcePackModelExecutor executor =
                 repair ? this.deferredExecutor : new ResourcePackModelExecutor(false, (id, item) -> {});
+        return startSweep(repair, executor, completion);
+    }
+
+    private boolean startSweep(boolean repair, ResourcePackModelExecutor executor, Consumer<SweepResult> completion) {
+        if (executor == null || this.stopping || !this.sweepActive.compareAndSet(false, true)) {
+            return false;
+        }
         boolean started = this.doctor.startResourcePackRun(
                 executor,
                 repair,
@@ -381,7 +441,7 @@ public final class ResourcePackDoctorService {
             boolean storageBusy) {
         public String description() {
             return "Resource-pack Doctor pass: " + this.loaded.getScannedStacks() + " live/backpack stacks scanned, "
-                    + this.loaded.getItemModelRepairs() + " model overrides removed; " + this.persistedRows
+                    + this.loaded.getItemModelRepairs() + " model overrides updated; " + this.persistedRows
                     + " unloaded inventory rows scanned, " + this.rewrittenRows + " rows saved, " + this.deferredRows
                     + " rows deferred; " + (this.loaded.getFailures() + this.persisted.getFailures()) + " failures.";
         }

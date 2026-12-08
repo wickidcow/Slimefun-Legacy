@@ -239,3 +239,35 @@ install, nested containers, backpack and unloaded SQLite inventory rewrites, def
 and preservation of later external ownership. Native item equality checks preserve opaque ItemsAdder-style PDC,
 charge, identity, quantities and unrelated model-component lanes. This does not validate client rendering, a real
 ItemsAdder installation, historical production-world data, or the Folia/Purpur/minimum-version runtime matrix.
+
+
+## v84 numeric texture refresh (pending release qualification)
+
+The dedicated command for a server adopting the paired v84 numeric Java pack is:
+
+```
+/sf doctor resource-pack refresh scan
+/sf doctor resource-pack refresh confirm
+```
+
+Make a full server and database backup first. Keep the server in maintenance mode and use the exact
+`item-models.yml` bundled with the qualified core. Do not overwrite the current config before the scan:
+Doctor needs to distinguish existing custom mappings from recognized historical assignments. The
+scan makes no changes. Confirm journals the original mappings, stages the supported numeric mappings,
+and requires a normal restart. After the restart, the authorized pass resumes; use
+`/sf doctor resource-pack status` and `/sf doctor resource-pack resume` if necessary.
+Wait for database writes to finish, inspect conflicts and deferred counts, then verify with another scan.
+
+This operation is distinct from install/uninstall (which remove legacy numeric overrides).
+It preserves resource-pack delivery settings, changes only missing/recognized first numeric model
+values, and does not replace items, reset quantities, change material, or remove other metadata.
+The same registered Slimefun ID, correct material, current canonical template, and exact paired
+mapping must match. Unknown custom nonzero values are preserved and reported. The historical
+allowlist covers the 105 differing IE2 IDs from the supplied earlier numeric reference, not arbitrary IDs.
+Future join and chunk-load updates reuse the journaled storage traversal, including ordinary loaded
+inventories, persisted Slimefun inventories/backpacks, and supported nested containers. Offline players
+and unloaded vanilla chunks are deferred until loaded; unsupported addon-private storage, unresolved
+IDs, and conflicting models need separate review. This is not a full-world conversion guarantee.
+An updated core mapping or allowlist invalidates the saved refresh fingerprint until a new explicit operation.
+The final v84 release must ship the matching numeric pack and map and pass native migration tests
+before these directions are promoted to production instructions.

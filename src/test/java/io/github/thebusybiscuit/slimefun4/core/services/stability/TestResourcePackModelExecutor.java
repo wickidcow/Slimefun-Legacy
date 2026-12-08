@@ -20,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Color;
@@ -277,6 +278,87 @@ class TestResourcePackModelExecutor {
                 .getResourcePackDoctor()
                 .resume(result -> Assertions.fail())
                 .accepted());
+    }
+
+    @Test
+    void numericRefreshUpdatesOnlyRecognizedPreviousOrMissingFirstFloat() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        AtomicInteger backups = new AtomicInteger();
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
+                (identity, before) -> backups.incrementAndGet(), new ItemModelEnableExecutor(true, plan));
+        ItemStack legacy = modeled(this.item(), 2305060.0f);
+        ItemMeta meta = legacy.getItemMeta();
+        CustomModelDataComponent component = meta.getCustomModelDataComponent();
+        component.setFloats(List.of(2305060.0f, 99123.0f));
+        component.setStrings(List.of("custom:opaque"));
+        component.setFlags(List.of(true));
+        component.setColors(List.of(Color.RED));
+        meta.setCustomModelDataComponent(component);
+        legacy.setItemMeta(meta);
+        ItemStack expected = legacy.clone();
+        ItemMeta expectedMeta = expected.getItemMeta();
+        CustomModelDataComponent expectedComponent = expectedMeta.getCustomModelDataComponent();
+        expectedComponent.setFloats(List.of(2200080.0f, 99123.0f));
+        expectedMeta.setCustomModelDataComponent(expectedComponent);
+        expected.setItemMeta(expectedMeta);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertTrue(executor.inspectItem(legacy, report));
+        Assertions.assertEquals(expected, legacy);
+        Assertions.assertEquals(32, legacy.getAmount());
+        Assertions.assertFalse(executor.inspectItem(legacy, report));
+        ItemStack missing = new ModernMetaStack(this.item());
+        Assertions.assertTrue(executor.inspectItem(missing, report));
+        ItemStack unknown = modeled(this.item(), 123456.0f);
+        ItemStack original = unknown.clone();
+        Assertions.assertFalse(executor.inspectItem(unknown, report));
+        Assertions.assertEquals(original, unknown);
+        Assertions.assertEquals(2, backups.get());
+        Assertions.assertEquals(2L, report.getItemModelRepairs());
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+    }
+
+    @Test
+    void numericRefreshScanAndRestartBarrierNeverRewrite() {
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack item = modeled(this.item(), 2305060.0f);
+        ItemStack before = item.clone();
+        this.mappings.setValue(ID, (Object) 2305060);
+        ItemDoctorReport scan = new ItemDoctorReport(false);
+        ResourcePackModelExecutor preview = new ResourcePackModelExecutor(false,
+                (identity, original) -> Assertions.fail("Scan wrote backup"), new ItemModelEnableExecutor(false, plan));
+        Assertions.assertFalse(preview.inspectItem(item, scan));
+        Assertions.assertEquals(1L, scan.getItemModelCandidates());
+        Assertions.assertEquals(before, item);
+        this.mappings.setValue(ID, (Object) 2200080);
+        ResourcePackModelExecutor repair = new ResourcePackModelExecutor(true,
+                (identity, original) -> Assertions.fail("Stale template must not be changed"),
+                new ItemModelEnableExecutor(true, plan));
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(repair.inspectItem(item, report));
+        Assertions.assertEquals(before, item);
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+    }
+
+    @Test
+    void numericRefreshMappingUpdatePreservesUnrecognizedCustomValue() throws IOException {
+        this.mappings.setValue(ID, (Object) 2305060);
+        this.mappings.setValue("MY_ADDON_ITEM", (Object) 654321);
+        var targets = Map.of(ID, 2200080);
+        var previous = Map.of(ID, 2305060);
+        Assertions.assertEquals(1, Slimefun.getItemTextureService()
+                .refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(2200080, this.mappings.getInt(ID));
+        Assertions.assertEquals(654321, this.mappings.getInt("MY_ADDON_ITEM"));
+        Assertions.assertEquals(0, Slimefun.getItemTextureService()
+                .refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        this.mappings.setValue(ID, (Object) 99123);
+        Assertions.assertEquals(0, Slimefun.getItemTextureService()
+                .refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(99123, this.mappings.getInt(ID));
     }
 
     private void registerTemplate(boolean oldModel) {

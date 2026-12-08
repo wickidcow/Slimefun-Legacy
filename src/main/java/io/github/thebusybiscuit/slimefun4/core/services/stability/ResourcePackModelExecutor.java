@@ -14,13 +14,17 @@ import org.bukkit.inventory.ItemStack;
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private final boolean repair;
-    private final ItemModelRepairExecutor models;
+    private final ItemDoctorTraversalExecutor models;
     private final BeforeChange backup;
 
     ResourcePackModelExecutor(boolean repair, BeforeChange backup) {
+        this(repair, backup, new ItemModelRepairExecutor(repair, !repair, true));
+    }
+
+    ResourcePackModelExecutor(boolean repair, BeforeChange backup, ItemDoctorTraversalExecutor models) {
         this.repair = repair;
         this.backup = backup;
-        this.models = new ItemModelRepairExecutor(repair, !repair, true);
+        this.models = models;
     }
 
     @Override

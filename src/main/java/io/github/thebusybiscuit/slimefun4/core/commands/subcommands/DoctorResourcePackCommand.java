@@ -38,7 +38,7 @@ final class DoctorResourcePackCommand {
                     sender, service.resume(result -> DoctorResourcePackCommand.showResult(sender, result)));
             return;
         }
-        if (!action.equals("install") && !action.equals("uninstall")) {
+        if (!action.equals("install") && !action.equals("uninstall") && !action.equals("refresh")) {
             DoctorResourcePackCommand.usage(sender);
             return;
         }
@@ -48,8 +48,13 @@ final class DoctorResourcePackCommand {
             return;
         }
         DoctorResourcePackCommand.send(sender, "&6Resource-pack " + action + " using existing Slimefun IDs");
-        DoctorResourcePackCommand.send(
-                sender, "&7Exact bundled numeric mappings are reset to 0; known stale first model floats are removed.");
+        DoctorResourcePackCommand.send(sender, action.equals("refresh")
+                ? "&7Missing and explicitly recognized older numeric models are updated to the paired v84 map."
+                : "&7Exact bundled numeric mappings are reset to 0; known stale first model floats are removed.");
+        if (action.equals("refresh")) {
+            DoctorResourcePackCommand.send(sender, "&eUnknown custom mappings and models are not overwritten. Confirm prepares mappings; restart before migration.");
+            DoctorResourcePackCommand.send(sender, "&7Use the matching v84 pack; pack delivery settings are not changed.");
+        }
         DoctorResourcePackCommand.send(
                 sender, "&7Custom models, IDs, charge, backpack identities, names and lore are preserved.");
         if (action.equals("install")) {
@@ -65,13 +70,13 @@ final class DoctorResourcePackCommand {
         if (mode.equals("confirm")) {
             DoctorResourcePackCommand.showBegin(
                     sender, service.begin(action, result -> DoctorResourcePackCommand.showResult(sender, result)));
-        } else if (!service.scan(result -> {
+        } else if (!service.scan(action, result -> {
             DoctorResourcePackCommand.showResult(sender, result);
             DoctorResourcePackCommand.send(
                     sender, "&7Apply this operation: &6/sf doctor resource-pack " + action + " confirm");
         })) {
             DoctorResourcePackCommand.send(
-                    sender, "&eDoctor is busy or stopping. Use resource-pack status and retry when idle.");
+                    sender, "&eDoctor is busy, stopping, or the required model plan is unavailable. Check the log and resource-pack status.");
         } else {
             DoctorResourcePackCommand.send(
                     sender, "&aStarted a read-only preview; pack settings and items are unchanged.");
@@ -90,7 +95,7 @@ final class DoctorResourcePackCommand {
         DoctorResourcePackCommand.send(sender, "&7" + result.description());
         DoctorResourcePackCommand.send(
                 sender,
-                "&7Model cleanup candidates: loaded/backpacks &e"
+                "&7Model update candidates: loaded/backpacks &e"
                         + result.loaded().getItemModelCandidates() + " &8| &7unloaded Slimefun inventories &e"
                         + result.persisted().getItemModelCandidates());
         DoctorResourcePackCommand.send(
@@ -125,7 +130,7 @@ final class DoctorResourcePackCommand {
 
     private static void usage(CommandSender sender) {
         DoctorResourcePackCommand.send(
-                sender, "&e/sf doctor resource-pack <status|install [scan|confirm]|uninstall [scan|confirm]|resume>");
+                sender, "&e/sf doctor resource-pack <status|install [scan|confirm]|uninstall [scan|confirm]|refresh [scan|confirm]|resume>");
     }
 
     private static void send(CommandSender sender, String message) {
