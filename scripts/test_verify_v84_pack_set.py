@@ -39,7 +39,15 @@ class PackSetTests(unittest.TestCase):
         self.models = archive({gate.MAP_NAME: self.mapping, "README.txt": "synthetic",
                                "SHA256SUMS.txt": gate.sha(self.mapping) + "  " + gate.MAP_NAME + "\n"
                                + gate.sha(self.java) + "  " + gate.NAMES["java"] + "\n"})
-        mcpack = archive({"textures/item_texture.json": json.dumps({"texture_data": {"inf": {}, "sup": {}}})})
+        mcpack = archive({
+            "textures/item_texture.json": json.dumps({"texture_data": {
+                "inf": {"textures": "textures/items/inf"},
+                "sup": {"textures": ["textures/items/sup", "textures/items/sup_alt.tga"]},
+            }}),
+            "textures/items/inf.png": b"synthetic",
+            "textures/items/sup.png": b"synthetic",
+            "textures/items/sup_alt.tga": b"synthetic",
+        })
         self.mcpack_path = "Geyser-Spigot/packs/fixture.mcpack"
         self.geyser_entries = {
             "AUDIT/provenance.json": json.dumps({"input_java_sha256": gate.sha(self.java),
@@ -107,6 +115,27 @@ class PackSetTests(unittest.TestCase):
         self.stage("geyser", archive(self.geyser_entries))
         with self.assertRaisesRegex(ValueError, "Missing Bedrock atlas icon"):
             self.verify()
+
+    def test_atlas_key_without_texture_file_rejected_even_with_matching_asset_hashes(self):
+        with zipfile.ZipFile(io.BytesIO(self.geyser_entries[self.mcpack_path])) as nested:
+            entries = {name: nested.read(name) for name in nested.namelist()
+                       if name != "textures/items/sup_alt.tga"}
+        raw = archive(entries)
+        self.geyser_entries[self.mcpack_path] = raw
+        self.manifest["slimefun_mcpack"]["sha256"] = gate.sha(raw)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "Missing Bedrock texture file"):
+            self.verify()
+
+    def test_malformed_texture_target_rejected(self):
+        for value in ([], None, {}, "../icon", "textures/../icon", [123]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                gate.verify_atlas_files({"icon": {"textures": value}}, set())
+
+    def test_texture_path_cannot_be_satisfied_by_unrelated_file(self):
+        with self.assertRaisesRegex(ValueError, "Missing Bedrock texture file"):
+            gate.verify_atlas_files({"icon": {"textures": "textures/items/icon"}},
+                                    {"textures/items/icon.png.bak"})
 
     def test_qualified_synthetic_layout_requires_exact_five_files_and_embedded_map(self):
         self.manifest["status"] = "VERIFIED"

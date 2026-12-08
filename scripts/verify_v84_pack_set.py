@@ -87,6 +87,24 @@ def model_routes(value, target):
             yield from model_routes(child, target)
 
 
+def verify_atlas_files(atlas, names):
+    """Validate actual texture targets, not merely the existence of icon keys."""
+    require(isinstance(atlas, dict), "Invalid Bedrock item atlas")
+    for icon, entry in atlas.items():
+        require(isinstance(entry, dict), "Invalid Bedrock atlas entry: " + icon)
+        textures = entry.get("textures")
+        targets = [textures] if isinstance(textures, str) else textures
+        require(isinstance(targets, list) and bool(targets), "Missing Bedrock texture target: " + icon)
+        for target in targets:
+            require(isinstance(target, str) and target.startswith("textures/")
+                    and "\\" not in target and ".." not in PurePosixPath(target).parts,
+                    "Invalid Bedrock texture target: " + icon)
+            extensions = (".png", ".tga", ".jpg", ".jpeg")
+            candidates = (target,) if target.endswith(extensions) else tuple(target + ext for ext in extensions)
+            require(any(candidate in names for candidate in candidates),
+                    "Missing Bedrock texture file: " + target)
+
+
 def verify(manifest, source, paths, release_dir=None):
     require(manifest.get("schema") == 1 and manifest.get("release") == "4.1.84",
             "Wrong pack-set schema or release")
@@ -144,11 +162,12 @@ def verify(manifest, source, paths, release_dir=None):
         for name in sorted(n for n in names if n.endswith(".mcpack")):
             raw = archive.read(name)
             with zipfile.ZipFile(io.BytesIO(raw)) as nested:
-                read_archive(nested)
+                nested_names = read_archive(nested)
                 if name == mcpack["path"]:
                     require(sha(raw) == mcpack["sha256"], "Slimefun mcpack digest mismatch")
                     atlas = unique_json(nested.read("textures/item_texture.json"))["texture_data"]
                     require(set(pairs.values()) <= set(atlas), "Missing Bedrock atlas icon")
+                    verify_atlas_files(atlas, nested_names)
         require(mcpack["path"] in names, "Missing Slimefun mcpack")
     if release_dir is not None:
         require(manifest.get("status") == "VERIFIED" and set(manifest.get("review_evidence", {})) == REVIEW
