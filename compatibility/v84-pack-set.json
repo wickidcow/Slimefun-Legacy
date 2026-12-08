@@ -11,6 +11,7 @@
   "mapping_count": 2585,
   "geyser_mapping_count": 2520,
   "slimefun_mcpack": {"path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.5.mcpack", "sha256": "67269e686d7a254248d6a5a5a2d2fef699f450c997561f08ec0654aac254b0db"},
+  "official_source": null,
   "review_evidence": {},
   "notes": "Static candidates, not approved release assets. Client tests, exact official publication provenance and redistribution review remain pending. Existing v4.1.78 Geyser carry is not accepted for v84."
 }
