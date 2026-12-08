@@ -13,6 +13,8 @@ on:
       - 'compatibility/v84-pack-set.json'
       - 'scripts/verify_v84_pack_set.py'
       - 'scripts/test_verify_v84_pack_set.py'
+      - 'scripts/stage_v84_pack_set.py'
+      - 'scripts/test_stage_v84_pack_set.py'
       - 'scripts/verify_release_resource_pack.py'
       - 'scripts/test_resource_pack_mirror_immutability.py'
       - 'scripts/test_release_asset_immutability.py'
@@ -35,6 +37,8 @@ on:
       - 'compatibility/v84-pack-set.json'
       - 'scripts/verify_v84_pack_set.py'
       - 'scripts/test_verify_v84_pack_set.py'
+      - 'scripts/stage_v84_pack_set.py'
+      - 'scripts/test_stage_v84_pack_set.py'
       - 'scripts/verify_release_resource_pack.py'
       - 'scripts/test_resource_pack_mirror_immutability.py'
       - 'scripts/test_release_asset_immutability.py'
@@ -72,6 +76,9 @@ jobs:
           python3 -O -m unittest scripts.test_verify_v84_texture_bundle -v
           python3 -m unittest scripts.test_verify_v84_pack_set -v
           python3 -O -m unittest scripts.test_verify_v84_pack_set -v
+          python3 -m unittest scripts.test_stage_v84_pack_set -v
+          python3 -O -m unittest scripts.test_stage_v84_pack_set -v
+          python3 -m unittest scripts.test_java_only_release_scope -v
       - name: Enforce immutable published-release contract
         run: |
           python3 -m unittest scripts.test_resource_pack_mirror_immutability -v
