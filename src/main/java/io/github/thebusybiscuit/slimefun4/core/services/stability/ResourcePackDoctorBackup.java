@@ -54,7 +54,7 @@ final class ResourcePackDoctorBackup {
 
     /** Validate every before-image before appending the bounded owner group in one forced write. */
     void items(Map<String, ItemStack> originals) throws IOException {
-        if (originals.isEmpty() || originals.size() > 3) {
+        if (originals.isEmpty() || originals.size() > 5) {
             throw new IOException("Invalid resource-pack owner group size");
         }
         StringBuilder lines = new StringBuilder();

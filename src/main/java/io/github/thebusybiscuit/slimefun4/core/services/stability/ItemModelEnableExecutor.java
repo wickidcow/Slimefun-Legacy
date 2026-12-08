@@ -42,6 +42,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     private static final int MAX_CONTAINER_DEPTH = 4;
     static final NamespacedKey IE2_STORAGE_DISPLAY = new NamespacedKey("infinityexpansion2", "display_item");
+    static final NamespacedKey FLUFFY_STORAGE_DISPLAY = new NamespacedKey("fluffymachines", "fluffykey");
     static final NamespacedKey IE2_MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
     private static final String MOB_CARD = "IE_MOB_DATA_CARD";
 
@@ -97,11 +98,12 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         boolean changed = false;
         try {
             Optional<String> storedId = Slimefun.getItemDataService().getItemData(item);
-            // IE2 stores a private encoded item template in its menu as well as an
-            // independently cached identity and quantity. Its owning adapter must
-            // update both representations, not a generic inventory traversal.
+            // Private display templates belong to their storage owner. The
+            // dedicated adapter must update the reserve identity and buffers
+            // together, not a generic inventory traversal.
             if (refresh != null && item.hasItemMeta()
-                    && item.getItemMeta().getPersistentDataContainer().has(IE2_STORAGE_DISPLAY)) {
+                    && (item.getItemMeta().getPersistentDataContainer().has(IE2_STORAGE_DISPLAY)
+                            || item.getItemMeta().getPersistentDataContainer().has(FLUFFY_STORAGE_DISPLAY))) {
                 storedId.filter(bundledModels::containsKey).ifPresent(report::itemModelConflictFound);
                 return false;
             }

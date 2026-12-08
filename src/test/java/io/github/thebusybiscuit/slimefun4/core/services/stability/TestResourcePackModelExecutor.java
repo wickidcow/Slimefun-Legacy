@@ -389,6 +389,43 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void numericRefreshProtectsFluffyPrivateMarkerAndRejectsUnqualifiedBarrelGroups() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
+        ItemStack encoded = modeled(this.item(), 2305060.0f);
+        encoded.setAmount(1);
+        ItemMeta meta = encoded.getItemMeta();
+        meta.getPersistentDataContainer().set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY,
+                PersistentDataType.INTEGER, 1);
+        encoded.setItemMeta(meta);
+        ItemStack original = encoded.clone();
+        ResourcePackModelExecutor generic = new ResourcePackModelExecutor(true,
+                (identity, before) -> Assertions.fail("Private Barrel template requires its owner"), models);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(generic.inspectItem(encoded, report));
+        Assertions.assertEquals(original, encoded);
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {encoded, null, null, null, null}, -1, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {encoded, null, null, null, null}, 0, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {null, null, null, new ItemStack(Material.DIRT), null}, 10, models));
+        ItemStack badMarker = encoded.clone();
+        ItemMeta wrong = badMarker.getItemMeta();
+        wrong.getPersistentDataContainer().set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY,
+                PersistentDataType.INTEGER, 2);
+        badMarker.setItemMeta(wrong);
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {badMarker, null, null, null, null}, 10, models));
+        Assertions.assertEquals(original, encoded);
+    }
+
+    @Test
     void numericRefreshUsesMobPdcNotGenericCardTexture() throws Exception {
         String generic = "IE_MOB_DATA_CARD";
         String cow = "IE_MOB_DATA_CARD_COW";

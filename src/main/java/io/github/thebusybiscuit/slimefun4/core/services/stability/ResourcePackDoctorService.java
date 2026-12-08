@@ -22,6 +22,7 @@ import java.util.function.Consumer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.Listener;
@@ -422,6 +423,132 @@ public final class ResourcePackDoctorService {
                     "IE2 storage texture preparation preserved its original group.", failure);
             return null;
         }
+    }
+
+    private static final int[] FLUFFY_TEXTURE_SLOTS = {31, 19, 20, 24, 25};
+    private static final String FLUFFY_BARREL_CLASS = "io.ncbpfluffybear.fluffymachines.items.Barrel";
+    private static final String FLUFFY_MINI_CLASS = "io.ncbpfluffybear.fluffymachines.items.MiniBarrel";
+
+    /**
+     * Prepare the private keyed template and both physical input/output pairs
+     * for a real Fluffy Barrel or MiniBarrel. The addon owns publication and
+     * transfer exclusion. No balance, menu, flags or capacity is written here.
+     *
+     * <p>Selection and return order: template 31, inputs 19/20, outputs 24/25.
+     * A zero reserve with already-debited output remains eligible. An absent
+     * or invalid private identity is never reconstructed from a count.
+     */
+    public synchronized ItemStack[] prepareFluffyBarrelTextureGroup(
+            Location location, ItemStack[] before, int storedAmount) {
+        if (!isNumericStorageRefreshActive() || location == null || location.getWorld() == null
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                || before == null || before.length != FLUFFY_TEXTURE_SLOTS.length || storedAmount < 0) {
+            return null;
+        }
+        Job current = this.job;
+        NumericPackRefreshPlan plan = this.activeNumericPlan;
+        try {
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            var data = controller.getBlockDataFromCache(location);
+            if (data == null || !data.isDataLoaded() || data.isPendingRemove()
+                    || controller.isInventoryMutationBlocked(location)
+                    || !Integer.toString(storedAmount).equals(data.getData("stored"))) return null;
+            SlimefunItem owner = SlimefunItem.getById(data.getSfId());
+            var menu = data.getBlockMenu();
+            if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
+                    || !(FLUFFY_BARREL_CLASS.equals(owner.getClass().getName())
+                            || FLUFFY_MINI_CLASS.equals(owner.getClass().getName()))
+                    || menu == null || menu.locked() || menu.toInventory().getSize() <= FLUFFY_TEXTURE_SLOTS[0]) {
+                return null;
+            }
+            String trash = data.getData("trash");
+            String holo = data.getData("holo");
+            String capacity = data.getData("max-size");
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], menu.getItemInSlot(FLUFFY_TEXTURE_SLOTS[i]))) return null;
+            }
+            ItemStack[] after = prepareFluffySlots(before, storedAmount,
+                    new ItemModelEnableExecutor(true, plan));
+            if (after == null) return null;
+            Map<String, ItemStack> originals = new LinkedHashMap<>();
+            String prefix = "BLOCK_INVENTORY:" + data.getKey() + ":";
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], after[i])) {
+                    if (before[i] == null || after[i] == null || !sameExceptFirstModel(before[i], after[i])) {
+                        return null;
+                    }
+                    originals.put(prefix + FLUFFY_TEXTURE_SLOTS[i], exactDetached(before[i]));
+                }
+            }
+            if (originals.isEmpty()) return null;
+            current.backup().items(originals);
+            if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
+                    || controller.getBlockDataFromCache(location) != data || data.getBlockMenu() != menu
+                    || data.isPendingRemove() || !data.isDataLoaded() || menu.locked()
+                    || controller.isInventoryMutationBlocked(location)
+                    || !Integer.toString(storedAmount).equals(data.getData("stored"))
+                    || !Objects.equals(trash, data.getData("trash"))
+                    || !Objects.equals(holo, data.getData("holo"))
+                    || !Objects.equals(capacity, data.getData("max-size"))) return null;
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], menu.getItemInSlot(FLUFFY_TEXTURE_SLOTS[i]))) return null;
+            }
+            return after;
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            this.plugin.getLogger().log(Level.WARNING,
+                    "Fluffy Barrel texture preparation preserved its original group.", failure);
+            return null;
+        }
+    }
+
+    /**
+     * Detached preparation only. Never trust a template's identity merely
+     * because the same material or display name appears in its outputs.
+     */
+    static ItemStack[] prepareFluffySlots(ItemStack[] before, int storedAmount, ItemModelEnableExecutor models) {
+        if (before == null || before.length != FLUFFY_TEXTURE_SLOTS.length || storedAmount < 0
+                || (storedAmount == 0 && isEmptySlot(before[3]) && isEmptySlot(before[4]))) return null;
+        ItemStack encoded = before[0];
+        if (isEmptySlot(encoded) || encoded.getType() == Material.BARRIER || encoded.getAmount() != 1
+                || !encoded.hasItemMeta()) return null;
+        ItemStack decoded = exactDetached(encoded);
+        var meta = decoded.getItemMeta();
+        Integer marker = meta.getPersistentDataContainer().get(
+                ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER);
+        if (!Integer.valueOf(1).equals(marker)) return null;
+        meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY);
+        if (!decoded.setItemMeta(meta)) return null;
+
+        ItemStack canonical = prepareSingleModel(models, decoded);
+        if (canonical == null) return null;
+        ItemStack updatedEncoded = exactDetached(canonical);
+        var updatedMeta = updatedEncoded.getItemMeta();
+        updatedMeta.getPersistentDataContainer().set(
+                ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, marker);
+        if (!updatedEncoded.setItemMeta(updatedMeta) || !sameExceptFirstModel(encoded, updatedEncoded)) return null;
+
+        ItemStack[] after = before.clone();
+        after[0] = updatedEncoded;
+        for (int i = 1; i < after.length; i++) {
+            ItemStack original = before[i];
+            if (isEmptySlot(original)) continue;
+            if (original.getAmount() <= 0) return null;
+            ItemStack candidate = prepareSingleModel(models, original);
+            if (i >= 3) {
+                // Both buffers have already been debited from stored. Refuse
+                // unknown artwork or unrelated identities; do not make
+                // incompatible output appear to belong to the reserve.
+                if (candidate == null || !candidate.isSimilar(canonical)) return null;
+                after[i] = candidate;
+            } else {
+                // Pending input has independent ownership; preserve an
+                // unknown or incompatible item rather than coerce its model.
+                after[i] = candidate != null && candidate.isSimilar(canonical)
+                        ? candidate : exactDetached(original);
+            }
+        }
+        return after;
     }
 
     private static boolean isEmptySlot(ItemStack item) {
