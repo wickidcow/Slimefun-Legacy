@@ -25,6 +25,23 @@ import org.bukkit.inventory.ItemStack;
 public class SlimefunBlockData extends ASlimefunDataContainer {
     private final Location location;
     private volatile BlockMenu menu;
+    // Per-container ownership, not a location-keyed lock retained after removal.
+    private final Object inventoryPersistenceLock = new Object();
+    private volatile boolean inventoryPersistenceRetired;
+
+    Object inventoryPersistenceLock() {
+        return inventoryPersistenceLock;
+    }
+
+    boolean isInventoryPersistenceRetired() {
+        return inventoryPersistenceRetired;
+    }
+
+    void retireInventoryPersistence() {
+        synchronized (inventoryPersistenceLock) {
+            inventoryPersistenceRetired = true;
+        }
+    }
 
     @ParametersAreNonnullByDefault
     SlimefunBlockData(Location location, String sfId) {

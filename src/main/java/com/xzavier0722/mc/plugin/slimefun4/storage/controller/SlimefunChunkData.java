@@ -76,14 +76,15 @@ public class SlimefunChunkData extends ADataContainer {
         }
         var re = new SlimefunBlockData(l, sfId);
         re.setIsDataLoaded(true);
+        // Register the parent before exposing this generation to a menu initializer
+        // or other cache consumer that can enqueue metadata/inventory writes.
+        Slimefun.getDatabaseManager().getBlockDataController().saveNewBlock(l, sfId);
         sfBlocks.put(lKey, re);
 
         var preset = BlockMenuPreset.getPreset(sfId);
         if (preset != null) {
             re.setBlockMenu(new BlockMenu(preset, l));
         }
-
-        Slimefun.getDatabaseManager().getBlockDataController().saveNewBlock(l, sfId);
 
         return re;
     }
