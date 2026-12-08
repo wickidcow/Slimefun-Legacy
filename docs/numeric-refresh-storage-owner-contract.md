@@ -84,3 +84,9 @@ must check the live slots and cache, publish the group with conditional
 rollback, and confirm normal persistence/restart behavior. An empty/zero-balance
 unit and portable nested storage are separate cases. No complete owner adapter
 or production qualification is claimed by this staged core API.
+
+## Operator guidance
+
+The owner reported a general scan of 160,958 stacks (72,914 Slimefun), 9,252 inventories and 88 backpacks, 1,342 model candidates, zero repairs and 2,146 failures. Shutdown, pending writes and active machine health were clean. The summary does not identify the exceptions or unique affected items. Investigate matching console warnings before confirmation.
+
+General Doctor status previously suggested `item-models repair confirm`, which removes eligible stale bundled numeric values when mappings are zero, not the v84 texture update. Staged messages now distinguish numeric refresh preview from stale-model removal, report owner deferrals separately, and request review and backup before confirmation. These are reporting changes only. Update the simple README in SlimefunRP-item-models-yml.zip after the paired migration has actually qualified.

@@ -73,7 +73,7 @@ final class DoctorResourcePackCommand {
         } else if (!service.scan(action, result -> {
             DoctorResourcePackCommand.showResult(sender, result);
             DoctorResourcePackCommand.send(
-                    sender, "&7Apply this operation: &6/sf doctor resource-pack " + action + " confirm");
+                    sender, "&7Review the results and make a full server backup before confirming this operation.");
         })) {
             DoctorResourcePackCommand.send(
                     sender, "&eDoctor is busy, stopping, or the required model plan is unavailable. Check the log and resource-pack status.");
