@@ -7,6 +7,9 @@ on:
       - '.github/workflows/reproducible-release.yml'
       - '.github/workflows/cleanup-sfl-release-assets.yml'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'scripts/verify_v84_texture_bundle.py'
+      - 'scripts/test_verify_v84_texture_bundle.py'
       - 'scripts/verify_release_resource_pack.py'
       - 'scripts/test_resource_pack_mirror_immutability.py'
       - 'scripts/test_release_asset_immutability.py'
@@ -23,6 +26,9 @@ on:
       - '.github/workflows/mirror-resource-pack-release.yml'
       - '.github/workflows/reproducible-release.yml'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'scripts/verify_v84_texture_bundle.py'
+      - 'scripts/test_verify_v84_texture_bundle.py'
       - 'scripts/verify_release_resource_pack.py'
       - 'scripts/test_resource_pack_mirror_immutability.py'
       - 'scripts/test_release_asset_immutability.py'
@@ -54,6 +60,10 @@ jobs:
 
       - name: Verify release wiring and pin
         run: python3 scripts/verify_release_resource_pack.py .
+      - name: Verify coordinated v84 texture bundle rejection controls
+        run: |
+          python3 -m unittest scripts.test_verify_v84_texture_bundle -v
+          python3 -O -m unittest scripts.test_verify_v84_texture_bundle -v
       - name: Enforce immutable published-release contract
         run: |
           python3 -m unittest scripts.test_resource_pack_mirror_immutability -v
