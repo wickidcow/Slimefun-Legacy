@@ -674,6 +674,63 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @Test
+    void numericFrameRollbackRequiresAnAttemptedWriteAndVerifiedRestoration() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
+            for (String mode : List.of("replaced-before-write", "ignore", "throw-after")) {
+                ItemStack original = modeled(this.item(), 2305060.0f);
+                original.setAmount(1);
+                ItemStack expected = modeled(original, 2200080.0f);
+                AtomicReference<ItemStack> live = new AtomicReference<>(original);
+                AtomicInteger writes = new AtomicInteger();
+                AtomicInteger backups = new AtomicInteger();
+                UUID id = UUID.randomUUID();
+                ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(type.getClassLoader(),
+                        new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
+                            case "isValid" -> true;
+                            case "getUniqueId" -> id;
+                            case "getItem" -> live.get().clone();
+                            case "setItem" -> {
+                                Assertions.assertEquals(2, args.length);
+                                Assertions.assertEquals(false, args[1]);
+                                int attempt = writes.incrementAndGet();
+                                if (!mode.equals("ignore")) {
+                                    live.set(((ItemStack) args[0]).clone());
+                                }
+                                if (mode.equals("throw-after") && attempt == 1) {
+                                    throw new IllegalStateException("installed, then rejected");
+                                }
+                                yield null;
+                            }
+                            default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
+                        });
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true, (identity, before) -> {
+                    Assertions.assertEquals("frame:" + id, identity);
+                    Assertions.assertEquals(original, before);
+                    backups.incrementAndGet();
+                    if (mode.equals("replaced-before-write")) {
+                        live.set(expected.clone());
+                    }
+                }, new ItemModelEnableExecutor(true, plan));
+                ItemDoctorReport report = new ItemDoctorReport(true);
+                executor.inspectFrame(frame, report);
+                Assertions.assertEquals(1, backups.get(), mode);
+                Assertions.assertEquals(mode.equals("replaced-before-write") ? 0
+                        : mode.equals("throw-after") ? 2 : 1, writes.get(), mode);
+                Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
+                Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
+                Assertions.assertEquals(1L, report.getFailures(), mode);
+                Assertions.assertEquals(mode.equals("replaced-before-write") ? expected : original,
+                        live.get(), mode);
+                Assertions.assertEquals(1, live.get().getAmount(), mode);
+            }
+        }
+    }
+
     private ItemStack card(String id, String mob, float model) {
         ItemStack stack = new ItemStack(Material.IRON_CHESTPLATE, 16);
         ItemMeta meta = stack.getItemMeta();

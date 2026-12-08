@@ -249,27 +249,32 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport staged = new ItemDoctorReport(this.repair);
         boolean changed = this.inspectItem(candidate, staged, "frame:" + frame.getUniqueId());
         boolean applied = false;
+        boolean attempted = false;
         try {
             if (changed) {
-                if (!frame.isValid() || !original.equals(frame.getItem())
+                if (!frame.isValid() || !sameNumericSlot(original, frame.getItem())
                         || original.getAmount() != candidate.getAmount()
                         || original.getType() != candidate.getType()) {
                     throw new IOException("Frame item changed before numeric metadata publication");
                 }
+                attempted = true;
                 frame.setItem(candidate, false);
-                if (!candidate.equals(frame.getItem())) {
+                if (!sameNumericSlot(candidate, frame.getItem())) {
                     throw new IOException("Frame rejected the prepared item metadata");
                 }
                 applied = true;
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
-            // Only undo a value this operation actually installed. Never overwrite
-            // an unrelated item placed by another integration.
+            // A matching value may have been installed by another integration
+            // before our write. Never restore it unless our write was attempted.
             try {
-                if (changed && frame.isValid() && candidate.equals(frame.getItem())) {
+                if (attempted && frame.isValid() && sameNumericSlot(candidate, frame.getItem())) {
                     frame.setItem(original, false);
+                    if (!sameNumericSlot(original, frame.getItem())) {
+                        throw new IOException("Frame item restoration could not be verified");
+                    }
                 }
-            } catch (RuntimeException | LinkageError rollbackFailure) {
+            } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
                 failure.addSuppressed(rollbackFailure);
             }
             report.failure();
