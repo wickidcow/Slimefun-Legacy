@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import java.io.IOException;
+import java.util.Objects;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
 import org.bukkit.Location;
@@ -43,6 +44,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             var cargo = NumericRefreshInventoryOwners.findCargoFilterOwner(inventory, identity);
             if (cargo != null) return inspectCargoFilter(inventory, report, cargo);
             if (!NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) return false;
+            return inspectNumericInventory(inventory, report, identity);
         }
         report.inventoryScanned();
         boolean changed = false;
@@ -53,6 +55,80 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             changed = true;
         }
         return changed;
+    }
+
+    /**
+     * Numeric refresh publishes detached candidates only after a durable before-image,
+     * owner revalidation and exact slot comparison. A rejected slot write is not a repair.
+     */
+    private boolean inspectNumericInventory(Inventory inventory, ItemDoctorReport report, String identity) {
+        report.inventoryScanned();
+        boolean changed = false;
+        for (int slot = 0; slot < inventory.getSize(); ++slot) {
+            ItemStack current = inventory.getItem(slot);
+            if (current == null || current.getType().isAir() || current.getAmount() <= 0) continue;
+
+            ItemStack before = current.clone();
+            ItemStack after = current.clone();
+            ItemDoctorReport staged = new ItemDoctorReport(repair);
+            boolean prepared = inspectItem(after, staged, identity + ":" + slot);
+            boolean attempted = false;
+            boolean applied = false;
+            boolean ownerLost = false;
+            try {
+                if (prepared) {
+                    if (!NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) {
+                        ownerLost = true;
+                    } else {
+                        if (!sameNumericSlot(before, inventory.getItem(slot))
+                                || before.getAmount() != after.getAmount()
+                                || before.getType() != after.getType()) {
+                            throw new IOException("Inventory slot changed before numeric metadata publication");
+                        }
+                        attempted = true;
+                        inventory.setItem(slot, after);
+                        if (!sameNumericSlot(after, inventory.getItem(slot))) {
+                            throw new IOException("Inventory slot rejected repaired metadata");
+                        }
+                        applied = true;
+                        changed = true;
+                    }
+                }
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                try {
+                    if (attempted
+                            && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)
+                            && sameNumericSlot(after, inventory.getItem(slot))) {
+                        inventory.setItem(slot, before);
+                        if (!sameNumericSlot(before, inventory.getItem(slot))) {
+                            throw new IOException("Inventory slot restoration could not be verified");
+                        }
+                    }
+                } catch (IOException | RuntimeException | LinkageError rollback) {
+                    failure.addSuppressed(rollback);
+                }
+                report.failure();
+                Slimefun.logger().log(Level.WARNING, "Numeric refresh deferred an inventory slot.", failure);
+            }
+            report.mergeItemModels(staged, applied);
+            if (ownerLost) break;
+        }
+        return changed;
+    }
+
+    // Keep the native equality check and explicitly compare all model lanes;
+    // a legacy or incomplete ItemMeta implementation must not report a false success.
+    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {
+        if (actual == null || !expected.equals(actual)) return false;
+        var first = expected.getItemMeta();
+        var second = actual.getItemMeta();
+        if (first == null || second == null) return Objects.equals(first, second);
+        var firstModel = first.getCustomModelDataComponent();
+        var secondModel = second.getCustomModelDataComponent();
+        return firstModel.getFloats().equals(secondModel.getFloats())
+                && firstModel.getFlags().equals(secondModel.getFlags())
+                && firstModel.getStrings().equals(secondModel.getStrings())
+                && firstModel.getColors().equals(secondModel.getColors());
     }
 
     // The two built-in filtered nodes share this fixed layout. Never touch
