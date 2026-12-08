@@ -500,6 +500,32 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void ie2ZeroReservePreparationCannotInventAnIdentityOrTouchAnEmptyOwner() {
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(null, null, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {null, null}, null, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {new ItemStack(Material.BARRIER), null, null}, null, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {null, null, new ItemStack(Material.DIAMOND)},
+                new ItemStack(Material.DIAMOND, 2), models));
+        ItemStack icon = new ItemStack(Material.BARRIER);
+        ItemStack output = new ItemStack(Material.DIAMOND, 7);
+        ItemStack[] prepared = ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {icon, null, output}, null, models);
+        Assertions.assertNotNull(prepared);
+        Assertions.assertNull(prepared[0]);
+        Assertions.assertEquals(icon, prepared[1]);
+        Assertions.assertNull(prepared[2]);
+        Assertions.assertEquals(output, prepared[3]);
+        Assertions.assertNotSame(output, prepared[3]);
+        Assertions.assertEquals(7, output.getAmount());
+    }
+
+    @Test
     void numericRefreshProtectsFluffyPrivateMarkerAndRejectsUnqualifiedBarrelGroups() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);

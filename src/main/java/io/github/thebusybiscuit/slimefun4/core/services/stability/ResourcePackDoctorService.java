@@ -425,6 +425,121 @@ public final class ResourcePackDoctorService {
         }
     }
 
+    /**
+     * At zero reserve the physical input/output are independent of the nullable
+     * private identity. Never infer a cache from the already-debited output.
+     * Returns [cache, encoded template, input, output] or null. The addon owns
+     * the transfer guard, conditional publication, dirty callback and rollback.
+     */
+    public synchronized ItemStack[] prepareIe2ZeroReserveTextureGroup(
+            Location location, ItemStack[] before, @javax.annotation.Nullable ItemStack cached) {
+        if (!isNumericStorageRefreshActive() || location == null || location.getWorld() == null
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                || before == null || before.length != IE2_TEXTURE_SLOTS.length) {
+            return null;
+        }
+        Job current = this.job;
+        NumericPackRefreshPlan plan = this.activeNumericPlan;
+        try {
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            var data = controller.getBlockDataFromCache(location);
+            if (data == null || !data.isDataLoaded() || data.isPendingRemove()
+                    || controller.isInventoryMutationBlocked(location)
+                    || !"0".equals(data.getData("stored_amount"))) return null;
+            SlimefunItem owner = SlimefunItem.getById(data.getSfId());
+            var menu = data.getBlockMenu();
+            if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
+                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName()) || menu == null || menu.locked()
+                    || menu.toInventory().getSize() <= IE2_TEXTURE_SLOTS[2]) return null;
+            String voidExcess = data.getData("void_excess");
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
+            }
+            ItemStack[] prepared = prepareIe2ZeroReserveSlots(before, cached, new ItemModelEnableExecutor(true, plan));
+            if (prepared == null) return null;
+            Map<String, ItemStack> originals = new LinkedHashMap<>();
+            String prefix = "BLOCK_INVENTORY:" + data.getKey() + ":";
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], prepared[i + 1])) {
+                    if (before[i] == null || prepared[i + 1] == null
+                            || !sameExceptFirstModel(before[i], prepared[i + 1])) return null;
+                    originals.put(prefix + IE2_TEXTURE_SLOTS[i], exactDetached(before[i]));
+                }
+            }
+            if (originals.isEmpty()) return null;
+            current.backup().items(originals);
+            if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
+                    || controller.getBlockDataFromCache(location) != data || data.getBlockMenu() != menu
+                    || data.isPendingRemove() || !data.isDataLoaded() || menu.locked()
+                    || controller.isInventoryMutationBlocked(location)
+                    || !"0".equals(data.getData("stored_amount"))
+                    || !Objects.equals(voidExcess, data.getData("void_excess"))) return null;
+            for (int i = 0; i < before.length; i++) {
+                if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
+            }
+            return prepared;
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            this.plugin.getLogger().log(Level.WARNING,
+                    "IE2 zero-reserve texture preparation preserved its original group.", failure);
+            return null;
+        }
+    }
+
+    /** Prepare detached slots; the public wrapper must establish owner and zero-ledger authority first. */
+    static ItemStack[] prepareIe2ZeroReserveSlots(
+            ItemStack[] before, ItemStack cached, ItemModelEnableExecutor models) {
+        if (before == null || before.length != IE2_TEXTURE_SLOTS.length
+                || (isEmptySlot(before[1]) && isEmptySlot(before[2]))) return null;
+        if (cached != null && (cached.getType().isAir() || cached.getAmount() != 1)) return null;
+        ItemStack encoded = before[0];
+        ItemStack canonical = cached == null ? null : exactDetached(cached);
+        ItemStack updatedEncoded = isEmptySlot(encoded) ? encoded : exactDetached(encoded);
+
+        // A viewer may have cleared the private icon while the zero cache still
+        // remembers an old identity. Preserve both unless the exact marker and
+        // decoded template agree; never manufacture a private template.
+        if (cached != null && !isEmptySlot(encoded) && encoded.getAmount() == 1
+                && encoded.getType() != org.bukkit.Material.BARRIER && encoded.hasItemMeta()) {
+            ItemStack decoded = exactDetached(encoded);
+            var meta = decoded.getItemMeta();
+            Byte marker = meta.getPersistentDataContainer().get(
+                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE);
+            if (marker != null) {
+                meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY);
+                if (!decoded.setItemMeta(meta)) return null;
+                if (decoded.equals(cached)) {
+                    ItemStack candidate = prepareSingleModel(models, decoded);
+                    if (candidate != null) {
+                        ItemStack candidateEncoded = exactDetached(candidate);
+                        var candidateMeta = candidateEncoded.getItemMeta();
+                        candidateMeta.getPersistentDataContainer().set(
+                                ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, marker);
+                        if (!candidateEncoded.setItemMeta(candidateMeta)
+                                || !sameExceptFirstModel(encoded, candidateEncoded)) return null;
+                        canonical = candidate;
+                        updatedEncoded = candidateEncoded;
+                    }
+                }
+            }
+        }
+
+        ItemStack[] prepared = {canonical, updatedEncoded, null, null};
+        for (int i = 1; i < before.length; i++) {
+            ItemStack physical = before[i];
+            if (isEmptySlot(physical)) {
+                prepared[i + 1] = physical;
+                continue;
+            }
+            if (physical.getAmount() <= 0) return null;
+            // Each physical stack needs its own exact ID and model authority.
+            // Unknown custom models are retained, not forced to match the cache.
+            ItemStack candidate = prepareSingleModel(models, physical);
+            prepared[i + 1] = candidate == null ? exactDetached(physical) : candidate;
+        }
+        return prepared;
+    }
+
     private static final int[] FLUFFY_TEXTURE_SLOTS = {31, 19, 20, 24, 25};
     private static final String FLUFFY_BARREL_CLASS = "io.ncbpfluffybear.fluffymachines.items.Barrel";
     private static final String FLUFFY_MINI_CLASS = "io.ncbpfluffybear.fluffymachines.items.MiniBarrel";
