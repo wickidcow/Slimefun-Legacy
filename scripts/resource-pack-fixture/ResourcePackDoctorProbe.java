@@ -10,6 +10,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
+import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
@@ -34,6 +35,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.block.Container;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.GlowItemFrame;
@@ -79,6 +81,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             try {
                 Files.createDirectories(getDataFolder().toPath());
                 switch (args[0]) {
+                    case "fresh-defaults-first", "fresh-defaults-restart" -> verifyFreshModelDefaults(2200080, 2200001, 2200003, 2300000);
+                    case "fresh-defaults-custom" -> verifyFreshModelDefaults(0, 2200001, 73421, 2300000);
+                    case "fresh-defaults-missing" -> verifyFreshModelDefaults(0, 0, 0, 0);
                     case "quickshop-api" -> verifyQuickShopPublicRuntime();
                     case "quickshop-db-prepare" -> {
                         prepareQuickShopDisposableSqlFixture();
@@ -284,6 +289,47 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             }
         });
         return true;
+    }
+
+    private void verifyFreshModelDefaults(int steel, int guide, int back, int banana) {
+        var service = Slimefun.getItemTextureService();
+        var file = Slimefun.instance().getDataFolder().toPath().resolve("item-models.yml");
+        require(Files.isRegularFile(file), "Model mapping file not created");
+        var saved = YamlConfiguration.loadConfiguration(file.toFile());
+        var expected = Map.of("STEEL_INGOT", steel, "SLIMEFUN_GUIDE", guide,
+                "_UI_BACK", back, "CLT_BANANA", banana);
+        for (var entry : expected.entrySet()) {
+            require(saved.isInt(entry.getKey()) && saved.getInt(entry.getKey()) == entry.getValue(),
+                    "Saved model mapping mismatch: " + entry.getKey());
+            require(service.getModelData(entry.getKey()) == entry.getValue(),
+                    "Runtime model mapping mismatch: " + entry.getKey());
+        }
+        var definition = SlimefunItem.getById("STEEL_INGOT");
+        require(definition != null, "Missing registered steel item");
+        var template = definition.getItem();
+        require(Slimefun.getItemDataService().getItemData(template).orElse("").equals("STEEL_INGOT"),
+                "Registered steel template lost Slimefun identity");
+        requireModel(template, steel, "registered steel");
+        for (var mode : SlimefunGuideMode.values()) {
+            var implementation = Slimefun.getRegistry().getSlimefunGuide(mode);
+            require(implementation != null, "Missing native guide: " + mode);
+            requireModel(implementation.getItem(), guide, mode.name());
+        }
+        require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled"),
+                "Fresh model defaults unexpectedly enabled resource-pack delivery");
+    }
+
+    private static void requireModel(ItemStack item, int expected, String label) {
+        require(item != null && item.hasItemMeta(), "Missing native metadata: " + label);
+        var meta = item.getItemMeta();
+        var floats = meta.getCustomModelDataComponent().getFloats();
+        if (expected == 0) {
+            require(floats.isEmpty(), "Disabled mapping produced a model float: " + label);
+        } else {
+            require(meta.hasCustomModelDataComponent() && !floats.isEmpty()
+                            && Float.compare(floats.getFirst(), (float) expected) == 0,
+                    "Native template model mismatch: " + label);
+        }
     }
 
     private void at(int chunkX, int chunkZ, long delay, ProbeAction action) {

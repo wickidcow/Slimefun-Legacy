@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -76,6 +77,7 @@ public class CustomTextureService {
     private boolean modified = false;
 
     private boolean defaultsLoaded = false;
+    private final boolean seedBundledModels;
 
     /**
      * This creates a new {@link CustomTextureService} for the provided {@link Config}
@@ -84,7 +86,13 @@ public class CustomTextureService {
      *            The {@link Config} to read custom model data from
      */
     public CustomTextureService(@Nonnull Config config) {
+        this(config, false);
+    }
+
+    /** Initializes bundled model values only for an independently verified fresh installation. */
+    public CustomTextureService(@Nonnull Config config, boolean seedBundledModels) {
         this.config = config;
+        this.seedBundledModels = seedBundledModels;
         config.getConfiguration()
                 .options()
                 .setHeader(List.of(
@@ -93,15 +101,40 @@ public class CustomTextureService {
                         "to give items custom textures.",
                         "0 means there is no data assigned to that item.",
                         "",
-                        "New mappings default to 0. Existing mappings are preserved.",
+                        "Fresh installs use bundled model IDs where available.",
+                        "On existing installs, missing mappings default to 0; saved values are preserved.",
                         "Pack delivery is configured separately in configSFLAddons.yml."))
                 .parseComments(true);
 
-        // SlimefunItemStack reads mappings while constructing templates. Missing mappings must remain
-        // disabled: adding a bundled model here would make new stacks differ from existing untextured items,
-        // even on servers that never enabled Legacy's resource-pack sender.
+        // Templates read these mappings during construction. Seed before registration, never during an upgrade.
         loadDefaultValues();
         migrateAccidentalDeepcorePaxelMappings();
+        if (seedBundledModels && defaultsLoaded) {
+            config.save();
+        }
+    }
+
+    /**
+     * Fail closed when there is any existing plugin configuration or storage evidence.
+     * Capture this before constructing any Config or database service.
+     */
+    public static boolean isFreshInstallation(@Nonnull Path pluginDirectory, @Nonnull Path storageDirectory) {
+        try {
+            if (!Files.notExists(storageDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            if (Files.notExists(pluginDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return true;
+            }
+            if (!Files.isDirectory(pluginDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            try (var entries = Files.list(pluginDirectory)) {
+                return entries.findAny().isEmpty();
+            }
+        } catch (IOException | SecurityException exception) {
+            return false;
+        }
     }
 
     /**
@@ -147,7 +180,11 @@ public class CustomTextureService {
 
             for (String key : cfg.getKeys(false)) {
                 if (!config.contains(key)) {
-                    config.setValue(key, 0);
+                    int model = seedBundledModels ? cfg.getInt(key) : 0;
+                    config.setValue(key, model);
+                    if (model != 0) {
+                        modified = true;
+                    }
                 }
             }
 
