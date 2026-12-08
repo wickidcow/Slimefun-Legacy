@@ -161,6 +161,47 @@ class PersistedItemStorageMaintenanceTest {
     }
 
     @Test
+    void verifiedReceiptContainsOnlyTheExactOwnerBoundRowsActuallyWritten() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "original first");
+        fixture.values.put("1", "original second");
+        fixture.values.put("2", "original third");
+        var requests = fixture.ownedRequests();
+        fixture.values.put("1", "new gameplay value");
+        fixture.values.remove("2");
+        var receipt = fixture.maintenance.rewriteOwnedWithReceipt(requests);
+
+        assertEquals(1, receipt.summary().rewritten());
+        assertEquals(1, receipt.summary().stale());
+        assertEquals(1, receipt.summary().missing());
+        assertEquals(Set.of(requests.getFirst().expected().record().identity()), receipt.verifiedIdentities());
+        assertThrows(UnsupportedOperationException.class, () -> receipt.verifiedIdentities().clear());
+        assertEquals("new gameplay value", fixture.values.get("1"));
+    }
+
+    @Test
+    void failedAndBusyOwnerBoundBatchesNeverReturnVerifiedRows() {
+        var fixture = new Fixture();
+        fixture.universalParents = List.of("NETWORK_STORAGE");
+        fixture.values.put("0", "original first");
+        fixture.values.put("1", "original second");
+        var requests = fixture.ownedRequests();
+
+        fixture.idle = false;
+        var busy = fixture.maintenance.rewriteOwnedWithReceipt(requests);
+        assertTrue(busy.summary().busy());
+        assertTrue(busy.verifiedIdentities().isEmpty());
+        fixture.idle = true;
+
+        fixture.ignoredWrites = Set.of(2, 3);
+        var failed = fixture.maintenance.rewriteOwnedWithReceipt(requests);
+        assertEquals(0, failed.summary().rewritten());
+        assertFalse(failed.summary().rollbackComplete());
+        assertTrue(failed.verifiedIdentities().isEmpty());
+    }
+
+    @Test
     void ownerBoundRewriteRetainsRollbackAndBusyGatesAndRejectsDuplicateRequests() {
         var fixture = new Fixture();
         fixture.universalParents = List.of("NETWORK_STORAGE");
