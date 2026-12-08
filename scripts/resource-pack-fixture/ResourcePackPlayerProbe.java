@@ -758,6 +758,8 @@ final class ResourcePackPlayerProbe implements Listener {
                         var model = meta.getCustomModelDataComponent();
                         model.setFloats(java.util.List.of(19F, 7F));
                         model.setStrings(java.util.List.of("external:retained"));
+                        model.setFlags(java.util.List.of(true, false));
+                        model.setColors(java.util.List.of(org.bukkit.Color.RED));
                         meta.setCustomModelDataComponent(model);
                     });
             var before = source.serializeAsBytes();
@@ -773,13 +775,44 @@ final class ResourcePackPlayerProbe implements Listener {
             var actualMeta = admitted.getItemMeta();
             var model = actualMeta.getCustomModelDataComponent();
             require(model.getFloats().equals(java.util.List.of((float) textures.getModelData(id), 7F))
-                            && model.getStrings().equals(java.util.List.of("external:retained")),
+                            && model.getStrings().equals(java.util.List.of("external:retained"))
+                            && model.getFlags().equals(java.util.List.of(true, false))
+                            && model.getColors().equals(java.util.List.of(org.bukkit.Color.RED)),
                     "Guide did not retain external model data: " + id);
             require(java.util.Objects.equals(actualMeta.displayName(), source.getItemMeta().displayName())
                             && java.util.Objects.equals(actualMeta.lore(), source.getItemMeta().lore()),
                     "Guide lost original display metadata: " + id);
             require(Arrays.equals(before, source.serializeAsBytes()), "Guide mutated source identity: " + id);
         }
+        // An unidentified item and an identified item with zero mapping must
+        // preserve the full external model through the actual native inventory.
+        texturesConfig.setValue("IE_UNMAPPED", 0);
+        for (String id : new String[] {null, "IE_UNMAPPED"}) {
+            ItemStack source = new ItemStack(org.bukkit.Material.PLAYER_HEAD, 1);
+            var meta = source.getItemMeta();
+            if (id != null) itemData.setItemData(meta, id);
+            var external = meta.getCustomModelDataComponent();
+            external.setFloats(java.util.List.of(9123F, 7F));
+            external.setStrings(java.util.List.of("other:keep"));
+            external.setFlags(java.util.List.of(false, true));
+            external.setColors(java.util.List.of(org.bukkit.Color.BLUE));
+            meta.setCustomModelDataComponent(external);
+            require(source.setItemMeta(meta), "Native external-model fixture rejected metadata");
+            byte[] before = source.serializeAsBytes();
+            var display = (ItemStack) copy.invoke(null, source, itemData, textures);
+            require(display != source, "Guide reused the unmapped source");
+            inventory.setItem(slot, display);
+            var admitted = inventory.getItem(slot++);
+            require(admitted != null && source.equals(admitted), "Unmapped guide display changed metadata");
+            var actual = admitted.getItemMeta().getCustomModelDataComponent();
+            require(actual.getFloats().equals(external.getFloats())
+                            && actual.getStrings().equals(external.getStrings())
+                            && actual.getFlags().equals(external.getFlags())
+                            && actual.getColors().equals(external.getColors()),
+                    "Unmapped guide display changed model lanes");
+            require(Arrays.equals(before, source.serializeAsBytes()), "Guide mutated unmapped source");
+        }
+        plugin.getLogger().info("Native detached guide model round-trip PASS (configured, unmapped, unidentified)");
     }
 
     /** Inspect the actual opened core survival guide, not a reconstructed recipe inventory. */
