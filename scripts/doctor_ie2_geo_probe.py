@@ -27,6 +27,10 @@ REPOSITORY = "wickidcow/SF_InfinityExpansion2"
 RUNTIME_LABEL = "paper-26.3-145"
 KOTLIN_VERSION = "2.3.21"  # Cache layout in the exact pinned IE2 harness.
 CASE = "ie2_geo_quarry_actual_output_restart"
+HISTORICAL_CARD_COMMIT = "870ee0e23d1b75f9c25e967cbc3123f2a41ebd24"
+HISTORICAL_CARD_JAR_SHA = "2f710d8c00eed6efa329d1e0e5ae9ee8622f936335acfdd4c04df05a7cb39840"
+HISTORICAL_CARD_BLOB = "584019ecda92cbe854a8cde248a6f019fb5cedca"
+HISTORICAL_CARD_PATH = "scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java"
 SOURCE_FILES = (
     "scripts/runtime/release/run.py",
     "scripts/runtime/release/NativeModernizationProbe.java",
@@ -220,6 +224,91 @@ def recheck(inputs: Inputs) -> None:
         raise ValueError("Core candidate checkout changed during native IE2 execution")
 
 
+def historical_card_fixture(raw: bytes) -> bytes:
+    """Correct only the locked synthetic pre-pack fixture, not the released addon.
+
+    With v84 fresh defaults, template(id) already carries a numeric model.
+    The old stale() fixture accidentally inherited that model, so the actual
+    addon correctly refused to convert its carrier as uncustomized old stock.
+    """
+    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+    if blob != HISTORICAL_CARD_BLOB:
+        raise ValueError("Historical card fixture blob differs from the reviewed source")
+    source = raw.decode("utf-8")
+    before = (
+        "        ItemStack item = template(id).withType(material);\n"
+        "        ItemMeta meta = item.getItemMeta();\n"
+        "        if (generic)"
+    )
+    after = (
+        "        ItemStack item = template(id).withType(material);\n"
+        "        ItemMeta meta = item.getItemMeta();\n"
+        "        // Synthetic pre-pack fixture: do not inherit a fresh v84 model.\n"
+        "        meta.setCustomModelDataComponent(null);\n"
+        "        if (generic)"
+    )
+    old_write = (
+        "        item.setItemMeta(meta);\n"
+        "        return item;\n"
+        "    }\n"
+        "    private static void set("
+    )
+    new_write = (
+        "        check(item.setItemMeta(meta), \"Historical fixture metadata accepted\");\n"
+        "        check(item.getItemMeta().getCustomModelDataComponent().getFloats().isEmpty(),\n"
+        "            \"Historical fixture must not inherit the current registered model\");\n"
+        "        return item;\n"
+        "    }\n"
+        "    private static void set("
+    )
+    if source.count(before) != 1 or source.count(old_write) != 1:
+        raise ValueError("Historical card fixture layout differs from the reviewed source")
+    return source.replace(before, after, 1).replace(old_write, new_write, 1).encode("utf-8")
+
+
+def run_native_harness(inputs: Inputs, command: list[str]) -> None:
+    # Preserve the exact official checkout and binary for every release row.
+    # Only this one historical Java test needs a reviewed compatibility overlay.
+    if inputs.row["source_commit"] != HISTORICAL_CARD_COMMIT:
+        subprocess.run(command, check=True)
+        return
+    if digest(inputs.addon) != HISTORICAL_CARD_JAR_SHA:
+        raise ValueError("Historical fixture overlay requires the exact published IE2 binary")
+    with tempfile.TemporaryDirectory(prefix=".ie2-historical-fixture-", dir=inputs.work.parent) as temporary:
+        staged = Path(temporary)
+        hashes = {}
+        for relative in SOURCE_FILES:
+            source = ordinary_path(inputs.source / relative)
+            raw = source.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != inputs.hashes[source]:
+                raise ValueError("Historical harness input changed during staging")
+            payload = historical_card_fixture(raw) if relative == HISTORICAL_CARD_PATH else raw
+            target = staged / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            hashes[relative] = {"original_sha256": hashlib.sha256(raw).hexdigest(),
+                                "executed_sha256": hashlib.sha256(payload).hexdigest()}
+        changed = [name for name, values in hashes.items()
+                   if values["original_sha256"] != values["executed_sha256"]]
+        if changed != [HISTORICAL_CARD_PATH]:
+            raise ValueError("Historical fixture overlay must change only its one Java source")
+        native_command = list(command)
+        native_command[1] = str(staged / SOURCE_FILES[0])
+        subprocess.run(native_command, check=True)
+        recheck(inputs)
+        if any(digest(staged / name) != values["executed_sha256"] for name, values in hashes.items()):
+            raise ValueError("Staged historical fixture changed during execution")
+        # Keep a separate provenance receipt; the GEO producer evidence still
+        # refers to the unchanged original producer probe and actual addon JAR.
+        with (inputs.work / "historical-card-fixture-overlay.json").open("x", encoding="utf-8") as receipt:
+            json.dump({"schema": 1, "official_source_commit": HISTORICAL_CARD_COMMIT,
+                       "official_addon_sha256": HISTORICAL_CARD_JAR_SHA,
+                       "core_commit": inputs.core_commit,
+                       "scope": "synthetic historical card fixture only",
+                       "sources": hashes}, receipt, indent=2, sort_keys=True)
+            receipt.write("\n")
+
+
 def run_probe(args: argparse.Namespace, repository: Path = ROOT) -> dict:
     inputs = prepare(args, repository)
     core, server = inputs.doctor / "plugins/Slimefun.jar", inputs.doctor / "server.jar"
@@ -229,7 +318,7 @@ def run_probe(args: argparse.Namespace, repository: Path = ROOT) -> dict:
                "--java-home", str(inputs.java_home),
                "--kotlin-stdlib", str(inputs.libraries["kotlin-stdlib"]),
                "--kotlin-reflect", str(inputs.libraries["kotlin-reflect"]), "--timeout", "300"]
-    subprocess.run(command, check=True)
+    run_native_harness(inputs, command)
     recheck(inputs)
     installed = [("server.jar", server), ("plugins/Slimefun.jar", core),
                  ("plugins/InfinityExpansion2.jar", inputs.addon)]

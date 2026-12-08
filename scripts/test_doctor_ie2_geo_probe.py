@@ -207,6 +207,42 @@ class DoctorIe2GeoProbeTest(unittest.TestCase):
         self.assertEqual([], self.native_calls)
         self.assert_no_accepted_report()
 
+    def test_historical_fixture_overlay_is_exact_and_preserves_original(self):
+        original = (
+            '    private ItemStack stale(String id, Material material, boolean generic) {\n'
+            '        ItemStack item = template(id).withType(material);\n'
+            '        ItemMeta meta = item.getItemMeta();\n'
+            '        if (generic) preserveIdentity(meta);\n'
+            '        item.setItemMeta(meta);\n'
+            '        return item;\n'
+            '    }\n'
+            '    private static void set(\n'
+        ).encode()
+        blob = hashlib.sha1(b"blob " + str(len(original)).encode("ascii") + b"\x00" + original).hexdigest()
+        with patch.object(probe, "HISTORICAL_CARD_BLOB", blob):
+            corrected = probe.historical_card_fixture(original)
+            self.assertIn(b"meta.setCustomModelDataComponent(null);", corrected)
+            self.assertIn(b"Historical fixture must not inherit", corrected)
+            self.assertIn(b"if (generic) preserveIdentity(meta);", corrected)
+            self.assertNotIn(b"setCustomModelDataComponent", original)
+            with self.assertRaisesRegex(ValueError, "blob differs"):
+                probe.historical_card_fixture(original + b"\n")
+        wrong = b"wrong shape"
+        wrong_blob = hashlib.sha1(b"blob " + str(len(wrong)).encode("ascii") + b"\x00" + wrong).hexdigest()
+        with patch.object(probe, "HISTORICAL_CARD_BLOB", wrong_blob):
+            with self.assertRaisesRegex(ValueError, "layout differs"):
+                probe.historical_card_fixture(wrong)
+
+    def test_historical_overlay_rejects_wrong_binary_before_launch(self):
+        inputs = probe.prepare(self.args, self.repository)
+        command = [sys.executable, str(self.source / probe.SOURCE_FILES[0])]
+        with patch.object(probe, "HISTORICAL_CARD_COMMIT", inputs.row["source_commit"]), patch.object(
+                probe.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "exact published IE2 binary"):
+                probe.run_native_harness(inputs, command)
+        launch.assert_not_called()
+        self.assert_no_accepted_report()
+
     def test_success_executes_original_harness_and_actual_coverage_cli(self):
         report = self.execute()
         self.assertEqual(report, json.loads(self.output.read_text()))

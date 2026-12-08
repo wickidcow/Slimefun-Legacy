@@ -302,6 +302,7 @@ jobs:
             ${{ runner.temp }}/doctor-ie2-geo/release-runtime-evidence.json
             ${{ runner.temp }}/doctor-ie2-geo/inputs.json
             ${{ runner.temp }}/doctor-ie2-geo/card-probe-results.txt
+            ${{ runner.temp }}/doctor-ie2-geo/historical-card-fixture-overlay.json
             ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/native-geo-uranium.bin
             ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.json
             ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.pass
