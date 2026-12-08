@@ -773,6 +773,7 @@ public final class ResourcePackDoctorService {
             long rewritten = 0L;
             long deferred = 0L;
             long pendingNumericRows = 0L;
+            long numericRowFailures = 0L;
             long coldCachedRows = 0L;
             long coldCachedOwners = 0L;
             boolean busy = false;
@@ -813,7 +814,21 @@ public final class ResourcePackDoctorService {
                             ++deferred;
                             continue;
                         }
-                        ItemStack item = record.deserializeItem();
+                        ItemStack item;
+                        if (numeric) {
+                            var decoded = attemptNumericRow(record::deserializeItem);
+                            if (decoded.failure() != null) {
+                                persisted.failure();
+                                ++deferred;
+                                if (++numericRowFailures <= 8) {
+                                    logNumericRowFailure(record.identity(), decoded.failure());
+                                }
+                                continue;
+                            }
+                            item = decoded.value();
+                        } else {
+                            item = record.deserializeItem();
+                        }
                         if (item == null) {
                             if (record.storedValue().isBinary()
                                     && record.storedValue().binaryCopy().length == 0) continue;
@@ -832,6 +847,10 @@ public final class ResourcePackDoctorService {
                             } finally {
                                 persisted.mergeItemModels(staged, false);
                             }
+                            if (staged.getFailures() != 0L) {
+                                ++deferred;
+                                continue;
+                            }
                             if (!changed || !repair) continue;
                             ++pendingNumericRows;
                             if (preparedReports.putIfAbsent(record.identity(), new PreparedRepairCounts(
@@ -841,11 +860,31 @@ public final class ResourcePackDoctorService {
                         } else if (!executor.inspectItem(item, persisted, record.identity()) || !repair) {
                             continue;
                         }
-                        PersistedItemStorageMaintenance.StoredItemValue replacement =
-                                PersistedItemStorageMaintenance.StoredItemValue.current(item);
-                        if (!item.equals((Object) replacement.deserialize())) {
-                            throw new IOException("Rewritten database item failed round-trip");
+                        PersistedItemStorageMaintenance.StoredItemValue replacement;
+                        if (numeric) {
+                            var encoded = attemptNumericRow(() -> {
+                                var value = PersistedItemStorageMaintenance.StoredItemValue.current(item);
+                                if (!ResourcePackModelExecutor.sameNumericSlot(item, value.deserialize())) {
+                                    throw new IOException("Rewritten numeric database item failed round-trip");
+                                }
+                                return value;
+                            });
+                            if (encoded.failure() != null) {
+                                persisted.failure();
+                                // Already included in pendingNumericRows. Do not double-count deferrals.
+                                if (++numericRowFailures <= 8) {
+                                    logNumericRowFailure(record.identity(), encoded.failure());
+                                }
+                                continue;
+                            }
+                            replacement = encoded.value();
+                        } else {
+                            replacement = PersistedItemStorageMaintenance.StoredItemValue.current(item);
+                            if (!item.equals((Object) replacement.deserialize())) {
+                                throw new IOException("Rewritten database item failed round-trip");
+                            }
                         }
+                        // Journal errors remain fatal for the batch, never a row-local skip.
                         this.job.backup().row(record.identity(), record.storedValue());
                         if (numeric) {
                             ownedRequests.add(new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));
@@ -900,6 +939,29 @@ public final class ResourcePackDoctorService {
                 completion.accept(result);
             });
         });
+    }
+
+    private void logNumericRowFailure(String identity, Throwable failure) {
+        this.plugin.getLogger().log(Level.WARNING,
+                "Numeric texture refresh preserved unreadable or unencodable row " + identity, failure);
+    }
+
+    // Only detached codec work is isolated. Journal, write and receipt errors
+    // must still stop the batch. A successful null decode is an empty row,
+    // not a codec exception; the caller checks the saved representation.
+    @FunctionalInterface
+    interface NumericRowOperation<T> {
+        T run() throws IOException;
+    }
+
+    record NumericRowResult<T>(T value, Throwable failure) {}
+
+    static <T> NumericRowResult<T> attemptNumericRow(NumericRowOperation<T> operation) {
+        try {
+            return new NumericRowResult<>(operation.run(), null);
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            return new NumericRowResult<>(null, failure);
+        }
     }
 
     record PreparedRepairCounts(long models, long stacks) {}

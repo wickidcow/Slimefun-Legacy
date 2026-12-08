@@ -1,5 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,36 @@ class TestItemDoctorReportItemModels {
         Assertions.assertEquals(3L, report.getItemModelRepairs());
         Assertions.assertEquals(2L, report.getRepairedStacks());
         Assertions.assertEquals(19L, report.getItemModelCandidates());
+    }
+
+    @Test
+    void numericPersistedCodecFailureDoesNotPreventLaterRowsFromPreparing() {
+        var operations = List.<ResourcePackDoctorService.NumericRowOperation<String>>of(
+                () -> "first",
+                () -> { throw new IllegalArgumentException("corrupt legacy row"); },
+                () -> null,
+                () -> { throw new IOException("round-trip mismatch"); },
+                () -> { throw new LinkageError("incompatible codec"); },
+                () -> "last");
+        var results = operations.stream().map(ResourcePackDoctorService::attemptNumericRow).toList();
+
+        Assertions.assertEquals("first", results.get(0).value());
+        Assertions.assertNull(results.get(0).failure());
+        Assertions.assertInstanceOf(IllegalArgumentException.class, results.get(1).failure());
+        Assertions.assertNull(results.get(1).value());
+        Assertions.assertNull(results.get(2).value());
+        Assertions.assertNull(results.get(2).failure());
+        Assertions.assertInstanceOf(IOException.class, results.get(3).failure());
+        Assertions.assertInstanceOf(LinkageError.class, results.get(4).failure());
+        Assertions.assertEquals("last", results.get(5).value());
+        Assertions.assertNull(results.get(5).failure());
+    }
+
+    @Test
+    void numericPersistedCodecIsolationDoesNotSwallowFatalErrors() {
+        Assertions.assertThrows(AssertionError.class, () -> ResourcePackDoctorService.attemptNumericRow(() -> {
+            throw new AssertionError("fatal invariant failure");
+        }));
     }
 
     @Test
