@@ -33,12 +33,21 @@ class MavenSeedTests(unittest.TestCase):
         (self.resources_jar.parent / "_remote.repositories").write_text(
             self.resources_jar.name + ">central=\n" + self.resources_pom.name + ">central=\n",
             encoding="utf-8")
+        self.compiler_jar = self.repo / (seed.COMPILER_PLUGIN + ".jar")
+        self.compiler_pom = self.repo / (seed.COMPILER_PLUGIN + ".pom")
+        self.compiler_jar.parent.mkdir(parents=True)
+        self.compiler_jar.write_bytes(b"compiler jar")
+        self.compiler_pom.write_bytes(b"compiler pom")
+        (self.compiler_jar.parent / "_remote.repositories").write_text(
+            self.compiler_jar.name + ">central=\n" + self.compiler_pom.name + ">central=\n",
+            encoding="utf-8")
         self.destination = self.root / "m2"
         self.write_manifest()
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 2, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 3, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "compiler_goal": seed.COMPILER_GOAL,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
 
     def test_restore_missing_and_identical_bytes(self):
@@ -55,11 +64,19 @@ class MavenSeedTests(unittest.TestCase):
             seed.restore(self.seed, self.destination)
         self.assertFalse(self.destination.exists())
 
+    def test_missing_compiler_plugin_rejected(self):
+        self.compiler_jar.unlink()
+        (self.compiler_pom.parent / "_remote.repositories").write_text(
+            self.compiler_pom.name + ">central=\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "compiler plugin not in seed"):
+            seed.restore(self.seed, self.destination)
+        self.assertFalse(self.destination.exists())
+
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
         data = json.loads(manifest.read_text())
-        data["schema"] = 1
-        data.pop("resources_goal")
+        data["schema"] = 2
+        data.pop("compiler_goal")
         manifest.write_text(json.dumps(data))
         with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
             seed.restore(self.seed, self.destination)

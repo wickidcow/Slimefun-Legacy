@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prime pinned Maven install and resources plugins once per addon-bundle workflow.
+"""Prime pinned Maven install, resources and compiler plugins once per workflow.
 
 Only Central-resolved dependency files from a new isolated repository are
 shared. No addon, candidate core, Maven settings, or prior-run cache is shared.
@@ -27,6 +27,8 @@ else:
 PLUGIN = "org/apache/maven/plugins/maven-install-plugin/3.1.4/maven-install-plugin-3.1.4"
 RESOURCES_PLUGIN = "org/apache/maven/plugins/maven-resources-plugin/3.5.0/maven-resources-plugin-3.5.0"
 RESOURCES_GOAL = "org.apache.maven.plugins:maven-resources-plugin:3.5.0:resources"
+COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.16.0/maven-compiler-plugin-3.16.0"
+COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile"
 MAX_FILES = 4096
 MAX_BYTES = 256 * 1024 * 1024
 CENTRAL = "https://repo.maven.apache.org/maven2/"
@@ -83,6 +85,8 @@ def inventory(repo):
             "Pinned Maven install plugin not in seed")
     require(RESOURCES_PLUGIN + ".jar" in entries and RESOURCES_PLUGIN + ".pom" in entries,
             "Pinned Maven resources plugin not in seed")
+    require(COMPILER_PLUGIN + ".jar" in entries and COMPILER_PLUGIN + ".pom" in entries,
+            "Pinned Maven compiler plugin not in seed")
     return entries
 
 
@@ -182,6 +186,18 @@ def prime(output):
             code = stream_maven_command(resources_command, cwd=work, env=dict(os.environ), log=log)
         require(code == 0 and copied.is_file() and copied.read_bytes() == content,
                 "Pinned Maven resources plugin bootstrap failed")
+        # The BetterFarming lane subsequently hit Central 429 on this exact
+        # compiler plugin POM. Prove a real, dependency-free Java compilation.
+        java = work / "src/main/java/Bootstrap.java"
+        java.parent.mkdir(parents=True)
+        java.write_text("final class Bootstrap {}\n", encoding="utf-8")
+        compiled = work / "target/classes/Bootstrap.class"
+        compiler_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
+            "-Dmaven.compiler.release=21", COMPILER_GOAL]
+        with (output / "compiler-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(compiler_command, cwd=work, env=dict(os.environ), log=log)
+        require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
+                "Pinned Maven compiler plugin bootstrap failed")
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -204,9 +220,20 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0 and copied.is_file() and copied.read_bytes() == content,
                 "Maven resources plugin seed does not work offline")
+        # Delete the whole synthetic target, including compiler incremental
+        # state, so offline validation cannot succeed by reusing a class.
+        shutil.rmtree(work / "target")
+        offline_compiler = [part if not part.startswith("-Dmaven.repo.local=")
+                            else "-Dmaven.repo.local=" + str(validation) for part in compiler_command]
+        offline_compiler.insert(1, "-o")
+        with (output / "compiler-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_compiler, cwd=work, env=dict(os.environ),
+                                        log=log, max_attempts=1)
+        require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
+                "Maven compiler plugin seed does not work offline")
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 2, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
-                    "files": entries},
+        json.dumps({"schema": 3, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+                    "compiler_goal": COMPILER_GOAL, "files": entries},
                    sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(entries)} verified Central dependency files")
 
@@ -216,8 +243,9 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 2 and manifest.get("goal") == MAVEN_INSTALL_GOAL
-            and manifest.get("resources_goal") == RESOURCES_GOAL,
+    require(manifest.get("schema") == 3 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+            and manifest.get("resources_goal") == RESOURCES_GOAL
+            and manifest.get("compiler_goal") == COMPILER_GOAL,
             "Incorrect Maven seed schema or plugin version")
     repo = seed / "repository"
     entries = inventory(repo)
