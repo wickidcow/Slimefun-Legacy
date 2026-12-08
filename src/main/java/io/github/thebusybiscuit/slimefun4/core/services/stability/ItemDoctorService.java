@@ -713,9 +713,13 @@ public final class ItemDoctorService implements Listener {
                                             null,
                                             "backpack:" + backpack.getUniqueId());
                                 }
-                                ItemStack cursor = player.getItemOnCursor();
-                                if (models.inspectItem(cursor, report, "player:" + player.getUniqueId() + ":cursor")) {
-                                    player.setItemOnCursor(cursor);
+                                if (models.isNumericRefresh()) {
+                                    models.inspectNumericCursor(player, report, () -> !aborted && !shuttingDown);
+                                } else {
+                                    ItemStack cursor = player.getItemOnCursor();
+                                    if (models.inspectItem(cursor, report, "player:" + player.getUniqueId() + ":cursor")) {
+                                        player.setItemOnCursor(cursor);
+                                    }
                                 }
                             }
                         }
@@ -915,6 +919,10 @@ public final class ItemDoctorService implements Listener {
             try {
                 if (!DoctorPhysicalInventoryAccess.canInspectEntity(
                         itemEntity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
+                if (traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh()) {
+                    models.inspectNumericDropped(itemEntity, report, () -> !aborted && !shuttingDown);
                     return;
                 }
                 ItemStack item = itemEntity.getItemStack();

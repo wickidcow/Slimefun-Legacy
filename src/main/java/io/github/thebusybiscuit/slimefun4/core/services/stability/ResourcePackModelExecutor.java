@@ -4,10 +4,14 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import java.io.IOException;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
@@ -229,6 +233,90 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                             failure);
         }
         report.mergeItemModels(stagedReport, applied);
+        return applied;
+    }
+
+    /** Owner-scoped numeric cursor repair, including preview and deferred callbacks. */
+    void inspectNumericCursor(Player player, ItemDoctorReport report, BooleanSupplier authorized) {
+        inspectOwnedNumericStack(
+                () -> authorized.getAsBoolean()
+                        && DoctorPhysicalInventoryAccess.canInspectEntity(
+                                player, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)
+                        && player.isOnline(),
+                player::getItemOnCursor,
+                player::setItemOnCursor,
+                report,
+                "player:" + player.getUniqueId() + ":cursor");
+    }
+
+    /** Never mutate an entity after its ownership or validity has been lost. */
+    void inspectNumericDropped(Item item, ItemDoctorReport report, BooleanSupplier authorized) {
+        inspectOwnedNumericStack(
+                () -> authorized.getAsBoolean()
+                        && DoctorPhysicalInventoryAccess.canInspectEntity(
+                                item, Slimefun.getSchedulerService()::isOwnedByCurrentRegion),
+                item::getItemStack,
+                item::setItemStack,
+                report,
+                "entity:" + item.getUniqueId());
+    }
+
+    /**
+     * Detached preparation, durable journal, exact owner/slot revalidation and
+     * readback for numeric stacks without an Inventory slot. Never compensate
+     * an unattempted write or overwrite a foreign replacement during recovery.
+     */
+    boolean inspectOwnedNumericStack(
+            BooleanSupplier owner,
+            Supplier<ItemStack> read,
+            Consumer<ItemStack> write,
+            ItemDoctorReport report,
+            String identity) {
+        ItemDoctorReport staged = new ItemDoctorReport(repair);
+        ItemStack original = null;
+        ItemStack candidate = null;
+        boolean attempted = false;
+        boolean applied = false;
+        try {
+            if (!isNumericRefresh() || !owner.getAsBoolean()) return false;
+            ItemStack live = read.get();
+            if (live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
+            original = live.clone();
+            candidate = original.clone();
+            if (!inspectItem(candidate, staged, identity)) return false;
+            if (original.getType() != candidate.getType()
+                    || original.getAmount() != candidate.getAmount()
+                    || sameNumericSlot(original, candidate)
+                    || !owner.getAsBoolean()
+                    || !sameNumericSlot(original, read.get())
+                    || !owner.getAsBoolean()) {
+                throw new IOException("Owned item changed before numeric metadata publication");
+            }
+            attempted = true;
+            write.accept(candidate.clone());
+            if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
+                throw new IOException("Owned item rejected the prepared numeric metadata");
+            }
+            applied = true;
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            try {
+                if (attempted
+                        && owner.getAsBoolean()
+                        && sameNumericSlot(candidate, read.get())
+                        && owner.getAsBoolean()) {
+                    write.accept(original.clone());
+                    if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get())) {
+                        throw new IOException("Owned item restoration could not be verified");
+                    }
+                }
+            } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            report.failure();
+            Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an owned item.", failure);
+        } finally {
+            report.mergeItemModels(staged, applied);
+        }
         return applied;
     }
 

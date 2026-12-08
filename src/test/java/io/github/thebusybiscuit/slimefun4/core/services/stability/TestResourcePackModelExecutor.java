@@ -23,6 +23,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
@@ -415,6 +416,66 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(1L, report.getFailures());
         Assertions.assertEquals(List.of(2305060.0f),
                 original.getItemMeta().getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void ownedNumericStackPublishesOnlyVerifiedChangesAndPreservesForeignReplacements() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of("accept", "preview", "ignore", "throw-before", "throw-after",
+                "foreign-before", "matching-before", "foreign-after", "owner-retired", "owner-lost-after")) {
+            ItemStack original = modeled(this.item(), 2305060.0f);
+            ItemStack replacement = new ItemStack(Material.DIAMOND, 7);
+            ItemStack matching = modeled(original, 2200080.0f);
+            AtomicReference<ItemStack> live = new AtomicReference<>(original);
+            AtomicBoolean owned = new AtomicBoolean(true);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            boolean repair = !mode.equals("preview");
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(repair, (identity, backup) -> {
+                Assertions.assertEquals("owned-test", identity);
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, backup));
+                backups.incrementAndGet();
+                if (mode.equals("foreign-before")) live.set(replacement);
+                if (mode.equals("matching-before")) live.set(matching);
+                if (mode.equals("owner-retired")) owned.set(false);
+            }, new ItemModelEnableExecutor(repair, plan));
+            ItemDoctorReport report = new ItemDoctorReport(repair);
+            boolean accepted = mode.equals("accept");
+            Assertions.assertEquals(accepted,
+                    executor.inspectOwnedNumericStack(owned::get, live::get, candidate -> {
+                        int attempt = writes.incrementAndGet();
+                        if (mode.equals("throw-before")) throw new IllegalStateException("rejected");
+                        if (!mode.equals("ignore")) live.set(candidate);
+                        if (attempt == 1 && mode.equals("throw-after")) {
+                            throw new IllegalStateException("installed, then rejected");
+                        }
+                        if (mode.equals("foreign-after")) live.set(replacement);
+                        if (mode.equals("owner-lost-after")) owned.set(false);
+                    }, report, "owned-test"), mode);
+            int expectedWrites = switch (mode) {
+                case "preview", "foreign-before", "matching-before", "owner-retired" -> 0;
+                case "throw-after" -> 2;
+                default -> 1;
+            };
+            Assertions.assertEquals(expectedWrites, writes.get(), mode);
+            Assertions.assertEquals(repair ? 1 : 0, backups.get(), mode);
+            Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
+            Assertions.assertEquals(accepted ? 1L : 0L, report.getItemModelRepairs(), mode);
+            Assertions.assertEquals(accepted || !repair ? 0L : 1L, report.getFailures(), mode);
+            if (mode.equals("foreign-before") || mode.equals("foreign-after")) {
+                Assertions.assertSame(replacement, live.get(), mode);
+            } else if (mode.equals("matching-before")) {
+                Assertions.assertSame(matching, live.get(), mode);
+            } else {
+                ItemStack expected = accepted || mode.equals("owner-lost-after") ? matching : original;
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, live.get()), mode);
+            }
+            Assertions.assertEquals(List.of(2305060.0f),
+                    original.getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+        }
     }
 
     @Test
