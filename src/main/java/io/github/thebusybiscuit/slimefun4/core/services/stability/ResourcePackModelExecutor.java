@@ -28,12 +28,19 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         this.models = models;
     }
 
+    boolean isNumericRefresh() {
+        return models instanceof ItemModelEnableExecutor enable && enable.isNumericRefresh();
+    }
+
     @Override
     boolean inspectInventory(Inventory inventory, ItemDoctorReport report) {
         return this.inspectInventory(inventory, report, this.inventoryIdentity(inventory));
     }
 
     boolean inspectInventory(Inventory inventory, ItemDoctorReport report, String identity) {
+        if (isNumericRefresh() && !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) {
+            return false;
+        }
         report.inventoryScanned();
         boolean changed = false;
         for (int slot = 0; slot < inventory.getSize(); ++slot) {

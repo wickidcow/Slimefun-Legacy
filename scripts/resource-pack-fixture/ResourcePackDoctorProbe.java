@@ -380,7 +380,14 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         blockRecord.put(FieldKey.SLIMEFUN_ID, "ELECTRIC_FURNACE");
         setData(blocks, new RecordKey(DataScope.BLOCK_RECORD), blockRecord);
         write(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner(), clean, true);
+        RecordSet parent = new RecordSet();
+        parent.put(FieldKey.UNIVERSAL_UUID, UNIVERSAL);
+        parent.put(FieldKey.SLIMEFUN_ID, "PROGRAMMABLE_ANDROID");
+        parent.put(FieldKey.UNIVERSAL_TRAITS, "INVENTORY");
+        setData(blocks, new RecordKey(DataScope.UNIVERSAL_RECORD), parent);
         write(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, UNIVERSAL, clean, false);
+        // Keep an intentionally parentless historical row as a negative control.
+        write(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, LEGACY_UNIVERSAL, clean, false);
     }
 
     private void seedNumericFrame(int x, int z, boolean glow, String name) throws Exception {
@@ -477,6 +484,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Unloaded numeric machine row mismatch");
         require(expected("clean-0").equals(read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, UNIVERSAL)),
                 "Persisted numeric universal row mismatch");
+        require(expected("old-0").equals(
+                        read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, LEGACY_UNIVERSAL)),
+                "Ownerless persisted row was modified by generic numeric refresh");
         var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
         require(backup != null && Files.isRegularFile(backup.resolve("rows.tsv")),
                 "Numeric migration omitted persisted before-images");

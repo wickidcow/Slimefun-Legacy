@@ -61,6 +61,10 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         this.bundledModels = refresh.targets();
     }
 
+    boolean isNumericRefresh() {
+        return refresh != null;
+    }
+
     @Override
     boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report) {
         return inspectInventory(inventory, report, 0);

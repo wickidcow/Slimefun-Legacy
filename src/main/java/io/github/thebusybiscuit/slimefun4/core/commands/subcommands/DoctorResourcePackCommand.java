@@ -103,7 +103,18 @@ final class DoctorResourcePackCommand {
                 "&7Template/model conflicts preserved: &e"
                         + (result.loaded().getItemModelConflicts()
                                 + result.persisted().getItemModelConflicts()));
+        long managed = result.loaded().getItemModelManagedOwnerDeferrals()
+                + result.persisted().getItemModelManagedOwnerDeferrals();
+        long unresolved = result.loaded().getItemModelUnresolvedOwnerDeferrals()
+                + result.persisted().getItemModelUnresolvedOwnerDeferrals();
+        if (managed != 0L || unresolved != 0L) {
+            DoctorResourcePackCommand.send(sender, "&eOwner-managed targets deferred: " + managed
+                    + " | Unresolved-owner targets deferred: " + unresolved
+                    + " (inventory/row encounters, not item counts)");
+        }
         if (result.storageBusy()
+                || managed != 0L
+                || unresolved != 0L
                 || result.deferredRows() != 0L
                 || result.loaded().getFailures() != 0L
                 || result.persisted().getFailures() != 0L

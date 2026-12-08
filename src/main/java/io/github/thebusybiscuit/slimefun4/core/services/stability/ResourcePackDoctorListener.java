@@ -80,7 +80,9 @@ final class ResourcePackDoctorListener implements Listener {
             }
             this.inventory(opened, (String) object);
         };
-        if (holder instanceof Entity) {
+        if (executor.isNumericRefresh() && holder instanceof BlockMenu menu && menu.getLocation() != null) {
+            Slimefun.getSchedulerService().runAt(menu.getLocation(), repair);
+        } else if (holder instanceof Entity) {
             Entity entity = (Entity) holder;
             Slimefun.getSchedulerService().runFor(entity, repair);
         } else if (opened.getLocation() != null) {
@@ -196,7 +198,12 @@ final class ResourcePackDoctorListener implements Listener {
                                 if (menu == null
                                         || data.isPendingRemove()
                                         || controller.isInventoryMutationBlocked(data.getLocation())) continue;
-                                this.inventory(menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
+                                ResourcePackModelExecutor current = this.service.deferredExecutor();
+                                if (current == null) return;
+                                boolean changed = this.inventory(menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
+                                // An owner-managed or unchanged numeric menu must not be saved by
+                                // this generic sweep. Its owning adapter controls its persistence.
+                                if (current.isNumericRefresh() && !changed) continue;
                                 controller.saveBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
                                     if (failure != null) {
                                         this.plugin
@@ -212,12 +219,11 @@ final class ResourcePackDoctorListener implements Listener {
                         2L);
     }
 
-    private void inventory(Inventory inventory, String identity) {
+    private boolean inventory(Inventory inventory, String identity) {
         InventoryHolder inventoryHolder;
         ResourcePackModelExecutor executor = this.service.deferredExecutor();
-        if (executor != null
-                && executor.inspectInventory(inventory, this.report, identity)
-                && (inventoryHolder = inventory.getHolder()) instanceof PlayerBackpack) {
+        boolean changed = executor != null && executor.inspectInventory(inventory, this.report, identity);
+        if (changed && (inventoryHolder = inventory.getHolder()) instanceof PlayerBackpack) {
             PlayerBackpack backpack = (PlayerBackpack) inventoryHolder;
             Slimefun.getDatabaseManager()
                     .getProfileDataController()
@@ -231,6 +237,7 @@ final class ResourcePackDoctorListener implements Listener {
                         }
                     });
         }
+        return changed;
     }
 
     private void inspectEntity(Entity entity) {

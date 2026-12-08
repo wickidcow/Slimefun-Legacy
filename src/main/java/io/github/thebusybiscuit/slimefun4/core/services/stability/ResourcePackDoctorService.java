@@ -370,15 +370,33 @@ public final class ResourcePackDoctorService {
                 }
                 PersistedItemStorageMaintenance maintenance = new PersistedItemStorageMaintenance(
                         Slimefun.getDatabaseManager().getBlockDataController());
-                PersistedItemStorageMaintenance.SnapshotResult snapshot = maintenance.snapshot();
-                boolean bl = busy = !snapshot.available();
+                boolean numeric = executor.isNumericRefresh();
+                // Keep install/uninstall's historical unbound snapshot contract.
+                // Numeric refresh needs parent identity captured under the same gates as its rows.
+                List<PersistedItemStorageMaintenance.OwnedItemRecord> records;
+                if (numeric) {
+                    var snapshot = maintenance.snapshotOwned();
+                    busy = !snapshot.available();
+                    records = snapshot.records();
+                } else {
+                    var snapshot = maintenance.snapshot();
+                    busy = !snapshot.available();
+                    records = snapshot.records().stream()
+                            .map(row -> new PersistedItemStorageMaintenance.OwnedItemRecord(row, null))
+                            .toList();
+                }
                 if (!busy) {
-                    ArrayList<PersistedItemStorageMaintenance.RewriteRequest> requests =
-                            new ArrayList<PersistedItemStorageMaintenance.RewriteRequest>();
-                    for (PersistedItemStorageMaintenance.PersistedItemRecord record : snapshot.records()) {
+                    var requests = new ArrayList<PersistedItemStorageMaintenance.RewriteRequest>();
+                    var ownedRequests = new ArrayList<PersistedItemStorageMaintenance.OwnedRewriteRequest>();
+                    for (PersistedItemStorageMaintenance.OwnedItemRecord owned : records) {
+                        var record = owned.record();
                         ++scanned;
                         if (this.stopping) {
                             throw new IOException("Server is stopping");
+                        }
+                        if (numeric && !NumericRefreshInventoryOwners.allowsOwner(owned.ownerSlimefunId(), persisted)) {
+                            ++deferred;
+                            continue;
                         }
                         ItemStack item = record.deserializeItem();
                         if (item == null) {
@@ -395,10 +413,15 @@ public final class ResourcePackDoctorService {
                             throw new IOException("Rewritten database item failed round-trip");
                         }
                         this.job.backup().row(record.identity(), record.storedValue());
-                        requests.add(new PersistedItemStorageMaintenance.RewriteRequest(record, replacement));
+                        if (numeric) {
+                            ownedRequests.add(new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));
+                        } else {
+                            requests.add(new PersistedItemStorageMaintenance.RewriteRequest(record, replacement));
+                        }
                     }
-                    if (repair && !requests.isEmpty()) {
-                        PersistedItemStorageMaintenance.RewriteSummary result = maintenance.rewrite(requests);
+                    if (repair && (!requests.isEmpty() || !ownedRequests.isEmpty())) {
+                        PersistedItemStorageMaintenance.RewriteSummary result =
+                                numeric ? maintenance.rewriteOwned(ownedRequests) : maintenance.rewrite(requests);
                         rewritten = result.rewritten();
                         deferred += (long) (result.stale() + result.loaded() + result.missing());
                         busy = result.busy();

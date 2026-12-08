@@ -41,3 +41,31 @@ The staged test cases cover owner replacement with identical inventory bytes,
 missing/blank/duplicate parents, block/universal scope distinction, newly
 loaded ownership, changed bytes, duplicate requests, busy gates and rollback.
 No actual Gradle or native test result is claimed here.
+
+## Staged generic traversal integration
+
+The numeric executor now gates live inventory traversal at the common executor
+boundary (including explicit block/universal targets and actual menu holders).
+For persisted rows it uses the new owned snapshot/rewrite APIs. Saved owner ID
+changes and missing/ambiguous parents are rejected. Existing install/uninstall
+paths do not use this additional policy.
+
+The initial conservative policy defers IE2 StorageUnit, Fluffy Barrel (including
+MiniBarrel), all Networks/NetworksExpansion implementation hierarchies, and
+filtered Cargo nodes. Unknown or disabled registered owners and locationless
+Slimefun virtual holders without an owner also defer. It does not depend on a
+private slot marker or mutate a known private template independently of its
+buffers. Ordinary registered owners remain eligible; other addon-specific
+caches still require audit. An ordinary physical container with no cached
+Slimefun block record retains the existing traversal semantics.
+
+The counters distinguish known owner-managed and unresolved owner encounters
+(live inventory/row visits, not unique storage counts). Deferred menu handling
+does not initiate an inventory save for unchanged numeric menus. Existing
+numeric native fixture now includes a legitimate universal parent and a
+parentless row that must remain unchanged across restart.
+
+This staged protection deliberately does not claim repair of these deferred
+owner-managed groups. It needs the owner-specific preparation/commit adapters,
+exact paired producer and storage tests, and a fresh integrated build before
+merge. Core #744's green head remains unchanged.
