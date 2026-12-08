@@ -47,6 +47,11 @@ on:
       - 'compatibility/v84-texture-bundle.json'
       - 'scripts/verify_v84_texture_bundle.py'
       - 'scripts/test_verify_v84_texture_bundle.py'
+      - 'compatibility/v84-pack-set.json'
+      - 'scripts/verify_v84_pack_set.py'
+      - 'scripts/test_verify_v84_pack_set.py'
+      - 'scripts/stage_v84_pack_set.py'
+      - 'scripts/test_stage_v84_pack_set.py'
       - 'src/main/resources/item-models.yml'
       - 'scripts/published_storage_pair_lock.json'
       - 'scripts/stage_published_pair.py'
@@ -71,6 +76,8 @@ env:
   # Optional drop-in files, carried unchanged from the verified 4.1.78 release.
   # This is packaging only; core/addon code remains Java-only.
   CANONICAL_GEYSER_PACK: SlimefunLegacyRP_Geyser.zip
+  V84_JAVA_PACK: SlimefunLegacyRPv2.zip
+  V84_MODEL_PACK: SlimefunRP-item-models-yml.zip
   GEYSER_SOURCE_TAG: v4.1.78
   GEYSER_SOURCE_RELEASE_ID: "425012427"
   GEYSER_SOURCE_ASSET_ID: "682983055"
@@ -104,6 +111,8 @@ jobs:
           set -euo pipefail
           VERSION="$(sed -n 's/^projectVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
           test -n "$VERSION"
+          # Do not silently carry old pack bytes into an unreviewed future release.
+          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and tuple(map(int,v.split("."))) <= (4,1,84) else "New version requires a reviewed resource-pack contract")' "$VERSION"
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "OUTPUT_NAME=Slimefun-Legacy${VERSION}.jar" >> "$GITHUB_ENV"
 
@@ -344,6 +353,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Require pinned official resource pack
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -380,6 +390,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require coordinated v4.1.84 texture coverage
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'
         run: |
           set -euo pipefail
           python3 -m unittest scripts.test_verify_v84_texture_bundle -v
@@ -390,6 +401,7 @@ jobs:
             --jar "dist/${OUTPUT_NAME}" --pack "dist/${CANONICAL_RESOURCE_PACK}"
 
       - name: Carry unchanged optional server-side resource ZIP
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -420,6 +432,16 @@ jobs:
           cp "$FILE" "dist/$ASSET"
           cmp "$FILE" "dist/$ASSET"
           echo "Optional server drop-in carried unchanged from $SOURCE; SHA-256 $GEYSER_SOURCE_SHA256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require qualified v84 pack set from exact official source
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set -v
+          python3 -O -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set -v
+          python3 scripts/stage_v84_pack_set.py --root . --dist dist > build/release-verification/v84-pack-set.json
 
       - name: Retain reproducible Java 21 and byte-identity verification
         if: always()
@@ -468,6 +490,14 @@ jobs:
           BUNDLE="dist/${CANONICAL_ADDON_BUNDLE}"
           RESOURCE_PACK="dist/${CANONICAL_RESOURCE_PACK}"
           GEYSER_RESOURCE_PACK="dist/${CANONICAL_GEYSER_PACK}"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            RESOURCE_PACK="dist/$V84_JAVA_PACK"
+            MODELS_PACK="dist/$V84_MODEL_PACK"
+            python3 scripts/verify_v84_pack_set.py --manifest compatibility/v84-pack-set.json \
+              --source-map src/main/resources/item-models.yml --java "$RESOURCE_PACK" \
+              --models "$MODELS_PACK" --geyser "$GEYSER_RESOURCE_PACK" --release-dir dist
+            test -s build/release-verification/v84-pack-set.json
+          fi
           NOTES_FILE="docs/releases/${LEGACY_ARTIFACT_VERSION}.md"
           TITLE="Slimefun Legacy ${LEGACY_ARTIFACT_VERSION}"
           if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.83" ]]; then
@@ -493,9 +523,15 @@ jobs:
               exit 1
             }
           fi
-          gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_RESOURCE_PACK" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --notes-file "$NOTES_FILE" --title "$TITLE"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --notes-file "$NOTES_FILE" --title "$TITLE"
+          else
+            gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_RESOURCE_PACK" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --notes-file "$NOTES_FILE" --title "$TITLE"
+          fi
           echo "Java-only $TAG release published from exact validated source $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify release assets without mutation
@@ -519,6 +555,13 @@ jobs:
           BUNDLE="$CANONICAL_ADDON_BUNDLE"
           RESOURCE_PACK="$CANONICAL_RESOURCE_PACK"
           GEYSER_PACK="$CANONICAL_GEYSER_PACK"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            RESOURCE_PACK="$V84_JAVA_PACK"
+            MODELS_PACK="$V84_MODEL_PACK"
+            FILES=("$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_PACK")
+          else
+            FILES=("$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_PACK")
+          fi
 
           # Existing releases are immutable, even when their layout is unexpected.
           # Validate and fail closed; never delete, replace or normalize assets.
@@ -527,8 +570,13 @@ jobs:
           grep -Fxq "$BUNDLE" assets-after.txt
           grep -Fxq "$RESOURCE_PACK" assets-after.txt
           grep -Fxq "$GEYSER_PACK" assets-after.txt
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            grep -Fxq "$MODELS_PACK" assets-after.txt
+          fi
+          printf '%s\n' "${FILES[@]}" | sort > expected-assets.txt
+          cmp expected-assets.txt assets-after.txt
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "$RUNNER_TEMP/published-java-assets.json"
-          for file in "$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_PACK"; do
+          for file in "${FILES[@]}"; do
             local_sha="$(sha256sum "dist/$file" | awk '{print $1}')"
             remote_sha="$(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest' "$RUNNER_TEMP/published-java-assets.json")"
             test "$remote_sha" = "sha256:$local_sha" || {
@@ -537,7 +585,7 @@ jobs:
             }
           done
           mkdir -p verify-release-bytes
-          for file in "$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_PACK"; do
+          for file in "${FILES[@]}"; do
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir verify-release-bytes
             cmp "dist/$file" "verify-release-bytes/$file" || {
               echo "Published Java release bytes changed: $file" >&2
@@ -557,10 +605,18 @@ jobs:
           fi
 
           ASSET_COUNT="$(wc -l < assets-after.txt | tr -d ' ')"
-          if [[ "$ASSET_COUNT" -ne 4 ]]; then
-            echo "Expected exactly four release assets (Java core + addon bundle + player pack + unchanged server drop-in); found ${ASSET_COUNT}." >&2
-            cat assets-after.txt >&2
-            exit 1
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            if [[ "$ASSET_COUNT" -ne 5 ]]; then
+              echo "Expected exactly five v84 release assets; found ${ASSET_COUNT}." >&2
+              cat assets-after.txt >&2
+              exit 1
+            fi
+          else
+            if [[ "$ASSET_COUNT" -ne 4 ]]; then
+              echo "Expected exactly four release assets (Java core + addon bundle + player pack + unchanged server drop-in); found ${ASSET_COUNT}." >&2
+              cat assets-after.txt >&2
+              exit 1
+            fi
           fi
 
           {
@@ -569,8 +625,14 @@ jobs:
             echo "- Core: ${CORE_JAR}"
             echo "- Addon bundle: ${BUNDLE}"
             echo "- Resource pack: ${RESOURCE_PACK}"
-            echo "- Optional unchanged server drop-in: ${GEYSER_PACK}"
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+              echo "- Item-models configuration: ${MODELS_PACK}"
+              echo "- Updated optional Geyser pack: ${GEYSER_PACK}"
+              echo '- Release assets: exactly five verified files'
+            else
+              echo "- Optional unchanged server drop-in: ${GEYSER_PACK}"
+              echo '- Release assets: exactly four (Java core, addons, Java pack, unchanged server drop-in)'
+            fi
             echo '- Individual addon JARs: not published here'
             echo '- Obsolete SFL_Addons* bundles: absent (verified without mutation)'
-            echo '- Release assets: exactly four (Java core, addons, Java pack, unchanged server drop-in)'
           } >> "$GITHUB_STEP_SUMMARY"
