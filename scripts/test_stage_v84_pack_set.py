@@ -67,6 +67,51 @@ class StagePackSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "review evidence"):
             gate.approved_source(self.manifest)
 
+    def test_staging_refuses_changed_remote_before_linking_any_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            for name in (gate.CORE, gate.BUNDLE):
+                (dist / name).write_bytes(b"synthetic release input")
+            mapping = root / "src/main/resources/item-models.yml"
+            mapping.parent.mkdir(parents=True)
+            mapping.write_bytes(b"synthetic map")
+            def fake_download(source, name, directory):
+                (directory / name).write_bytes(name.encode())
+            with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
+                    gate, "remote_receipt", side_effect=[{"state": "before"}, {"state": "changed"}]), patch.object(
+                    gate, "download", side_effect=fake_download), patch.object(
+                    packs, "verify", return_value={"synthetic": True}) as structural, patch.object(
+                    gate.textures, "verify") as texture:
+                with self.assertRaisesRegex(ValueError, "release changed"):
+                    gate.stage(root, dist)
+                structural.assert_called_once()
+                texture.assert_called_once()
+            self.assertEqual({gate.CORE, gate.BUNDLE}, {p.name for p in dist.iterdir()})
+
+    def test_staging_links_only_the_exact_five_validated_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            for name in (gate.CORE, gate.BUNDLE):
+                (dist / name).write_bytes(b"synthetic release input")
+            mapping = root / "src/main/resources/item-models.yml"
+            mapping.parent.mkdir(parents=True)
+            mapping.write_bytes(b"synthetic map")
+            def fake_download(source, name, directory):
+                (directory / name).write_bytes(name.encode())
+            with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
+                    gate, "remote_receipt", return_value={"state": "same"}), patch.object(
+                    gate, "download", side_effect=fake_download), patch.object(
+                    packs, "verify", return_value={"synthetic": True}), patch.object(gate.textures, "verify"):
+                receipt = gate.stage(root, dist)
+            self.assertEqual({"synthetic": True}, receipt["verification"])
+            self.assertEqual({gate.CORE, gate.BUNDLE, *packs.NAMES.values()}, {p.name for p in dist.iterdir()})
+            for name in packs.NAMES.values():
+                self.assertEqual(name.encode(), (dist / name).read_bytes())
+
     def test_remote_release_source_and_asset_drift(self):
         for field, value in (("id", 18), ("tag_name", "v4.0.5"), ("draft", True),
                              ("prerelease", True)):

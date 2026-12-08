@@ -116,6 +116,10 @@ jobs:
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "OUTPUT_NAME=Slimefun-Legacy${VERSION}.jar" >> "$GITHUB_ENV"
 
+      - name: Refuse unqualified v84 pack acceptance before expensive release builds
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'
+        run: python3 scripts/stage_v84_pack_set.py --root . --preflight
+
       - name: Pin reproducible source identity
         run: |
           echo "SOURCE_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"

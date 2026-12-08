@@ -7,12 +7,14 @@ The committed acceptance records must already contain actual client and source e
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 if __package__:
@@ -108,7 +110,7 @@ def download(source, name, directory):
                     "--pattern", name, "--dir", str(directory)], check=True, timeout=180)
 
 
-def stage(root: Path, dist: Path):
+def preflight(root: Path):
     manifest = packs.unique_json((root / PIN_PATH).read_bytes())
     source = approved_source(manifest)
     lock = packs.unique_json((root / TEXTURE_PATH).read_bytes())
@@ -118,6 +120,11 @@ def stage(root: Path, dist: Path):
     require(lock["approved_pack_sha256"] == manifest["assets"]["java"]["sha256"]
             and lock["approved_model_map_sha256"] == manifest["model_map_sha256"],
             "Pack-set and texture acceptance records disagree")
+    return manifest, source, lock
+
+
+def stage(root: Path, dist: Path):
+    manifest, source, lock = preflight(root)
     require(dist.is_dir() and not dist.is_symlink()
             and {p.name for p in dist.iterdir()} == {CORE, BUNDLE},
             "Pack staging requires exactly the two verified Java release inputs")
@@ -134,7 +141,9 @@ def stage(root: Path, dist: Path):
         result = packs.verify(manifest, (root / "src/main/resources/item-models.yml").read_bytes(),
                               paths, release_dir=staged)
         java_pin = dict(manifest["assets"]["java"], release_tag=source["release_tag"], stability="stable")
-        textures.verify(root, lock, java_pin, staged / CORE, paths["java"])
+        # Keep stdout a machine-readable receipt even when the texture gate logs.
+        with redirect_stdout(sys.stderr):
+            textures.verify(root, lock, java_pin, staged / CORE, paths["java"])
         require(remote_receipt(manifest, source) == before, "Official pack release changed during download")
         for name in (CORE, BUNDLE):
             require(packs.sha((staged / name).read_bytes()) == packs.sha((dist / name).read_bytes()),
@@ -151,9 +160,15 @@ def stage(root: Path, dist: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--dist", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dist", type=Path)
+    mode.add_argument("--preflight", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(stage(args.root, args.dist), indent=2, sort_keys=True))
+    if args.preflight:
+        preflight(args.root)
+        print("Exact v84 pack acceptance records are qualified; native release gates remain required.")
+    else:
+        print(json.dumps(stage(args.root, args.dist), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":
