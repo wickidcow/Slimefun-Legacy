@@ -12,6 +12,7 @@ import org.bukkit.Chunk;
 import org.bukkit.block.BlockState;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -137,7 +138,7 @@ final class ResourcePackDoctorListener implements Listener {
                                 + blockState.getY() + ":" + blockState.getZ());
             }
             for (Entity entity : chunk.getEntities()) {
-                if (DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
+                if (entity instanceof ItemFrame || DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
                     Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
                 }
             }
@@ -219,6 +220,13 @@ final class ResourcePackDoctorListener implements Listener {
     private void inspectEntity(Entity entity) {
         if (!DoctorPhysicalInventoryAccess.canInspectEntity(
                 entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+            return;
+        }
+        if (entity instanceof ItemFrame frame) {
+            ResourcePackModelExecutor executor = this.service.deferredExecutor();
+            if (executor != null) {
+                executor.inspectFrame(frame, this.report);
+            }
             return;
         }
         Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);

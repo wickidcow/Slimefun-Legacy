@@ -21,6 +21,8 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Color;
@@ -29,6 +31,8 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.entity.ItemFrame;
+import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
@@ -414,6 +418,61 @@ class TestResourcePackModelExecutor {
         ItemStack original = conflict.clone();
         Assertions.assertFalse(executor.inspectItem(conflict, new ItemDoctorReport(true)));
         Assertions.assertEquals(original, conflict);
+    }
+
+    @Test
+    void numericRefreshIncludesNormalAndGlowFramesWithoutChangingEntityProperties() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
+            ItemStack old = modeled(this.item(), 2305060.0f);
+            old.setAmount(1);
+            AtomicReference<ItemStack> live = new AtomicReference<>(old);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            UUID id = UUID.randomUUID();
+            ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(type.getClassLoader(),
+                    new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
+                        case "isValid" -> true;
+                        case "getUniqueId" -> id;
+                        case "getItem" -> live.get().clone();
+                        case "setItem" -> {
+                            Assertions.assertEquals(2, args.length);
+                            Assertions.assertEquals(false, args[1]);
+                            writes.incrementAndGet();
+                            live.set(((ItemStack) args[0]).clone());
+                            yield null;
+                        }
+                        default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
+                    });
+            ResourcePackModelExecutor scan = new ResourcePackModelExecutor(false,
+                    (identity, before) -> Assertions.fail("Frame scan wrote backup"),
+                    new ItemModelEnableExecutor(false, plan));
+            ItemDoctorReport preview = new ItemDoctorReport(false);
+            scan.inspectFrame(frame, preview);
+            Assertions.assertEquals(1L, preview.getItemModelCandidates());
+            Assertions.assertEquals(0, writes.get());
+            ResourcePackModelExecutor repair = new ResourcePackModelExecutor(true, (identity, before) -> {
+                Assertions.assertEquals("frame:" + id, identity);
+                Assertions.assertEquals(List.of(2305060.0f),
+                        before.getItemMeta().getCustomModelDataComponent().getFloats());
+                Assertions.assertEquals(0, writes.get());
+                backups.incrementAndGet();
+            }, new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            repair.inspectFrame(frame, report);
+            Assertions.assertEquals(List.of(2200080.0f),
+                    live.get().getItemMeta().getCustomModelDataComponent().getFloats());
+            Assertions.assertEquals(1, live.get().getAmount());
+            Assertions.assertEquals(old.getItemMeta().getPersistentDataContainer(),
+                    live.get().getItemMeta().getPersistentDataContainer());
+            Assertions.assertEquals(1L, report.getItemModelRepairs());
+            repair.inspectFrame(frame, report);
+            Assertions.assertEquals(1, backups.get());
+            Assertions.assertEquals(1, writes.get());
+        }
     }
 
     private ItemStack card(String id, String mob, float model) {

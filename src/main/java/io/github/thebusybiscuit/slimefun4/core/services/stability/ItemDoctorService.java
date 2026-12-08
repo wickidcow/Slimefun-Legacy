@@ -37,6 +37,7 @@ import org.bukkit.block.BlockState;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Item;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -564,7 +565,8 @@ public final class ItemDoctorService implements Listener {
                 }
             }
             for (Entity entity : chunk.getEntities()) {
-                if (entity instanceof InventoryHolder) {
+                if (entity instanceof InventoryHolder
+                        || (traversalExecutor instanceof ResourcePackModelExecutor && entity instanceof ItemFrame)) {
                     inventoryEntities.add(entity);
                 } else if (entity instanceof Item itemEntity) {
                     droppedItems.add(itemEntity);
@@ -841,6 +843,10 @@ public final class ItemDoctorService implements Listener {
             try {
                 if (!DoctorPhysicalInventoryAccess.canInspectEntity(
                         entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+                    return;
+                }
+                if (entity instanceof ItemFrame frame && traversalExecutor instanceof ResourcePackModelExecutor models) {
+                    models.inspectFrame(frame, report);
                     return;
                 }
                 Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);

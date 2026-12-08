@@ -6,6 +6,7 @@ import java.util.logging.Level;
 import javax.annotation.Nullable;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
@@ -77,6 +78,52 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         }
         report.mergeItemModels(stagedReport, applied);
         return applied;
+    }
+
+    /**
+     * Explicit resource-pack maintenance only, on the frame's owning entity thread.
+     * GlowItemFrame extends ItemFrame. Do not touch the frame's rotation, flags,
+     * attachment, PDC or drop chance. The same journal guards the contained stack.
+     */
+    void inspectFrame(ItemFrame frame, ItemDoctorReport report) {
+        if (!frame.isValid()) {
+            return;
+        }
+        ItemStack original = frame.getItem();
+        if (original.getType().isAir() || original.getAmount() <= 0) {
+            return;
+        }
+        ItemStack candidate = original.clone();
+        ItemDoctorReport staged = new ItemDoctorReport(this.repair);
+        boolean changed = this.inspectItem(candidate, staged, "frame:" + frame.getUniqueId());
+        boolean applied = false;
+        try {
+            if (changed) {
+                if (!frame.isValid() || !original.equals(frame.getItem())
+                        || original.getAmount() != candidate.getAmount()
+                        || original.getType() != candidate.getType()) {
+                    throw new IOException("Frame item changed before numeric metadata publication");
+                }
+                frame.setItem(candidate, false);
+                if (!candidate.equals(frame.getItem())) {
+                    throw new IOException("Frame rejected the prepared item metadata");
+                }
+                applied = true;
+            }
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            // Only undo a value this operation actually installed. Never overwrite
+            // an unrelated item placed by another integration.
+            try {
+                if (changed && frame.isValid() && candidate.equals(frame.getItem())) {
+                    frame.setItem(original, false);
+                }
+            } catch (RuntimeException | LinkageError rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            report.failure();
+            Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an item frame.", failure);
+        }
+        report.mergeItemModels(staged, applied);
     }
 
     String inventoryIdentity(Inventory inventory) {
