@@ -131,6 +131,14 @@ final class DoctorNextSteps {
             any = true;
         }
 
+        if (report.getItemModelReadinessDeferrals() > 0) {
+            send(sender, "&eNumeric refresh inventory readiness deferrals: &f"
+                    + report.getItemModelReadinessDeferrals());
+            send(sender, "&7  " + report.getItemModelReadinessDeferralCounts());
+            send(sender, "&8  These targets were protected, not repaired or counted as failures.");
+            any = true;
+        }
+
         if (report.getFailures() > 0) {
             send(sender, "&eDoctor traversal failures: &f" + report.getFailures());
             send(sender, "&6  /sf doctor report");

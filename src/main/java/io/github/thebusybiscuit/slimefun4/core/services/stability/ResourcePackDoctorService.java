@@ -643,7 +643,9 @@ public final class ResourcePackDoctorService {
             return "Resource-pack Doctor pass: " + this.loaded.getScannedStacks() + " live/backpack stacks scanned, "
                     + this.loaded.getItemModelRepairs() + " model overrides updated; " + this.persistedRows
                     + " unloaded inventory rows scanned, " + this.rewrittenRows + " rows saved, " + this.deferredRows
-                    + " rows deferred; " + (this.loaded.getFailures() + this.persisted.getFailures()) + " failures.";
+                    + " rows deferred; " + this.loaded.getItemModelReadinessDeferrals()
+                    + " live targets deferred for readiness; "
+                    + (this.loaded.getFailures() + this.persisted.getFailures()) + " failures.";
         }
     }
 }

@@ -1458,6 +1458,10 @@ final class DoctorCommand extends SubCommand {
                 send(sender, "&7Only to remove stale bundled model values: /sf doctor item-models scan.");
             }
         }
+        if (report.getItemModelReadinessDeferrals() != 0L) {
+            send(sender, "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals()
+                    + " | " + report.getItemModelReadinessDeferralCounts());
+        }
         long managed = report.getItemModelManagedOwnerDeferrals();
         long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
         if (managed != 0L || unresolved != 0L) {

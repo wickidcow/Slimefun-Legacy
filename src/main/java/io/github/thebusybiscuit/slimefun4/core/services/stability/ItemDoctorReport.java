@@ -45,6 +45,8 @@ public final class ItemDoctorReport {
     private final AtomicLong itemModelConflicts = new AtomicLong();
     private final AtomicLong itemModelManagedOwnerDeferrals = new AtomicLong();
     private final AtomicLong itemModelUnresolvedOwnerDeferrals = new AtomicLong();
+    private final AtomicLong itemModelReadinessDeferrals = new AtomicLong();
+    private final Map<String, AtomicLong> itemModelReadinessDeferralCounts = new ConcurrentHashMap<>();
     private final AtomicLong failures = new AtomicLong();
     private final AtomicLong identityObserved = new AtomicLong();
     private final AtomicLong identityTemplateMatches = new AtomicLong();
@@ -320,6 +322,22 @@ public final class ItemDoctorReport {
         return itemModelUnresolvedOwnerDeferrals.get();
     }
 
+    /** An inventory was not safely available; no mutation was attempted. */
+    long itemModelReadinessDeferred(String reason) {
+        itemModelReadinessDeferralCounts.computeIfAbsent(reason, ignored -> new AtomicLong()).incrementAndGet();
+        return itemModelReadinessDeferrals.incrementAndGet();
+    }
+
+    public long getItemModelReadinessDeferrals() {
+        return itemModelReadinessDeferrals.get();
+    }
+
+    public @Nonnull Map<String, Long> getItemModelReadinessDeferralCounts() {
+        Map<String, Long> counts = new java.util.TreeMap<>();
+        itemModelReadinessDeferralCounts.forEach((reason, count) -> counts.put(reason, count.get()));
+        return Collections.unmodifiableMap(counts);
+    }
+
     public @Nonnull Map<String, Long> getItemModelCandidateCounts() {
         List<Map.Entry<String, AtomicLong>> entries = new ArrayList<>(itemModelCandidateCounts.entrySet());
         entries.sort(Map.Entry.comparingByKey());
@@ -532,6 +550,10 @@ public final class ItemDoctorReport {
         this.itemModelConflicts.addAndGet(staged.getItemModelConflicts());
         this.itemModelManagedOwnerDeferrals.addAndGet(staged.getItemModelManagedOwnerDeferrals());
         this.itemModelUnresolvedOwnerDeferrals.addAndGet(staged.getItemModelUnresolvedOwnerDeferrals());
+        this.itemModelReadinessDeferrals.addAndGet(staged.getItemModelReadinessDeferrals());
+        staged.getItemModelReadinessDeferralCounts().forEach((reason, count) ->
+                this.itemModelReadinessDeferralCounts.computeIfAbsent(reason, ignored -> new AtomicLong())
+                        .addAndGet(count));
         this.failures.addAndGet(staged.getFailures());
         staged.getItemModelCandidateCounts()
                 .forEach((id, count) -> this.itemModelCandidateCounts

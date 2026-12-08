@@ -103,6 +103,26 @@ final class DoctorResourcePackCommand {
                 "&7Template/model conflicts preserved: &e"
                         + (result.loaded().getItemModelConflicts()
                                 + result.persisted().getItemModelConflicts()));
+        long readiness = result.loaded().getItemModelReadinessDeferrals()
+                + result.persisted().getItemModelReadinessDeferrals();
+        if (readiness != 0L) {
+            DoctorResourcePackCommand.send(sender, "&eInventory readiness deferrals: " + readiness
+                    + " | " + result.loaded().getItemModelReadinessDeferralCounts());
+            DoctorResourcePackCommand.send(sender,
+                    "&7Unready cached inventories are protected and are not included in unloaded-row totals.");
+        }
+        java.util.Map<String, Long> conflicts = new java.util.HashMap<>(result.loaded().getItemModelConflictCounts());
+        result.persisted().getItemModelConflictCounts()
+                .forEach((id, count) -> conflicts.merge(id, count, Long::sum));
+        conflicts.entrySet().stream()
+                .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed()
+                        .thenComparing(java.util.Map.Entry.comparingByKey()))
+                .limit(12)
+                .forEach(entry -> DoctorResourcePackCommand.send(sender,
+                        "&7  Preserved model conflict: &f" + entry.getKey() + " &8x &e" + entry.getValue()));
+        if (conflicts.size() > 12) {
+            DoctorResourcePackCommand.send(sender, "&7Additional conflicting item IDs: " + (conflicts.size() - 12));
+        }
         long managed = result.loaded().getItemModelManagedOwnerDeferrals()
                 + result.persisted().getItemModelManagedOwnerDeferrals();
         long unresolved = result.loaded().getItemModelUnresolvedOwnerDeferrals()
@@ -113,6 +133,7 @@ final class DoctorResourcePackCommand {
                     + " (inventory/row encounters, not item counts)");
         }
         if (result.storageBusy()
+                || readiness != 0L
                 || managed != 0L
                 || unresolved != 0L
                 || result.deferredRows() != 0L
@@ -121,7 +142,7 @@ final class DoctorResourcePackCommand {
                 || result.loaded().getItemModelConflicts() != 0L
                 || result.persisted().getItemModelConflicts() != 0L) {
             DoctorResourcePackCommand.send(
-                    sender, "&eSome items remain deferred or failed. Review the log, then run resource-pack resume.");
+                    sender, "&eSome targets or models remain deferred or conflicting. Review the findings before confirming or resuming.");
         }
         DoctorResourcePackCommand.coverage(sender);
     }
