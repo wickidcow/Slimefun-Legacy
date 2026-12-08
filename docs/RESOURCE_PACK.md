@@ -271,3 +271,10 @@ IDs, and conflicting models need separate review. This is not a full-world conve
 An updated core mapping or allowlist invalidates the saved refresh fingerprint until a new explicit operation.
 The final v84 release must ship the matching numeric pack and map and pass native migration tests
 before these directions are promoted to production instructions.
+
+IE2 crafted mob cards retain their generic Slimefun ID and exact mob-data PDC. Numeric refresh resolves
+only an exact registered per-mob template with a matching carrier and PDC. The generic inventory scan
+does not rewrite IE2 private display-marker templates; the owning storage adapter must validate and
+commit the encoded slot and in-memory template together, leaving the balance and void setting alone.
+The owner preparation API returns a detached candidate only after the actual encoded slot is journaled.
+Unknown variants, custom model values, old carriers and unqualified adapters remain reported conflicts.

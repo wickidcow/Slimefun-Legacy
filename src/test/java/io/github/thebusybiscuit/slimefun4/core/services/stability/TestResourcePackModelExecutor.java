@@ -361,6 +361,86 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(99123, this.mappings.getInt(ID));
     }
 
+    @Test
+    void numericRefreshNeverWritesIe2PrivateDisplayTemplateDirectly() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack item = modeled(this.item(), 2305060.0f);
+        ItemMeta meta = item.getItemMeta();
+        meta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY,
+                PersistentDataType.BYTE, (byte) 42);
+        item.setItemMeta(meta);
+        ItemStack original = item.clone();
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
+                (identity, before) -> Assertions.fail("Private storage slot needs the owning adapter"),
+                new ItemModelEnableExecutor(true, plan));
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(item, report));
+        Assertions.assertEquals(original, item);
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+    }
+
+    @Test
+    void numericRefreshUsesMobPdcNotGenericCardTexture() {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = "IE_MOB_DATA_CARD_COW";
+        String sheep = "IE_MOB_DATA_CARD_SHEEP";
+        this.mappings.setValue(generic, (Object) 2303000);
+        this.mappings.setValue(cow, (Object) 2302106);
+        this.mappings.setValue(sheep, (Object) 2302126);
+        this.registerCardTemplate(generic, null, 2303000.0f);
+        this.registerCardTemplate(cow, "cow", 2302106.0f);
+        this.registerCardTemplate(sheep, "sheep", 2302126.0f);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(generic, 2303000, cow, 2302106, sheep, 2302126),
+                Map.of(cow, 2305210, sheep, 2305211), "test");
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true, (identity, before) -> {},
+                new ItemModelEnableExecutor(true, plan));
+        for (float prior : List.of(2305210.0f, 2303000.0f)) {
+            ItemStack item = card(generic, "cow", prior);
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            Assertions.assertTrue(executor.inspectItem(item, report));
+            Assertions.assertEquals(List.of(2302106.0f), item.getItemMeta().getCustomModelDataComponent().getFloats());
+            Assertions.assertEquals(generic, Slimefun.getItemDataService().getItemData(item).orElseThrow());
+            Assertions.assertEquals("cow", item.getItemMeta().getPersistentDataContainer()
+                    .get(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.STRING));
+            Assertions.assertEquals(16, item.getAmount());
+            Assertions.assertFalse(executor.inspectItem(item, report));
+        }
+        ItemStack conflict = card(cow, "sheep", 2305211.0f);
+        ItemStack original = conflict.clone();
+        Assertions.assertFalse(executor.inspectItem(conflict, new ItemDoctorReport(true)));
+        Assertions.assertEquals(original, conflict);
+    }
+
+    private ItemStack card(String id, String mob, float model) {
+        ItemStack stack = new ItemStack(Material.IRON_CHESTPLATE, 16);
+        ItemMeta meta = stack.getItemMeta();
+        Slimefun.getItemDataService().setItemData(meta, id);
+        if (mob != null) {
+            meta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.STRING, mob);
+        }
+        stack.setItemMeta(meta);
+        return modeled(stack, model);
+    }
+
+    private void registerCardTemplate(String id, String mob, float model) {
+        ItemStack template = card(id, mob, model);
+        SlimefunItem definition = new SlimefunItem(
+                new ItemGroup(new NamespacedKey((Plugin) this.plugin, "doctor_card_test"),
+                        new ItemStack(Material.CHEST)),
+                new SlimefunItemStack(id, template), RecipeType.NULL, new ItemStack[9]) {
+            @Override
+            public ItemStack getItem() {
+                return template;
+            }
+        };
+        Slimefun.getRegistry().getSlimefunItemIds().put(id, definition);
+    }
+
     private void registerTemplate(boolean oldModel) {
         final ItemStack template =
                 oldModel ? TestResourcePackModelExecutor.modeled(this.item(), 2200080.0f) : this.item();

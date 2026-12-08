@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.Listener;
 import org.bukkit.inventory.ItemStack;
@@ -32,6 +34,7 @@ public final class ResourcePackDoctorService {
     private volatile Job job;
     private volatile boolean stopping;
     private Path refreshRestartRequired;
+    private volatile NumericPackRefreshPlan activeNumericPlan;
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
         this.plugin = plugin;
@@ -244,12 +247,65 @@ public final class ResourcePackDoctorService {
             this.job = this.job.withPhase("active");
             this.saveState();
         }
+        this.activeNumericPlan = plan;
         this.deferredExecutor = new ResourcePackModelExecutor(true, this.job.backup()::item,
                 new ItemModelEnableExecutor(true, plan));
         if (!this.startSweep(true, completion)) {
             return new BeginResult(false, "Refresh authorization saved; use resource-pack resume when Doctor is idle.", directory);
         }
         return new BeginResult(true, "Numeric texture refresh started. Future join/load refresh remains authorized.", directory);
+    }
+
+    /**
+     * Owner-only preparation for IE2's private storage template. The caller is
+     * responsible for comparing the exact live slot, committing the menu and
+     * cache together, and keeping the separately persisted balance unchanged.
+     * No live inventory or cache is mutated here. The actual encoded before-image
+     * must be journaled before a detached replacement can be returned.
+     */
+    public synchronized ItemStack prepareIe2StorageTextureRefresh(
+            Location location, ItemStack encoded, ItemStack cached) {
+        Job current = this.job;
+        NumericPackRefreshPlan plan = this.activeNumericPlan;
+        if (this.stopping || current == null || !current.operation().equals("refresh")
+                || !current.phase().equals("active") || this.deferredExecutor == null || plan == null
+                || location == null || location.getWorld() == null
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                || encoded == null || cached == null || encoded.getAmount() != 1
+                || !encoded.hasItemMeta() || encoded.getType() != cached.getType()) {
+            return null;
+        }
+        try {
+            ItemStack original = new ItemStack(encoded.getType(), encoded.getAmount());
+            if (!original.setItemMeta(encoded.getItemMeta()) || !original.equals(encoded)) {
+                return null;
+            }
+            ItemStack decoded = new ItemStack(original);
+            var meta = decoded.getItemMeta();
+            if (!meta.getPersistentDataContainer().has(
+                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE)) {
+                return null;
+            }
+            meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY);
+            if (!decoded.setItemMeta(meta) || !decoded.isSimilar(cached)) {
+                return null;
+            }
+            String identity = "ie2:private-template:" + location.getWorld().getUID() + ":"
+                    + location.getBlockX() + ":" + location.getBlockY() + ":" + location.getBlockZ();
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
+                    (id, item) -> current.backup().item(identity, original),
+                    new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            if (!executor.inspectItem(decoded, report, identity) || report.getFailures() != 0) {
+                return null;
+            }
+            decoded.setAmount(cached.getAmount());
+            return decoded;
+        } catch (RuntimeException | LinkageError failure) {
+            this.plugin.getLogger().log(Level.WARNING, "IE2 storage texture preparation preserved its original template.", failure);
+            return null;
+        }
     }
 
     public boolean scan(String operation, Consumer<SweepResult> completion) {
