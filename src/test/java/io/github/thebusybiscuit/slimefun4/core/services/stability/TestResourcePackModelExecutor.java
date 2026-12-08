@@ -681,7 +681,7 @@ class TestResourcePackModelExecutor {
         NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
                 Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
-            for (String mode : List.of("replaced-before-write", "ignore", "throw-after")) {
+            for (String mode : List.of("replaced-before-write", "ignore", "throw-before", "throw-after")) {
                 ItemStack original = modeled(this.item(), 2305060.0f);
                 original.setAmount(1);
                 ItemStack expected = modeled(original, 2200080.0f);
@@ -698,6 +698,9 @@ class TestResourcePackModelExecutor {
                                 Assertions.assertEquals(2, args.length);
                                 Assertions.assertEquals(false, args[1]);
                                 int attempt = writes.incrementAndGet();
+                                if (mode.equals("throw-before")) {
+                                    throw new IllegalStateException("rejected before installation");
+                                }
                                 if (!mode.equals("ignore")) {
                                     live.set(((ItemStack) args[0]).clone());
                                 }
@@ -719,13 +722,21 @@ class TestResourcePackModelExecutor {
                 ItemDoctorReport report = new ItemDoctorReport(true);
                 executor.inspectFrame(frame, report);
                 Assertions.assertEquals(1, backups.get(), mode);
-                Assertions.assertEquals(mode.equals("replaced-before-write") ? 0
-                        : mode.equals("throw-after") ? 2 : 1, writes.get(), mode);
+                int expectedWrites = switch (mode) {
+                    case "replaced-before-write" -> 0;
+                    case "throw-after" -> 2;
+                    default -> 1;
+                };
+                Assertions.assertEquals(expectedWrites, writes.get(), mode);
                 Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
                 Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
                 Assertions.assertEquals(1L, report.getFailures(), mode);
-                Assertions.assertEquals(mode.equals("replaced-before-write") ? expected : original,
-                        live.get(), mode);
+                ItemStack finalExpected = mode.equals("replaced-before-write") ? expected : original;
+                Assertions.assertEquals(finalExpected, live.get(), mode);
+                Assertions.assertEquals(finalExpected.getItemMeta().getCustomModelDataComponent().getFloats(),
+                        live.get().getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+                Assertions.assertEquals(original.getItemMeta().getPersistentDataContainer(),
+                        live.get().getItemMeta().getPersistentDataContainer(), mode);
                 Assertions.assertEquals(1, live.get().getAmount(), mode);
             }
         }
