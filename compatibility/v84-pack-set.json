@@ -3,15 +3,30 @@
   "release": "4.1.84",
   "status": "STAGING",
   "assets": {
-    "java": {"name": "SlimefunLegacyRPv2.zip", "size": 10204629, "sha256": "45006a2bcaf99655826b1c7281f45465ab81dfcd79debd335ac5afaea45ff6ff"},
-    "models": {"name": "SlimefunRP-item-models-yml.zip", "size": 20807, "sha256": "016e15c6dbdd52fe40c72a8cf650e17d4ab1de55435a7d0479d3aa89f80526c4"},
-    "geyser": {"name": "SlimefunLegacyRP_Geyser.zip", "size": 2423441, "sha256": "77951dff8bde96deadd707c917b62b20ffe45c029dc5c57cf5450202bfa1a4da"}
+    "java": {
+      "name": "SlimefunLegacyRPv2.zip",
+      "size": 10208814,
+      "sha256": "486129869a5ff85a3d26bfbe28ea1658889569a4930c89ba9028661b27562905"
+    },
+    "models": {
+      "name": "SlimefunRP-item-models-yml.zip",
+      "size": 20995,
+      "sha256": "2099d456892ccdf2f061b5beb1bb8a32c23919be95c44813ba331c58ceea8321"
+    },
+    "geyser": {
+      "name": "SlimefunLegacyRP_Geyser.zip",
+      "size": 2424043,
+      "sha256": "811018c4e9f74e2c6e13969a1b6f2dfae027b555f006f66d97a40126b242e116"
+    }
   },
-  "model_map_sha256": "f97d75b33b1348d41acc26a8899d724d2ecc18364156fd027f623999c1dd3836",
-  "mapping_count": 2585,
-  "geyser_mapping_count": 2520,
-  "slimefun_mcpack": {"path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.5.mcpack", "sha256": "67269e686d7a254248d6a5a5a2d2fef699f450c997561f08ec0654aac254b0db"},
+  "model_map_sha256": "366efe628f2a98d8d1bf6af4104495d8b9dc33e8cab1261c54aa6ed30d05868e",
+  "mapping_count": 2588,
+  "geyser_mapping_count": 2523,
+  "slimefun_mcpack": {
+    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.6.mcpack",
+    "sha256": "86f4b79ce757db28431cefad2c438bb348f3e0d99fa712a35f72abf2f61dd68d"
+  },
   "official_source": null,
   "review_evidence": {},
-  "notes": "Static candidates, not approved release assets. Client tests, exact official publication provenance and redistribution review remain pending. Existing v4.1.78 Geyser carry is not accepted for v84."
+  "notes": "Static Hotbar Pets candidates; all three packs are paired. Runtime/client and distribution review and exact official source are pending. Existing v4.1.78 Geyser carry is not accepted for v84."
 }

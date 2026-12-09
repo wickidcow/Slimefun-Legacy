@@ -2,7 +2,7 @@
 # Candidate: publish only with the exact matching approved core and Java pack.
 # Existing servers: use Doctor resource-pack refresh; do NOT blindly overwrite your live configuration.
 # Unlisted IDs use the core default behavior. Existing nonzero custom values are preserved by Doctor.
-# Java pack SHA-256: 45006a2bcaf99655826b1c7281f45465ab81dfcd79debd335ac5afaea45ff6ff
+# Java pack SHA-256: 486129869a5ff85a3d26bfbe28ea1658889569a4930c89ba9028661b27562905
 
 SLIMEFUN_GUIDE: 2200001
 _UI_BACKGROUND: 2200002
@@ -2484,6 +2484,9 @@ HOTBAR_PET_MRCOOKIESLIME: 2310132
 HOTBAR_PET_PATRIOT: 2310136
 HOTBAR_PET_WALSHRUS: 2310154
 HOTBAR_PET_EYAMAZ: 2310118
+HOTBAR_PET_COPPER_GOLEM: 2310162
+HOTBAR_PET_BREEZE: 2310164
+HOTBAR_PET_NAUTILUS: 2310166
 IE_MOB_DATA_CARD_DYNATECH_VEX: 2303002
 IE_MOB_DATA_CARD_DYNATECH_PHANTOM: 2303004
 ADVANCED_HAZMAT_HELMET: 2200207
