@@ -39,6 +39,15 @@ class SqlConditionTest {
 
     @ParameterizedTest
     @EnumSource(SqlCondition.Dialect.class)
+    void malformedLegacyNullStillRefusesInsteadOfGeneratingAnSqlNullPredicate(SqlCondition.Dialect dialect) {
+        var key = new RecordKey(DataScope.CHUNK_DATA);
+        key.addCondition(FieldKey.CHUNK, (String) null);
+        assertThrows(NullPointerException.class, () -> SqlUtils.buildConditionStr(key.getConditions()));
+        assertThrows(NullPointerException.class, () -> SqlCondition.build(key, dialect));
+    }
+
+    @ParameterizedTest
+    @EnumSource(SqlCondition.Dialect.class)
     void literalValuesStayOutsideSqlAndBindingsFollowMixedCriterionOrder(SqlCondition.Dialect dialect) {
         String exact = "owner's_50%!\\世界🚀";
         String prefix = "Mixed_世界%!'\\;";

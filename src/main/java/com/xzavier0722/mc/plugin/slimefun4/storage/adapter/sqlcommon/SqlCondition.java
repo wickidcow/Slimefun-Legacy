@@ -49,7 +49,11 @@ public record SqlCondition(String sql, List<String> parameters) {
             }
             var field = SqlUtils.mapField(criterion.field());
             switch (criterion.mode()) {
-                case LEGACY -> clauses.add(SqlUtils.buildKvStr(criterion.field(), criterion.value()));
+                case LEGACY -> {
+                    // The deprecated String overload rejected null; retain that boundary.
+                    String value = Objects.requireNonNull(criterion.value());
+                    clauses.add(SqlUtils.buildKvStr(criterion.field(), (Object) value));
+                }
                 case EXACT -> {
                     var strict =
                             switch (dialect) {
