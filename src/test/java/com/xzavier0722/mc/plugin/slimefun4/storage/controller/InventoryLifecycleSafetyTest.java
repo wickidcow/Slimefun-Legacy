@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import city.norain.slimefun4.api.menu.UniversalMenuPreset;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCondition;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
@@ -117,6 +119,38 @@ class InventoryLifecycleSafetyTest {
         } finally {
             MockBukkit.unmock();
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"chunk,BLOCK_RECORD", "chunk,CHUNK_DATA", "world,BLOCK_RECORD", "world,CHUNK_DATA"})
+    void unsupportedLiteralSelectionPreservesOwnersAndPendingMetadata(String scope, DataScope rejectedScope) {
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "cached");
+        controller.rejectValidationScope = rejectedScope;
+
+        assertThrows(UnsupportedOperationException.class, () -> removeChunkMetadataScope(scope));
+
+        assertSame(chunk, controller.getChunkDataFromCache(location.getChunk()));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertFalse(chunk.isPersistenceRetired());
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals("cached", chunk.getData("generation"));
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        assertTrue(controller.directDeletes.isEmpty());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+    }
+
+    @Test
+    void unsupportedChunkMetadataSelectionDoesNotRegisterADelayedTask() {
+        controller.setDelayedSavingEnable(true);
+        controller.rejectValidationScope = DataScope.CHUNK_DATA;
+
+        assertThrows(UnsupportedOperationException.class, () -> chunk.setData("generation", "retained"));
+
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertEquals("retained", chunk.getData("generation"));
+        assertFalse(chunk.isPersistenceRetired());
     }
 
     @Test
@@ -1170,6 +1204,7 @@ class InventoryLifecycleSafetyTest {
         final List<InventorySubmission> inventorySubmissions = new ArrayList<>();
         CompletableFuture<Void> inventoryCompletion = CompletableFuture.completedFuture(null);
         boolean rejectMetadataSubmissions;
+        DataScope rejectValidationScope;
         final List<RecordKey> deleted = new ArrayList<>();
         final List<RecordKey> directDeletes = new ArrayList<>();
         final List<Runnable> queued = new ArrayList<>();
@@ -1180,6 +1215,14 @@ class InventoryLifecycleSafetyTest {
 
         RecordingController(Store store) {
             this.store = store;
+        }
+
+        @Override
+        protected void validateRecordKey(RecordKey key) {
+            if (key.getScope() == rejectValidationScope) {
+                throw new UnsupportedOperationException("controlled unsupported literal selector");
+            }
+            SqlCondition.build(key, SqlCondition.Dialect.SQLITE);
         }
 
         @Override

@@ -88,6 +88,11 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
     }
 
     protected void relocateBlockRecord(String table, RecordKey key, RecordSet item) {
+        if (key.hasLiteralConditions()) {
+            // The separate relocation statement retains its historical semantics.
+            // Do not silently discard a new case-sensitive selector in that path.
+            throw new UnsupportedOperationException("Literal block relocation is not qualified for this adapter");
+        }
         var entry = new SQLEntry("Relocate block record");
         Slimefun.getSQLProfiler().recordEntry(entry);
         try (var connection = ds.getConnection()) {
@@ -111,6 +116,22 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
         }
     }
 
+    protected void executeSql(String sql, List<String> parameters) {
+        if (parameters.isEmpty()) {
+            executeSql(sql);
+            return;
+        }
+        var entry = new SQLEntry(sql);
+        Slimefun.getSQLProfiler().recordEntry(entry);
+        try (var conn = ds.getConnection()) {
+            SqlUtils.execSql(conn, sql, parameters);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Could not execute a literal storage selection", failure);
+        } finally {
+            Slimefun.getSQLProfiler().finishEntry(entry);
+        }
+    }
+
     protected List<RecordSet> executeQuery(String sql) {
         var entry = new SQLEntry(sql);
         Slimefun.getSQLProfiler().recordEntry(entry);
@@ -119,6 +140,21 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
             return SqlUtils.execQuery(conn, sql);
         } catch (SQLException e) {
             throw new IllegalStateException("An exception thrown while executing sql: " + sql, e);
+        } finally {
+            Slimefun.getSQLProfiler().finishEntry(entry);
+        }
+    }
+
+    protected List<RecordSet> executeQuery(String sql, List<String> parameters) {
+        if (parameters.isEmpty()) {
+            return executeQuery(sql);
+        }
+        var entry = new SQLEntry(sql);
+        Slimefun.getSQLProfiler().recordEntry(entry);
+        try (var conn = ds.getConnection()) {
+            return SqlUtils.execQuery(conn, sql, parameters);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Could not read a literal storage selection", failure);
         } finally {
             Slimefun.getSQLProfiler().finishEntry(entry);
         }

@@ -24,15 +24,17 @@ final class SqlBlockRecordRelocation {
     static void execute(Connection connection, String table, RecordKey key, RecordSet record) throws SQLException {
         if (!matches(key)
                 || !key.getFields().equals(Set.of(FieldKey.LOCATION, FieldKey.CHUNK))
-                || key.getConditions().size() != 1) {
+                || key.getCriteria().size() != 1) {
             throw new IllegalArgumentException("Block relocation requires location/chunk and one source location");
         }
 
-        var condition = key.getConditions().getFirst();
-        if (condition == null || condition.getFirstValue() != FieldKey.LOCATION) {
+        var condition = key.getCriteria().getFirst();
+        if (condition == null
+                || condition.field() != FieldKey.LOCATION
+                || condition.mode() != RecordKey.MatchMode.LEGACY) {
             throw new IllegalArgumentException("Block relocation requires an exact source location");
         }
-        String source = condition.getSecondValue();
+        String source = condition.value();
         String target = requireText(record, FieldKey.LOCATION);
         String chunk = requireText(record, FieldKey.CHUNK);
         String slimefunId = requireText(record, FieldKey.SLIMEFUN_ID);

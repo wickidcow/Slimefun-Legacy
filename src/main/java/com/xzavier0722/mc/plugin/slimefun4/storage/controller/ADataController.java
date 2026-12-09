@@ -231,7 +231,7 @@ public abstract class ADataController {
                 scopeKey,
                 key,
                 () -> {
-                    dataAdapter.deleteData(key);
+                    executeRecordDelete(key);
                 },
                 forceScopeKey);
     }
@@ -242,7 +242,7 @@ public abstract class ADataController {
 
     protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(
             ScopeKey scopeKey, RecordKey key, RecordSet data, boolean forceScopeKey) {
-        return scheduleWriteTaskWithCompletion(scopeKey, key, () -> dataAdapter.setData(key, data), forceScopeKey);
+        return scheduleWriteTaskWithCompletion(scopeKey, key, () -> executeRecordWrite(key, data), forceScopeKey);
     }
 
     protected void scheduleWriteTask(ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey) {
@@ -283,12 +283,13 @@ public abstract class ADataController {
 
     protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
             ScopeKey scopeKey, RecordKey key, RecordSet data) {
-        return scheduleBlockRecordWriteWithReceipt(scopeKey, key, () -> dataAdapter.setData(key, data));
+        return scheduleBlockRecordWriteWithReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
     }
 
     private CompletableFuture<Void> submitScopedWrite(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, boolean individualReceipt) {
         checkDestroy();
+        validateLiteralRecordKey(key);
         synchronized (writeSubmissionLock) {
             checkDestroy();
             lock.lock(scopeKey);
@@ -526,7 +527,18 @@ public abstract class ADataController {
     }
 
     protected List<RecordSet> getData(RecordKey key, boolean distinct) {
+        validateLiteralRecordKey(key);
         return dataAdapter.getData(key, distinct);
+    }
+
+    protected void validateRecordKey(RecordKey key) {
+        dataAdapter.validateRecordKey(key);
+    }
+
+    private void validateLiteralRecordKey(RecordKey key) {
+        if (key.hasLiteralConditions()) {
+            validateRecordKey(key);
+        }
     }
 
     /** Executes only inside a tracked writer task; the adapter must provide the atomic contract. */
@@ -536,10 +548,20 @@ public abstract class ADataController {
     }
 
     protected void setData(RecordKey key, RecordSet data) {
+        executeRecordWrite(key, data);
+    }
+
+    private void executeRecordWrite(RecordKey key, RecordSet data) {
+        validateLiteralRecordKey(key);
         dataAdapter.setData(key, data);
     }
 
     protected void deleteData(RecordKey key) {
+        executeRecordDelete(key);
+    }
+
+    private void executeRecordDelete(RecordKey key) {
+        validateLiteralRecordKey(key);
         dataAdapter.deleteData(key);
     }
 

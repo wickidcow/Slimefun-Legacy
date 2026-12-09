@@ -189,12 +189,12 @@ public class BlockDataController extends ADataController {
         var chunkKeys = new HashSet<String>();
         var key = new RecordKey(DataScope.CHUNK_DATA);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, world.getName() + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, world.getName() + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         chunkKeys.forEach(cKey -> scheduleExistingLoadedChunk(world, cKey));
@@ -1068,7 +1068,7 @@ public class BlockDataController extends ADataController {
         var key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.LOCATION);
         key.addField(FieldKey.SLIMEFUN_ID);
-        key.addCondition(FieldKey.CHUNK, chunkData.getKey());
+        key.addExactCondition(FieldKey.CHUNK, chunkData.getKey());
 
         getData(key).forEach(block -> {
             var lKey = block.getString(FieldKey.LOCATION);
@@ -1097,12 +1097,12 @@ public class BlockDataController extends ADataController {
         var chunkKeys = new HashSet<String>();
         var key = new RecordKey(DataScope.CHUNK_DATA);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, worldName + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, worldName + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, world.getName() + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         if (Slimefun.getSchedulerService().isFolia()) {
@@ -1200,7 +1200,7 @@ public class BlockDataController extends ADataController {
         var key = new RecordKey(DataScope.CHUNK_DATA);
         key.addField(FieldKey.DATA_KEY);
         key.addField(FieldKey.DATA_VALUE);
-        key.addCondition(FieldKey.CHUNK, chunkData.getKey());
+        key.addExactCondition(FieldKey.CHUNK, chunkData.getKey());
 
         lock.lock(key);
         try {
@@ -1617,6 +1617,7 @@ public class BlockDataController extends ADataController {
         checkDestroy();
         requireMutableScope(chunk.getWorld(), chunk);
         var cKey = LocationUtils.getChunkKey(chunk);
+        var removalKeys = prepareChunkRemovalKeys(cKey, false);
         var cache = loadedChunk.get(cKey);
 
         if (cache != null) {
@@ -1630,7 +1631,7 @@ public class BlockDataController extends ADataController {
                 owners.forEach(this::clearBlockCacheAndTasks);
             }
         }
-        deleteChunkAndBlockDataDirectly(cKey);
+        removalKeys.forEach(this::deleteData);
     }
 
     public void removeAllDataInChunkAsync(Chunk chunk, Runnable onFinishedCallback) {
@@ -1643,6 +1644,8 @@ public class BlockDataController extends ADataController {
     public void removeAllDataInWorld(World world) {
         checkDestroy();
         requireMutableScope(world, null);
+        var prefix = world.getName() + ";";
+        var removalKeys = prepareChunkRemovalKeys(prefix, true);
         // 1. remove block cache
         var loadedBlockData = new HashSet<SlimefunBlockData>();
         for (var chunkData : getAllLoadedChunkData(world)) {
@@ -1657,8 +1660,7 @@ public class BlockDataController extends ADataController {
         loadedBlockData.forEach(this::clearBlockCacheAndTasks);
 
         // 3. remove from database
-        var prefix = world.getName() + ";";
-        deleteChunkAndBlockDataDirectly(prefix + "%");
+        removalKeys.forEach(this::deleteData);
 
         // 4. remove chunk cache
         loadedChunk.entrySet().removeIf(entry -> entry.getKey().startsWith(prefix));
@@ -1905,8 +1907,9 @@ public class BlockDataController extends ADataController {
 
     public void removeFromAllChunkInWorld(World world, String key) {
         var req = new RecordKey(DataScope.CHUNK_DATA);
-        req.addCondition(FieldKey.CHUNK, world.getName() + ";%");
-        req.addCondition(FieldKey.DATA_KEY, key);
+        req.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
+        req.addExactCondition(FieldKey.DATA_KEY, key);
+        validateRecordKey(req);
         deleteData(req);
         getAllLoadedChunkData(world).forEach(data -> data.removeData(key));
     }
@@ -2154,10 +2157,11 @@ public class BlockDataController extends ADataController {
         }
         var scopeKey = new ChunkKey(DataScope.NONE, chunkData.getKey());
         var reqKey = new RecordKey(DataScope.CHUNK_DATA);
-        reqKey.addCondition(FieldKey.CHUNK, chunkData.getKey());
-        reqKey.addCondition(FieldKey.DATA_KEY, key);
+        reqKey.addExactCondition(FieldKey.CHUNK, chunkData.getKey());
+        reqKey.addExactCondition(FieldKey.DATA_KEY, key);
         // Preserve the existing per-field chunk queue for both set and delete.
         reqKey.addField(FieldKey.DATA_VALUE);
+        validateRecordKey(reqKey);
         Runnable update = () -> {
             synchronized (chunkData.persistenceLock()) {
                 // A captured task must not revive metadata after its chunk owner
@@ -2243,14 +2247,21 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private void deleteChunkAndBlockDataDirectly(String cKey) {
-        var req = new RecordKey(DataScope.BLOCK_RECORD);
-        req.addCondition(FieldKey.CHUNK, cKey);
-        deleteData(req);
-
-        req = new RecordKey(DataScope.CHUNK_DATA);
-        req.addCondition(FieldKey.CHUNK, cKey);
-        deleteData(req);
+    private List<RecordKey> prepareChunkRemovalKeys(String cKey, boolean prefix) {
+        var keys = new ArrayList<RecordKey>();
+        for (var scope : List.of(DataScope.BLOCK_RECORD, DataScope.CHUNK_DATA)) {
+            var key = new RecordKey(scope);
+            if (prefix) {
+                key.addPrefixCondition(FieldKey.CHUNK, cKey);
+            } else {
+                key.addExactCondition(FieldKey.CHUNK, cKey);
+            }
+            // Qualify both selectors before retiring any cache or delayed task.
+            // An older adapter must refuse without discarding unsaved state.
+            validateRecordKey(key);
+            keys.add(key);
+        }
+        return List.copyOf(keys);
     }
 
     private void retireBlockInventoryPersistence(SlimefunBlockData blockData) {

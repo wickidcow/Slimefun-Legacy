@@ -22,6 +22,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCommonAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCondition;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
@@ -62,6 +63,9 @@ public class PostgreSqlAdapter extends SqlCommonAdapter<PostgreSqlConfig> {
 
     @Override
     public void setData(RecordKey key, RecordSet item) {
+        if (key.hasLiteralConditions()) {
+            validateRecordKey(key);
+        }
         if (isBlockRecordRelocation(key)) {
             relocateBlockRecord(mapTable(key.getScope()), key, item);
             return;
@@ -87,7 +91,7 @@ public class PostgreSqlAdapter extends SqlCommonAdapter<PostgreSqlConfig> {
 
         var updateFields = key.getFields();
 
-        if (!updateFields.isEmpty() && key.getConditions().isEmpty()) {
+        if (!updateFields.isEmpty() && !key.hasConditions()) {
             throw new IllegalArgumentException("Condition is required for update statement!");
         }
 
@@ -130,17 +134,26 @@ public class PostgreSqlAdapter extends SqlCommonAdapter<PostgreSqlConfig> {
 
     @Override
     public List<RecordSet> getData(RecordKey key, boolean distinct) {
-        return executeQuery((distinct ? "SELECT DISTINCT " : "SELECT ")
-                + SqlUtils.buildFieldStr(key.getFields()).orElse("*")
-                + " FROM "
-                + mapTable(key.getScope())
-                + SqlUtils.buildConditionStr(key.getConditions())
-                + ";");
+        var condition = SqlCondition.build(key, SqlCondition.Dialect.POSTGRESQL);
+        return executeQuery(
+                (distinct ? "SELECT DISTINCT " : "SELECT ")
+                        + SqlUtils.buildFieldStr(key.getFields()).orElse("*")
+                        + " FROM "
+                        + mapTable(key.getScope())
+                        + condition.sql()
+                        + ";",
+                condition.parameters());
     }
 
     @Override
     public void deleteData(RecordKey key) {
-        executeSql("DELETE FROM " + mapTable(key.getScope()) + SqlUtils.buildConditionStr(key.getConditions()) + ";");
+        var condition = SqlCondition.build(key, SqlCondition.Dialect.POSTGRESQL);
+        executeSql("DELETE FROM " + mapTable(key.getScope()) + condition.sql() + ";", condition.parameters());
+    }
+
+    @Override
+    public void validateRecordKey(RecordKey key) {
+        SqlCondition.build(key, SqlCondition.Dialect.POSTGRESQL);
     }
 
     private void createProfileTables() {

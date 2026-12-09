@@ -28,6 +28,18 @@ public interface IDataSourceAdapter<T> {
     void deleteData(RecordKey key);
 
     /**
+     * Validates record selection before a controller changes any cached owner state.
+     * Legacy adapters can keep using the historical conditions API; new literal
+     * criteria are refused until the adapter explicitly supports their semantics.
+     */
+    default void validateRecordKey(RecordKey key) {
+        if (key.hasLiteralConditions()) {
+            throw new UnsupportedOperationException("This storage adapter does not support literal record selection");
+        }
+        key.getConditions();
+    }
+
+    /**
      * Commits every changed slot of one backpack together, returning only after commit.
      * Existing external adapters remain linkable but must explicitly implement this contract.
      * A fallback to separate setData/deleteData calls would recreate item loss and duplication.
