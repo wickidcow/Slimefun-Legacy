@@ -1,17 +1,22 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
- * First transactional persistence primitive for a quiesced, provisioned normal
- * block. Deliberately SQLite-only until the other dialects and adapter wiring
- * have been qualified. No runtime caller or schema change.
+ * Transactional persistence primitive for a quiesced, provisioned normal
+ * block. Explicit SQLite, PostgreSQL and transactional MySQL/MariaDB contracts.
+ * External database qualification and adapter/lifecycle wiring are separate
+ * gates. No runtime caller or schema change.
  */
 final class SqlFuelCheckpointTransaction {
     private SqlFuelCheckpointTransaction() {}
@@ -26,11 +31,26 @@ final class SqlFuelCheckpointTransaction {
         if (prefix == null || !prefix.matches("[A-Za-z0-9_]*")) {
             throw new IllegalArgumentException("Unsafe fuel checkpoint table prefix");
         }
+        var metadata = connection.getMetaData();
         if (!connection.getAutoCommit()
-                || !"SQLite".equalsIgnoreCase(connection.getMetaData().getDatabaseProductName())
-                || !connection.getMetaData().supportsTransactions()
+                || !metadata.supportsTransactions()
+                || !metadata.supportsTransactionIsolationLevel(Connection.TRANSACTION_SERIALIZABLE)
                 || connection.getTransactionIsolation() != Connection.TRANSACTION_SERIALIZABLE) {
-            throw new SQLException("Fuel checkpoints require a dedicated serializable SQLite connection");
+            throw new SQLException("Fuel checkpoints require a dedicated serializable connection");
+        }
+        String product = metadata.getDatabaseProductName().toLowerCase(Locale.ROOT);
+        boolean mysql = product.equals("mysql") || product.equals("mariadb");
+        if (mysql) {
+            requireInnoDb(connection, prefix);
+            // Existing block_data.data_val is TEXT, not MEDIUMTEXT. Bound the
+            // actual encoded SQL bytes, including any coordinator Base64 layer.
+            for (String value : batch.after().data().values()) {
+                if (value.getBytes(StandardCharsets.UTF_8).length > 65_535) {
+                    throw new SQLException("Fuel checkpoint exceeds existing MySQL TEXT capacity");
+                }
+            }
+        } else if (!product.equals("sqlite") && !product.equals("postgresql")) {
+            throw new SQLException("No atomic fuel checkpoint contract is defined for this database");
         }
         boolean beginAttempted = false;
         boolean resolved = false;
@@ -62,7 +82,7 @@ final class SqlFuelCheckpointTransaction {
             if (beginAttempted && resolved) {
                 try {
                     connection.setAutoCommit(true);
-                } catch (SQLException | RuntimeException resetFailure) {
+                } catch (SQLException | RuntimeException | Error resetFailure) {
                     abort(connection, resetFailure);
                     if (failure != null) {
                         failure.addSuppressed(resetFailure);
@@ -146,12 +166,13 @@ final class SqlFuelCheckpointTransaction {
 
     private static void requireParent(Connection connection, String table, FuelCheckpointBatch batch)
             throws SQLException {
-        try (var statement = connection.prepareStatement("SELECT sf_id,chunk FROM " + table + " WHERE loc=?")) {
+        try (var statement = connection.prepareStatement("SELECT loc,sf_id,chunk FROM " + table + " WHERE loc=?")) {
             statement.setString(1, batch.location());
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()
-                        || !batch.slimefunId().equals(rows.getString(1))
-                        || !batch.chunk().equals(rows.getString(2))
+                        || !batch.location().equals(rows.getString(1))
+                        || !batch.slimefunId().equals(rows.getString(2))
+                        || !batch.chunk().equals(rows.getString(3))
                         || rows.next()) {
                     throw new SQLException("Fuel checkpoint block parent no longer matches");
                 }
@@ -162,13 +183,18 @@ final class SqlFuelCheckpointTransaction {
     private static Map<String, String> readData(Connection connection, String table, String location)
             throws SQLException {
         Map<String, String> data = new HashMap<>();
-        try (var statement = connection.prepareStatement("SELECT data_key,data_val FROM " + table + " WHERE loc=?")) {
+        try (var statement = connection.prepareStatement("SELECT loc,data_key,data_val FROM " + table + " WHERE loc=?")) {
             statement.setString(1, location);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
-                    String key = rows.getString(1);
+                    // SQL collations can match a different case or padded
+                    // representation. Never mutate an inexact stored owner.
+                    if (!location.equals(rows.getString(1))) {
+                        throw new SQLException("Inexact persisted fuel checkpoint owner");
+                    }
+                    String key = rows.getString(2);
                     if (key != null && FuelCheckpointBatch.KEYS.contains(key)) {
-                        String value = rows.getString(2);
+                        String value = rows.getString(3);
                         if (value == null || data.putIfAbsent(key, value) != null) {
                             throw new SQLException("Invalid or duplicated fuel checkpoint metadata");
                         }
@@ -182,14 +208,14 @@ final class SqlFuelCheckpointTransaction {
     private static Map<Integer, byte[]> readInventory(Connection connection, String table, String location)
             throws SQLException {
         Map<Integer, byte[]> inventory = new HashMap<>();
-        try (var statement = connection.prepareStatement("SELECT i_slot,i_item FROM " + table + " WHERE loc=?")) {
+        try (var statement = connection.prepareStatement("SELECT loc,i_slot,i_item FROM " + table + " WHERE loc=?")) {
             statement.setString(1, location);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
-                    int slot = rows.getInt(1);
-                    byte[] bytes = rows.getBytes(2);
-                    if (slot < 0 || slot >= 54
-                            || !Integer.toString(slot).equals(rows.getString(1))
+                    int slot = rows.getInt(2);
+                    byte[] bytes = rows.getBytes(3);
+                    if (!location.equals(rows.getString(1)) || slot < 0 || slot >= 54
+                            || !Integer.toString(slot).equals(rows.getString(2))
                             || bytes == null
                             || inventory.putIfAbsent(slot, bytes) != null) {
                         throw new SQLException("Invalid or duplicated persisted fuel checkpoint inventory slot");
@@ -198,6 +224,31 @@ final class SqlFuelCheckpointTransaction {
             }
         }
         return inventory;
+    }
+
+    private static void requireInnoDb(Connection connection, String prefix) throws SQLException {
+        Set<String> expected = Set.of(prefix + "block_record", prefix + "block_data", prefix + "block_inventory");
+        Set<String> found = new HashSet<>();
+        try (var statement = connection.prepareStatement(
+                "SELECT table_name,engine FROM information_schema.tables WHERE table_schema=DATABASE()"
+                        + " AND table_name IN (?,?,?)")) {
+            int index = 1;
+            for (String table : expected) {
+                statement.setString(index++, table);
+            }
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String table = rows.getString(1);
+                    if (!expected.contains(table) || !found.add(table)
+                            || !"InnoDB".equalsIgnoreCase(rows.getString(2))) {
+                        throw new SQLException("Fuel checkpoint requires verified transactional InnoDB tables");
+                    }
+                }
+            }
+        }
+        if (!found.equals(expected)) {
+            throw new SQLException("Fuel checkpoint tables could not all be verified");
+        }
     }
 
     private static void requireOne(int affected) throws SQLException {

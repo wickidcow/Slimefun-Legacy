@@ -9,10 +9,15 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.io.TempDir;
 
 class SqlFuelCheckpointTransactionTest {
@@ -154,15 +159,127 @@ class SqlFuelCheckpointTransactionTest {
         }
     }
 
+    @TestFactory
+    Stream<DynamicTest> explicitlyConfiguredExternalDatabasesUseExactFuelCheckpointContract() {
+        return Stream.of("MYSQL", "POSTGRES")
+                .filter(name -> System.getenv("LEGACY_MIGRATION_" + name + "_URL") != null)
+                .map(name -> DynamicTest.dynamicTest(name + " fuel checkpoint rollback and exact replay", () -> {
+                    String env = "LEGACY_MIGRATION_" + name;
+                    String prefix = "fuel_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12) + "_";
+                    try (var db = DriverManager.getConnection(
+                            System.getenv(env + "_URL"), System.getenv(env + "_USER"), System.getenv(env + "_PASSWORD"))) {
+                        db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+                        try {
+                            var batch = provision(db, prefix);
+                            var original = SqlMigrationFixtures.dump(db, prefix);
+
+                            // Reject an inexact parent even on a case-insensitive database.
+                            var wrongOwner = new FuelCheckpointBatch(
+                                    LOC.toUpperCase(java.util.Locale.ROOT), CHUNK, ID, batch.before(), batch.after());
+                            assertThrows(SQLException.class,
+                                    () -> SqlFuelCheckpointTransaction.execute(db, prefix, wrongOwner));
+                            assertEquals(original, SqlMigrationFixtures.dump(db, prefix));
+
+                            // Force failure after the actual product INSERT, not before it.
+                            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(
+                                    failAfterProductInsert(db, prefix), prefix, batch));
+                            assertTrue(db.getAutoCommit());
+                            assertEquals(original, SqlMigrationFixtures.dump(db, prefix));
+
+                            if ("MYSQL".equals(name)) {
+                                var oversized = new HashMap<>(batch.before().data());
+                                oversized.put(REVISION, "oversize-test");
+                                oversized.put(CHECKPOINT, "x".repeat(65_536));
+                                var tooLarge = new FuelCheckpointBatch(LOC, CHUNK, ID, batch.before(),
+                                        new FuelCheckpointBatch.State(oversized, batch.before().inventory()));
+                                assertThrows(SQLException.class,
+                                        () -> SqlFuelCheckpointTransaction.execute(db, prefix, tooLarge));
+                                assertEquals(original, SqlMigrationFixtures.dump(db, prefix));
+                            }
+
+                            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(
+                                    loseCommitAcknowledgement(db), prefix, batch));
+                            assertTrue(db.getAutoCommit());
+                            var committed = SqlMigrationFixtures.dump(db, prefix);
+                            assertArrayEquals(PRODUCT, SqlMigrationFixtures.inventory(
+                                    db, prefix, "block_inventory", LOC).get(24));
+                            assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                                    SqlFuelCheckpointTransaction.execute(db, prefix, batch));
+                            assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
+
+                            SqlMigrationFixtures.execute(db, "UPDATE " + prefix
+                                    + "block_data SET data_val=? WHERE loc=? AND data_key=?", "rev-3", LOC, REVISION);
+                            var advanced = SqlMigrationFixtures.dump(db, prefix);
+                            assertThrows(SQLException.class,
+                                    () -> SqlFuelCheckpointTransaction.execute(db, prefix, batch));
+                            assertEquals(advanced, SqlMigrationFixtures.dump(db, prefix));
+                        } finally {
+                            try (var statement = db.createStatement()) {
+                                for (String table : SqlMigrationFixtures.TABLES.reversed()) {
+                                    statement.execute("DROP TABLE IF EXISTS " + prefix + table);
+                                }
+                            }
+                        }
+                    }
+                }));
+    }
+
+    private static Connection failAfterProductInsert(Connection db, String prefix) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    try {
+                        Object result = method.invoke(db, args);
+                        if (method.getName().equals("prepareStatement")
+                                && ((String) args[0]).startsWith("INSERT INTO " + prefix + "block_inventory")) {
+                            var real = (PreparedStatement) result;
+                            return Proxy.newProxyInstance(PreparedStatement.class.getClassLoader(),
+                                    new Class<?>[] {PreparedStatement.class}, (statement, call, parameters) -> {
+                                        try {
+                                            Object value = call.invoke(real, parameters);
+                                            if (call.getName().equals("executeUpdate")) {
+                                                throw new SQLException("injected failure after real product insert");
+                                            }
+                                            return value;
+                                        } catch (InvocationTargetException failure) {
+                                            throw failure.getCause();
+                                        }
+                                    });
+                        }
+                        return result;
+                    } catch (InvocationTargetException failure) {
+                        throw failure.getCause();
+                    }
+                });
+    }
+
+    private static Connection loseCommitAcknowledgement(Connection db) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("commit")) {
+                        db.commit();
+                        throw new SQLException("injected lost acknowledgement after real commit");
+                    }
+                    try {
+                        return method.invoke(db, args);
+                    } catch (InvocationTargetException failure) {
+                        throw failure.getCause();
+                    }
+                });
+    }
+
     private static FuelCheckpointBatch provision(Connection db) throws SQLException {
-        SqlMigrationFixtures.create(db, PREFIX);
+        return provision(db, PREFIX);
+    }
+
+    private static FuelCheckpointBatch provision(Connection db, String prefix) throws SQLException {
+        SqlMigrationFixtures.create(db, prefix);
         Map<String, String> beforeData = Map.of(GENERATION, "generation-1", REVISION, "rev-1", CHARGE, "452",
                 OPERATION, "operation-1", CHECKPOINT, "checkpoint-old");
         for (var entry : beforeData.entrySet()) {
-            SqlMigrationFixtures.execute(db, "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
+            SqlMigrationFixtures.execute(db, "INSERT INTO " + prefix + "block_data VALUES (?,?,?)",
                     LOC, entry.getKey(), entry.getValue());
         }
-        Map<Integer, byte[]> before = inventory(db);
+        Map<Integer, byte[]> before = SqlMigrationFixtures.inventory(db, prefix, "block_inventory", LOC);
         var after = new HashMap<>(before);
         after.remove(0);
         after.put(24, PRODUCT);

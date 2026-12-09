@@ -97,6 +97,7 @@ jobs:
           ./gradlew -I "$RUNNER_TEMP/migration-databases.init.gradle" test \
             --tests '*SqlUniversalBlockMigrationTest.explicitlyConfiguredExternalDatabasesUseTheSameAtomicContract' \
             --tests '*SqlBackpackInventoryTransactionTest.explicitlyConfiguredExternalDatabasesCommitAndRollback' \
+            --tests '*SqlFuelCheckpointTransactionTest.explicitlyConfiguredExternalDatabasesUseExactFuelCheckpointContract' \
             --console=plain --no-daemon --no-configuration-cache 2>&1 | tee migration-db-evidence/build.log
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
@@ -110,6 +111,11 @@ jobs:
           assert int(backpack.get('tests', '0')) == 2, backpack.attrib
           assert all(int(backpack.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), backpack.attrib
           assert {case.get('name') for case in backpack.findall('testcase')} == {'MYSQL backpack commit, rollback and uncertain acknowledgement', 'POSTGRES backpack commit, rollback and uncertain acknowledgement'}
+          fuel = ET.parse('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlFuelCheckpointTransactionTest.xml').getroot()
+          assert int(fuel.get('tests', '0')) == 2, fuel.attrib
+          assert all(int(fuel.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), fuel.attrib
+          assert {case.get('name') for case in fuel.findall('testcase')} == {'MYSQL fuel checkpoint rollback and exact replay', 'POSTGRES fuel checkpoint rollback and exact replay'}
+          print('Actual fuel checkpoint database cases:', fuel.attrib)
           print('Actual backpack database cases:', backpack.attrib)
           print('Actual external database cases:', suite.attrib)
           for case in suite.findall('testcase'):
