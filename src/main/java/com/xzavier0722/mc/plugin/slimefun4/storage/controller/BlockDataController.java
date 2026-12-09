@@ -877,6 +877,10 @@ public class BlockDataController extends ADataController {
         // This admission check is not a cross-owner write barrier.
         requireSettledMoveInventory(blockData.getKey());
         requireSettledMoveInventory(LocationUtils.getLocKey(target));
+        var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
+        // A failed delayed submission must remain retryable at the original
+        // owner. Do not detach the source cache before this preflight.
+        flushMoveSourceDelayedData(scopeKey);
 
         var hasTicker = false;
 
@@ -925,18 +929,6 @@ public class BlockDataController extends ADataController {
             data.put(FieldKey.LOCATION, newBlockData.getKey());
             data.put(FieldKey.CHUNK, chunkData.getKey());
             data.put(FieldKey.SLIMEFUN_ID, blockData.getSfId());
-            var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
-            synchronized (delayedWriteTasks) {
-                var it = delayedWriteTasks.entrySet().iterator();
-                while (it.hasNext()) {
-                    var next = it.next();
-                    if (scopeKey.equals(next.getKey().getParent())) {
-                        next.getValue().runUnsafely();
-                        it.remove();
-                    }
-                }
-            }
-
             scheduleWriteTask(scopeKey, key, data, true);
 
             if (hasTicker) {
@@ -945,6 +937,21 @@ public class BlockDataController extends ADataController {
         } finally {
             if (menu != null) {
                 menu.unlock();
+            }
+        }
+    }
+
+    private void flushMoveSourceDelayedData(ScopeKey scopeKey) {
+        synchronized (delayedWriteTasks) {
+            var iterator = delayedWriteTasks.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                if (scopeKey.equals(entry.getKey().getParent())) {
+                    if (!entry.getValue().runNow()) {
+                        throw new IllegalStateException("Cannot move Slimefun block data with failed delayed writes");
+                    }
+                    iterator.remove();
+                }
             }
         }
     }

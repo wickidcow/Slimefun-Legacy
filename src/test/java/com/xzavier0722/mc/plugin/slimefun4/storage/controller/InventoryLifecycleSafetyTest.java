@@ -579,6 +579,45 @@ class InventoryLifecycleSafetyTest {
         assertEquals(1, controller.blockRecordSubmissions.size());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void moveRetainsFailedDelayedMetadataAndLeavesSourceAttached(boolean deletion) {
+        data.setIsDataLoaded(true);
+        data.setCacheInternal("move-metadata", "original", true);
+        controller.setDelayedSavingEnable(true);
+        if (deletion) {
+            data.removeData("move-metadata");
+        } else {
+            data.setData("move-metadata", "updated");
+        }
+        Location target = location.clone().add(32, 0, 0);
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+
+        controller.rejectMetadataSubmissions = true;
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertTrue(controller.blockRecordSubmissions.isEmpty());
+        assertTrue(controller.writes.isEmpty());
+        assertTrue(controller.deleted.isEmpty());
+
+        controller.rejectMetadataSubmissions = false;
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertEquals(deletion ? null : "updated", moved.getData("move-metadata"));
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertEquals(deletion, controller.metadataSubmissions.getFirst().deletion());
+        assertEquals(1, controller.blockRecordSubmissions.size());
+        assertEquals(deletion ? 1 : 2, controller.writes.size());
+        assertEquals(deletion ? 1 : 0, controller.deleted.size());
+    }
+
     @Test
     void moveRefusesFailedInventoryUntilSourceSaveIsConfirmed() throws Exception {
         store.put(validBytes());
@@ -857,6 +896,7 @@ class InventoryLifecycleSafetyTest {
         final List<MetadataSubmission> blockRecordSubmissions = new ArrayList<>();
         final List<InventorySubmission> inventorySubmissions = new ArrayList<>();
         CompletableFuture<Void> inventoryCompletion = CompletableFuture.completedFuture(null);
+        boolean rejectMetadataSubmissions;
         final List<RecordKey> deleted = new ArrayList<>();
         final List<RecordKey> directDeletes = new ArrayList<>();
         final List<Runnable> queued = new ArrayList<>();
@@ -916,6 +956,9 @@ class InventoryLifecycleSafetyTest {
             if (key.getScope() == DataScope.UNIVERSAL_RECORD && beforeUniversalRecord != null)
                 beforeUniversalRecord.run();
             if (key.getScope() == DataScope.BLOCK_DATA) {
+                if (rejectMetadataSubmissions) {
+                    throw new IllegalStateException("controlled metadata submission failure");
+                }
                 metadataSubmissions.add(new MetadataSubmission(scope, key, serial, false));
             }
             if (key.getScope() == DataScope.BLOCK_RECORD) {
@@ -933,6 +976,9 @@ class InventoryLifecycleSafetyTest {
         protected CompletableFuture<Void> scheduleDeleteTaskWithCompletion(
                 ScopeKey scope, RecordKey key, boolean serial) {
             if (key.getScope() == DataScope.BLOCK_DATA) {
+                if (rejectMetadataSubmissions) {
+                    throw new IllegalStateException("controlled metadata submission failure");
+                }
                 metadataSubmissions.add(new MetadataSubmission(scope, key, serial, true));
             }
             deleted.add(key);
