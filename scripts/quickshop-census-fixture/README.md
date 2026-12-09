@@ -33,7 +33,14 @@ jar --create --file QuickShopCensusProbe.jar -C classes . plugin.yml
 Install only the fixture jar on the stopped clone. After boot and independent
 quiescence, run `sflqscensus` from the local server console. The output is
 a new private JSON file in the fixture data directory. Repeat independently
-before a normal stop and consistent SQLite snapshot. Keep these files out
+before a normal stop and a consistent snapshot of the actual database backend.
+Official QuickShop-Hikari 6.3.0.4 defaults to local H2 and also supports MySQL;
+neither backend has a persisted-store adapter in the current Python comparator.
+For these backends, supply only the captured runtime JSON to the comparator:
+`total_coverage` remains `UNVERIFIED` and `migration_verified` remains false.
+Its optional `--stopped-sqlite-copy` argument is only for independently verified
+compatible SQLite snapshots, including the synthetic SQLite fixtures; do not
+pass the H2 store or a MySQL dump to it. Keep these files out
 of public CI artifacts and protect the directory with private permissions.
 Run the parent census comparator as described in
 [the census instructions](../../docs/v84-quickshop-census.md).

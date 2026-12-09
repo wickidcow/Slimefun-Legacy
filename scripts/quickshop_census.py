@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only QuickShop-Hikari 6.3.0.4 census for an isolated, stopped clone."""
+"""Read-only QuickShop-Hikari 6.3.0.4 runtime census with optional verified SQLite comparison.
+
+Official local H2 and optional MySQL stores have no persisted-store adapter here;
+without a compatible SQLite snapshot, total coverage remains UNVERIFIED.
+"""
 import argparse
 import json
 import re

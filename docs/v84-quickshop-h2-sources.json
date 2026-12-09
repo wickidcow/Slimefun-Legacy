@@ -1,0 +1,185 @@
+{
+  "manifest_version": 1,
+  "reviewed_on": "2026-12-09",
+  "denominator_reader_status": "DESIGN_ONLY_NOT_IMPLEMENTED_OR_EXECUTED",
+  "source_verification": {
+    "file_count": 16,
+    "byte_size_git_blob_sha1_and_sha256_rechecked": true
+  },
+  "tag_resolutions": [
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "tag": "6.3.0.4",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "reviewed_on": "2026-12-09"
+    },
+    {
+      "repo": "h2database/h2database",
+      "tag": "version-2.1.214",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "reviewed_on": "2026-12-09"
+    }
+  ],
+  "files": [
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/DataTables.java",
+      "blob": "d1c3a6b13bfaa575e9b77ea68d5b1672175ec909",
+      "name": "quickshop-DataTables.java",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/DataTables.java",
+      "sha256": "2d29fd6b66f611f394b4d347a1f9e1a407cf3dae7b15855a6255cfae29690a2a",
+      "bytes": 12136
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/DatabaseIOUtil.java",
+      "blob": "55a8e4f3437adc651adf20ae24d97ffa69e1459d",
+      "name": "quickshop-DatabaseIOUtil.java",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/DatabaseIOUtil.java",
+      "sha256": "b1d5d3137868b38c72c935870fe265e2f2b665b680603e884916bd9a195318ed",
+      "bytes": 6174
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/HikariUtil.java",
+      "blob": "7a822da77e3279b550620875e7a7943be737cecc",
+      "name": "quickshop-HikariUtil.java",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/HikariUtil.java",
+      "sha256": "fb1d4d075d0579a594efe9d5b76e32f6303bc8f0d063945e2c98ce2c4997b16c",
+      "bytes": 1122
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/SimpleDatabaseHelperV2.java",
+      "blob": "fc69b45ed2a2c545732ae479f4e48896e1918008",
+      "name": "quickshop-SimpleDatabaseHelperV2.java",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/SimpleDatabaseHelperV2.java",
+      "sha256": "4b996bc0e36621ad68f703d43bd21c774e786f0c85b969083f9feb09f5b75bb1",
+      "bytes": 45408
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/bean/SimpleDataRecord.java",
+      "blob": "641ba2d549134930bf485e654a044c48e25f1740",
+      "name": "quickshop-SimpleDataRecord.java",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/bean/SimpleDataRecord.java",
+      "sha256": "25e4302779e41cba46ac0ef76b71fb8b08098b4ee0c2e8bccb3108fc350fa2d2",
+      "bytes": 8256
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/main/org/h2/engine/ConnectionInfo.java",
+      "blob": "fdd0ee260aa100dddf7f2c8219ec8d8bbe69de4f",
+      "name": "h2-ConnectionInfo.java",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/engine/ConnectionInfo.java",
+      "sha256": "bbb229c136d8d23dd8ac8f829d8a80517d9e7f9b3c7168e481d679b57fc20d69",
+      "bytes": 23665
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/main/org/h2/engine/Database.java",
+      "blob": "f9d3566eff45b9f64bcc801dd3098c323bcb0741",
+      "name": "h2-Database.java",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/engine/Database.java",
+      "sha256": "8be8c70a567579724d8ea53a21bcbf5fe9efffcc4a4e37c6c34b0db411cd6f75",
+      "bytes": 82060
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/main/org/h2/engine/Engine.java",
+      "blob": "2ee7732178017f04ded25d6460eca7dac9fdff35",
+      "name": "h2-Engine.java",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/engine/Engine.java",
+      "sha256": "d98099c149ad76af581a3bfadb8884ae5e7ccc82b5fbe7c10819decc57bb1f03",
+      "bytes": 16659
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/docsrc/html/features.html",
+      "blob": "c3f387dfdd12ccdf263ba7dddeecdb64c6dcb702",
+      "name": "h2-features.html",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/docsrc/html/features.html",
+      "sha256": "6cb82e0e6443dda7d50c36d39ec0914bbfe62506afb9a1a097f593d5fac0e47a",
+      "bytes": 80897
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/docsrc/html/security.html",
+      "blob": "fe8d29f841c578d0a281f43452c92f4856154c3c",
+      "name": "h2-security.html",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/docsrc/html/security.html",
+      "sha256": "5293de4697708d9ae995dfe9bba74caf488375fb64ea61a6e5bea66b1e9662da",
+      "bytes": 2714
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/docsrc/html/systemtables.html",
+      "blob": "fa19549629a3bc4db9d8436ab119ea6ccb493287",
+      "name": "h2-systemtables.html",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/docsrc/html/systemtables.html",
+      "sha256": "b133652df2385bf125de68311c5a98e05178b1f87135bc27f2438631d0d89a78",
+      "bytes": 3876
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/java/com/ghostchu/quickshop/QuickShop.java",
+      "blob": "a709c37764e620964a9dd4da0acf68cdd5eee755",
+      "name": "quickshop-QuickShop.java",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/QuickShop.java",
+      "sha256": "4697b37958a217bb137c1cbdd58c26e6b7efc2715215c6acb68d582a1aaa8a35",
+      "bytes": 57668
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/resources/config.yml",
+      "blob": "f115f910d70271bef37db0c147a3cb4ede947788",
+      "name": "quickshop-config.yml",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/resources/config.yml",
+      "sha256": "aacc96820355685d0da2d758f830483b94ed3396a0ae5b9e36d21a9fcbcb07b7",
+      "bytes": 32830
+    },
+    {
+      "repo": "QuickShop-Community/QuickShop-Hikari",
+      "commit": "7c75feea625d45cf20f77683e8182f54e4af1539",
+      "path": "quickshop-bukkit/src/main/resources/libraries.maven",
+      "blob": "4ea87b2c01344f98a23dca9aaab0a96a8d2cae3d",
+      "name": "quickshop-libraries.maven",
+      "url": "https://raw.githubusercontent.com/QuickShop-Community/QuickShop-Hikari/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/resources/libraries.maven",
+      "sha256": "f79a69cf8b03ff924e654385cff53c55d748b3fea2d4c72ba9d87c704f91df86",
+      "bytes": 563
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/main/org/h2/jdbc/JdbcConnection.java",
+      "blob": "9834e7a03f6a721c86a52bdc6d244d84d81eaa29",
+      "name": "h2-JdbcConnection.java",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/jdbc/JdbcConnection.java",
+      "sha256": "8f599dd9cfc0930b2ab2d90625f9ff9eabcbe37dc92839efa8749ca349a87e79",
+      "bytes": 62802
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/main/org/h2/jdbc/JdbcStatement.java",
+      "blob": "80ce50802354965b919c7045c23da811ef17a868",
+      "name": "h2-JdbcStatement.java",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/jdbc/JdbcStatement.java",
+      "sha256": "9cf9fd59768eb3f2e80d29bb4da7a8212fe3324ce20481b4d751535de2ac6b60",
+      "bytes": 50112
+    }
+  ]
+}

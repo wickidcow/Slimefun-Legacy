@@ -4,23 +4,41 @@ This is an offline acceptance helper for #615/#618, NOT an item migration
 adapter. It never contacts a running server, changes a shop, loads a chunk,
 or interprets a normal update future as persistence evidence.
 
+## Backend coverage
+
+Official QuickShop-Hikari 6.3.0.4 defaults to a local **H2** store when
+`database.mysql` is false; setting it true selects MySQL. See the exact
+[upstream configuration](https://github.com/QuickShop-Community/QuickShop-Hikari/blob/7c75feea625d45cf20f77683e8182f54e4af1539/quickshop-bukkit/src/main/resources/config.yml).
+The native census probe reads runtime collections independently of the backend.
+This Python helper's optional persisted-store comparison supports **SQLite
+snapshots only**; it has no H2 or MySQL adapter.
+
+For H2 or MySQL, supply only the native runtime JSON. The result contains
+observed runtime counts with `total_coverage: UNVERIFIED` and
+`migration_verified: false`. It does not establish how many saved shops failed
+to register. A matching version, empty census or successful restart does not
+close that denominator gap. Keep any backend-specific snapshot as separate
+private evidence; do not pass an H2 file or MySQL dump to the SQLite option.
+
+The [proposed H2 denominator design](v84-quickshop-h2-denominator-design.md)
+records the reviewed schema, source pins, read-only boundaries and refusal
+requirements. It is design-only: no H2 adapter has been implemented or executed.
+
 ## Capture on the disposable Paper 26.3 clone
 
 - Verify that shop and economy connections are isolated from production before
   booting. Preserve the stopped-clone database, player/world state and config.
   Inspect `debug.delete-corrupt-shops` before boot; keep it false on the clone.
-  Never remove SQLite sidecars by hand to satisfy this helper.
 - At a quiescent observation boundary, capture all positive stable Java long
   IDs from Hikari's public `getAllShops()` and `getLoadedShops()`, without
   requesting any shop inventory or loading any chunks. Repeat the capture to
   detect concurrent changes. The runtime exporter is not implemented by this
   script: a reviewed native probe must supply complete same-epoch ID lists.
   A loaded shop flag is not independent proof of a loaded chunk.
-- Stop the clone normally and take a consistent standalone SQLite backup from
-  the same unchanged shop epoch. Retain before/after database digests and
-  capture provenance privately. For a database with WAL, use a proper
-  consistent backup procedure; do not simply copy its main file or discard
-  its journal. The helper assumes the operator has verified the snapshot.
+- Stop the clone normally and preserve a consistent snapshot appropriate to
+  its actual database backend, from the same unchanged shop epoch. Retain
+  before/after database digests and capture provenance privately. The current
+  helper cannot compare an H2 or MySQL snapshot with the runtime lists.
 - Provide the runtime lists as a private JSON file, using decimal strings for
   stable IDs so Java long precision is preserved. Optional availability lists
   must be complete exact world/provider keys from the same observation;
@@ -32,13 +50,30 @@ or interprets a normal update future as persistence evidence.
 ```
 
 ```sh
-python scripts/quickshop_census.py runtime-private.json --stopped-sqlite-copy clone.db --table-prefix quickshop_
+python scripts/quickshop_census.py runtime-private.json
+```
+
+## Optional SQLite snapshot comparison
+
+Use this option only for an independently verified compatible SQLite snapshot,
+including the synthetic SQLite fixtures. Official 6.3.0.4's local H2 file is
+not such a snapshot. A renamed file or an unverified database conversion does
+not establish schema, record or observation-epoch equivalence.
+
+For an eligible SQLite source, take a consistent standalone stopped snapshot.
+If it uses WAL, use a proper consistent backup procedure; do not simply copy
+the main file, discard its journal or remove sidecars to satisfy the helper.
+The helper assumes the operator has verified the snapshot and its provenance.
+
+```sh
+python scripts/quickshop_census.py runtime-private.json --stopped-sqlite-copy clone.db --table-prefix qs_
 python -m unittest discover -s scripts -p test_quickshop_census.py
 ```
 
-Use the actual configured table prefix. Without a SQLite snapshot the tool
+Use the actual table prefix from the verified SQLite snapshot; `qs_` above is
+an example. When no SQLite snapshot is supplied, the tool
 prints the observed runtime counts and `total_coverage: UNVERIFIED`; it
-does not pretend to establish a denominator for MySQL or any other backend.
+does not establish a denominator for H2, MySQL or any other backend.
 A successful SQLite census reports `CENSUS_ONLY`, never migration completion.
 The report contains counts, not item contents, raw IDs, owners or prices.
 Keep input evidence private. Ambiguous IDs, missing tables, oversized input
