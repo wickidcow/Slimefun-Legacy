@@ -12,6 +12,7 @@ from scripts.resource_pack_doctor_probe import (
     require_entity_loot_guard_marker,
     require_adjacent_hopper_guard_marker,
     require_clean_completed_log,
+    require_completed_probe_log,
     write_disposable_server_properties,
 )
 
@@ -101,6 +102,136 @@ class CompletedBootLogTest(unittest.TestCase):
                     with self.subTest(label=label, failure=failure, position=position), self.assertRaises(RuntimeError):
                         require_clean_completed_log(''.join(lines[:position]) + failure
                                                     + ''.join(lines[position:]), label)
+
+
+class CompletedProbeLogTest(unittest.TestCase):
+    clean = CompletedBootLogTest.clean.replace("numeric-checkpoint", "identity")
+    deliberate_policy_error = (
+        "[23:26:42 ERROR]: [Slimefun] Unable to load CraftingRestrictions.yml; retaining previous policy\n"
+        "[23:26:42 INFO]: [Slimefun] CraftingRestrictions native lifecycle PASS: "
+        "startup, reload, malformed retention, restore\n"
+    )
+    modes = (
+        ("ordinary", False, False),
+        ("numeric", True, False),
+        ("fresh", False, True),
+    )
+
+    def test_clean_completed_boot_and_unrelated_warning_remain_accepted_in_all_modes(self):
+        for mode, numeric, fresh in self.modes:
+            with self.subTest(mode=mode):
+                require_completed_probe_log(
+                    self.clean + "[14:28:28 WARN]: This is an offline fixture\n",
+                    mode, strict=numeric or fresh)
+
+    def test_watchdog_poi_and_fatal_cannot_be_hidden_by_phase_success_or_shutdown(self):
+        failures = (
+            "[23:26:47 ERROR]: [io.papermc.paper.threadedregions.FoliaWatchdogThread] "
+            "Tick region has not responded in 5.457744527s:\n",
+            "[14:28:28 WARN]: watchdog detected a stalled server\n",
+            "java.lang.IllegalStateException: Accessing poi chunk off-main\n",
+            "[14:28:28 FATAL]: Native storage shutdown failed\n",
+            "[14:28:28] [Region Shutdown Thread/FATAL]: Native shutdown failed\n",
+        )
+        lines = self.clean.splitlines(keepends=True)
+        for mode, numeric, fresh in self.modes:
+            for failure in failures:
+                for position in (0, 2, len(lines)):
+                    with self.subTest(mode=mode, failure=failure, position=position):
+                        with self.assertRaisesRegex(RuntimeError, "completed-log"):
+                            require_completed_probe_log(
+                                "".join(lines[:position]) + failure + "".join(lines[position:]),
+                                mode, strict=numeric or fresh)
+
+    def test_existing_probe_and_owner_failure_checks_apply_in_all_modes(self):
+        failures = ("RESOURCE_PACK_DOCTOR_PROBE_FAIL", "Thread failed main thread check",
+                    "Thread failed region check", "Region task for Slimefun", "Entity task for Slimefun")
+        for mode, numeric, fresh in self.modes:
+            for failure in failures:
+                for output in (failure + "\n" + self.clean, self.clean + failure + "\n"):
+                    with self.subTest(mode=mode, failure=failure, output=output):
+                        with self.assertRaisesRegex(RuntimeError, "task/ownership failure"):
+                            require_completed_probe_log(output, mode, strict=numeric or fresh)
+
+    def test_deliberate_policy_error_stays_ordinary_only_and_cannot_mask_watchdog(self):
+        output = self.deliberate_policy_error + self.clean
+        require_completed_probe_log(output, "ordinary")
+        for mode in ("numeric", "fresh"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                require_completed_probe_log(output, mode, strict=True)
+        watchdog = "[23:26:47 ERROR]: FoliaWatchdogThread: Tick region has not responded\n"
+        for combined in (watchdog + output, output + watchdog):
+            with self.subTest(output=combined), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                require_completed_probe_log(combined, "ordinary")
+
+    def test_numeric_and_fresh_still_reject_other_errors_anywhere_in_completed_log(self):
+        error = "[14:28:28 ERROR]: Unrelated fixture startup or shutdown failure\n"
+        for mode in ("numeric", "fresh"):
+            for output in (error + self.clean, self.clean + error):
+                with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                    require_completed_probe_log(output, mode, strict=True)
+
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0):
+        """Execute the real nested stop body with a controlled, non-JVM process."""
+        import ast
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts import resource_pack_doctor_probe as probe
+
+        module = ast.parse(Path(probe.__file__).read_text())
+        main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        stop = next(node for node in main.body if isinstance(node, ast.FunctionDef) and node.name == "stop")
+        function = ast.fix_missing_locations(ast.Module(body=[stop], type_ignores=[]))
+        command = Mock()
+        namespace = {
+            "Path": Path,
+            "command": command,
+            "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh),
+            "require_completed_probe_log": require_completed_probe_log,
+        }
+        exec(compile(function, probe.__file__, "exec"), namespace)
+        with tempfile.TemporaryDirectory() as temporary:
+            log = (Path(temporary) / "console.log").open("w", encoding="utf-8")
+            log.write(self.clean)
+
+            def finish(*, timeout):
+                self.assertEqual(60, timeout)
+                self.assertFalse(log.closed)
+                # A late diagnostic appears only while the real stop body waits
+                # for shutdown. It must be checked after the stream is closed.
+                log.write(appended_output)
+                return exit_code
+
+            process = SimpleNamespace(returncode=exit_code, wait=Mock(side_effect=finish))
+            try:
+                try:
+                    namespace["stop"](process, log)
+                finally:
+                    self.assertTrue(log.closed)
+                    command.assert_called_once_with(process, "stop")
+                    process.wait.assert_called_once_with(timeout=60)
+            finally:
+                log.close()
+
+    def test_actual_stop_rejects_late_watchdog_and_poi_for_every_mode(self):
+        failures = (
+            "[14:28:28 ERROR]: [FoliaWatchdogThread] Tick region has not responded\n",
+            "java.lang.IllegalStateException: Accessing poi chunk off-main\n",
+        )
+        for mode, numeric, fresh in self.modes:
+            for failure in failures:
+                with self.subTest(mode=mode, failure=failure), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                    self.run_actual_stop(numeric, fresh, failure)
+
+    def test_actual_stop_preserves_ordinary_policy_error_but_numeric_and_fresh_reject_it(self):
+        self.run_actual_stop(False, False, self.deliberate_policy_error)
+        for mode, numeric, fresh in self.modes[1:]:
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                self.run_actual_stop(numeric, fresh, self.deliberate_policy_error)
+
+    def test_actual_stop_keeps_nonzero_exit_refusal(self):
+        with self.assertRaisesRegex(RuntimeError, "Server exited with 137"):
+            self.run_actual_stop(False, False, "", exit_code=137)
 
 
 CLIENT = (

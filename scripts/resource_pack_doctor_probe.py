@@ -38,6 +38,25 @@ def require_clean_completed_log(output: str, label: str) -> None:
         raise RuntimeError(label + " has a completed-log error")
 
 
+def require_completed_probe_log(output: str, label: str, *, strict: bool = False) -> None:
+    """Reject task failures and fatal runtime diagnostics in every completed boot.
+
+    Ordinary identity probes intentionally exercise malformed crafting-policy
+    retention. Their existing general ERROR policy is unchanged; no record is
+    removed or forgiven before checking watchdog, off-main POI and FATAL output.
+    Numeric and fresh-model probes retain the stricter all-ERROR check.
+    """
+    for failure in ("RESOURCE_PACK_DOCTOR_PROBE_FAIL", "Thread failed main thread check",
+                    "Thread failed region check", "Region task for Slimefun",
+                    "Entity task for Slimefun"):
+        if failure in output:
+            raise RuntimeError("Native probe reported a task/ownership failure; inspect " + label)
+    if re.search(r"Accessing poi chunk off-main|\[[^\r\n]*FATAL\]:|watchdog", output, re.IGNORECASE):
+        raise RuntimeError(label + " has a completed-log watchdog, off-main POI or FATAL failure")
+    if strict:
+        require_clean_completed_log(output, "Native probe " + label)
+
+
 def require_container_attempt_marker(output: str, phase: str) -> None:
     """Require native single-use execution proof from the actual server boot log."""
     if phase not in ("SEED", "RESTART"):
@@ -292,13 +311,8 @@ def main() -> None:
         if process.returncode != 0:
             raise RuntimeError(f"Server exited with {process.returncode}")
         output = Path(log.name).read_text()
-        for failure in ("RESOURCE_PACK_DOCTOR_PROBE_FAIL", "Thread failed main thread check",
-                        "Thread failed region check", "Region task for Slimefun",
-                        "Entity task for Slimefun"):
-            if failure in output:
-                raise RuntimeError("Native probe reported a task/ownership failure; inspect " + log.name)
-        if args.numeric_refresh_only:
-            require_clean_completed_log(output, "Numeric probe " + log.name)
+        require_completed_probe_log(
+            output, log.name, strict=args.numeric_refresh_only or args.fresh_model_defaults_only)
 
     try:
         if args.fresh_model_defaults_only:
