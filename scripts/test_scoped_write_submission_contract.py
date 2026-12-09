@@ -21,9 +21,15 @@ class ScopedWriteSubmissionContractTest(unittest.TestCase):
     def setUpClass(cls):
         cls.source = inventory.scoped_write_code((ROOT / CONTROLLER).read_text(encoding="utf-8"))
 
-    def reject(self, before, after):
-        self.assertIn(before, self.source, "The negative control must still match actual source")
-        changed = self.source.replace(before, after, 1)
+    def reject(self, before, after, boundary=None):
+        target = self.source if boundary is None else inventory.source_block(self.source, boundary)
+        self.assertIn(before, target, "The negative control must still match actual source")
+        mutation = target.replace(before, after, 1)
+        if boundary is None:
+            changed = mutation
+        else:
+            self.assertEqual(self.source.count(target), 1, "The mutation must select exactly one method body")
+            changed = self.source.replace(target, mutation, 1)
         for verifier in (inventory.verify_scoped_write_submission, container.verify_scoped_write_submission):
             with self.subTest(verifier=verifier.__module__, mutation=before):
                 with self.assertRaises(SystemExit):
@@ -54,9 +60,12 @@ class ScopedWriteSubmissionContractTest(unittest.TestCase):
             self.reject(capture, f"{executor}.submit(queuedTask); {capture}")
 
     def test_missing_locks_and_early_unlock_fail(self):
-        self.reject("synchronized (writeSubmissionLock)", "synchronized (new Object())")
-        self.reject("lock.lock(scopeKey);", "")
-        self.reject("lock.lock(scopeKey); try {", "lock.lock(scopeKey); lock.unlock(scopeKey); try {")
+        # Shutdown and completion snapshots also use these locks. Mutate only
+        # the submission method whose admission contract the verifier protects.
+        boundary = "private CompletableFuture<Void> submitScopedWrite("
+        self.reject("synchronized (writeSubmissionLock)", "synchronized (new Object())", boundary)
+        self.reject("lock.lock(scopeKey);", "", boundary)
+        self.reject("lock.lock(scopeKey); try {", "lock.lock(scopeKey); lock.unlock(scopeKey); try {", boundary)
 
     def test_rejection_cleanup_keeps_exact_queue_identity_and_failure(self):
         cleanup = ("scheduledWriteTasks.remove(scopeToUse, queuedTask); queuedTask.abort(); "
