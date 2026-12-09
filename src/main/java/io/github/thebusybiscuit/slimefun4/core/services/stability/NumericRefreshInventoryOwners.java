@@ -177,6 +177,11 @@ final class NumericRefreshInventoryOwners {
         if (!ownsLoadedLocation(location)) {
             return report(Decision.UNRESOLVED, report);
         }
+        // Physical stock can have an independent persisted shop sale reference.
+        // Do not rewrite it without the shop owner's coordinated migration.
+        if (!explicitMenu && !QuickShopNumericStockGuard.allows(inventory, location, report)) {
+            return false;
+        }
         var controller = Slimefun.getDatabaseManager().getBlockDataController();
         if (controller.isInventoryMutationBlocked(location)) {
             return report(Decision.UNRESOLVED, report);
