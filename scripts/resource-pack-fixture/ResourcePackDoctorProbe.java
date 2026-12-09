@@ -55,6 +55,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private static final String HELD_BACKPACK = "dddddddd-eeee-ffff-1111-222222222222";
     private static final String VIRTUAL_MENU = "eeeeeeee-ffff-1111-2222-333333333333";
     private static final float MODEL = 2200080F;
+    private static final int NUMERIC_FIXTURE_SLOTS = 14;
     private static final int FAR_CHUNK = 512;
     private static final int FAR_BLOCK = FAR_CHUNK << 4;
     private PlayerBackpack heldBackpack;
@@ -462,7 +463,11 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             updated,
             item("BRONZE_INGOT"),
             nestedBundles(modeled(clean, List.of(), true), 4),
-            nestedBundles(modeled(clean, List.of(), true), 5)
+            nestedBundles(modeled(clean, List.of(), true), 5),
+            privateNumericRecord(clean, "danktech2:dank_instance", true),
+            privateNumericRecord(clean, "betterchests:drawer_portable_item_v2", false),
+            bundle(privateNumericRecord(clean, "danktech2:trash_instance", true)),
+            privateNumericRecord(clean, "external:dank_instance", true)
         };
         ItemStack[] after = {
             updated,
@@ -474,8 +479,14 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             updated,
             before[7],
             nestedBundles(modeled(clean, List.of(MODEL), true), 4),
-            before[9]
+            before[9],
+            before[10],
+            before[11],
+            before[12],
+            modeled(before[13], List.of(MODEL), true)
         };
+        require(before.length == NUMERIC_FIXTURE_SLOTS && after.length == before.length,
+                "Numeric fixture slot coverage drifted");
         var near = chest(8, 8).getBlockInventory();
         near.clear();
         for (int slot = 0; slot < before.length; slot++) {
@@ -680,7 +691,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
                 "Numeric setup overwrote a custom mapping");
         var near = chest(8, 8).getBlockInventory();
-        for (int slot = 0; slot < 10; slot++) {
+        for (int slot = 0; slot < NUMERIC_FIXTURE_SLOTS; slot++) {
             require(expected("numeric-before-" + slot).equals(near.getItem(slot)),
                     "Numeric scan or pre-restart confirmation changed slot " + slot);
         }
@@ -705,6 +716,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             require(report.getItemModelReadinessDeferralCounts()
                             .getOrDefault("nested storage depth limit reached", 0L) >= 1L,
                     "Numeric scan silently omitted over-depth nested storage");
+            var reasons = report.getItemModelReadinessDeferralCounts();
+            require(reasons.getOrDefault("DankTech2 private pack or filter requires owner migration", 0L) >= 2L
+                            && reasons.getOrDefault(
+                                    "BetterChests private portable record or display requires owner migration", 0L)
+                                    >= 1L,
+                    "Numeric scan did not explicitly defer the marked private storage fixtures");
         }
     }
 
@@ -722,13 +739,25 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
                 "Numeric migration changed external pack delivery");
         var near = chest(8, 8).getBlockInventory();
-        for (int slot = 0; slot < 10; slot++) {
+        for (int slot = 0; slot < NUMERIC_FIXTURE_SLOTS; slot++) {
             require(expected("numeric-after-" + slot).equals(near.getItem(slot)),
                     "Numeric refresh failed exact metadata/quantity check at slot " + slot);
         }
         verifyNumericNestedChildren(near.getItem(3), near.getItem(4));
         verifyNestedBundleLeaf(near.getItem(8), 4, List.of(MODEL));
         verifyNestedBundleLeaf(near.getItem(9), 5, List.of());
+        // Synthetic owner markers on real native ItemStacks. These are not
+        // actual addon registry records, and prove only the generic guard.
+        for (int slot : List.of(10, 11, 12, 13)) {
+            ItemStack saved = expected("numeric-after-" + slot);
+            ItemStack live = near.getItem(slot);
+            require(saved.getAmount() == live.getAmount()
+                            && saved.getItemMeta().getPersistentDataContainer()
+                                    .equals(live.getItemMeta().getPersistentDataContainer())
+                            && saved.getItemMeta().getCustomModelDataComponent().getFloats()
+                                    .equals(live.getItemMeta().getCustomModelDataComponent().getFloats()),
+                    "Private marker or ordinary lookalike changed unexpectedly at slot " + slot);
+        }
         verifyNumericFrame("near", false);
         verifyNumericFrame("glow", true);
         verifyNumericFrame("custom", false);
@@ -1541,6 +1570,23 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         meta.setItems(List.of(child.clone()));
         item.setItemMeta(meta);
         return item;
+    }
+
+    private ItemStack privateNumericRecord(ItemStack source, String marker, boolean nested) {
+        ItemStack stack = modeled(source, List.of(), true);
+        var meta = stack.getItemMeta();
+        var data = meta.getPersistentDataContainer();
+        if (nested) {
+            var payload = data.getAdapterContext().newPersistentDataContainer();
+            payload.set(key("resourcepackdoctorprobe:quantity"), PersistentDataType.LONG, 9_007_199_254_740_993L);
+            payload.set(key("resourcepackdoctorprobe:opaque"), PersistentDataType.BYTE_ARRAY, new byte[] {1, 7, -1});
+            data.set(key(marker), PersistentDataType.TAG_CONTAINER, payload);
+        } else {
+            data.set(key(marker), PersistentDataType.BYTE_ARRAY, new byte[] {1, 7, -1});
+            data.set(key("betterchests:drawer_portable_count_v2"), PersistentDataType.LONG, 2_140_000_000L);
+        }
+        require(stack.setItemMeta(meta), "Native marker fixture rejected its metadata");
+        return stack;
     }
 
     private ItemStack nestedBundles(ItemStack child, int layers) {

@@ -403,7 +403,7 @@ class TestResourcePackModelExecutor {
                 getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
                     return switch (method.getName()) {
                         case "getHolder" -> owner;
-                            case "getLocation" -> null;
+                        case "getLocation" -> null;
                         case "getSize" -> 1;
                         case "getItem" -> live.get();
                         case "setItem" -> {
