@@ -406,6 +406,71 @@ class InventoryLifecycleSafetyTest {
         assertSame(replacement, controller.getBlockDataFromCache(location));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void bulkRemovalRetiresCachedOwnerBeforeDeferredInventorySave(String scope) throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var oldMenu = data.getBlockMenu();
+        assertNotNull(oldMenu);
+        var item = new ItemStack(Material.DIAMOND, 12);
+        oldMenu.replaceExistingItem(8, item);
+        var oldCompletion = new CompletableFuture<Void>();
+        controller.inventoryCompletion = oldCompletion;
+        var first = controller.saveBlockInventoryAsync(data);
+        assertFalse(first.isDone());
+        int oldSubmissions = controller.inventorySubmissions.size();
+        assertTrue(oldSubmissions > 0);
+        oldMenu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var deferred = controller.saveBlockInventoryAsync(data);
+        assertFalse(deferred.isDone());
+
+        if ("world".equals(scope)) {
+            controller.removeAllDataInWorld(location.getWorld());
+        } else {
+            if ("partial-chunk".equals(scope)) {
+                chunk.setIsDataLoaded(false);
+            }
+            controller.removeAllDataInChunk(location.getChunk());
+        }
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertNull(controller.getBlockDataFromCache(location));
+        assertEquals(2, controller.directDeletes.size());
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var replacementMenu = replacement.getBlockMenu();
+        assertNotNull(replacementMenu);
+        replacementMenu.replaceExistingItem(8, item.clone());
+        var replacementCompletion = new CompletableFuture<Void>();
+        controller.inventoryCompletion = replacementCompletion;
+        var replacementSave = controller.saveBlockInventoryAsync(replacement);
+        assertFalse(replacementSave.isDone());
+
+        oldCompletion.complete(null);
+        first.join();
+        deferred.join();
+        assertFalse(replacementSave.isDone());
+        assertTrue(replacementMenu.isDirty());
+        var writes = controller.inventorySubmissions.subList(
+                oldSubmissions, controller.inventorySubmissions.size());
+        assertEquals(54, writes.size());
+        var items = writes.stream()
+                .filter(submission -> submission.record() != null)
+                .toList();
+        assertEquals(1, items.size(), "Retired deferred emerald must not reach the replacement");
+        var record = items.getFirst().record();
+        assertEquals("8", record.getString(FieldKey.INVENTORY_SLOT));
+        assertEquals(item, ItemStackDataCodec.deserialize((byte[]) record.getValue(FieldKey.INVENTORY_ITEM)));
+
+        replacementCompletion.complete(null);
+        replacementSave.join();
+        int submitted = controller.inventorySubmissions.size();
+        controller.saveBlockInventoryAsync(data).join();
+        controller.saveBlockInventoryAsync(replacement).join();
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertFalse(replacementMenu.isDirty());
+    }
+
     @Test
     void ordinaryEmptyTombstonesStillPreventRepeatedDeletes() throws Exception {
         chunk.removeBlockDataCacheInternal(data.getKey());

@@ -603,11 +603,7 @@ public class BlockDataController extends ADataController {
         // Any already submitted writes precede deletion; a chained save that has
         // not submitted yet must never write into the replacement generation.
         if (removed != null) {
-            synchronized (removed.inventoryPersistenceLock()) {
-                removed.retireInventoryPersistence();
-                invSnapshots.remove(removed.getKey());
-                uncertainInventoryBaselines.remove(removed.getKey());
-            }
+            retireBlockInventoryPersistence(removed);
         }
         // Preserve the existing cache tombstone and record-cascade behavior. Only a
         // private, fully preflighted migration may reach this with its source guard set.
@@ -1577,10 +1573,17 @@ public class BlockDataController extends ADataController {
         checkDestroy();
         requireMutableScope(chunk.getWorld(), chunk);
         var cKey = LocationUtils.getChunkKey(chunk);
-        var cache = loadedChunk.remove(cKey);
+        var cache = loadedChunk.get(cKey);
 
-        if (cache != null && cache.isDataLoaded()) {
-            cache.getAllBlockData().forEach(this::clearBlockCacheAndTasks);
+        if (cache != null) {
+            var owners = cache.getAllBlockData();
+            // A partially loaded chunk can already contain real block owners.
+            // Retire them before dropping the cache, even when chunk loading is incomplete.
+            owners.forEach(this::retireBlockInventoryPersistence);
+            loadedChunk.remove(cKey, cache);
+            if (cache.isDataLoaded()) {
+                owners.forEach(this::clearBlockCacheAndTasks);
+            }
         }
         deleteChunkAndBlockDataDirectly(cKey);
     }
@@ -1598,7 +1601,9 @@ public class BlockDataController extends ADataController {
         // 1. remove block cache
         var loadedBlockData = new HashSet<SlimefunBlockData>();
         for (var chunkData : getAllLoadedChunkData(world)) {
-            loadedBlockData.addAll(chunkData.getAllBlockData());
+            var owners = chunkData.getAllBlockData();
+            owners.forEach(this::retireBlockInventoryPersistence);
+            loadedBlockData.addAll(owners);
             chunkData.removeAllCacheInternal();
         }
 
@@ -2181,6 +2186,14 @@ public class BlockDataController extends ADataController {
         req = new RecordKey(DataScope.CHUNK_DATA);
         req.addCondition(FieldKey.CHUNK, cKey);
         deleteData(req);
+    }
+
+    private void retireBlockInventoryPersistence(SlimefunBlockData blockData) {
+        synchronized (blockData.inventoryPersistenceLock()) {
+            blockData.retireInventoryPersistence();
+            invSnapshots.remove(blockData.getKey());
+            uncertainInventoryBaselines.remove(blockData.getKey());
+        }
     }
 
     private void clearBlockCacheAndTasks(SlimefunBlockData blockData) {
