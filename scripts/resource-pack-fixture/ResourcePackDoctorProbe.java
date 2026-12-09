@@ -460,7 +460,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             numericNestedShulker(modeled(clean, List.of(), true)),
             modeled(item("UNAVAILABLE_ADDON_ID"), List.of(99123F), false),
             updated,
-            item("BRONZE_INGOT")
+            item("BRONZE_INGOT"),
+            nestedBundles(modeled(clean, List.of(), true), 4),
+            nestedBundles(modeled(clean, List.of(), true), 5)
         };
         ItemStack[] after = {
             updated,
@@ -470,7 +472,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             numericNestedShulker(modeled(clean, List.of(MODEL), true)),
             before[5],
             updated,
-            before[7]
+            before[7],
+            nestedBundles(modeled(clean, List.of(MODEL), true), 4),
+            before[9]
         };
         var near = chest(8, 8).getBlockInventory();
         near.clear();
@@ -676,7 +680,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
                 "Numeric setup overwrote a custom mapping");
         var near = chest(8, 8).getBlockInventory();
-        for (int slot = 0; slot < 8; slot++) {
+        for (int slot = 0; slot < 10; slot++) {
             require(expected("numeric-before-" + slot).equals(near.getItem(slot)),
                     "Numeric scan or pre-restart confirmation changed slot " + slot);
         }
@@ -695,8 +699,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         } else {
             require(!Files.exists(Slimefun.instance().getDataFolder().toPath().resolve("resource-pack-doctor.yml")),
                     "Read-only numeric scan saved authorization");
-            require(Slimefun.getItemDoctorService().getLastReport().getItemModelCandidates() >= 6,
+            var report = Slimefun.getItemDoctorService().getLastReport();
+            require(report.getItemModelCandidates() >= 6,
                     "Numeric scan did not identify the known live candidates");
+            require(report.getItemModelReadinessDeferralCounts()
+                            .getOrDefault("nested storage depth limit reached", 0L) >= 1L,
+                    "Numeric scan silently omitted over-depth nested storage");
         }
     }
 
@@ -714,11 +722,13 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
                 "Numeric migration changed external pack delivery");
         var near = chest(8, 8).getBlockInventory();
-        for (int slot = 0; slot < 8; slot++) {
+        for (int slot = 0; slot < 10; slot++) {
             require(expected("numeric-after-" + slot).equals(near.getItem(slot)),
                     "Numeric refresh failed exact metadata/quantity check at slot " + slot);
         }
         verifyNumericNestedChildren(near.getItem(3), near.getItem(4));
+        verifyNestedBundleLeaf(near.getItem(8), 4, List.of(MODEL));
+        verifyNestedBundleLeaf(near.getItem(9), 5, List.of());
         verifyNumericFrame("near", false);
         verifyNumericFrame("glow", true);
         verifyNumericFrame("custom", false);
@@ -1531,6 +1541,32 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         meta.setItems(List.of(child.clone()));
         item.setItemMeta(meta);
         return item;
+    }
+
+    private ItemStack nestedBundles(ItemStack child, int layers) {
+        ItemStack result = child.clone();
+        for (int index = 0; index < layers; index++) {
+            result = bundle(result);
+        }
+        return result;
+    }
+
+    private void verifyNestedBundleLeaf(ItemStack root, int layers, List<Float> floats) {
+        ItemStack leaf = root;
+        for (int index = 0; index < layers; index++) {
+            require(leaf != null && leaf.getItemMeta() instanceof BundleMeta,
+                    "Nested depth fixture lost a bundle at " + index);
+            var children = ((BundleMeta) leaf.getItemMeta()).getItems();
+            require(children.size() == 1, "Nested depth fixture changed bundle contents");
+            leaf = children.getFirst();
+        }
+        require(leaf.getAmount() == 32, "Nested depth fixture changed leaf quantity");
+        var model = leaf.getItemMeta().getCustomModelDataComponent();
+        require(model.getFloats().equals(floats)
+                        && model.getFlags().equals(List.of(true, false))
+                        && model.getStrings().equals(List.of("itemsadder:custom"))
+                        && model.getColors().equals(List.of(Color.RED)),
+                "Nested depth fixture changed an unapproved model lane or omitted a reachable update");
     }
 
     private ItemStack shulker(ItemStack child) {

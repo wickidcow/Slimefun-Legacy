@@ -42,6 +42,7 @@ import org.bukkit.persistence.PersistentDataType;
 final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     static final int MAX_CONTAINER_DEPTH = 4;
+    static final String NESTED_DEPTH_DEFERRED = "nested storage depth limit reached";
     static final NamespacedKey IE2_STORAGE_DISPLAY = new NamespacedKey("infinityexpansion2", "display_item");
     static final NamespacedKey FLUFFY_STORAGE_DISPLAY = new NamespacedKey("fluffymachines", "fluffykey");
     static final NamespacedKey IE2_MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
@@ -118,6 +119,8 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
             if (depth < MAX_CONTAINER_DEPTH) {
                 changed |= inspectNestedItems(item, report, depth + 1);
+            } else if (refresh != null && hasStorageBeyondDepthLimit(item.getItemMeta())) {
+                report.itemModelReadinessDeferred(NESTED_DEPTH_DEFERRED);
             }
             return changed;
         } catch (RuntimeException | LinkageError exception) {
@@ -258,6 +261,15 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                     exception);
             return false;
         }
+    }
+
+    // At the boundary, do not enumerate or materialize additional child
+    // inventories. A container state is conservatively counted even if empty.
+    private static boolean hasStorageBeyondDepthLimit(@Nullable ItemMeta meta) {
+        return (meta instanceof BundleMeta bundle && bundle.hasItems())
+                || (meta instanceof BlockStateMeta blockMeta
+                        && blockMeta.hasBlockState()
+                        && blockMeta.getBlockState() instanceof Container);
     }
 
     private boolean inspectNestedItems(ItemStack item, ItemDoctorReport report, int depth) {

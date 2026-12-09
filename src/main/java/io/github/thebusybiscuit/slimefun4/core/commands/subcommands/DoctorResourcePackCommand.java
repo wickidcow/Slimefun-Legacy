@@ -106,8 +106,12 @@ final class DoctorResourcePackCommand {
         long readiness = result.loaded().getItemModelReadinessDeferrals()
                 + result.persisted().getItemModelReadinessDeferrals();
         if (readiness != 0L) {
+            java.util.Map<String, Long> reasons =
+                    new java.util.TreeMap<>(result.loaded().getItemModelReadinessDeferralCounts());
+            result.persisted().getItemModelReadinessDeferralCounts()
+                    .forEach((reason, count) -> reasons.merge(reason, count, Long::sum));
             DoctorResourcePackCommand.send(sender, "&eInventory readiness deferrals: " + readiness
-                    + " | " + result.loaded().getItemModelReadinessDeferralCounts());
+                    + " | " + reasons);
             DoctorResourcePackCommand.send(sender,
                     "&7Unready cached inventories are protected and are not included in unloaded-row totals.");
         }
@@ -156,15 +160,17 @@ final class DoctorResourcePackCommand {
 
     private static void coverage(CommandSender sender) {
         DoctorResourcePackCommand.send(
-                sender, "&7Covers online inventories/ender chests, loaded containers/drops, all database backpacks,");
+                sender, "&7Visits online inventories/ender chests, loaded containers/drops, and database backpacks.");
         DoctorResourcePackCommand.send(
-                sender,
-                "&7and unloaded Slimefun block/universal inventory rows, including nested bundles/shulkers (depth 4).");
+                sender, "&7Also visits eligible unloaded Slimefun rows and regular/glow item frames.");
         DoctorResourcePackCommand.send(
-                sender, "&eOffline players wait for join; unloaded vanilla containers wait for chunk load.");
+                sender, "&eNested bundles/shulkers: depth 4; deeper storage is not fully inspected.");
         DoctorResourcePackCommand.send(
-                sender,
-                "&eAddon-private storage and unavailable item IDs need their owning addon; this pass is not a full-world wipe.");
+                sender, "&eOffline players wait for join; unloaded vanilla storage/frames wait for normal load.");
+        DoctorResourcePackCommand.send(
+                sender, "&ePrivate bags, shops, addon storage and unavailable IDs require qualified owner adapters.");
+        DoctorResourcePackCommand.send(
+                sender, "&7This pass is not proof that every stored item in the world is updated.");
     }
 
     private static void usage(CommandSender sender) {
