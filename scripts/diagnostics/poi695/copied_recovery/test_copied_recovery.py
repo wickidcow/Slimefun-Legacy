@@ -106,10 +106,18 @@ class RecoveryControls(unittest.TestCase):
             (work / "evidence").mkdir()
             prepared = {"runtime_root": str(work / "runtime"), "run_id": "synthetic",
                 "preparation_receipt_sha256": "0" * 64, "jdk": {"java_path": "/never-executed"}}
-            with patch.object(runner, "verify_inputs"), patch.object(runner.subprocess, "Popen", return_value=child), \
+            with patch.object(runner, "verify_inputs"), \
+                    patch.object(runner.subprocess, "Popen", return_value=child) as launch, \
+                    patch.object(runner.os, "getsid", return_value=child.pid) as session, \
+                    patch.object(runner.os, "getpgid", return_value=child.pid) as group, \
                     patch.object(runner, "log_text", side_effect=RuntimeError("Console exceeded evidence size bound")):
                 result, path = runner.run_phase(work, prepared, "1" * 64, {}, object(), "initial",
                                                 time.monotonic() + 600)
+            self.assertTrue(launch.call_args.kwargs["start_new_session"])
+            session.assert_called_once_with(child.pid)
+            group.assert_called_once_with(child.pid)
+            self.assertEqual(result["process_session_id"], child.pid)
+            self.assertEqual(result["process_group_id"], child.pid)
             self.assertEqual(result["result"], "FAIL")
             self.assertTrue(child.terminated)
             self.assertTrue(result["process_terminated"])
@@ -117,6 +125,55 @@ class RecoveryControls(unittest.TestCase):
             self.assertFalse(result["stop_command_sent"])
             self.assertEqual(child.stdin.writes, [])
             self.assertIn("cleanup_log_error", json.loads(path.read_text()))
+
+    def test_invalid_or_unavailable_launch_witness_stops_before_observation(self):
+        gate = runner.load_log_gate()
+        cases = ((123, 123456789, None, None), (123456789, 123, None, None),
+                 (None, 123456789, PermissionError("session unavailable"), None),
+                 (123456789, None, None, ProcessLookupError("group unavailable")))
+        for session_id, group_id, session_error, group_error in cases:
+            with self.subTest(session=session_id, group=group_id), tempfile.TemporaryDirectory() as temporary:
+                child = Child()
+                work = Path(temporary)
+                (work / "runtime").mkdir()
+                (work / "runtime/server.properties").write_text("server-ip=127.0.0.1\n")
+                (work / "evidence").mkdir()
+                prepared = {"runtime_root": str(work / "runtime"), "run_id": "synthetic",
+                    "preparation_receipt_sha256": "0" * 64, "jdk": {"java_path": "/never-executed"}}
+                with patch.object(runner, "verify_inputs"), \
+                        patch.object(runner.subprocess, "Popen", return_value=child), \
+                        patch.object(runner.os, "getsid", return_value=session_id, side_effect=session_error), \
+                        patch.object(runner.os, "getpgid", return_value=group_id, side_effect=group_error):
+                    result, path = runner.run_phase(work, prepared, "1" * 64, {}, gate, "initial",
+                                                    time.monotonic() + 600)
+                self.assertEqual(result["result"], "FAIL")
+                self.assertEqual(result["failure_stage"], "LAUNCH_WITNESS")
+                self.assertTrue(result["process_terminated"])
+                self.assertTrue(child.terminated)
+                self.assertFalse(result["observation_command_sent"])
+                self.assertFalse(result["stop_command_sent"])
+                self.assertEqual(child.stdin.writes, [])
+                self.assertEqual(json.loads(path.read_text())["process_session_id"], session_id)
+
+    def test_no_child_failure_has_null_launch_witness(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            (work / "runtime").mkdir()
+            (work / "evidence").mkdir()
+            prepared = {"runtime_root": str(work / "runtime"), "run_id": "synthetic",
+                "preparation_receipt_sha256": "0" * 64, "jdk": {"java_path": "/never-executed"}}
+            with patch.object(runner, "verify_inputs", side_effect=RuntimeError("preflight refused")), \
+                    patch.object(runner.subprocess, "Popen") as launch, \
+                    patch.object(runner.os, "getsid") as session, patch.object(runner.os, "getpgid") as group:
+                result, _ = runner.run_phase(work, prepared, "1" * 64, {}, runner.load_log_gate(), "initial",
+                                             time.monotonic() + 600)
+            launch.assert_not_called()
+            session.assert_not_called()
+            group.assert_not_called()
+            self.assertFalse(result["process_started"])
+            self.assertIsNone(result["pid"])
+            self.assertIsNone(result["process_session_id"])
+            self.assertIsNone(result["process_group_id"])
 
     def test_completed_log_rejects_discovery_and_late_poi_errors(self):
         gate = runner.load_log_gate()
@@ -154,7 +211,7 @@ class RecoveryControls(unittest.TestCase):
     def test_restart_refuses_changed_or_mismatched_predecessor_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            for mismatch in ("recorded_hash", "prepared_inputs", "runner"):
+            for mismatch in ("recorded_hash", "prepared_inputs", "runner", "missing_session", "wrong_group"):
                 with self.subTest(mismatch=mismatch):
                     work = base / mismatch
                     work.mkdir()
@@ -163,12 +220,17 @@ class RecoveryControls(unittest.TestCase):
                     inputs_sha = runner.sha(work / "prepared-inputs.json")
                     capture_sha = runner.sha(work / "prepared-capture.json")
                     boot = {"result": "PASS", "run_id": "test", "phase": "initial", "process_started": True,
+                        "pid": 123456789, "process_session_id": 123456789, "process_group_id": 123456789,
                         "process_terminated": True, "process_exit_code": 0, "log_closed": True,
                         "stop_command_sent": True, "forced_kill": False, "process_termination_fallback": False,
                         "prepared_inputs_sha256": "0" * 64 if mismatch == "prepared_inputs" else inputs_sha,
                         "preparation_receipt_sha256": capture_sha,
                         "runner_sha256": "0" * 64 if mismatch == "runner" else runner.sha(runner.__file__),
                         "log_gate_sha256": runner.GATE_SHA256}
+                    if mismatch == "missing_session":
+                        del boot["process_session_id"]
+                    if mismatch == "wrong_group":
+                        boot["process_group_id"] = 123
                     boot_path, disk_path = work / "boot.json", work / "disk.json"
                     boot_path.write_text(json.dumps(boot))
                     disk_path.write_text(json.dumps({"result": "PASS", "run_id": "test", "phase": "initial"}))

@@ -34,8 +34,9 @@ the loopback binding and free port used for the isolated copy.
 ## Invocation and execution limits
 
 The workflow runs only on pushes to
-`diagnostics/poi695-captured-recovery-ddfe` in `wickidcow/Slimefun-Legacy`. It has one
-job with a 25-minute limit, read-only repository/Actions permissions, and
+`diagnostics/poi695-captured-recovery-ddfe-retention` in
+`wickidcow/Slimefun-Legacy`. It has one job with a 25-minute limit,
+read-only repository/Actions permissions, and
 `cancel-in-progress: false`. There is no PR, default-branch, schedule,
 `workflow_run`, or manual-dispatch trigger. The GitHub read token is supplied only
 to the artifact download step.
@@ -62,6 +63,26 @@ before the stopped-world reader verifies the saved block and POI entries. Only
 a complete first-phase pass permits the same copied runtime to restart and repeat
 those checks. The first failure stops the sequence. No POI edits, seed resets,
 generation substitutions, error waivers, or automatic native retries are allowed.
+
+## First hosted observation and retention follow-up
+
+[Run 48365196869](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/48365196869)
+at diagnostic commit `cfbcbe7bc3df766e56f09e4a1c8444c22758b7ff` completed both native
+phases and both stopped-disk observations with PASS. Both server processes exited
+normally with code 0. The overall run remained FAIL because collection refused
+with `Cannot inspect an owner process; collection refused`. That message did not
+identify the process, so its relationship to the test runtime is unresolved.
+[Artifact 16315505211](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/48365196869/artifacts/16315505211)
+preserves 43 reports, logs, and supporting files, but contains no saved region
+files or completed stopped-runtime delta.
+
+The retention follow-up records the actual child process group and session at
+launch and verifies their absence before collection. Ambiguous process identity
+or liveness still refuses collection. It starts from a fresh copy of original
+artifact `16307281549`, with the same native Java, completed-log, and saved-world
+checks. The first run and its evidence remain unchanged. The follow-up must retain
+the changed region bytes for independent inspection; the first run's passes do
+not establish that retention has succeeded.
 
 ## Evidence and interpretation
 

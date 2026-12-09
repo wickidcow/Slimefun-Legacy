@@ -3,7 +3,7 @@ name: Captured Paper 26.3 POI Recovery
 on:
   push:
     branches:
-      - diagnostics/poi695-captured-recovery-ddfe
+      - diagnostics/poi695-captured-recovery-ddfe-retention
 
 # One observational experiment against an immutable, previously failed capture.
 permissions:
@@ -20,7 +20,7 @@ jobs:
     if: >-
       ${{ github.repository == 'wickidcow/Slimefun-Legacy' &&
           github.event_name == 'push' &&
-          github.ref == 'refs/heads/diagnostics/poi695-captured-recovery-ddfe' }}
+          github.ref == 'refs/heads/diagnostics/poi695-captured-recovery-ddfe-retention' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -348,6 +348,48 @@ def prepare_capture(artifact: Path, work: Path, java_home: Path | None = None) -
             raise
 
 
+def _current_process_ids():
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            yield int(entry.name)
+
+
+def _require_server_sessions_ended(witnesses):
+    """Inspect identity only, scoped to the explicitly witnessed server launches."""
+    if not witnesses:
+        return
+    sessions = {session for _, session, _ in witnesses}
+    groups = {group for _, _, group in witnesses}
+    try:
+        for pid in _current_process_ids():
+            require(type(pid) is int and pid > 0, "Invalid enumerated process ID")
+            try:
+                session = os.getsid(pid)
+            except ProcessLookupError:
+                # No tracked membership was observed before this PID vanished.
+                continue
+            except OSError as exc:
+                raise RuntimeError(f"Cannot resolve process session/group identity for PID {pid}") from exc
+            # Unrelated kernel processes can have zero identities. Recorded
+            # server witnesses remain strictly positive and equal their PID.
+            require(type(session) is int and session >= 0,
+                    "Invalid observed process session/group identity")
+            require(session not in sessions,
+                    f"Surviving member of a recorded server session/process group: PID {pid}")
+            try:
+                group = os.getpgid(pid)
+            except ProcessLookupError:
+                # The successfully observed session was unrelated to our server.
+                continue
+            except OSError as exc:
+                raise RuntimeError(f"Cannot resolve process session/group identity for PID {pid}") from exc
+            require(type(group) is int and group >= 0, "Invalid observed process session/group identity")
+            require(group not in groups,
+                    f"Surviving member of a recorded server session/process group: PID {pid}")
+    except OSError as exc:
+        raise RuntimeError("Cannot enumerate process identities; collection refused") from exc
+
+
 def _process_guard(work, receipt_paths):
     runtime = work / "runtime"
     prepared, preparation_hash, _ = read_json(work / "prepared-capture.json")
@@ -359,7 +401,7 @@ def _process_guard(work, receipt_paths):
     require(len(paths) == len(set(paths)) <= 2, "Duplicate/excess process receipts")
     starts = {p.name for p in evidence.glob("started-*.json")}
     boots = {p.name for p in evidence.glob("boot-*.json")}
-    phase_records = {}
+    phase_records, witnesses = {}, []
     if not paths:
         require(not starts and not boots, "Phase evidence exists without a supplied final receipt")
         summary, summary_hash, _ = read_json(evidence / "run-summary.json")
@@ -390,13 +432,18 @@ def _process_guard(work, receipt_paths):
             require(record.get("result") in {"PASS", "FAIL"} and record.get("original_failure_remains") == "FAIL",
                     "Missing recorded outcome/original failure")
             pid = record.get("pid")
+            session, group = record.get("process_session_id"), record.get("process_group_id")
             no_child = record.get("process_started") is False and pid is None
             if no_child:
-                require(record.get("process_exit_code") is None and record["result"] == "FAIL",
+                require(record.get("process_exit_code") is None and record["result"] == "FAIL"
+                        and session is None and group is None,
                         "Invalid no-child failure receipt")
             else:
-                require(type(pid) is int and pid > 0 and type(record.get("process_exit_code")) is int,
+                require(record.get("process_started") is True and type(pid) is int and pid > 0
+                        and type(record.get("process_exit_code")) is int,
                         "Missing terminated PID/exit code")
+                require(type(session) is int and type(group) is int and session == group == pid,
+                        "Server session/group witness does not match its dedicated child PID")
                 try:
                     os.kill(pid, 0)
                 except ProcessLookupError:
@@ -405,6 +452,7 @@ def _process_guard(work, receipt_paths):
                     raise RuntimeError("Recorded PID may still exist; collection refused")
                 else:
                     raise RuntimeError("Recorded PID is still present; collection refused")
+                witnesses.append((pid, session, group))
             console = evidence / f"console-{phase}.log"
             console_hash = None
             if console.exists():
@@ -414,19 +462,9 @@ def _process_guard(work, receipt_paths):
                 require(no_child and record.get("console_sha256") is None, "Missing final console")
             phase_records[phase] = {"receipt_sha256": record_hash["sha256"], "recorded_result": record["result"],
                 "pid": pid, "process_exit_code": record.get("process_exit_code"),
+                "process_session_id": session, "process_group_id": group,
                 "forced_kill": record.get("forced_kill"), "console_sha256": console_hash}
-    for proc in Path("/proc").iterdir():
-        if not proc.name.isdigit() or int(proc.name) == os.getpid():
-            continue
-        try:
-            if proc.stat().st_uid != os.getuid():
-                continue
-            cwd = os.readlink(proc / "cwd")
-        except FileNotFoundError:
-            continue
-        except PermissionError:
-            raise RuntimeError("Cannot inspect an owner process; collection refused")
-        require(cwd != str(runtime) and not cwd.startswith(str(runtime) + "/"), "Active process uses copied runtime")
+    _require_server_sessions_ended(witnesses)
     return {"run_id": run_id, "preparation_receipt_sha256": preparation_hash["sha256"], "phases": phase_records}
 
 

@@ -322,6 +322,15 @@ def wait_exit(proc, seconds):
     return proc.poll() is not None
 
 
+def require_launch_witness(record):
+    pid = record.get("pid")
+    require(type(pid) is int and pid > 0
+            and type(record.get("process_session_id")) is int
+            and type(record.get("process_group_id")) is int
+            and record["process_session_id"] == record["process_group_id"] == pid,
+            "Missing or mismatched server launch session/group witness")
+
+
 def cleanup_process(proc, result):
     """Never queue a console command before the normal startup marker."""
     if proc is None or proc.poll() is not None:
@@ -366,6 +375,7 @@ def run_phase(work, prepared, prepared_sha, expected, gate, phase, deadline, pre
         "preparation_receipt_sha256": prepared["preparation_receipt_sha256"],
         "log_gate_sha256": GATE_SHA256, "original_failure_remains": "FAIL", "predecessor": predecessor,
         "process_started": False, "pid": None, "process_terminated": True, "process_exit_code": None,
+        "process_session_id": None, "process_group_id": None,
         "log_closed": False, "forced_kill": False, "process_termination_fallback": False,
         "startup_done": False, "probe_ready": False, "observation_command_sent": False,
         "stop_command_sent": False}
@@ -381,7 +391,11 @@ def run_phase(work, prepared, prepared_sha, expected, gate, phase, deadline, pre
                 result["stage"] = "STARTUP"
                 proc = subprocess.Popen(command, cwd=runtime, stdin=subprocess.PIPE, stdout=output,
                                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
-                result.update(pid=proc.pid, process_started=True, process_terminated=False)
+                result.update(pid=proc.pid, process_started=True, process_terminated=False, stage="LAUNCH_WITNESS")
+                result["process_session_id"] = os.getsid(proc.pid)
+                result["process_group_id"] = os.getpgid(proc.pid)
+                require_launch_witness(result)
+                result["stage"] = "STARTUP"
                 print(json.dumps({"phase": phase, "stage": "STARTUP", "pid": proc.pid}), flush=True)
                 until = min(time.monotonic() + STARTUP_SECONDS, deadline - CLEANUP_RESERVE_SECONDS)
                 ready_pattern = re.compile(r"POI695_RECOVERY_READY phase=" + re.escape(phase)
@@ -490,6 +504,7 @@ def verify_predecessor(work, prepared, prepared_sha, boot_path, disk_path, gate,
     require(boot["process_started"] and boot["process_terminated"] and boot["process_exit_code"] == 0
             and boot["log_closed"] and boot["stop_command_sent"] and not boot["forced_kill"]
             and not boot["process_termination_fallback"], "Initial process did not stop normally")
+    require_launch_witness(boot)
     require(boot["prepared_inputs_sha256"] == prepared_sha == sha(work / "prepared-inputs.json")
             and boot["preparation_receipt_sha256"] == prepared["preparation_receipt_sha256"]
             == sha(work / "prepared-capture.json"), "Initial capture or experiment identity differs")
