@@ -1,7 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
-import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
@@ -73,55 +73,30 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
      */
     private boolean inspectNumericInventory(Inventory inventory, ItemDoctorReport report, String identity) {
         report.inventoryScanned();
-        boolean changed = false;
-        for (int slot = 0; slot < inventory.getSize(); ++slot) {
-            ItemStack current = inventory.getItem(slot);
-            if (current == null || current.getType().isAir() || current.getAmount() <= 0) continue;
+        // Latch the first observed loss of owner authorization for this inventory
+        // visit. A later positive check must not resume a retired traversal.
+        BooleanSupplier owner = new BooleanSupplier() {
+            private boolean lost;
 
-            ItemStack before = current.clone();
-            ItemStack after = current.clone();
-            ItemDoctorReport staged = new ItemDoctorReport(repair);
-            boolean prepared = inspectItem(after, staged, identity + ":" + slot);
-            boolean attempted = false;
-            boolean applied = false;
-            boolean ownerLost = false;
-            try {
-                if (prepared) {
-                    if (!NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) {
-                        ownerLost = true;
-                    } else {
-                        if (!sameNumericSlot(before, inventory.getItem(slot))
-                                || before.getAmount() != after.getAmount()
-                                || before.getType() != after.getType()) {
-                            throw new IOException("Inventory slot changed before numeric metadata publication");
-                        }
-                        attempted = true;
-                        inventory.setItem(slot, after);
-                        if (!sameNumericSlot(after, inventory.getItem(slot))) {
-                            throw new IOException("Inventory slot rejected repaired metadata");
-                        }
-                        applied = true;
-                        changed = true;
-                    }
+            @Override
+            public boolean getAsBoolean() {
+                if (!lost && !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) {
+                    lost = true;
                 }
-            } catch (IOException | RuntimeException | LinkageError failure) {
-                try {
-                    if (attempted
-                            && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)
-                            && sameNumericSlot(after, inventory.getItem(slot))) {
-                        inventory.setItem(slot, before);
-                        if (!sameNumericSlot(before, inventory.getItem(slot))) {
-                            throw new IOException("Inventory slot restoration could not be verified");
-                        }
-                    }
-                } catch (IOException | RuntimeException | LinkageError rollback) {
-                    failure.addSuppressed(rollback);
-                }
-                report.failure();
-                Slimefun.logger().log(Level.WARNING, "Numeric refresh deferred an inventory slot.", failure);
+                return !lost;
             }
-            report.mergeItemModels(staged, applied);
-            if (ownerLost) break;
+        };
+        if (!owner.getAsBoolean()) return false;
+        int size = inventory.getSize();
+        boolean changed = false;
+        for (int slot = 0; slot < size && owner.getAsBoolean(); slot++) {
+            int index = slot;
+            changed |= inspectOwnedNumericStack(
+                    owner,
+                    () -> inventory.getItem(index),
+                    item -> inventory.setItem(index, item),
+                    report,
+                    identity + ":" + index);
         }
         return changed;
     }
@@ -133,7 +108,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     }
 
     private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
-        return actual != null && expected.equals(actual)
+        return actual != null
+                && expected.equals(actual)
                 && sameNumericMeta(expected.getItemMeta(), actual.getItemMeta(), depth);
     }
 
@@ -153,16 +129,19 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             return second instanceof BundleMeta other
                     && sameNumericContents(bundle.getItems(), other.getItems(), depth + 1);
         }
-        if (first instanceof BlockStateMeta block && block.hasBlockState()
+        if (first instanceof BlockStateMeta block
+                && block.hasBlockState()
                 && block.getBlockState() instanceof Container container) {
-            if (!(second instanceof BlockStateMeta other) || !other.hasBlockState()
+            if (!(second instanceof BlockStateMeta other)
+                    || !other.hasBlockState()
                     || !(other.getBlockState() instanceof Container otherContainer)) return false;
             boolean firstLoot = DoctorPhysicalInventoryAccess.hasAttachedLootTable(container);
             boolean secondLoot = DoctorPhysicalInventoryAccess.hasAttachedLootTable(otherContainer);
             if (firstLoot || secondLoot) return firstLoot == secondLoot;
             return sameNumericContents(
                     Arrays.asList(container.getSnapshotInventory().getContents()),
-                    Arrays.asList(otherContainer.getSnapshotInventory().getContents()), depth + 1);
+                    Arrays.asList(otherContainer.getSnapshotInventory().getContents()),
+                    depth + 1);
         }
         return true;
     }
@@ -173,8 +152,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             ItemStack first = expected.get(slot);
             ItemStack second = actual.get(slot);
             if (isEmptyNumericSlot(first) && isEmptyNumericSlot(second)) continue;
-            if (isEmptyNumericSlot(first) || isEmptyNumericSlot(second)
-                    || !sameNumericSlot(first, second, depth)) return false;
+            if (isEmptyNumericSlot(first) || isEmptyNumericSlot(second) || !sameNumericSlot(first, second, depth))
+                return false;
         }
         return true;
     }
@@ -187,8 +166,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     // channel, configuration, decoration or addon-defined slots.
     private static final int[] CARGO_FILTER_SLOTS = {19, 20, 21, 28, 29, 30, 37, 38, 39};
 
-    private boolean inspectCargoFilter(Inventory inventory, ItemDoctorReport report,
-            NumericRefreshInventoryOwners.CargoFilterOwner owner) {
+    private boolean inspectCargoFilter(
+            Inventory inventory, ItemDoctorReport report, NumericRefreshInventoryOwners.CargoFilterOwner owner) {
         String identity = "BLOCK_INVENTORY:" + owner.data().getKey();
         report.inventoryScanned();
         boolean changed = false;
@@ -210,8 +189,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             boolean attempted = false;
             try {
                 if (prepared) {
-                    if (!owner.stillOwns(inventory, identity) || !sameNumericSlot(before, inventory.getItem(slot))
-                            || before.getAmount() != after.getAmount() || before.getType() != after.getType()) {
+                    if (!owner.stillOwns(inventory, identity)
+                            || !sameNumericSlot(before, inventory.getItem(slot))
+                            || before.getAmount() != after.getAmount()
+                            || before.getType() != after.getType()) {
                         throw new IOException("Cargo filter changed before metadata publication");
                     }
                     if (!invalidated) {
@@ -231,7 +212,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 }
             } catch (IOException | RuntimeException | LinkageError failure) {
                 try {
-                    if (attempted && owner.stillOwns(inventory, identity)
+                    if (attempted
+                            && owner.stillOwns(inventory, identity)
                             && sameNumericSlot(after, inventory.getItem(slot))) {
                         owner.menu().replaceExistingItem(slot, before, false);
                         if (!sameNumericSlot(before, inventory.getItem(slot))) {
@@ -331,7 +313,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         try {
             if (!isNumericRefresh() || !owner.getAsBoolean()) return false;
             ItemStack live = read.get();
-            if (live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
+            if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
             original = live.clone();
             candidate = original.clone();
             if (!inspectItem(candidate, staged, identity)) return false;
@@ -356,7 +338,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                         && sameNumericSlot(candidate, read.get())
                         && owner.getAsBoolean()) {
                     write.accept(original.clone());
-                    if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get())) {
+                    if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get()) || !owner.getAsBoolean()) {
                         throw new IOException("Owned item restoration could not be verified");
                     }
                 }
@@ -391,14 +373,14 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         boolean attempted = false;
         try {
             if (changed) {
-                if (!frame.isValid() || !sameNumericSlot(original, frame.getItem())
+                if (!matchesLiveFrame(frame, original)
                         || original.getAmount() != candidate.getAmount()
                         || original.getType() != candidate.getType()) {
                     throw new IOException("Frame item changed before numeric metadata publication");
                 }
                 attempted = true;
                 frame.setItem(candidate, false);
-                if (!sameNumericSlot(candidate, frame.getItem())) {
+                if (!matchesLiveFrame(frame, candidate)) {
                     throw new IOException("Frame rejected the prepared item metadata");
                 }
                 applied = true;
@@ -407,9 +389,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             // A matching value may have been installed by another integration
             // before our write. Never restore it unless our write was attempted.
             try {
-                if (attempted && frame.isValid() && sameNumericSlot(candidate, frame.getItem())) {
+                if (attempted && matchesLiveFrame(frame, candidate)) {
                     frame.setItem(original, false);
-                    if (!sameNumericSlot(original, frame.getItem())) {
+                    if (!matchesLiveFrame(frame, original)) {
                         throw new IOException("Frame item restoration could not be verified");
                     }
                 }
@@ -420,6 +402,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an item frame.", failure);
         }
         report.mergeItemModels(staged, applied);
+    }
+
+    private static boolean matchesLiveFrame(ItemFrame frame, ItemStack expected) {
+        return frame.isValid() && sameNumericSlot(expected, frame.getItem()) && frame.isValid();
     }
 
     String inventoryIdentity(Inventory inventory) {

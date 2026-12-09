@@ -4,9 +4,9 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestP
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
-import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
@@ -24,19 +24,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Color;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.GlowItemFrame;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.entity.ItemFrame;
-import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
@@ -292,11 +292,10 @@ class TestResourcePackModelExecutor {
     void numericRefreshUpdatesOnlyRecognizedPreviousOrMissingFirstFloat() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         AtomicInteger backups = new AtomicInteger();
-        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
-                (identity, before) -> backups.incrementAndGet(), new ItemModelEnableExecutor(true, plan));
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                true, (identity, before) -> backups.incrementAndGet(), new ItemModelEnableExecutor(true, plan));
         ItemStack legacy = modeled(this.item(), 2305060.0f);
         ItemMeta meta = legacy.getItemMeta();
         CustomModelDataComponent component = meta.getCustomModelDataComponent();
@@ -335,8 +334,7 @@ class TestResourcePackModelExecutor {
         // The slot-write proxy represents an entity-owned inventory, not an
         // arbitrary locationless GUI. Its writes are deliberately controllable.
         var owner = MockBukkit.getMock().addPlayer();
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         for (String mode : List.of("accept", "ignore", "throw-before", "throw-after")) {
             ItemStack original = modeled(this.item(), 2305060.0f);
             AtomicReference<ItemStack> live = new AtomicReference<>(original);
@@ -361,13 +359,20 @@ class TestResourcePackModelExecutor {
                             default -> throw new UnsupportedOperationException(method.getName());
                         };
                     });
-            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true, (identity, backup) -> {
-                Assertions.assertEquals("numeric-test:0", identity);
-                Assertions.assertEquals(List.of(2305060.0f),
-                        live.get().getItemMeta().getCustomModelDataComponent().getFloats());
-                Assertions.assertEquals(original, backup);
-                backups.incrementAndGet();
-            }, new ItemModelEnableExecutor(true, plan));
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    true,
+                    (identity, backup) -> {
+                        Assertions.assertEquals("numeric-test:0", identity);
+                        Assertions.assertEquals(
+                                List.of(2305060.0f),
+                                live.get()
+                                        .getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getFloats());
+                        Assertions.assertEquals(original, backup);
+                        backups.incrementAndGet();
+                    },
+                    new ItemModelEnableExecutor(true, plan));
             ItemDoctorReport report = new ItemDoctorReport(true);
             boolean accepted = mode.equals("accept");
             Assertions.assertEquals(accepted, executor.inspectInventory(inventory, report, "numeric-test"), mode);
@@ -376,13 +381,86 @@ class TestResourcePackModelExecutor {
             Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
             Assertions.assertEquals(accepted ? 1L : 0L, report.getItemModelRepairs(), mode);
             Assertions.assertEquals(accepted ? 0L : 1L, report.getFailures(), mode);
-            Assertions.assertEquals(List.of(accepted ? 2200080.0f : 2305060.0f),
-                    live.get().getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+            Assertions.assertEquals(
+                    List.of(accepted ? 2200080.0f : 2305060.0f),
+                    live.get().getItemMeta().getCustomModelDataComponent().getFloats(),
+                    mode);
             Assertions.assertEquals(32, live.get().getAmount(), mode);
-            Assertions.assertEquals(original.getItemMeta().getPersistentDataContainer(),
-                    live.get().getItemMeta().getPersistentDataContainer(), mode);
-            Assertions.assertEquals(List.of(2305060.0f),
-                    original.getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+            Assertions.assertEquals(
+                    original.getItemMeta().getPersistentDataContainer(),
+                    live.get().getItemMeta().getPersistentDataContainer(),
+                    mode);
+            Assertions.assertEquals(
+                    List.of(2305060.0f),
+                    original.getItemMeta().getCustomModelDataComponent().getFloats(),
+                    mode);
+        }
+    }
+
+    @Test
+    void numericInventoryStopsReadingAndWritingAfterObservedOwnerLoss() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var owner = MockBukkit.getMock().addPlayer();
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of("initial-read", "backup", "prewrite-read", "write", "readback")) {
+            ItemStack original = modeled(this.item(), 2305060.0f);
+            ItemStack expected = modeled(original, 2200080.0f);
+            AtomicReference<ItemStack> live = new AtomicReference<>(original);
+            AtomicBoolean retired = new AtomicBoolean();
+            AtomicInteger lostChecks = new AtomicInteger();
+            AtomicInteger reads = new AtomicInteger();
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                        return switch (method.getName()) {
+                            // Deliberately allow the policy to become positive again.
+                            // The same visit must still stop after its first refusal.
+                            case "getHolder" -> retired.get() && lostChecks.incrementAndGet() == 1 ? null : owner;
+                            case "getLocation" -> null;
+                            case "getSize" -> 2;
+                            case "getItem" -> {
+                                Assertions.assertEquals(0, args[0], mode);
+                                Assertions.assertEquals(0, lostChecks.get(), mode);
+                                int count = reads.incrementAndGet();
+                                if ((mode.equals("initial-read") && count == 1)
+                                        || (mode.equals("prewrite-read") && count == 2)
+                                        || (mode.equals("readback") && count == 3)) retired.set(true);
+                                yield live.get().clone();
+                            }
+                            case "setItem" -> {
+                                Assertions.assertEquals(0, args[0], mode);
+                                Assertions.assertEquals(0, lostChecks.get(), mode);
+                                Assertions.assertEquals(1, writes.incrementAndGet(), mode);
+                                live.set(((ItemStack) args[1]).clone());
+                                if (mode.equals("write")) retired.set(true);
+                                yield null;
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    });
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    true,
+                    (identity, backup) -> {
+                        Assertions.assertEquals("numeric-test:0", identity);
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, backup));
+                        backups.incrementAndGet();
+                        if (mode.equals("backup")) retired.set(true);
+                    },
+                    new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectInventory(inventory, report, "numeric-test"), mode);
+            boolean published = mode.equals("write") || mode.equals("readback");
+            Assertions.assertEquals(1, lostChecks.get(), mode);
+            Assertions.assertEquals(published ? 1 : 0, writes.get(), mode);
+            Assertions.assertEquals(mode.equals("initial-read") ? 0 : 1, backups.get(), mode);
+            Assertions.assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals(), mode);
+            Assertions.assertEquals(mode.equals("initial-read") ? 0L : 1L, report.getItemModelCandidates(), mode);
+            Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
+            Assertions.assertEquals(mode.equals("initial-read") ? 0L : 1L, report.getFailures(), mode);
+            Assertions.assertTrue(
+                    ResourcePackModelExecutor.sameNumericSlot(published ? expected : original, live.get()));
         }
     }
 
@@ -393,8 +471,7 @@ class TestResourcePackModelExecutor {
         // The slot-write proxy represents an entity-owned inventory, not an
         // arbitrary locationless GUI. Its writes are deliberately controllable.
         var owner = MockBukkit.getMock().addPlayer();
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemStack original = modeled(this.item(), 2305060.0f);
         ItemStack replacement = new ItemStack(Material.DIAMOND, 7);
         AtomicReference<ItemStack> live = new AtomicReference<>(original);
@@ -414,8 +491,8 @@ class TestResourcePackModelExecutor {
                         default -> throw new UnsupportedOperationException(method.getName());
                     };
                 });
-        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
-                (identity, backup) -> live.set(replacement), new ItemModelEnableExecutor(true, plan));
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                true, (identity, backup) -> live.set(replacement), new ItemModelEnableExecutor(true, plan));
         ItemDoctorReport report = new ItemDoctorReport(true);
         Assertions.assertFalse(executor.inspectInventory(inventory, report, "numeric-test"));
         Assertions.assertSame(replacement, live.get());
@@ -423,7 +500,8 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(1L, report.getItemModelCandidates());
         Assertions.assertEquals(0L, report.getItemModelRepairs());
         Assertions.assertEquals(1L, report.getFailures());
-        Assertions.assertEquals(List.of(2305060.0f),
+        Assertions.assertEquals(
+                List.of(2305060.0f),
                 original.getItemMeta().getCustomModelDataComponent().getFloats());
     }
 
@@ -431,8 +509,7 @@ class TestResourcePackModelExecutor {
     void numericRefreshDefersUnqualifiedLocationlessInventoriesBeforeReadingOrWriting() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         InventoryHolder foreignHolder = () -> {
             throw new AssertionError("Foreign owner inventory must not be accessed");
         };
@@ -451,8 +528,10 @@ class TestResourcePackModelExecutor {
                                 }
                             };
                         });
-                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(repair,
-                        (identity, backup) -> backups.incrementAndGet(), new ItemModelEnableExecutor(repair, plan));
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                        repair,
+                        (identity, backup) -> backups.incrementAndGet(),
+                        new ItemModelEnableExecutor(repair, plan));
                 ItemDoctorReport report = new ItemDoctorReport(repair);
                 // A plausible-looking identity string is not owner authorization.
                 Assertions.assertFalse(executor.inspectInventory(inventory, report, "player:unverified:inventory"));
@@ -469,10 +548,18 @@ class TestResourcePackModelExecutor {
     void ownedNumericStackPublishesOnlyVerifiedChangesAndPreservesForeignReplacements() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
-        for (String mode : List.of("accept", "preview", "ignore", "throw-before", "throw-after",
-                "foreign-before", "matching-before", "foreign-after", "owner-retired", "owner-lost-after")) {
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of(
+                "accept",
+                "preview",
+                "ignore",
+                "throw-before",
+                "throw-after",
+                "foreign-before",
+                "matching-before",
+                "foreign-after",
+                "owner-retired",
+                "owner-lost-after")) {
             ItemStack original = modeled(this.item(), 2305060.0f);
             ItemStack replacement = new ItemStack(Material.DIAMOND, 7);
             ItemStack matching = modeled(original, 2200080.0f);
@@ -481,32 +568,43 @@ class TestResourcePackModelExecutor {
             AtomicInteger writes = new AtomicInteger();
             AtomicInteger backups = new AtomicInteger();
             boolean repair = !mode.equals("preview");
-            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(repair, (identity, backup) -> {
-                Assertions.assertEquals("owned-test", identity);
-                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, backup));
-                backups.incrementAndGet();
-                if (mode.equals("foreign-before")) live.set(replacement);
-                if (mode.equals("matching-before")) live.set(matching);
-                if (mode.equals("owner-retired")) owned.set(false);
-            }, new ItemModelEnableExecutor(repair, plan));
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    repair,
+                    (identity, backup) -> {
+                        Assertions.assertEquals("owned-test", identity);
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, backup));
+                        backups.incrementAndGet();
+                        if (mode.equals("foreign-before")) live.set(replacement);
+                        if (mode.equals("matching-before")) live.set(matching);
+                        if (mode.equals("owner-retired")) owned.set(false);
+                    },
+                    new ItemModelEnableExecutor(repair, plan));
             ItemDoctorReport report = new ItemDoctorReport(repair);
             boolean accepted = mode.equals("accept");
-            Assertions.assertEquals(accepted,
-                    executor.inspectOwnedNumericStack(owned::get, live::get, candidate -> {
-                        int attempt = writes.incrementAndGet();
-                        if (mode.equals("throw-before")) throw new IllegalStateException("rejected");
-                        if (!mode.equals("ignore")) live.set(candidate);
-                        if (attempt == 1 && mode.equals("throw-after")) {
-                            throw new IllegalStateException("installed, then rejected");
-                        }
-                        if (mode.equals("foreign-after")) live.set(replacement);
-                        if (mode.equals("owner-lost-after")) owned.set(false);
-                    }, report, "owned-test"), mode);
-            int expectedWrites = switch (mode) {
-                case "preview", "foreign-before", "matching-before", "owner-retired" -> 0;
-                case "throw-after" -> 2;
-                default -> 1;
-            };
+            Assertions.assertEquals(
+                    accepted,
+                    executor.inspectOwnedNumericStack(
+                            owned::get,
+                            live::get,
+                            candidate -> {
+                                int attempt = writes.incrementAndGet();
+                                if (mode.equals("throw-before")) throw new IllegalStateException("rejected");
+                                if (!mode.equals("ignore")) live.set(candidate);
+                                if (attempt == 1 && mode.equals("throw-after")) {
+                                    throw new IllegalStateException("installed, then rejected");
+                                }
+                                if (mode.equals("foreign-after")) live.set(replacement);
+                                if (mode.equals("owner-lost-after")) owned.set(false);
+                            },
+                            report,
+                            "owned-test"),
+                    mode);
+            int expectedWrites =
+                    switch (mode) {
+                        case "preview", "foreign-before", "matching-before", "owner-retired" -> 0;
+                        case "throw-after" -> 2;
+                        default -> 1;
+                    };
             Assertions.assertEquals(expectedWrites, writes.get(), mode);
             Assertions.assertEquals(repair ? 1 : 0, backups.get(), mode);
             Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
@@ -520,8 +618,10 @@ class TestResourcePackModelExecutor {
                 ItemStack expected = accepted || mode.equals("owner-lost-after") ? matching : original;
                 Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, live.get()), mode);
             }
-            Assertions.assertEquals(List.of(2305060.0f),
-                    original.getItemMeta().getCustomModelDataComponent().getFloats(), mode);
+            Assertions.assertEquals(
+                    List.of(2305060.0f),
+                    original.getItemMeta().getCustomModelDataComponent().getFloats(),
+                    mode);
         }
     }
 
@@ -578,12 +678,16 @@ class TestResourcePackModelExecutor {
                     return ignore;
                 }
             };
-            Assertions.assertThrows(IllegalStateException.class,
+            Assertions.assertThrows(
+                    IllegalStateException.class,
                     () -> ItemModelEnableExecutor.publishNumericNestedMeta(rejected, expected));
-            Assertions.assertEquals(3, ((BundleMeta) rejected.getItemMeta()).getItems().getFirst().getAmount());
+            Assertions.assertEquals(
+                    3,
+                    ((BundleMeta) rejected.getItemMeta()).getItems().getFirst().getAmount());
         }
         ItemModelEnableExecutor.publishNumericNestedMeta(bundle, expected);
-        Assertions.assertEquals(5, ((BundleMeta) bundle.getItemMeta()).getItems().getFirst().getAmount());
+        Assertions.assertEquals(
+                5, ((BundleMeta) bundle.getItemMeta()).getItems().getFirst().getAmount());
     }
 
     @Test
@@ -607,8 +711,10 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(2596, plan.targets().size());
         Assertions.assertEquals(106, plan.previous().size());
         Assertions.assertEquals(2302210, plan.targets().get("IE_INFINITY_SWORD").intValue());
-        Assertions.assertEquals(2201900, plan.targets().get("SUPREME_SWORD_SUPREME").intValue());
-        Assertions.assertEquals(2305143, plan.previous().get("IE_INFINITY_SWORD").intValue());
+        Assertions.assertEquals(
+                2201900, plan.targets().get("SUPREME_SWORD_SUPREME").intValue());
+        Assertions.assertEquals(
+                2305143, plan.previous().get("IE_INFINITY_SWORD").intValue());
         Assertions.assertTrue(plan.isPrevious("IE_INFINITY_SWORD", 2305143.0f));
         Assertions.assertFalse(plan.isPrevious("IE_INFINITY_SWORD", 2305144.0f));
         Assertions.assertFalse(plan.isPrevious("SUPREME_SWORD_SUPREME", 2305143.0f));
@@ -623,8 +729,15 @@ class TestResourcePackModelExecutor {
     @Test
     void bundledNumericRefreshPlanPreservesHotbarPetMappingsAndCustomOverrides() throws IOException {
         NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
-        Map<String, Integer> pets = Map.of("HOTBAR_PET_BED", 2310100, "HOTBAR_PET_COPPER_GOLEM", 2310162,
-                "HOTBAR_PET_BREEZE", 2310164, "HOTBAR_PET_NAUTILUS", 2310166);
+        Map<String, Integer> pets = Map.of(
+                "HOTBAR_PET_BED",
+                2310100,
+                "HOTBAR_PET_COPPER_GOLEM",
+                2310162,
+                "HOTBAR_PET_BREEZE",
+                2310164,
+                "HOTBAR_PET_NAUTILUS",
+                2310166);
         for (var entry : pets.entrySet()) {
             String id = entry.getKey();
             int target = entry.getValue();
@@ -665,19 +778,21 @@ class TestResourcePackModelExecutor {
 
     @Test
     void numericRefreshScanAndRestartBarrierNeverRewrite() {
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemStack item = modeled(this.item(), 2305060.0f);
         ItemStack before = item.clone();
         this.mappings.setValue(ID, (Object) 2305060);
         ItemDoctorReport scan = new ItemDoctorReport(false);
-        ResourcePackModelExecutor preview = new ResourcePackModelExecutor(false,
-                (identity, original) -> Assertions.fail("Scan wrote backup"), new ItemModelEnableExecutor(false, plan));
+        ResourcePackModelExecutor preview = new ResourcePackModelExecutor(
+                false,
+                (identity, original) -> Assertions.fail("Scan wrote backup"),
+                new ItemModelEnableExecutor(false, plan));
         Assertions.assertFalse(preview.inspectItem(item, scan));
         Assertions.assertEquals(1L, scan.getItemModelCandidates());
         Assertions.assertEquals(before, item);
         this.mappings.setValue(ID, (Object) 2200080);
-        ResourcePackModelExecutor repair = new ResourcePackModelExecutor(true,
+        ResourcePackModelExecutor repair = new ResourcePackModelExecutor(
+                true,
                 (identity, original) -> Assertions.fail("Stale template must not be changed"),
                 new ItemModelEnableExecutor(true, plan));
         ItemDoctorReport report = new ItemDoctorReport(true);
@@ -692,15 +807,18 @@ class TestResourcePackModelExecutor {
         this.mappings.setValue("MY_ADDON_ITEM", (Object) 654321);
         var targets = Map.of(ID, 2200080);
         var previous = Map.of(ID, 2305060);
-        Assertions.assertEquals(1, Slimefun.getItemTextureService()
-                .refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(
+                1,
+                Slimefun.getItemTextureService().refreshHostedPackMappingsChecked(this.directory, targets, previous));
         Assertions.assertEquals(2200080, this.mappings.getInt(ID));
         Assertions.assertEquals(654321, this.mappings.getInt("MY_ADDON_ITEM"));
-        Assertions.assertEquals(0, Slimefun.getItemTextureService()
-                .refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(
+                0,
+                Slimefun.getItemTextureService().refreshHostedPackMappingsChecked(this.directory, targets, previous));
         this.mappings.setValue(ID, (Object) 99123);
-        Assertions.assertEquals(0, Slimefun.getItemTextureService()
-                .refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(
+                0,
+                Slimefun.getItemTextureService().refreshHostedPackMappingsChecked(this.directory, targets, previous));
         Assertions.assertEquals(99123, this.mappings.getInt(ID));
     }
 
@@ -708,14 +826,20 @@ class TestResourcePackModelExecutor {
     void numericRefreshDefersPrivatePortableMarkersEvenWhenMalformedOrMissingSlimefunId() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         Map<String, List<String>> keys = Map.of(
                 "danktech2", List.of("dank_instance", "trash_instance"),
-                "betterchests", List.of("drawer_portable_item_v2", "drawer_portable_count_v2",
-                        "item", "stored", "display", "empty"));
+                "betterchests",
+                        List.of(
+                                "drawer_portable_item_v2",
+                                "drawer_portable_count_v2",
+                                "item",
+                                "stored",
+                                "display",
+                                "empty"));
         for (boolean repair : List.of(false, true)) {
-            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(repair,
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    repair,
                     (identity, before) -> Assertions.fail("Private record must not be journaled as an ordinary item"),
                     new ItemModelEnableExecutor(repair, plan));
             for (var entry : keys.entrySet()) {
@@ -723,12 +847,12 @@ class TestResourcePackModelExecutor {
                         ? "DankTech2 private pack or filter requires owner migration"
                         : "BetterChests private portable record or display requires owner migration";
                 for (String key : entry.getValue()) {
-                    for (ItemStack item : List.of(modeled(this.item(), 2305060.0f),
-                            new ItemStack(Material.IRON_INGOT, 3))) {
+                    for (ItemStack item :
+                            List.of(modeled(this.item(), 2305060.0f), new ItemStack(Material.IRON_INGOT, 3))) {
                         ItemMeta meta = item.getItemMeta();
                         // Deliberately invalid type; key presence is enough to defer.
-                        meta.getPersistentDataContainer().set(
-                                new NamespacedKey(entry.getKey(), key), PersistentDataType.STRING, "opaque");
+                        meta.getPersistentDataContainer()
+                                .set(new NamespacedKey(entry.getKey(), key), PersistentDataType.STRING, "opaque");
                         item.setItemMeta(meta);
                         ItemStack before = item.clone();
                         ItemDoctorReport report = new ItemDoctorReport(repair);
@@ -748,11 +872,11 @@ class TestResourcePackModelExecutor {
     void numericRefreshDoesNotDeferUnrelatedKeysWithSimilarNames() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemStack item = modeled(this.item(), 2305060.0f);
         ItemMeta meta = item.getItemMeta();
-        for (NamespacedKey key : List.of(new NamespacedKey("external", "dank_instance"),
+        for (NamespacedKey key : List.of(
+                new NamespacedKey("external", "dank_instance"),
                 new NamespacedKey("danktech2", "dank_instance_other"),
                 new NamespacedKey("betterchests", "display_other"),
                 new NamespacedKey("external", "stored"))) {
@@ -761,8 +885,8 @@ class TestResourcePackModelExecutor {
         item.setItemMeta(meta);
         ItemStack expected = modeled(item, 2200080.0f);
         ItemDoctorReport report = new ItemDoctorReport(true);
-        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
-                (identity, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        ResourcePackModelExecutor executor =
+                new ResourcePackModelExecutor(true, (identity, before) -> {}, new ItemModelEnableExecutor(true, plan));
         Assertions.assertTrue(executor.inspectItem(item, report));
         Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, item));
         Assertions.assertEquals(0L, report.getItemModelReadinessDeferrals());
@@ -773,15 +897,15 @@ class TestResourcePackModelExecutor {
     void numericRefreshNeverWritesIe2PrivateDisplayTemplateDirectly() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemStack item = modeled(this.item(), 2305060.0f);
         ItemMeta meta = item.getItemMeta();
-        meta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY,
-                PersistentDataType.BYTE, (byte) 42);
+        meta.getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, (byte) 42);
         item.setItemMeta(meta);
         ItemStack original = item.clone();
-        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                true,
                 (identity, before) -> Assertions.fail("Private storage slot needs the owning adapter"),
                 new ItemModelEnableExecutor(true, plan));
         ItemDoctorReport report = new ItemDoctorReport(true);
@@ -793,17 +917,17 @@ class TestResourcePackModelExecutor {
 
     @Test
     void ie2ZeroReservePreparationCannotInventAnIdentityOrTouchAnEmptyOwner() {
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
         Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(null, null, models));
-        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
-                new ItemStack[] {null, null}, null, models));
+        Assertions.assertNull(
+                ResourcePackDoctorService.prepareIe2ZeroReserveSlots(new ItemStack[] {null, null}, null, models));
         Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
                 new ItemStack[] {new ItemStack(Material.BARRIER), null, null}, null, models));
         Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
                 new ItemStack[] {null, null, new ItemStack(Material.DIAMOND)},
-                new ItemStack(Material.DIAMOND, 2), models));
+                new ItemStack(Material.DIAMOND, 2),
+                models));
         ItemStack icon = new ItemStack(Material.BARRIER);
         ItemStack output = new ItemStack(Material.DIAMOND, 7);
         ItemStack[] prepared = ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
@@ -821,18 +945,17 @@ class TestResourcePackModelExecutor {
     void numericRefreshProtectsFluffyPrivateMarkerAndRejectsUnqualifiedBarrelGroups() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
         ItemStack encoded = modeled(this.item(), 2305060.0f);
         encoded.setAmount(1);
         ItemMeta meta = encoded.getItemMeta();
-        meta.getPersistentDataContainer().set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY,
-                PersistentDataType.INTEGER, 1);
+        meta.getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, 1);
         encoded.setItemMeta(meta);
         ItemStack original = encoded.clone();
-        ResourcePackModelExecutor generic = new ResourcePackModelExecutor(true,
-                (identity, before) -> Assertions.fail("Private Barrel template requires its owner"), models);
+        ResourcePackModelExecutor generic = new ResourcePackModelExecutor(
+                true, (identity, before) -> Assertions.fail("Private Barrel template requires its owner"), models);
         ItemDoctorReport report = new ItemDoctorReport(true);
         Assertions.assertFalse(generic.inspectItem(encoded, report));
         Assertions.assertEquals(original, encoded);
@@ -846,8 +969,8 @@ class TestResourcePackModelExecutor {
                 new ItemStack[] {null, null, null, new ItemStack(Material.DIRT), null}, 10, models));
         ItemStack badMarker = encoded.clone();
         ItemMeta wrong = badMarker.getItemMeta();
-        wrong.getPersistentDataContainer().set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY,
-                PersistentDataType.INTEGER, 2);
+        wrong.getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, 2);
         badMarker.setItemMeta(wrong);
         Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
                 new ItemStack[] {badMarker, null, null, null, null}, 10, models));
@@ -866,20 +989,26 @@ class TestResourcePackModelExecutor {
         this.registerCardTemplate(cow, "cow", 2302106.0f);
         this.registerCardTemplate(sheep, "sheep", 2302126.0f);
         NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(generic, 2303000, cow, 2302106, sheep, 2302126),
-                Map.of(cow, 2305210, sheep, 2305211), "test");
-        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true, (identity, before) -> {},
-                new ItemModelEnableExecutor(true, plan));
+                Map.of(generic, 2303000, cow, 2302106, sheep, 2302126), Map.of(cow, 2305210, sheep, 2305211), "test");
+        ResourcePackModelExecutor executor =
+                new ResourcePackModelExecutor(true, (identity, before) -> {}, new ItemModelEnableExecutor(true, plan));
         for (float prior : List.of(2305210.0f, 2303000.0f)) {
             ItemStack item = card(generic, "cow", prior);
             ItemDoctorReport report = new ItemDoctorReport(true);
-            Assertions.assertTrue(executor.inspectItem(item, report),
-                    () -> "Mob card " + prior + ": candidates=" + report.getItemModelCandidates()
-                            + ", conflicts=" + report.getItemModelConflicts() + ", failures=" + report.getFailures());
-            Assertions.assertEquals(List.of(2302106.0f), item.getItemMeta().getCustomModelDataComponent().getFloats());
-            Assertions.assertEquals(generic, Slimefun.getItemDataService().getItemData(item).orElseThrow());
-            Assertions.assertEquals("cow", item.getItemMeta().getPersistentDataContainer()
-                    .get(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.STRING));
+            Assertions.assertTrue(
+                    executor.inspectItem(item, report),
+                    () -> "Mob card " + prior + ": candidates=" + report.getItemModelCandidates() + ", conflicts="
+                            + report.getItemModelConflicts() + ", failures=" + report.getFailures());
+            Assertions.assertEquals(
+                    List.of(2302106.0f),
+                    item.getItemMeta().getCustomModelDataComponent().getFloats());
+            Assertions.assertEquals(
+                    generic, Slimefun.getItemDataService().getItemData(item).orElseThrow());
+            Assertions.assertEquals(
+                    "cow",
+                    item.getItemMeta()
+                            .getPersistentDataContainer()
+                            .get(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.STRING));
             Assertions.assertEquals(16, item.getAmount());
             Assertions.assertFalse(executor.inspectItem(item, report));
         }
@@ -915,8 +1044,7 @@ class TestResourcePackModelExecutor {
     void numericRefreshIncludesNormalAndGlowFramesWithoutChangingEntityProperties() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
             ItemStack old = modeled(this.item(), 2305060.0f);
             old.setAmount(1);
@@ -924,8 +1052,8 @@ class TestResourcePackModelExecutor {
             AtomicInteger writes = new AtomicInteger();
             AtomicInteger backups = new AtomicInteger();
             UUID id = UUID.randomUUID();
-            ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(type.getClassLoader(),
-                    new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
+            ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(
+                    type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
                         case "isValid" -> true;
                         case "getUniqueId" -> id;
                         case "getItem" -> live.get().clone();
@@ -938,26 +1066,35 @@ class TestResourcePackModelExecutor {
                         }
                         default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
                     });
-            ResourcePackModelExecutor scan = new ResourcePackModelExecutor(false,
+            ResourcePackModelExecutor scan = new ResourcePackModelExecutor(
+                    false,
                     (identity, before) -> Assertions.fail("Frame scan wrote backup"),
                     new ItemModelEnableExecutor(false, plan));
             ItemDoctorReport preview = new ItemDoctorReport(false);
             scan.inspectFrame(frame, preview);
             Assertions.assertEquals(1L, preview.getItemModelCandidates());
             Assertions.assertEquals(0, writes.get());
-            ResourcePackModelExecutor repair = new ResourcePackModelExecutor(true, (identity, before) -> {
-                Assertions.assertEquals("frame:" + id, identity);
-                Assertions.assertEquals(List.of(2305060.0f),
-                        before.getItemMeta().getCustomModelDataComponent().getFloats());
-                Assertions.assertEquals(0, writes.get());
-                backups.incrementAndGet();
-            }, new ItemModelEnableExecutor(true, plan));
+            ResourcePackModelExecutor repair = new ResourcePackModelExecutor(
+                    true,
+                    (identity, before) -> {
+                        Assertions.assertEquals("frame:" + id, identity);
+                        Assertions.assertEquals(
+                                List.of(2305060.0f),
+                                before.getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getFloats());
+                        Assertions.assertEquals(0, writes.get());
+                        backups.incrementAndGet();
+                    },
+                    new ItemModelEnableExecutor(true, plan));
             ItemDoctorReport report = new ItemDoctorReport(true);
             repair.inspectFrame(frame, report);
-            Assertions.assertEquals(List.of(2200080.0f),
+            Assertions.assertEquals(
+                    List.of(2200080.0f),
                     live.get().getItemMeta().getCustomModelDataComponent().getFloats());
             Assertions.assertEquals(1, live.get().getAmount());
-            Assertions.assertEquals(old.getItemMeta().getPersistentDataContainer(),
+            Assertions.assertEquals(
+                    old.getItemMeta().getPersistentDataContainer(),
                     live.get().getItemMeta().getPersistentDataContainer());
             Assertions.assertEquals(1L, report.getItemModelRepairs());
             repair.inspectFrame(frame, report);
@@ -970,22 +1107,35 @@ class TestResourcePackModelExecutor {
     void numericFrameRollbackRequiresAnAttemptedWriteAndVerifiedRestoration() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);
-        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
-                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
-            for (String mode : List.of("replaced-before-write", "ignore", "throw-before", "throw-after")) {
+            for (String mode : List.of(
+                    "replaced-before-write",
+                    "ignore",
+                    "throw-before",
+                    "throw-after",
+                    "invalidate-write",
+                    "invalidate-readback")) {
                 ItemStack original = modeled(this.item(), 2305060.0f);
                 original.setAmount(1);
                 ItemStack expected = modeled(original, 2200080.0f);
                 AtomicReference<ItemStack> live = new AtomicReference<>(original);
                 AtomicInteger writes = new AtomicInteger();
                 AtomicInteger backups = new AtomicInteger();
+                AtomicBoolean valid = new AtomicBoolean(true);
                 UUID id = UUID.randomUUID();
-                ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(type.getClassLoader(),
-                        new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
-                            case "isValid" -> true;
+                ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(
+                        type.getClassLoader(),
+                        new Class<?>[] {type},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "isValid" -> valid.get();
                             case "getUniqueId" -> id;
-                            case "getItem" -> live.get().clone();
+                            case "getItem" -> {
+                                if (mode.equals("invalidate-readback") && writes.get() == 1) {
+                                    valid.set(false);
+                                }
+                                yield live.get().clone();
+                            }
                             case "setItem" -> {
                                 Assertions.assertEquals(2, args.length);
                                 Assertions.assertEquals(false, args[1]);
@@ -996,6 +1146,9 @@ class TestResourcePackModelExecutor {
                                 if (!mode.equals("ignore")) {
                                     live.set(((ItemStack) args[0]).clone());
                                 }
+                                if (mode.equals("invalidate-write")) {
+                                    valid.set(false);
+                                }
                                 if (mode.equals("throw-after") && attempt == 1) {
                                     throw new IllegalStateException("installed, then rejected");
                                 }
@@ -1003,32 +1156,44 @@ class TestResourcePackModelExecutor {
                             }
                             default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
                         });
-                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true, (identity, before) -> {
-                    Assertions.assertEquals("frame:" + id, identity);
-                    Assertions.assertEquals(original, before);
-                    backups.incrementAndGet();
-                    if (mode.equals("replaced-before-write")) {
-                        live.set(expected.clone());
-                    }
-                }, new ItemModelEnableExecutor(true, plan));
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                        true,
+                        (identity, before) -> {
+                            Assertions.assertEquals("frame:" + id, identity);
+                            Assertions.assertEquals(original, before);
+                            backups.incrementAndGet();
+                            if (mode.equals("replaced-before-write")) {
+                                live.set(expected.clone());
+                            }
+                        },
+                        new ItemModelEnableExecutor(true, plan));
                 ItemDoctorReport report = new ItemDoctorReport(true);
                 executor.inspectFrame(frame, report);
                 Assertions.assertEquals(1, backups.get(), mode);
-                int expectedWrites = switch (mode) {
-                    case "replaced-before-write" -> 0;
-                    case "throw-after" -> 2;
-                    default -> 1;
-                };
+                int expectedWrites =
+                        switch (mode) {
+                            case "replaced-before-write" -> 0;
+                            case "throw-after" -> 2;
+                            default -> 1;
+                        };
                 Assertions.assertEquals(expectedWrites, writes.get(), mode);
                 Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
                 Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
                 Assertions.assertEquals(1L, report.getFailures(), mode);
-                ItemStack finalExpected = mode.equals("replaced-before-write") ? expected : original;
+                ItemStack finalExpected =
+                        mode.equals("replaced-before-write") || mode.startsWith("invalidate-") ? expected : original;
                 Assertions.assertEquals(finalExpected, live.get(), mode);
-                Assertions.assertEquals(finalExpected.getItemMeta().getCustomModelDataComponent().getFloats(),
-                        live.get().getItemMeta().getCustomModelDataComponent().getFloats(), mode);
-                Assertions.assertEquals(original.getItemMeta().getPersistentDataContainer(),
-                        live.get().getItemMeta().getPersistentDataContainer(), mode);
+                Assertions.assertEquals(
+                        finalExpected
+                                .getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getFloats(),
+                        live.get().getItemMeta().getCustomModelDataComponent().getFloats(),
+                        mode);
+                Assertions.assertEquals(
+                        original.getItemMeta().getPersistentDataContainer(),
+                        live.get().getItemMeta().getPersistentDataContainer(),
+                        mode);
                 Assertions.assertEquals(1, live.get().getAmount(), mode);
             }
         }
@@ -1047,15 +1212,19 @@ class TestResourcePackModelExecutor {
 
     private void registerCardTemplate(String id, String mob, float model) throws Exception {
         ItemStack template = card(id, mob, model);
-        SlimefunItem definition = new SlimefunItem(
-                new ItemGroup(new NamespacedKey((Plugin) this.plugin, "doctor_card_test"),
-                        new ItemStack(Material.CHEST)),
-                new SlimefunItemStack(id, template), RecipeType.NULL, new ItemStack[9]) {
-            @Override
-            public ItemStack getItem() {
-                return template;
-            }
-        };
+        SlimefunItem definition =
+                new SlimefunItem(
+                        new ItemGroup(
+                                new NamespacedKey((Plugin) this.plugin, "doctor_card_test"),
+                                new ItemStack(Material.CHEST)),
+                        new SlimefunItemStack(id, template),
+                        RecipeType.NULL,
+                        new ItemStack[9]) {
+                    @Override
+                    public ItemStack getItem() {
+                        return template;
+                    }
+                };
         setDefinitionState(definition, ItemState.ENABLED);
         Slimefun.getRegistry().getSlimefunItemIds().put(id, definition);
         Assertions.assertEquals(ItemState.ENABLED, definition.getState());

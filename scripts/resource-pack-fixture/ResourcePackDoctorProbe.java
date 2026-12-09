@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import net.kyori.adventure.text.Component;
@@ -607,8 +608,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Class<? extends ItemFrame> frameType = glow ? GlowItemFrame.class : ItemFrame.class;
         ItemFrame frame = world.spawn(location, frameType, entity -> {
             entity.setFacingDirection(BlockFace.SOUTH, true);
-            entity.setFixed(true);
-            entity.setVisible(false);
+            // Keep one ordinary, visible frame as a positive control alongside fixed/invisible frames.
+            entity.setFixed(!"near".equals(name));
+            entity.setVisible("near".equals(name));
             entity.setGlowing(glow);
             entity.setRotation(Rotation.CLOCKWISE_45);
             entity.setItemDropChance(0.25F);
@@ -626,6 +628,15 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         save("numeric-frame-" + name + "-before", frame.getItem());
         Files.writeString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid"),
                 frame.getUniqueId().toString());
+        Files.writeString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".attachment"),
+                frameAttachment(frame));
+    }
+
+    private static String frameAttachment(ItemFrame frame) {
+        Location location = frame.getLocation();
+        return location.getWorld().getUID() + "|" + Double.toHexString(location.getX()) + "|"
+                + Double.toHexString(location.getY()) + "|" + Double.toHexString(location.getZ()) + "|"
+                + frame.getAttachedFace().name();
     }
 
     private void verifyNumericFrame(String name, boolean glow) throws Exception {
@@ -640,6 +651,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Frame must remain present on its owner region");
         ItemFrame frame = (ItemFrame) entity;
         boolean custom = "custom".equals(name);
+        boolean ordinary = "near".equals(name);
+        require(frame.isValid() && !frame.isDead() && id.equals(frame.getUniqueId()),
+                "Frame no longer has its original live identity: " + name);
+        require(Files.readString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".attachment"))
+                        .equals(frameAttachment(frame)),
+                "Frame world, exact position or attached face changed: " + name);
         ItemStack original = expected("numeric-frame-" + name + "-before");
         ItemStack expected = refreshed && !custom ? expected("clean-0") : original;
         expected.setAmount(1);
@@ -653,7 +670,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         && expected.getItemMeta().getCustomModelDataComponent().getColors()
                                 .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getColors()),
                 "Frame model refresh did not preserve exact stack " + name);
-        require((frame instanceof GlowItemFrame) == glow && frame.isFixed() && !frame.isVisible()
+        require((frame instanceof GlowItemFrame) == glow && frame.isFixed() == !ordinary
+                        && frame.isVisible() == ordinary
                         && frame.isGlowing() == glow && frame.getRotation() == Rotation.CLOCKWISE_45
                         && frame.getFacing() == BlockFace.SOUTH
                         && Float.compare(frame.getItemDropChance(), 0.25F) == 0
@@ -663,7 +681,11 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                                 key("resourcepackdoctorprobe:lock-owner"), PersistentDataType.STRING))
                         && Arrays.equals(new byte[] {1, 7, -1}, frame.getPersistentDataContainer().get(
                                 key("resourcepackdoctorprobe:lock-flags"), PersistentDataType.BYTE_ARRAY))
-                        && frame.getScoreboardTags().contains("doctor-probe-locked"),
+                        && frame.getPersistentDataContainer().getKeys().equals(Set.of(
+                                key("resourcepackdoctorprobe:frame"),
+                                key("resourcepackdoctorprobe:lock-owner"),
+                                key("resourcepackdoctorprobe:lock-flags")))
+                        && frame.getScoreboardTags().equals(Set.of("doctor-probe-locked")),
                 "Frame rotation, attachment, type, flags or protection metadata changed: " + name);
         if (refreshed) {
             var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
