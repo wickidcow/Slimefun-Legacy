@@ -590,8 +590,18 @@ public class BlockDataController extends ADataController {
 
     SlimefunBlockData removeChunkBlockData(SlimefunChunkData chunk, Location location) {
         checkDestroy();
+        requireCurrentChunkOwner(chunk);
         requireMutableBlockLocation(location);
         return removeChunkBlockDataAfterPreflight(chunk, location);
+    }
+
+    // Entry admission for retained public chunk handles, not a reservation against
+    // removal beginning after this check. Keep callbacks outside the owner lock.
+    void requireCurrentChunkOwner(SlimefunChunkData chunk) {
+        checkDestroy();
+        if (chunk.isPersistenceRetired() || loadedChunk.get(chunk.getKey()) != chunk) {
+            throw new IllegalStateException("Cannot mutate stale Slimefun chunk data: " + chunk.getKey());
+        }
     }
 
     private SlimefunBlockData removeChunkBlockDataAfterPreflight(SlimefunChunkData chunk, Location location) {
@@ -1610,6 +1620,7 @@ public class BlockDataController extends ADataController {
         var cache = loadedChunk.get(cKey);
 
         if (cache != null) {
+            retireChunkPersistence(cache);
             var owners = cache.getAllBlockData();
             // A partially loaded chunk can already contain real block owners.
             // Retire them before dropping the cache, even when chunk loading is incomplete.
@@ -1635,6 +1646,7 @@ public class BlockDataController extends ADataController {
         // 1. remove block cache
         var loadedBlockData = new HashSet<SlimefunBlockData>();
         for (var chunkData : getAllLoadedChunkData(world)) {
+            retireChunkPersistence(chunkData);
             var owners = chunkData.getAllBlockData();
             owners.forEach(this::retireBlockInventoryPersistence);
             loadedBlockData.addAll(owners);
@@ -2137,19 +2149,34 @@ public class BlockDataController extends ADataController {
     }
 
     void scheduleDelayedChunkDataUpdate(SlimefunChunkData chunkData, String key) {
+        if (chunkData.isPersistenceRetired()) {
+            return;
+        }
         var scopeKey = new ChunkKey(DataScope.NONE, chunkData.getKey());
         var reqKey = new RecordKey(DataScope.CHUNK_DATA);
         reqKey.addCondition(FieldKey.CHUNK, chunkData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
         // Preserve the existing per-field chunk queue for both set and delete.
         reqKey.addField(FieldKey.DATA_VALUE);
-
+        Runnable update = () -> {
+            synchronized (chunkData.persistenceLock()) {
+                // A captured task must not revive metadata after its chunk owner
+                // has been retired, even if an old loader marks it loaded again.
+                if (!chunkData.isPersistenceRetired()) {
+                    scheduleChunkDataUpdate(scopeKey, reqKey, chunkData.getKey(), key, chunkData.getData(key));
+                }
+            }
+        };
         if (enableDelayedSaving) {
-            scheduleDelayedUpdateTask(
-                    new LinkedKey(scopeKey, reqKey),
-                    () -> scheduleChunkDataUpdate(scopeKey, reqKey, chunkData.getKey(), key, chunkData.getData(key)));
+            synchronized (delayedWriteTasks) {
+                // Recheck before indexing: a stale caller cannot retain or replace
+                // the newly registered owner's task for the same persisted field.
+                if (!chunkData.isPersistenceRetired()) {
+                    scheduleDelayedUpdateTask(new LinkedKey(scopeKey, reqKey), update);
+                }
+            }
         } else {
-            scheduleChunkDataUpdate(scopeKey, reqKey, chunkData.getKey(), key, chunkData.getData(key));
+            update.run();
         }
     }
 
@@ -2232,6 +2259,13 @@ public class BlockDataController extends ADataController {
             invSnapshots.remove(blockData.getKey());
             uncertainInventoryBaselines.remove(blockData.getKey());
         }
+    }
+
+    private void retireChunkPersistence(SlimefunChunkData chunkData) {
+        chunkData.retirePersistence();
+        // Release the owner lock before taking the delayed-task monitor. Shutdown
+        // and delayed callbacks may acquire these locks in the opposite order.
+        removeDelayedDataUpdates(new ChunkKey(DataScope.NONE, chunkData.getKey()));
     }
 
     private void clearBlockCacheAndTasks(SlimefunBlockData blockData) {

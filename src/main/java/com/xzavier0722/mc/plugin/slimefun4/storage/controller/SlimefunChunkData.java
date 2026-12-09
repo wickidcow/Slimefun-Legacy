@@ -30,6 +30,23 @@ public class SlimefunChunkData extends ADataContainer {
     private final int chunkZ;
     private final WeakReference<Chunk> chunkRef;
     private final Map<String, SlimefunBlockData> sfBlocks;
+    // A removed owner may still be retained by a caller or a delayed-task snapshot.
+    private final Object persistenceLock = new Object();
+    private volatile boolean persistenceRetired;
+
+    Object persistenceLock() {
+        return persistenceLock;
+    }
+
+    boolean isPersistenceRetired() {
+        return persistenceRetired;
+    }
+
+    void retirePersistence() {
+        synchronized (persistenceLock) {
+            persistenceRetired = true;
+        }
+    }
 
     @ParametersAreNonnullByDefault
     SlimefunChunkData(Chunk chunk) {
@@ -69,7 +86,9 @@ public class SlimefunChunkData extends ADataContainer {
     @Nonnull
     @ParametersAreNonnullByDefault
     public SlimefunBlockData createBlockData(Location l, String sfId) {
-        Slimefun.getDatabaseManager().getBlockDataController().requireMutableBlockLocation(l);
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        controller.requireCurrentChunkOwner(this);
+        controller.requireMutableBlockLocation(l);
         var lKey = LocationUtils.getLocKey(l);
         if (getBlockCacheInternal(lKey) != null) {
             throw new IllegalStateException("There already a block in this location: " + lKey);
@@ -78,7 +97,7 @@ public class SlimefunChunkData extends ADataContainer {
         re.setIsDataLoaded(true);
         // Register the parent before exposing this generation to a menu initializer
         // or other cache consumer that can enqueue metadata/inventory writes.
-        Slimefun.getDatabaseManager().getBlockDataController().saveNewBlock(l, sfId);
+        controller.saveNewBlock(l, sfId);
         sfBlocks.put(lKey, re);
 
         var preset = BlockMenuPreset.getPreset(sfId);

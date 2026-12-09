@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prime pinned Maven install, resources, compiler and antrun plugins once per workflow.
+"""Prime pinned Maven build and test plugins once per workflow.
 
 Only Central-resolved dependency files from a new isolated repository are
 shared. No addon, candidate core, Maven settings, or prior-run cache is shared.
@@ -17,6 +17,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 
 if __package__:
@@ -29,8 +30,13 @@ RESOURCES_PLUGIN = "org/apache/maven/plugins/maven-resources-plugin/3.5.0/maven-
 RESOURCES_GOAL = "org.apache.maven.plugins:maven-resources-plugin:3.5.0:resources"
 COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.16.0/maven-compiler-plugin-3.16.0"
 COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile"
+TEST_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:testCompile"
 ANTRUN_PLUGIN = "org/apache/maven/plugins/maven-antrun-plugin/3.1.0/maven-antrun-plugin-3.1.0"
 ANTRUN_GOAL = "org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run"
+SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.6.1/maven-surefire-plugin-3.6.1"
+SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test"
+TEST_DEPENDENCY = "junit:junit:4.13.2"
+TEST_ARTIFACT = "junit/junit/4.13.2/junit-4.13.2"
 MAX_FILES = 4096
 MAX_BYTES = 256 * 1024 * 1024
 CENTRAL = "https://repo.maven.apache.org/maven2/"
@@ -91,6 +97,10 @@ def inventory(repo):
             "Pinned Maven compiler plugin not in seed")
     require(ANTRUN_PLUGIN + ".jar" in entries and ANTRUN_PLUGIN + ".pom" in entries,
             "Pinned Maven antrun plugin not in seed")
+    require(SUREFIRE_PLUGIN + ".jar" in entries and SUREFIRE_PLUGIN + ".pom" in entries,
+            "Pinned Maven Surefire plugin not in seed")
+    require(TEST_ARTIFACT + ".jar" in entries and TEST_ARTIFACT + ".pom" in entries,
+            "Pinned JUnit test dependency not in seed")
     return entries
 
 
@@ -146,6 +156,28 @@ def build_seed(raw_repo, seed_repo):
         with (target.parent / "_remote.repositories").open("a", encoding="utf-8") as origin:
             origin.write(path.name + ">central=\n")
     return inventory(seed_repo)
+
+
+def verify_surefire_run(work):
+    """Require a compiled, executed test, not a successful no-tests invocation."""
+    compiled = work / "target/test-classes/SurefireBootstrapTest.class"
+    require(compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
+            "Maven Surefire test fixture was not compiled")
+    proof = work / "target/surefire-proof.txt"
+    require(proof.is_file() and proof.read_text(encoding="utf-8") == "SFL Surefire seed proof\n",
+            "Maven Surefire test fixture did not write its proof")
+    report = work / "target/surefire-reports/TEST-SurefireBootstrapTest.xml"
+    require(report.is_file(), "Maven Surefire test report is missing")
+    suite = ET.parse(report).getroot()
+    require(suite.tag == "testsuite" and suite.get("name") == "SurefireBootstrapTest"
+            and all(suite.get(key) == value for key, value in
+                    {"tests": "1", "failures": "0", "errors": "0", "skipped": "0"}.items()),
+            "Maven Surefire must execute exactly one passing test")
+    tests = suite.findall("testcase")
+    require(len(tests) == 1 and tests[0].get("classname") == "SurefireBootstrapTest"
+            and tests[0].get("name") == "runsPinnedProvider"
+            and not any(tests[0].find(tag) is not None for tag in ("failure", "error", "skipped")),
+            "Maven Surefire test case did not pass")
 
 
 def prime(output):
@@ -218,6 +250,35 @@ def prime(output):
             code = stream_maven_command(ant_command, cwd=work, env=dict(os.environ), log=log)
         require(code == 0 and proof.is_file() and proof.read_text(encoding="utf-8").strip() == "SFL Ant seed proof",
                 "Pinned Maven antrun plugin bootstrap failed")
+        # Gastronomicon and SoulJars hit Central 429 resolving Surefire 3.6.1.
+        # A real pinned JUnit test also resolves and exercises its provider.
+        test_group, test_artifact, test_version = TEST_DEPENDENCY.split(":")
+        test_dependency = f'<dependencies><dependency><groupId>{test_group}</groupId>' \
+            f'<artifactId>{test_artifact}</artifactId><version>{test_version}</version>' \
+            '<scope>test</scope></dependency></dependencies>'
+        pom.write_text(pom.read_text(encoding="utf-8").replace(
+            "</project>", test_dependency + "</project>"), encoding="utf-8")
+        test_java = work / "src/test/java/SurefireBootstrapTest.java"
+        test_java.parent.mkdir(parents=True)
+        test_java.write_text(
+            'import java.nio.file.Files;\n'
+            'import java.nio.file.Path;\n'
+            'import java.nio.file.StandardOpenOption;\n'
+            'import org.junit.Assert;\n'
+            'import org.junit.Test;\n'
+            'public class SurefireBootstrapTest {\n'
+            '    @Test public void runsPinnedProvider() throws Exception {\n'
+            '        Assert.assertTrue(Files.isDirectory(Path.of("target/test-classes")));\n'
+            '        Files.writeString(Path.of("target/surefire-proof.txt"),\n'
+            '            "SFL Surefire seed proof\\n", StandardOpenOption.CREATE_NEW);\n'
+            '    }\n'
+            '}\n', encoding="utf-8")
+        surefire_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
+            "-Dmaven.compiler.release=21", "-DfailIfNoTests=true", TEST_COMPILER_GOAL, SUREFIRE_GOAL]
+        with (output / "surefire-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(surefire_command, cwd=work, env=dict(os.environ), log=log)
+        require(code == 0, "Pinned Maven Surefire plugin bootstrap failed")
+        verify_surefire_run(work)
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -259,9 +320,24 @@ def prime(output):
             code = stream_maven_command(offline_ant, cwd=work, env=dict(os.environ), log=log, max_attempts=1)
         require(code == 0 and proof.is_file() and proof.read_text(encoding="utf-8").strip() == "SFL Ant seed proof",
                 "Maven antrun plugin seed does not work offline")
+        # The entire target was removed before the offline compiler invocation.
+        # No compiled test, report or test-written proof can survive this check.
+        require(not (work / "target/test-classes").exists()
+                and not (work / "target/surefire-reports").exists()
+                and not (work / "target/surefire-proof.txt").exists(),
+                "Stale synthetic Surefire test output")
+        offline_surefire = [part if not part.startswith("-Dmaven.repo.local=")
+                           else "-Dmaven.repo.local=" + str(validation) for part in surefire_command]
+        offline_surefire.insert(1, "-o")
+        with (output / "surefire-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_surefire, cwd=work, env=dict(os.environ),
+                                        log=log, max_attempts=1)
+        require(code == 0, "Maven Surefire plugin seed does not work offline")
+        verify_surefire_run(work)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 4, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
-                    "compiler_goal": COMPILER_GOAL, "antrun_goal": ANTRUN_GOAL, "files": entries},
+        json.dumps({"schema": 5, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+                    "compiler_goal": COMPILER_GOAL, "antrun_goal": ANTRUN_GOAL,
+                    "surefire_goal": SUREFIRE_GOAL, "test_dependency": TEST_DEPENDENCY, "files": entries},
                    sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(entries)} verified Central dependency files")
 
@@ -271,10 +347,12 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 4 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 5 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
-            and manifest.get("antrun_goal") == ANTRUN_GOAL,
+            and manifest.get("antrun_goal") == ANTRUN_GOAL
+            and manifest.get("surefire_goal") == SUREFIRE_GOAL
+            and manifest.get("test_dependency") == TEST_DEPENDENCY,
             "Incorrect Maven seed schema or plugin version")
     repo = seed / "repository"
     entries = inventory(repo)

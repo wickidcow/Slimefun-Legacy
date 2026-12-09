@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 from scripts import prime_maven_install_plugin as seed
 
@@ -49,13 +50,22 @@ class MavenSeedTests(unittest.TestCase):
         (self.ant_jar.parent / "_remote.repositories").write_text(
             self.ant_jar.name + ">central=\n" + self.ant_pom.name + ">central=\n",
             encoding="utf-8")
+        for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT):
+            jar = self.repo / (coordinate + ".jar")
+            pom = self.repo / (coordinate + ".pom")
+            jar.parent.mkdir(parents=True)
+            jar.write_bytes(b"test runtime jar")
+            pom.write_bytes(b"test runtime pom")
+            (jar.parent / "_remote.repositories").write_text(
+                jar.name + ">central=\n" + pom.name + ">central=\n", encoding="utf-8")
         self.destination = self.root / "m2"
         self.write_manifest()
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 4, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 5, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
+            "surefire_goal": seed.SUREFIRE_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
 
     def test_restore_missing_and_identical_bytes(self):
@@ -63,6 +73,10 @@ class MavenSeedTests(unittest.TestCase):
         seed.restore(self.seed, self.destination)
         self.assertEqual(self.jar.read_bytes(),
                          (self.destination / self.jar.relative_to(self.repo)).read_bytes())
+        for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT):
+            for suffix in (".jar", ".pom"):
+                self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
+                                 (self.destination / (coordinate + suffix)).read_bytes())
 
     def test_missing_resources_plugin_rejected(self):
         self.resources_jar.unlink()
@@ -88,15 +102,55 @@ class MavenSeedTests(unittest.TestCase):
             seed.restore(self.seed, self.destination)
         self.assertFalse(self.destination.exists())
 
+    def assert_missing_test_runtime_rejected(self, coordinate, message):
+        for suffix, retained_suffix in ((".jar", ".pom"), (".pom", ".jar")):
+            with self.subTest(coordinate=coordinate, suffix=suffix):
+                missing = self.repo / (coordinate + suffix)
+                retained = self.repo / (coordinate + retained_suffix)
+                marker = missing.parent / "_remote.repositories"
+                original_bytes = missing.read_bytes()
+                original_marker = marker.read_text(encoding="utf-8")
+                missing.unlink()
+                marker.write_text(retained.name + ">central=\n", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, message):
+                    seed.restore(self.seed, self.destination)
+                self.assertFalse(self.destination.exists())
+                missing.write_bytes(original_bytes)
+                marker.write_text(original_marker, encoding="utf-8")
+
+    def test_missing_surefire_plugin_rejected(self):
+        self.assert_missing_test_runtime_rejected(seed.SUREFIRE_PLUGIN, "Surefire plugin not in seed")
+
+    def test_missing_junit_dependency_rejected(self):
+        self.assert_missing_test_runtime_rejected(seed.TEST_ARTIFACT, "JUnit test dependency not in seed")
+
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
         data = json.loads(manifest.read_text())
-        data["schema"] = 3
-        data.pop("antrun_goal")
+        data["schema"] = 4
+        data.pop("surefire_goal")
+        data.pop("test_dependency")
         manifest.write_text(json.dumps(data))
         with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
             seed.restore(self.seed, self.destination)
         self.assertFalse(self.destination.exists())
+
+    def test_wrong_or_missing_test_runtime_pin_rejected(self):
+        manifest = self.seed / "manifest.json"
+        for key, value in (("surefire_goal", "org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test"),
+                           ("surefire_goal", None), ("test_dependency", "junit:junit:4.13.1"),
+                           ("test_dependency", None)):
+            with self.subTest(key=key, value=value):
+                self.write_manifest()
+                data = json.loads(manifest.read_text())
+                if value is None:
+                    data.pop(key)
+                else:
+                    data[key] = value
+                manifest.write_text(json.dumps(data))
+                with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
+                    seed.restore(self.seed, self.destination)
+                self.assertFalse(self.destination.exists())
 
     def test_tampered_seed_refused_before_copy(self):
         self.jar.write_bytes(b"changed")
@@ -193,6 +247,83 @@ class MavenSeedTests(unittest.TestCase):
         self.assertEqual(seed.inventory(self.repo), entries)
         self.assertFalse((rebuilt / "sfl").exists())
         self.assertFalse((rebuilt / "failed.lastUpdated").exists())
+
+
+class SurefireProofTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.work = Path(self.temp.name)
+        self.compiled = self.work / "target/test-classes/SurefireBootstrapTest.class"
+        self.compiled.parent.mkdir(parents=True)
+        self.compiled.write_bytes(b"\xca\xfe\xba\xbecompiled test")
+        self.proof = self.work / "target/surefire-proof.txt"
+        self.proof.write_text("SFL Surefire seed proof\n", encoding="utf-8")
+        self.report = self.work / "target/surefire-reports/TEST-SurefireBootstrapTest.xml"
+        self.report.parent.mkdir()
+        self.report.write_text(
+            '<testsuite name="SurefireBootstrapTest" tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase classname="SurefireBootstrapTest" name="runsPinnedProvider"/>'
+            '</testsuite>', encoding="utf-8")
+
+    def test_exact_executed_test_accepted(self):
+        seed.verify_surefire_run(self.work)
+
+    def test_missing_fresh_output_rejected(self):
+        for path in (self.compiled, self.proof, self.report):
+            with self.subTest(path=path.name):
+                content = path.read_bytes()
+                path.unlink()
+                with self.assertRaises(RuntimeError):
+                    seed.verify_surefire_run(self.work)
+                path.write_bytes(content)
+
+    def test_nonclass_test_output_rejected(self):
+        self.compiled.write_bytes(b"not a compiled class")
+        with self.assertRaisesRegex(RuntimeError, "fixture was not compiled"):
+            seed.verify_surefire_run(self.work)
+
+    def test_wrong_test_written_proof_rejected(self):
+        self.proof.write_text("not written by the test", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "did not write its proof"):
+            seed.verify_surefire_run(self.work)
+
+    def test_no_tests_failed_errored_or_skipped_report_rejected(self):
+        original = self.report.read_text(encoding="utf-8")
+        for key, value in (("tests", "0"), ("tests", "2"), ("failures", "1"),
+                           ("errors", "1"), ("skipped", "1")):
+            with self.subTest(key=key, value=value):
+                suite = ET.fromstring(original)
+                suite.set(key, value)
+                ET.ElementTree(suite).write(self.report, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "exactly one passing test"):
+                    seed.verify_surefire_run(self.work)
+
+    def test_report_cannot_hide_unsuccessful_test_case(self):
+        original = self.report.read_text(encoding="utf-8")
+        for tag in ("failure", "error", "skipped"):
+            with self.subTest(tag=tag):
+                suite = ET.fromstring(original)
+                ET.SubElement(suite.find("testcase"), tag)
+                ET.ElementTree(suite).write(self.report, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "test case did not pass"):
+                    seed.verify_surefire_run(self.work)
+
+    def test_missing_duplicate_or_unexpected_test_case_rejected(self):
+        original = self.report.read_text(encoding="utf-8")
+        for mutation in ("missing", "duplicate", "classname", "name"):
+            with self.subTest(mutation=mutation):
+                suite = ET.fromstring(original)
+                case = suite.find("testcase")
+                if mutation == "missing":
+                    suite.remove(case)
+                elif mutation == "duplicate":
+                    ET.SubElement(suite, "testcase", case.attrib)
+                else:
+                    case.set(mutation, "unexpected")
+                ET.ElementTree(suite).write(self.report, encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "test case did not pass"):
+                    seed.verify_surefire_run(self.work)
 
 
 if __name__ == "__main__":

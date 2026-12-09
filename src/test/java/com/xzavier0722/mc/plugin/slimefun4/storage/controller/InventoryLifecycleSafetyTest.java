@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
@@ -299,6 +300,197 @@ class InventoryLifecycleSafetyTest {
         }
         assertEquals(DataScope.CHUNK_DATA, scope);
         return chunk;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    @SuppressWarnings("unchecked")
+    void capturedChunkMetadataCannotResurrectAfterBulkRemoval(String scope) throws Exception {
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "old");
+        var delayed = (Map<LinkedKey, DelayedTask>)
+                field(BlockDataController.class, "delayedWriteTasks").get(controller);
+        var capturedOldTask = delayed.values().iterator().next();
+
+        removeChunkMetadataScope(scope);
+
+        // The looper may already hold this task after the owner's index was cleared.
+        assertTrue(capturedOldTask.runNow());
+        assertTrue(controller.metadataSubmissions.isEmpty(), "Removed chunk metadata must not be resubmitted");
+        assertTrue(delayed.isEmpty());
+        assertNull(controller.getChunkDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    @SuppressWarnings("unchecked")
+    void retiredChunkMetadataCannotReplaceNewGenerationTask(String scope) throws Exception {
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "old");
+        var delayed = (Map<LinkedKey, DelayedTask>)
+                field(BlockDataController.class, "delayedWriteTasks").get(controller);
+        var capturedOldTask = delayed.values().iterator().next();
+
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        replacement.setData("generation", "replacement");
+        assertEquals(1, delayed.size());
+        var replacementTask = delayed.values().iterator().next();
+        assertNotSame(capturedOldTask, replacementTask);
+
+        assertTrue(capturedOldTask.runNow());
+        // An old loader finishing must not revive this owner's write permission.
+        chunk.setIsDataLoaded(true);
+        chunk.setData("generation", "stale");
+        chunk.removeData("generation");
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertEquals(1, delayed.size());
+        assertSame(replacementTask, delayed.values().iterator().next());
+
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertFalse(controller.metadataSubmissions.getFirst().deletion());
+        assertEquals("replacement", replacement.getData("generation"));
+        assertEquals(
+                "replacement",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void retiredChunkImmediateMetadataCannotReachReplacement(String scope) {
+        chunk.setData("generation", "old");
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        replacement.setData("generation", "replacement");
+
+        chunk.setIsDataLoaded(true);
+        chunk.setData("generation", "stale");
+        chunk.removeData("generation");
+
+        assertEquals(2, controller.metadataSubmissions.size());
+        assertEquals("replacement", replacement.getData("generation"));
+        assertEquals(
+                "replacement",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    @SuppressWarnings("unchecked")
+    void chunkMetadataRetirementPreservesUnrelatedOwnerTasks(String scope) throws Exception {
+        var unrelated = new SlimefunChunkData(server.getWorld("unrelated_world").getChunkAt(0, 0));
+        unrelated.setIsDataLoaded(true);
+        ((Map<String, SlimefunChunkData>)
+                        field(BlockDataController.class, "loadedChunk").get(controller))
+                .put(unrelated.getKey(), unrelated);
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "old");
+        unrelated.setData("generation", "unrelated");
+        assertEquals(2, controller.getPendingDelayedWriteTaskCount());
+
+        removeChunkMetadataScope(scope);
+
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        assertSame(unrelated, controller.getChunkDataFromCache(unrelated.getChunk()));
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertEquals("unrelated", unrelated.getData("generation"));
+        assertEquals(
+                "unrelated",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    private void removeChunkMetadataScope(String scope) {
+        if ("world".equals(scope)) {
+            controller.removeAllDataInWorld(location.getWorld());
+        } else {
+            if ("partial-chunk".equals(scope)) {
+                chunk.setIsDataLoaded(false);
+            }
+            controller.removeAllDataInChunk(location.getChunk());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void retainedRemovedChunkCannotCreateNewParentRecords(String scope) {
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        Location empty = location.clone().add(1, 0, 0);
+        var initializers = new AtomicInteger();
+        ((BlockPreset) BlockMenuPreset.getPreset("LIFECYCLE_BLOCK")).onInitialize = initializers::incrementAndGet;
+        int parentWrites = controller.blockRecordSubmissions.size();
+
+        assertThrows(IllegalStateException.class, () -> chunk.createBlockData(empty, "LIFECYCLE_BLOCK"));
+
+        assertEquals(parentWrites, controller.blockRecordSubmissions.size());
+        assertEquals(0, initializers.get());
+        assertNull(chunk.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertNull(replacement.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertSame(replacement, controller.getChunkDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void retainedRemovedChunkCannotDeleteReplacementParent(String scope) {
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        var liveBlock = controller.getBlockDataFromCache(location);
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> chunk.removeBlockData(location));
+
+        assertEquals(deletes, controller.deleted.size());
+        assertSame(liveBlock, controller.getBlockDataFromCache(location));
+        assertSame(replacement, controller.getChunkDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void replacementChunkRetainsDirectCreateAndRemoveBehavior(String scope) {
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        Location empty = location.clone().add(1, 0, 0);
+        int parentWrites = controller.blockRecordSubmissions.size();
+        int deletes = controller.deleted.size();
+
+        var created = replacement.createBlockData(empty, "LIFECYCLE_BLOCK");
+
+        assertEquals(parentWrites + 1, controller.blockRecordSubmissions.size());
+        assertSame(created, controller.getBlockDataFromCache(empty));
+        assertSame(created, replacement.removeBlockData(empty));
+        assertEquals(deletes + 1, controller.deleted.size());
+        assertNull(controller.getBlockDataFromCache(empty));
+        assertSame(replacement, controller.getChunkDataFromCache(location));
+    }
+
+    @Test
+    void unregisteredChunkCannotMutateRegisteredOwners() {
+        var unregistered = new SlimefunChunkData(location.getChunk());
+        unregistered.setIsDataLoaded(true);
+        Location empty = location.clone().add(1, 0, 0);
+        int parentWrites = controller.blockRecordSubmissions.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> unregistered.createBlockData(empty, "LIFECYCLE_BLOCK"));
+        assertThrows(IllegalStateException.class, () -> unregistered.removeBlockData(location));
+
+        assertEquals(parentWrites, controller.blockRecordSubmissions.size());
+        assertEquals(deletes, controller.deleted.size());
+        assertNull(unregistered.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(chunk, controller.getChunkDataFromCache(location));
+    }
+
+    private SlimefunChunkData replacementChunk() {
+        controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var replacement = controller.getChunkDataFromCache(location);
+        assertNotSame(chunk, replacement);
+        replacement.setIsDataLoaded(true);
+        return replacement;
     }
 
     private void assertMetadataSubmissions(DataScope scope, ADataContainer owner, List<Boolean> operations) {
