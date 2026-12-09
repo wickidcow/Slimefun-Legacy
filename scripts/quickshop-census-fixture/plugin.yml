@@ -1,0 +1,9 @@
+name: SlimefunQuickShopCensusProbe
+version: '0.1.0'
+main: QuickShopCensusProbe
+api-version: '1.21'
+depend: [QuickShop-Hikari]
+commands:
+  sflqscensus:
+    description: Capture private read-only QuickShop census on a disposable clone
+    usage: /sflqscensus
