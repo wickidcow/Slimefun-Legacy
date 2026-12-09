@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "classification": "FOUR_FIXED_POSITIONS_ONLY_ORIGINAL_FAILURE_RETAINED",
+  "source_report_sha256": "a36e12a59ef1ffb79af3799f19afcca505f3e476a9a28ce53edea8c4e3e2c060",
+  "source_report_review_date": "2026-12-09",
+  "source_artifact_id": 16307281549,
+  "source_artifact_sha256": "39f2ba48a287f114f936b3cf1ba54ec4eb11e19f9bab681dd4308dfc06c577c6",
+  "runtime_sha256": "8f7a7e5bcf7c0554866b8786aa91255355f4e2f51c7b37dfb04c28a4b6488de8",
+  "world_name": "full-stack-smoke-world",
+  "world_seed": -7360425240004233575,
+  "minecraft_version": "26.3",
+  "data_version": 5023,
+  "core_descriptor_version": "4.1.83",
+  "poi_registry": "minecraft:point_of_interest_type",
+  "probe_source_sha256": "0fcfb7f94e4517fcd2d9fd53747f0b4ad37c597a07dad42bb3df623170b6d23d",
+  "probe_class_sha256": {
+    "audit/Poi695RecoveryProbe$Expected.class": "ae6ad7de4a494fb0f3acce922905b61f4d6e8570aa72baa13b3539df387e7fec",
+    "audit/Poi695RecoveryProbe.class": "94c43f6638731fae2552e2be7a60545754c1d2cd08dadf8b7ff07b34a1e95f00"
+  },
+  "positions": [
+    {
+      "chunk": {
+        "x": 258,
+        "z": 257
+      },
+      "world": {
+        "x": 4133,
+        "y": 69,
+        "z": 4124
+      },
+      "section_y": 4,
+      "block_id": "minecraft:white_bed",
+      "explicit_properties": {
+        "facing": "north",
+        "occupied": "false",
+        "part": "head"
+      },
+      "poi_type": "minecraft:home"
+    },
+    {
+      "chunk": {
+        "x": 256,
+        "z": 258
+      },
+      "world": {
+        "x": 4097,
+        "y": 69,
+        "z": 4143
+      },
+      "section_y": 4,
+      "block_id": "minecraft:yellow_bed",
+      "explicit_properties": {
+        "facing": "north",
+        "occupied": "false",
+        "part": "head"
+      },
+      "poi_type": "minecraft:home"
+    },
+    {
+      "chunk": {
+        "x": 257,
+        "z": 259
+      },
+      "world": {
+        "x": 4126,
+        "y": 73,
+        "z": 4155
+      },
+      "section_y": 4,
+      "block_id": "minecraft:white_bed",
+      "explicit_properties": {
+        "facing": "south",
+        "occupied": "false",
+        "part": "head"
+      },
+      "poi_type": "minecraft:home"
+    },
+    {
+      "chunk": {
+        "x": 258,
+        "z": 259
+      },
+      "world": {
+        "x": 4139,
+        "y": 72,
+        "z": 4144
+      },
+      "section_y": 4,
+      "block_id": "minecraft:lectern",
+      "explicit_properties": {
+        "facing": "east",
+        "has_book": "false",
+        "powered": "false"
+      },
+      "poi_type": "minecraft:librarian"
+    }
+  ]
+}

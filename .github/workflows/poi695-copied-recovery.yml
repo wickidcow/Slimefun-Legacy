@@ -1,0 +1,190 @@
+name: Captured Paper 26.3 POI Recovery
+
+on:
+  push:
+    branches:
+      - diagnostics/poi695-captured-recovery-ddfe
+
+# One observational experiment against an immutable, previously failed capture.
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: poi695-copied-recovery-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  copied-recovery:
+    name: Observe the four captured POI chunks
+    if: >-
+      ${{ github.repository == 'wickidcow/Slimefun-Legacy' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/diagnostics/poi695-captured-recovery-ddfe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Record the diagnostic invocation
+        shell: python
+        run: |
+          import json, os
+          from pathlib import Path
+
+          evidence = Path(os.environ['RUNNER_TEMP']) / 'poi695-download-evidence'
+          evidence.mkdir()
+          invocation = {
+              'repository': os.environ['GITHUB_REPOSITORY'],
+              'diagnostic_source_commit': os.environ['GITHUB_SHA'],
+              'ref': os.environ['GITHUB_REF'],
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'captured_run_id': 48341311806,
+              'captured_head_sha': 'ddfe07fda0ebe1d196d9db96ae1b490186c0f51b',
+              'artifact_id': 16307281549,
+              'runtime_result': 'NOT_RUN',
+          }
+          (evidence / 'invocation.json').write_text(json.dumps(invocation, indent=2) + '\n')
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Download and verify the exact original capture
+        timeout-minutes: 4
+        shell: bash
+        # The server process must not inherit the GitHub read token.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/poi695-download-evidence"
+          timeout 45s gh api --method GET \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            repos/wickidcow/Slimefun-Legacy/actions/artifacts/16307281549 \
+            > "$evidence/artifact-metadata.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          evidence = Path(os.environ['RUNNER_TEMP']) / 'poi695-download-evidence'
+          expected = {
+              'id': 16307281549,
+              'name': 'native-r135-failure-48341311806-1',
+              'size_in_bytes': 360949806,
+              'digest': 'sha256:39f2ba48a287f114f936b3cf1ba54ec4eb11e19f9bab681dd4308dfc06c577c6',
+              'expired': False,
+              'workflow_run.id': 48341311806,
+              'workflow_run.repository_id': 1309316921,
+              'workflow_run.head_repository_id': 1309316921,
+              'workflow_run.head_branch': 'integration/v84-doctor-verified-writes',
+              'workflow_run.head_sha': 'ddfe07fda0ebe1d196d9db96ae1b490186c0f51b',
+          }
+          receipt = {'status': 'FAIL', 'expected': expected, 'observed': {}, 'mismatches': []}
+          try:
+              metadata = json.loads((evidence / 'artifact-metadata.json').read_text())
+              for dotted, value in expected.items():
+                  actual = metadata
+                  for part in dotted.split('.'):
+                      actual = actual.get(part) if isinstance(actual, dict) else None
+                  receipt['observed'][dotted] = actual
+                  if type(actual) is not type(value) or actual != value:
+                      receipt['mismatches'].append(dotted)
+              if not receipt['mismatches']:
+                  receipt['status'] = 'PASS'
+          except (OSError, ValueError) as error:
+              receipt['error'] = str(error)
+          (evidence / 'metadata-verification.json').write_text(json.dumps(receipt, indent=2) + '\n')
+          if receipt['status'] != 'PASS':
+              raise SystemExit('Original artifact metadata verification failed; no fallback is allowed.')
+          print('Original artifact metadata verified.')
+          PY
+          timeout 180s gh api --method GET \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            repos/wickidcow/Slimefun-Legacy/actions/artifacts/16307281549/zip \
+            > "$RUNNER_TEMP/poi695-captured-artifact.zip.partial"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          root = Path(os.environ['RUNNER_TEMP'])
+          source = root / 'poi695-captured-artifact.zip.partial'
+          destination = root / 'poi695-captured-artifact.zip'
+          expected_size = 360949806
+          expected_sha256 = '39f2ba48a287f114f936b3cf1ba54ec4eb11e19f9bab681dd4308dfc06c577c6'
+          digest = hashlib.sha256()
+          with source.open('rb') as stream:
+              for block in iter(lambda: stream.read(1024 * 1024), b''):
+                  digest.update(block)
+          receipt = {
+              'artifact_id': 16307281549,
+              'size_in_bytes': source.stat().st_size,
+              'sha256': digest.hexdigest(),
+              'expected_size_in_bytes': expected_size,
+              'expected_sha256': expected_sha256,
+              'status': 'FAIL',
+          }
+          if (receipt['size_in_bytes'] == expected_size and
+                  receipt['sha256'] == expected_sha256 and not destination.exists()):
+              source.rename(destination)
+              receipt['status'] = 'PASS'
+          (root / 'poi695-download-evidence' / 'zip-verification.json').write_text(
+              json.dumps(receipt, indent=2) + '\n')
+          if receipt['status'] != 'PASS':
+              raise SystemExit('Original artifact byte verification failed; nothing was extracted.')
+          print('Original artifact ZIP size and SHA-256 verified.')
+          PY
+
+      - name: Run the bounded copied-world observation
+        timeout-minutes: 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/diagnostics/poi695/copied_recovery/run_copied_recovery.py \
+            --artifact "$RUNNER_TEMP/poi695-captured-artifact.zip" \
+            --work "$RUNNER_TEMP/poi695-copied-recovery"
+
+      - name: Report only the recorded outcome
+        if: always()
+        shell: python
+        run: |
+          import json, os
+          from pathlib import Path
+
+          report = Path(os.environ['RUNNER_TEMP']) / 'poi695-copied-recovery' / 'result.json'
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('## Captured four-chunk POI observation\n\n')
+              summary.write('Original source: `ddfe07fda0ebe1d196d9db96ae1b490186c0f51b`; ')
+              summary.write('artifact: `16307281549`; original failing run: `48341311806`.\n\n')
+              if report.is_file():
+                  result = json.loads(report.read_text())
+                  summary.write('```json\n' + json.dumps(result, indent=2) + '\n```\n')
+              else:
+                  summary.write('No completed result is available. This does not establish recovery.\n')
+              summary.write('\nThe original failed gate remains failed. This experiment cannot establish ')
+              summary.write('the root cause, general recovery safety, or release readiness.\n')
+
+      - name: Preserve bounded reports, logs, and stopped-state delta
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: poi695-copied-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/poi695-download-evidence/
+            ${{ runner.temp }}/poi695-copied-recovery/evidence/
+            ${{ runner.temp }}/poi695-copied-recovery/result.json
+            ${{ runner.temp }}/poi695-copied-recovery/prepared-inputs.json
+            ${{ runner.temp }}/poi695-copied-recovery/prepared-capture.json
+            ${{ runner.temp }}/poi695-copied-recovery/preparation-failure.json
+            ${{ runner.temp }}/poi695-copied-recovery/baseline-runtime-inventory.json
+            ${{ runner.temp }}/poi695-copied-recovery/stopped-runtime-delta.zip
+            ${{ runner.temp }}/poi695-copied-recovery/stopped-runtime-delta.zip.receipt.json

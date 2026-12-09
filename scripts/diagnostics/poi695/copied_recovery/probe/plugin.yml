@@ -1,0 +1,12 @@
+name: Poi695RecoveryProbe
+version: '1.0.0'
+main: audit.Poi695RecoveryProbe
+api-version: '1.21.11'
+depend: [Slimefun]
+commands:
+  poi695recovery:
+    description: Observe four fixed saved-world POI recovery positions
+    permission: poi695recovery.run
+permissions:
+  poi695recovery.run:
+    default: op

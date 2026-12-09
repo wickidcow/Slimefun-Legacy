@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "scope": "Exact selected function bodies; constant bounds preserved. Existing repository typed decoder is loaded with an exact SHA256 guard. No original runner/main functions are copied.",
+  "sources": [
+    {
+      "source_name": "paper_only_ab.py",
+      "source_file_sha256": "508ee6c8786a3b6499864801a2c17b752170c0f069f23bf8796445e200abc94d",
+      "functions": {
+        "single_nbt_status": {
+          "source_segment_sha256": "4058bfb8dd32822026ab3895480a65e37a2c68e02fd597faaf8aed2e90685598",
+          "ast_sha256": "8f4282a2259560ac861a46e98a547dee95c0d06f5e4c864454e2d6d93721e033"
+        }
+      }
+    },
+    {
+      "source_name": "verify_frozen_region_archive.py",
+      "source_file_sha256": "2f17b6d2ebbf750022abed551d63ea09920bbadf3b1fc3f6dbe14540bf97db38",
+      "functions": {
+        "decode_chunk": {
+          "source_segment_sha256": "8d3249281999b540d997d4eb9b5380b7e2b7b482826a0c28b321b7a409496434",
+          "ast_sha256": "722f864a04cc1b1ddf5a40fa9eee3187909162d9b82b9c2b610b5ce686a8a69c"
+        },
+        "scan_region": {
+          "source_segment_sha256": "b98469661544a31288e1925208840cd9129cf1941cb97c1c21fe826b49db34d9",
+          "ast_sha256": "a12941f842bfd46578fea1025bb08e94c431c55c3194d08be4b94f2d3b6899d1"
+        }
+      }
+    },
+    {
+      "source_name": "inspect_saved_states.py",
+      "source_file_sha256": "f52a9b143846f48b0bcdabc1043bca944f228d102a371e58f9679edb23ff3b40",
+      "functions": {
+        "tag_value": {
+          "source_segment_sha256": "eac4174e10296ad151a690c1f6ab4b95dfc5e0f197586dec415f420aa9c426c3",
+          "ast_sha256": "c25a2946f7762a5e07088e04794dd2da9fad3ca23bd552eee44a54a20baec85d"
+        },
+        "entries": {
+          "source_segment_sha256": "ca79da9fbe4eab1bc57f3bc6dc154e50b09770c9517b5ea5f83a6e7a55bccb52",
+          "ast_sha256": "e9daf440323ad00fd4c139527607c1a025b882412db98cacb0d2f5f49801e7b7"
+        },
+        "state_from_raw": {
+          "source_segment_sha256": "300631f3ebfa5a79ea2bd6107517c8b59db0ad063d6ebb63061fce09e87be06c",
+          "ast_sha256": "88d16a09bd70663853556a87f8c310513719fe2e535c569bf6aa3aa4ca930105"
+        },
+        "decode_indices": {
+          "source_segment_sha256": "26beb419bf6f33e520752a719ad93bb503dc7fca21f5a5b34ad595328507a79d",
+          "ast_sha256": "ea99c300bb683807e8e5c90073cced59147b8be598b05196d9f6b196686c7dc3"
+        }
+      }
+    }
+  ],
+  "upstream_region_reader": {
+    "commit": "f2283ca2caba99acef17b27375e87599d2bb9fa4",
+    "git_blob": "e81d3b139395a0c97305df2a54e25c00f0d611aa",
+    "path": "scripts/diagnostics/poi695/verify_frozen_region_archive.py"
+  },
+  "typed_nbt_reader": {
+    "source_commit": "ddfe07fda0ebe1d196d9db96ae1b490186c0f51b",
+    "path": "scripts/runtime/energy_location_capacity/compare_native_nbt.py",
+    "sha256": "36b8370521f02a5db8f053d57f479fc75e8a0ea0832af88354860833ebd423c6",
+    "max_input_bytes": 524288,
+    "max_inflated_bytes": 2097152,
+    "max_entries": 8192,
+    "max_depth": 48
+  },
+  "region_max_decompressed_chunk_bytes": 16777216,
+  "block_states_per_section": 4096,
+  "maximum_palette_entries": 256
+}
