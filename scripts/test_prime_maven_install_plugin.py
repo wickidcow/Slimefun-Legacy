@@ -52,7 +52,8 @@ class MavenSeedTests(unittest.TestCase):
             self.ant_jar.name + ">central=\n" + self.ant_pom.name + ">central=\n",
             encoding="utf-8")
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
-                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN):
+                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN,
+                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
             pom = self.repo / (coordinate + ".pom")
             jar.parent.mkdir(parents=True)
@@ -65,10 +66,11 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 6, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 7, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
             "jar_goal": seed.JAR_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
-            "surefire_goal": seed.SUREFIRE_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
+            "surefire_goal": seed.SUREFIRE_GOAL, "enforcer_goal": seed.ENFORCER_GOAL,
+            "shade_goal": seed.SHADE_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
 
     def test_restore_missing_and_identical_bytes(self):
@@ -77,7 +79,8 @@ class MavenSeedTests(unittest.TestCase):
         self.assertEqual(self.jar.read_bytes(),
                          (self.destination / self.jar.relative_to(self.repo)).read_bytes())
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
-                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN):
+                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN,
+                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN):
             for suffix in (".jar", ".pom"):
                 self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
                                  (self.destination / (coordinate + suffix)).read_bytes())
@@ -134,15 +137,24 @@ class MavenSeedTests(unittest.TestCase):
     def test_missing_jar_plugin_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.JAR_PLUGIN, "JAR plugin not in seed")
 
+    def test_missing_enforcer_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.ENFORCER_PLUGIN, "Enforcer plugin not in seed")
+
+    def test_missing_shade_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.SHADE_PLUGIN, "Shade plugin not in seed")
+
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        for schema in (4, 5):
+        for schema in (4, 5, 6):
             with self.subTest(schema=schema):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
                 data["schema"] = schema
-                data.pop("addon_compiler_goal")
-                data.pop("jar_goal")
+                data.pop("enforcer_goal")
+                data.pop("shade_goal")
+                if schema <= 5:
+                    data.pop("addon_compiler_goal")
+                    data.pop("jar_goal")
                 if schema == 4:
                     data.pop("surefire_goal")
                     data.pop("test_dependency")
@@ -173,6 +185,24 @@ class MavenSeedTests(unittest.TestCase):
         for key, value in (("surefire_goal", "org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test"),
                            ("surefire_goal", None), ("test_dependency", "junit:junit:4.13.1"),
                            ("test_dependency", None)):
+            with self.subTest(key=key, value=value):
+                self.write_manifest()
+                data = json.loads(manifest.read_text())
+                if value is None:
+                    data.pop(key)
+                else:
+                    data[key] = value
+                manifest.write_text(json.dumps(data))
+                with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
+                    seed.restore(self.seed, self.destination)
+                self.assertFalse(self.destination.exists())
+
+    def test_wrong_or_missing_enforcer_or_shade_pin_rejected(self):
+        manifest = self.seed / "manifest.json"
+        for key, value in (("enforcer_goal", "org.apache.maven.plugins:maven-enforcer-plugin:3.6.1:enforce"),
+                           ("enforcer_goal", None),
+                           ("shade_goal", "org.apache.maven.plugins:maven-shade-plugin:3.6.1:shade"),
+                           ("shade_goal", None)):
             with self.subTest(key=key, value=value):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -342,6 +372,125 @@ class JarProofTests(unittest.TestCase):
         self.packaged.write_bytes(self.packaged.read_bytes().replace(b"compiled fixture", b"tampered fixture"))
         with self.assertRaisesRegex(RuntimeError, "corrupt entries"):
             seed.verify_jar_run(self.work)
+
+
+class EnforcerProofTests(unittest.TestCase):
+    def setUp(self):
+        self.accepted = '[INFO] Rule 0: org.apache.maven.enforcer.rules.property.RequireProperty passed\n' \
+            '[INFO] BUILD SUCCESS\n'
+        self.rejected = '[ERROR] Rule 0: org.apache.maven.enforcer.rules.property.RequireProperty failed with message:\n' \
+            f'[ERROR] {seed.ENFORCER_REJECTION}\n[INFO] BUILD FAILURE\n'
+
+    def test_executed_acceptance_and_intended_refusal_accepted(self):
+        seed.verify_enforcer_run(0, self.accepted, 1, self.rejected)
+
+    def test_success_without_executed_rule_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "did not accept"):
+            seed.verify_enforcer_run(0, '[INFO] BUILD SUCCESS\n', 1, self.rejected)
+
+    def test_dependency_failure_cannot_qualify_refusal(self):
+        failed_download = '[ERROR] Plugin resolution failed: HTTP Status: 429\n[INFO] BUILD FAILURE\n'
+        with self.assertRaisesRegex(RuntimeError, "did not reject"):
+            seed.verify_enforcer_run(0, self.accepted, 1, failed_download)
+
+    def test_exit_status_must_agree_with_rule_result(self):
+        for accepted_code, rejected_code in ((1, 1), (0, 0), (0, 2)):
+            with self.subTest(accepted=accepted_code, rejected=rejected_code):
+                with self.assertRaises(RuntimeError):
+                    seed.verify_enforcer_run(accepted_code, self.accepted, rejected_code, self.rejected)
+
+    def test_unrelated_failure_or_missing_proof_rejected(self):
+        for before, after in (("RequireProperty", "RequireJavaVersion"),
+                              (seed.ENFORCER_REJECTION, "different rejection"),
+                              ("BUILD FAILURE", "BUILD SUCCESS")):
+            with self.subTest(before=before):
+                with self.assertRaisesRegex(RuntimeError, "did not reject"):
+                    seed.verify_enforcer_run(0, self.accepted, 1, self.rejected.replace(before, after))
+
+
+class ShadeProofTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.work = Path(self.temp.name)
+        self.repo = self.work / "m2"
+        self.compiled = self.work / "target/classes/Bootstrap.class"
+        self.compiled.parent.mkdir(parents=True)
+        self.compiled.write_bytes(b"\xca\xfe\xba\xbecompiled fixture")
+        self.resource = self.work / "src/main/resources/bootstrap.txt"
+        self.resource.parent.mkdir(parents=True)
+        self.resource.write_bytes(b"Slimefun CI dependency closure\n")
+        self.application = {"Bootstrap.class": self.compiled.read_bytes(),
+                            "bootstrap.txt": self.resource.read_bytes()}
+        self.dependency_entries = {"org/junit/Assert.class": b"\xca\xfe\xba\xbecompiled dependency",
+                                   "LICENSE-junit.txt": b"JUnit dependency license fixture\n"}
+        self.dependency = self.repo / (seed.TEST_ARTIFACT + ".jar")
+        self.dependency.parent.mkdir(parents=True)
+        self.write_archive(self.dependency, self.dependency_entries)
+        self.write_archive(self.work / "target/bootstrap-1.jar", self.application)
+        self.shaded = self.work / "target/bootstrap-shaded.jar"
+        self.entries = dict(self.application, **self.dependency_entries)
+        self.write_archive(self.shaded, self.entries)
+
+    def write_archive(self, path, entries):
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+
+    def test_exact_application_and_dependency_bytes_accepted(self):
+        seed.verify_shade_run(self.work, self.repo)
+
+    def test_missing_or_invalid_shaded_archive_rejected(self):
+        self.shaded.unlink()
+        with self.assertRaisesRegex(RuntimeError, "was not packaged"):
+            seed.verify_shade_run(self.work, self.repo)
+        self.shaded.write_bytes(b"not an archive")
+        with self.assertRaisesRegex(RuntimeError, "was not packaged"):
+            seed.verify_shade_run(self.work, self.repo)
+
+    def test_missing_or_invalid_source_dependency_rejected(self):
+        self.dependency.unlink()
+        with self.assertRaisesRegex(RuntimeError, "dependency is missing"):
+            seed.verify_shade_run(self.work, self.repo)
+        self.dependency.write_bytes(b"not an archive")
+        with self.assertRaisesRegex(RuntimeError, "dependency is missing"):
+            seed.verify_shade_run(self.work, self.repo)
+
+    def test_missing_or_altered_application_and_dependency_contents_rejected(self):
+        for name in self.entries:
+            for missing in (True, False):
+                with self.subTest(name=name, missing=missing):
+                    entries = dict(self.entries)
+                    if missing:
+                        del entries[name]
+                    else:
+                        entries[name] = b"different bytes"
+                    self.write_archive(self.shaded, entries)
+                    with self.assertRaisesRegex(RuntimeError, "contents differ"):
+                        seed.verify_shade_run(self.work, self.repo)
+
+    def test_duplicate_shaded_member_rejected(self):
+        with self.assertWarns(UserWarning):
+            with zipfile.ZipFile(self.shaded, "a") as archive:
+                archive.writestr("org/junit/Assert.class", self.dependency_entries["org/junit/Assert.class"])
+        with self.assertRaisesRegex(RuntimeError, "duplicate entries"):
+            seed.verify_shade_run(self.work, self.repo)
+
+    def test_corrupt_shaded_or_dependency_archive_rejected(self):
+        for path in (self.shaded, self.dependency):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original.replace(b"compiled dependency", b"tampered dependency"))
+                with self.assertRaisesRegex(RuntimeError, "corrupt entries"):
+                    seed.verify_shade_run(self.work, self.repo)
+                path.write_bytes(original)
+
+    def test_matching_nonclass_dependency_bytes_rejected(self):
+        self.dependency_entries["org/junit/Assert.class"] = b"not a compiled dependency"
+        self.write_archive(self.dependency, self.dependency_entries)
+        self.write_archive(self.shaded, dict(self.application, **self.dependency_entries))
+        with self.assertRaisesRegex(RuntimeError, "dependency class is invalid"):
+            seed.verify_shade_run(self.work, self.repo)
 
 
 class SurefireProofTests(unittest.TestCase):
