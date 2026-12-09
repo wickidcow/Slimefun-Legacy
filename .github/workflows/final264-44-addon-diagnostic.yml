@@ -1,0 +1,79 @@
+name: Final Minecraft 26.4 Experimental Addon Diagnostic
+on:
+  push:
+    branches: ['diagnostic/v84-final26.4-44-addons']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: v84-final264-44-addons
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/diagnostic/v84-final26.4-44-addons'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Acquire only the exact previously compiled artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate/receipts
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import subprocess
+          from scripts.verify_final_cohort import RUNS, REPO, verify_receipt
+          root = Path("candidate")
+          for key, (run, artifact, head, pin) in RUNS.items():
+              run_meta = subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/runs/{run}"], timeout=60)
+              artifact_meta = subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/artifacts/{artifact}"], timeout=60)
+              (root / "receipts" / (key + "-run.json")).write_bytes(run_meta)
+              (root / "receipts" / (key + "-artifact.json")).write_bytes(artifact_meta)
+              verify_receipt(key, json.loads(run_meta), json.loads(artifact_meta))
+              with (root / (key + (".jar" if key == "core" else ".zip"))).open("xb") as output:
+                  subprocess.run(["gh", "api", f"repos/{REPO}/actions/artifacts/{artifact}/zip"],
+                                 stdout=output, timeout=180, check=True)
+          PY
+      - name: Verify the exact final-version experimental launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-final-build53.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -er '.url' "$PIN")" candidate/paper.jar
+          python3 - <<'PY'
+          from pathlib import Path
+          from scripts.verify_paper_26_4_final_pin import verify_launcher, unique_json
+          pin = unique_json(Path("compatibility/paper-26.4-final-build53.json").read_bytes())
+          verify_launcher(pin, Path("candidate/paper.jar"))
+          PY
+      - name: Validate all 45 input binaries and test the explicit 44-addon cohort twice
+        run: |
+          set -euo pipefail
+          python3 -m scripts.verify_final_cohort \
+            --core candidate/core.jar --cohort candidate/cohort.zip \
+            --receipt-dir candidate/receipts --pin compatibility/paper-26.4-final-build53.json \
+            --launcher candidate/paper.jar --work-dir "$RUNNER_TEMP/final264-cohort" \
+            --admission candidate/admission.json
+      - name: Retain experimental evidence, not a release package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: final264-44-addon-diagnostic-evidence
+          path: |
+            candidate/receipts/*.json
+            candidate/admission.json
+            compatibility/paper-26.4-final-build53.json
+            ${{ runner.temp }}/final264-cohort/*.log
+            ${{ runner.temp }}/final264-cohort/evidence.json
+          if-no-files-found: warn
