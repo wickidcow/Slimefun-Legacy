@@ -163,9 +163,10 @@ final class NumericRefreshInventoryOwners {
                 }
                 return checkBlock(inventory, location, false, report);
             }
-            // Preserve ordinary non-Slimefun inventory behavior; third-party
-            // virtual holders are not covered by the owner-specific guarantee.
-            return true;
+            // A locationless third-party GUI or holderless inventory is not
+            // proof of durable storage ownership. Do not publish numeric changes
+            // into a private bag/shop view until its adapter is qualified.
+            return report(Decision.UNRESOLVED, report);
         } catch (RuntimeException | LinkageError failure) {
             // No generic item write has been attempted. Preserve this target.
             return report(Decision.UNRESOLVED, report);

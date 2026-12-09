@@ -33,6 +33,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.GlowItemFrame;
@@ -331,6 +332,9 @@ class TestResourcePackModelExecutor {
     void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
+        // The slot-write proxy represents an entity-owned inventory, not an
+        // arbitrary locationless GUI. Its writes are deliberately controllable.
+        var owner = MockBukkit.getMock().addPlayer();
         NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
                 Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         for (String mode : List.of("accept", "ignore", "throw-before", "throw-after")) {
@@ -341,7 +345,8 @@ class TestResourcePackModelExecutor {
             Inventory inventory = (Inventory) Proxy.newProxyInstance(
                     getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
                         return switch (method.getName()) {
-                            case "getHolder", "getLocation" -> null;
+                            case "getHolder" -> owner;
+                            case "getLocation" -> null;
                             case "getSize" -> 1;
                             case "getItem" -> live.get();
                             case "setItem" -> {
@@ -385,6 +390,9 @@ class TestResourcePackModelExecutor {
     void numericRefreshDoesNotOverwriteSlotChangedDuringJournalWrite() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
+        // The slot-write proxy represents an entity-owned inventory, not an
+        // arbitrary locationless GUI. Its writes are deliberately controllable.
+        var owner = MockBukkit.getMock().addPlayer();
         NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
                 Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         ItemStack original = modeled(this.item(), 2305060.0f);
@@ -394,7 +402,8 @@ class TestResourcePackModelExecutor {
         Inventory inventory = (Inventory) Proxy.newProxyInstance(
                 getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
                     return switch (method.getName()) {
-                        case "getHolder", "getLocation" -> null;
+                        case "getHolder" -> owner;
+                            case "getLocation" -> null;
                         case "getSize" -> 1;
                         case "getItem" -> live.get();
                         case "setItem" -> {
@@ -416,6 +425,44 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(1L, report.getFailures());
         Assertions.assertEquals(List.of(2305060.0f),
                 original.getItemMeta().getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void numericRefreshDefersUnqualifiedLocationlessInventoriesBeforeReadingOrWriting() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        InventoryHolder foreignHolder = () -> {
+            throw new AssertionError("Foreign owner inventory must not be accessed");
+        };
+        for (boolean repair : List.of(false, true)) {
+            for (InventoryHolder holder : java.util.Arrays.asList(null, foreignHolder)) {
+                AtomicInteger accesses = new AtomicInteger();
+                AtomicInteger backups = new AtomicInteger();
+                Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                        getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                            return switch (method.getName()) {
+                                case "getHolder" -> holder;
+                                case "getLocation" -> null;
+                                default -> {
+                                    accesses.incrementAndGet();
+                                    throw new AssertionError("Unqualified inventory access: " + method.getName());
+                                }
+                            };
+                        });
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(repair,
+                        (identity, backup) -> backups.incrementAndGet(), new ItemModelEnableExecutor(repair, plan));
+                ItemDoctorReport report = new ItemDoctorReport(repair);
+                // A plausible-looking identity string is not owner authorization.
+                Assertions.assertFalse(executor.inspectInventory(inventory, report, "player:unverified:inventory"));
+                Assertions.assertEquals(0, accesses.get());
+                Assertions.assertEquals(0, backups.get());
+                Assertions.assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals());
+                Assertions.assertEquals(0L, report.getItemModelCandidates());
+                Assertions.assertEquals(0L, report.getItemModelRepairs());
+            }
+        }
     }
 
     @Test
