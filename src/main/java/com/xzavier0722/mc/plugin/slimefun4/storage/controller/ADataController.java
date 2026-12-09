@@ -22,6 +22,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -260,6 +261,33 @@ public abstract class ADataController {
      */
     protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey) {
+        return submitScopedWrite(scopeKey, key, task, forceScopeKey, false);
+    }
+
+    /**
+     * Queues an uncompacted block parent write and reports the outcome of that exact runnable.
+     *
+     * <p>The existing queue-wide completion methods also report failures from other writes in the same queue. This
+     * receipt is independent of those failures and settles only when its own write returns, throws, or is aborted
+     * before execution. A thrown database error does not by itself prove that a transaction rolled back; callers
+     * must retain their operation's recovery rules for ambiguous outcomes. This method does not reserve another
+     * location, freeze a live owner, or authorize cache publication.
+     */
+    protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
+            ScopeKey scopeKey, RecordKey key, Runnable task) {
+        if (key.getScope() != DataScope.BLOCK_RECORD) {
+            throw new IllegalArgumentException("Individual write receipts require a block parent record");
+        }
+        return submitScopedWrite(scopeKey, key, task, true, true);
+    }
+
+    protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
+            ScopeKey scopeKey, RecordKey key, RecordSet data) {
+        return scheduleBlockRecordWriteWithReceipt(scopeKey, key, () -> dataAdapter.setData(key, data));
+    }
+
+    private CompletableFuture<Void> submitScopedWrite(
+            ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, boolean individualReceipt) {
         checkDestroy();
         synchronized (writeSubmissionLock) {
             checkDestroy();
@@ -275,8 +303,11 @@ public abstract class ADataController {
                     queuedTask = scheduledWriteTasks.get(scopeToUse);
                 }
 
-                if (queuedTask != null && queuedTask.queue(key, task)) {
-                    return queuedTask.getCompletionFuture();
+                if (queuedTask != null) {
+                    var accepted = enqueueWrite(queuedTask, key, task, individualReceipt);
+                    if (accepted != null) {
+                        return accepted;
+                    }
                 }
 
                 queuedTask = new QueuedWriteTask() {
@@ -297,14 +328,23 @@ public abstract class ADataController {
                                         e);
                     }
                 };
-                queuedTask.queue(key, task);
+                CompletableFuture<Void> completion = enqueueWrite(queuedTask, key, task, individualReceipt);
                 scheduledWriteTasks.put(scopeToUse, queuedTask);
-                CompletableFuture<Void> completion = queuedTask.getCompletionFuture();
 
-                if (serialWriteExecutor != null && key.getScope().isSerial()) {
-                    serialWriteExecutor.submit(queuedTask);
-                } else {
-                    writeExecutor.submit(queuedTask);
+                try {
+                    if (serialWriteExecutor != null && key.getScope().isSerial()) {
+                        serialWriteExecutor.submit(queuedTask);
+                    } else {
+                        writeExecutor.submit(queuedTask);
+                    }
+                } catch (RejectedExecutionException failure) {
+                    // Registration precedes executor admission. A rejected queue has no worker
+                    // to drain it, so leaving it registered would trap every later save/retry.
+                    scheduledWriteTasks.remove(scopeToUse, queuedTask);
+                    queuedTask.abort();
+                    writeFailureObserved = true;
+                    lastShutdownClean = false;
+                    throw failure;
                 }
 
                 return completion;
@@ -312,6 +352,14 @@ public abstract class ADataController {
                 lock.unlock(scopeKey);
             }
         }
+    }
+
+    private static CompletableFuture<Void> enqueueWrite(
+            QueuedWriteTask queue, RecordKey key, Runnable task, boolean individualReceipt) {
+        if (individualReceipt) {
+            return queue.queueBlockRecordWithReceipt(key, task);
+        }
+        return queue.queue(key, task) ? queue.getCompletionFuture() : null;
     }
 
     /**

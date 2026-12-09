@@ -1,0 +1,171 @@
+package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class SqlBlockRecordRelocationTest {
+
+    private static final byte[] ITEM = {0, 1, -1, 42};
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "sf_"})
+    void relocationCascadesExactChildrenAndSurvivesOldChunkDeletion(String prefix) throws Exception {
+        try (var connection = database(prefix)) {
+            SqlBlockRecordRelocation.execute(connection, prefix + "block_record", key("old"), record("new", "MACHINE"));
+            try (var statement = connection.createStatement()) {
+                assertEquals(
+                        0, statement.executeUpdate("DELETE FROM " + prefix + "block_record WHERE chunk='oldChunk'"));
+                try (var rows = statement.executeQuery("SELECT loc, chunk, sf_id FROM " + prefix + "block_record")) {
+                    assertTrue(rows.next());
+                    assertEquals("new", rows.getString(1));
+                    assertEquals("newChunk", rows.getString(2));
+                    assertEquals("MACHINE", rows.getString(3));
+                    assertFalse(rows.next());
+                }
+            }
+            assertChildren(connection, prefix, "new");
+        }
+    }
+
+    @Test
+    void missingOrWrongSourceNeverCreatesDestination() throws Exception {
+        try (var connection = database("")) {
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("missing"), record("new", "MACHINE")));
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "WRONG")));
+            assertChildren(connection, "", "old");
+            try (var statement = connection.createStatement();
+                    var rows = statement.executeQuery("SELECT loc FROM block_record")) {
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    void occupiedDestinationPreservesBothOwners() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO block_record VALUES ('new','newChunk','OTHER')");
+            statement.executeUpdate("INSERT INTO block_inventory VALUES ('new', 9, X'CAFE')");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "MACHINE")));
+            try (var rows = statement.executeQuery("SELECT loc, i_item FROM block_inventory ORDER BY loc")) {
+                assertTrue(rows.next());
+                assertEquals("new", rows.getString(1));
+                assertArrayEquals(new byte[] {(byte) 0xCA, (byte) 0xFE}, rows.getBytes(2));
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertArrayEquals(ITEM, rows.getBytes(2));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    void malformedRelocationCannotFallThroughToUpsert() throws Exception {
+        try (var connection = database("")) {
+            var incomplete = new RecordKey(DataScope.BLOCK_RECORD);
+            incomplete.addField(FieldKey.LOCATION);
+            incomplete.addCondition(FieldKey.LOCATION, "old");
+            assertTrue(SqlBlockRecordRelocation.matches(incomplete));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", incomplete, record("new", "MACHINE")));
+            var broad = key("old");
+            broad.addCondition(FieldKey.CHUNK, "oldChunk");
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", broad, record("new", "MACHINE")));
+            assertFalse(SqlBlockRecordRelocation.matches(new RecordKey(DataScope.BLOCK_RECORD)));
+            assertChildren(connection, "", "old");
+        }
+    }
+
+    private static RecordKey key(String source) {
+        var key = new RecordKey(DataScope.BLOCK_RECORD);
+        key.addField(FieldKey.LOCATION);
+        key.addField(FieldKey.CHUNK);
+        key.addCondition(FieldKey.LOCATION, source);
+        return key;
+    }
+
+    private static RecordSet record(String target, String id) {
+        var record = new RecordSet();
+        record.put(FieldKey.LOCATION, target);
+        record.put(FieldKey.CHUNK, "newChunk");
+        record.put(FieldKey.SLIMEFUN_ID, id);
+        return record;
+    }
+
+    private static Connection database(String prefix) throws SQLException {
+        var connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+        try (var statement = connection.createStatement()) {
+            statement.execute("PRAGMA foreign_keys=ON");
+            statement.execute("CREATE TABLE " + prefix
+                    + "block_record (loc TEXT PRIMARY KEY, chunk TEXT NOT NULL, sf_id TEXT NOT NULL)");
+            statement.execute("CREATE TABLE " + prefix
+                    + "block_data (loc TEXT REFERENCES " + prefix
+                    + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, data_val TEXT)");
+            statement.execute("CREATE TABLE " + prefix
+                    + "block_inventory (loc TEXT REFERENCES " + prefix
+                    + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, i_slot INTEGER, i_item BLOB)");
+            statement.executeUpdate("INSERT INTO " + prefix + "block_record VALUES ('old','oldChunk','MACHINE')");
+            statement.executeUpdate("INSERT INTO " + prefix + "block_data VALUES ('old','owner')");
+            try (var insert =
+                    connection.prepareStatement("INSERT INTO " + prefix + "block_inventory VALUES ('old',4,?)")) {
+                insert.setBytes(1, ITEM);
+                insert.executeUpdate();
+            }
+            return connection;
+        } catch (SQLException failure) {
+            connection.close();
+            throw failure;
+        }
+    }
+
+    private static void assertChildren(Connection connection, String prefix, String location) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            try (var rows = statement.executeQuery("SELECT loc, data_val FROM " + prefix + "block_data")) {
+                assertTrue(rows.next());
+                assertEquals(location, rows.getString(1));
+                assertEquals("owner", rows.getString(2));
+                assertFalse(rows.next());
+            }
+            try (var rows = statement.executeQuery("SELECT loc, i_slot, i_item FROM " + prefix + "block_inventory")) {
+                assertTrue(rows.next());
+                assertEquals(location, rows.getString(1));
+                assertEquals(4, rows.getInt(2));
+                assertArrayEquals(ITEM, rows.getBytes(3));
+                assertFalse(rows.next());
+            }
+            try (var rows = statement.executeQuery("PRAGMA foreign_key_check")) {
+                assertFalse(rows.next());
+            }
+        }
+    }
+}

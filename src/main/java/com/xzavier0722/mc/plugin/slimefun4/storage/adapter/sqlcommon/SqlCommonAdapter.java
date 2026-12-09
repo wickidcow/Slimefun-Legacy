@@ -12,6 +12,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.patch.DatabasePatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.patch.DatabasePatchV1;
@@ -77,6 +78,22 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
         } catch (SQLException failure) {
             throw new IllegalStateException(
                     "Atomic backpack save could not be confirmed for " + batch.backpackId(), failure);
+        } finally {
+            Slimefun.getSQLProfiler().finishEntry(entry);
+        }
+    }
+
+    protected static boolean isBlockRecordRelocation(RecordKey key) {
+        return SqlBlockRecordRelocation.matches(key);
+    }
+
+    protected void relocateBlockRecord(String table, RecordKey key, RecordSet item) {
+        var entry = new SQLEntry("Relocate block record");
+        Slimefun.getSQLProfiler().recordEntry(entry);
+        try (var connection = ds.getConnection()) {
+            SqlBlockRecordRelocation.execute(connection, table, key, item);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Block record relocation could not be confirmed", failure);
         } finally {
             Slimefun.getSQLProfiler().finishEntry(entry);
         }

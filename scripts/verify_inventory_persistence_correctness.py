@@ -76,6 +76,76 @@ def verify_reserved_chain(storage: str) -> None:
         raise SystemExit("Inventory persistence correctness failed: unexpected duplicate save-stage invocation")
 
 
+def scoped_write_code(source: str) -> str:
+    """Normalize executable Java, excluding comments and quoted diagnostic text."""
+    tokens = r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+    source = re.sub(tokens, lambda match: " " if match[0].startswith("/") else '""', source, flags=re.S)
+    return re.sub(r"\(\s+", "(", compact(source))
+
+
+def source_block(source: str, marker: str) -> str:
+    """Select one balanced method/lock block in already normalized source."""
+    require(source, marker, "scoped write source boundary")
+    start = source.find("{", source.index(marker))
+    depth = 0
+    for index in range(start, len(source)):
+        depth += (source[index] == "{") - (source[index] == "}")
+        if depth == 0:
+            return source[start + 1:index].strip()
+    raise SystemExit(f"Inventory persistence correctness failed: unclosed block after {marker}")
+
+
+def verify_scoped_write_submission(source: str) -> None:
+    """Follow both public completion routes through their shared locked submission."""
+    code = scoped_write_code(source)
+    aggregate = source_block(code, "protected CompletableFuture<Void> scheduleWriteTaskWithCompletion("
+                             "ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey)")
+    if aggregate != "return submitScopedWrite(scopeKey, key, task, forceScopeKey, false);":
+        raise SystemExit("Inventory persistence correctness failed: aggregate completion route changed")
+    individual = source_block(code, "protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt("
+                              "ScopeKey scopeKey, RecordKey key, Runnable task)")
+    require(individual, "if (key.getScope() != DataScope.BLOCK_RECORD) { throw new IllegalArgumentException(",
+            "individual receipts refuse compacted child records")
+    require(individual, "return submitScopedWrite(scopeKey, key, task, true, true);", "individual receipt route")
+    enqueue = source_block(code, "private static CompletableFuture<Void> enqueueWrite(")
+    expected = ("if (individualReceipt) { return queue.queueBlockRecordWithReceipt(key, task); } "
+                "return queue.queue(key, task) ? queue.getCompletionFuture() : null;")
+    if enqueue != expected:
+        raise SystemExit("Inventory persistence correctness failed: aggregate and individual enqueue results changed")
+
+    submission = source_block(code, "private CompletableFuture<Void> submitScopedWrite(")
+    locked = source_block(submission, "synchronized (writeSubmissionLock)")
+    require(locked, "checkDestroy(); lock.lock(scopeKey); try {", "scope lock before shared submission")
+    require(locked, "} finally { lock.unlock(scopeKey); }", "scope lock released only after submission")
+    scoped = source_block(locked, "try {")
+    require(scoped, "var queuedTask = scheduledWriteTasks.get(scopeKey)", "registered scope lookup")
+    require(scoped, "if (queuedTask == null && scopeKey != scopeToUse) { "
+            "queuedTask = scheduledWriteTasks.get(scopeToUse); }", "record-scope queue fallback")
+    accepting = source_block(scoped, "if (queuedTask != null)")
+    require(accepting, "var accepted = enqueueWrite(queuedTask, key, task, individualReceipt); "
+            "if (accepted != null) { return accepted; }", "existing queue completion returned under both locks")
+    require(source_block(scoped, "protected void onSuccess()"),
+            "scheduledWriteTasks.remove(scopeToUse, this);", "completed queue removes only its own registration")
+    capture = "CompletableFuture<Void> completion = enqueueWrite(queuedTask, key, task, individualReceipt);"
+    registration = "scheduledWriteTasks.put(scopeToUse, queuedTask);"
+    require_before(scoped, capture, registration, "capture exact completion before queue publication")
+    for executor in ("serialWriteExecutor", "writeExecutor"):
+        submit = f"{executor}.submit(queuedTask)"
+        require_before(scoped, capture, submit, f"capture completion before {executor} admission")
+        require_before(scoped, registration, submit, f"publish queue before {executor} admission")
+        require_before(scoped, submit, "return completion;", f"return captured completion after {executor} admission")
+    rejected = source_block(scoped, "catch (RejectedExecutionException failure)")
+    remove = "scheduledWriteTasks.remove(scopeToUse, queuedTask);"
+    require_before(rejected, remove, "queuedTask.abort();", "rejected queue removed by identity before abort")
+    require_before(rejected, "queuedTask.abort();", "throw failure;", "rejected queue aborted before original failure")
+    require(rejected, "writeFailureObserved = true; lastShutdownClean = false;", "rejected writes mark shutdown unclean")
+    if re.findall(r"\breturn\s+([^;]+);", submission) != ["accepted", "completion"]:
+        raise SystemExit("Inventory persistence correctness failed: scoped submission has an untracked return")
+    for path in (individual, submission):
+        forbid(path, "CompletableFuture.completedFuture(", "unconditional scoped write success")
+        forbid(path, ".complete(null)", "acknowledgement before write execution")
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 
@@ -94,24 +164,8 @@ def main() -> int:
     require(block_menu, "saveBlockInventory(blockData)", "BlockMenu controller persistence handoff")
     forbid(block_menu, "changes = 0", "pre-persistence BlockMenu clean acknowledgement")
 
-    controller = compact(
+    verify_scoped_write_submission(
         read(root, "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java")
-    )
-    require(
-        controller,
-        "protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(",
-        "completion-returning scoped write submission",
-    )
-    require(
-        controller,
-        "return queuedTask.getCompletionFuture()",
-        "existing queue completion returned while submission lock is held",
-    )
-    require_before(
-        controller,
-        "CompletableFuture<Void> completion = queuedTask.getCompletionFuture()",
-        "writeExecutor.submit(queuedTask)",
-        "new queue completion captured before executor submission",
     )
 
     storage_source = read(
