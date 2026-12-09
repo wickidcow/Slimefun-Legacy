@@ -5,6 +5,10 @@ on:
     paths:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorQuickShopReadOnly.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestDoctorQuickShopReadOnly.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopNumericStockGuard.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopStockAdmission.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
       - '.github/workflows/quickshop-hikari-abi.yml'
   push:
@@ -12,6 +16,10 @@ on:
     paths:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorQuickShopReadOnly.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestDoctorQuickShopReadOnly.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopNumericStockGuard.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopStockAdmission.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
       - '.github/workflows/quickshop-hikari-abi.yml'
   workflow_dispatch:
