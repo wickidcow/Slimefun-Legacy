@@ -899,11 +899,13 @@ public class BlockDataController extends ADataController {
                 if (chunkData == null) {
                     chunkData = getChunkDataCache(chunk, true);
                 }
-                key.addField(FieldKey.CHUNK);
             } else {
                 chunkData = getChunkDataCache(target.getChunk(), true);
             }
 
+            // The chunk index and location must describe the same persisted owner.
+            // In particular, a cross-chunk primary-key update must not retain the old chunk.
+            key.addField(FieldKey.CHUNK);
             chunkData.addBlockCacheInternal(newBlockData, true);
 
             if (menu != null) {

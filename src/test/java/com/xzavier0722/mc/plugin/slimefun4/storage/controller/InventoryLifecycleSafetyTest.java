@@ -579,9 +579,10 @@ class InventoryLifecycleSafetyTest {
         assertSame(replacement, controller.getBlockDataFromCache(location));
     }
 
-    @Test
-    void ordinaryMoveStillPreservesIdentityAndOnlyUpdatesItsExistingRecord() throws Exception {
-        Location target = location.clone().add(1, 0, 0);
+    @ParameterizedTest
+    @ValueSource(ints = {1, 32, -32})
+    void ordinaryMoveStillPreservesIdentityAndOnlyUpdatesItsExistingRecord(int offset) {
+        Location target = location.clone().add(offset, 0, 0);
         controller.move(data, target);
         assertNull(controller.getBlockDataFromCache(location));
         var moved = controller.getBlockDataFromCache(target);
@@ -592,6 +593,17 @@ class InventoryLifecycleSafetyTest {
         assertEquals(
                 LocationUtils.getLocKey(target), controller.writes.getFirst().getString(FieldKey.LOCATION));
         assertTrue(controller.deleted.isEmpty());
+        assertEquals(1, controller.blockRecordSubmissions.size());
+        var submission = controller.blockRecordSubmissions.getFirst();
+        assertEquals(new LocationKey(DataScope.NONE, location), submission.scope());
+        assertTrue(submission.forceScope());
+        assertEquals(java.util.Set.of(FieldKey.LOCATION, FieldKey.CHUNK), submission.key().getFields());
+        assertEquals(1, submission.key().getConditions().size());
+        var condition = submission.key().getConditions().getFirst();
+        assertEquals(FieldKey.LOCATION, condition.getFirstValue());
+        assertEquals(LocationUtils.getLocKey(location), condition.getSecondValue());
+        assertEquals(LocationUtils.getChunkKey(target), controller.writes.getFirst().getString(FieldKey.CHUNK));
+        assertEquals("LIFECYCLE_BLOCK", controller.writes.getFirst().getString(FieldKey.SLIMEFUN_ID));
     }
 
     @Test
@@ -772,6 +784,7 @@ class InventoryLifecycleSafetyTest {
         final Store store;
         final List<RecordSet> writes = new ArrayList<>();
         final List<MetadataSubmission> metadataSubmissions = new ArrayList<>();
+        final List<MetadataSubmission> blockRecordSubmissions = new ArrayList<>();
         final List<InventorySubmission> inventorySubmissions = new ArrayList<>();
         CompletableFuture<Void> inventoryCompletion = CompletableFuture.completedFuture(null);
         final List<RecordKey> deleted = new ArrayList<>();
@@ -834,6 +847,9 @@ class InventoryLifecycleSafetyTest {
                 beforeUniversalRecord.run();
             if (key.getScope() == DataScope.BLOCK_DATA) {
                 metadataSubmissions.add(new MetadataSubmission(scope, key, serial, false));
+            }
+            if (key.getScope() == DataScope.BLOCK_RECORD) {
+                blockRecordSubmissions.add(new MetadataSubmission(scope, key, serial, false));
             }
             writes.add(record);
             if (key.getScope() == DataScope.BLOCK_INVENTORY) {
