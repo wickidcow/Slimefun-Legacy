@@ -13,6 +13,31 @@ import subprocess
 import time
 
 
+def write_disposable_server_properties(path: Path, port: int) -> None:
+    """Give every disposable flat world valid layers before its first boot."""
+    # Empty flat-world generator settings produce a real MapLike/layers ERROR.
+    generator = {
+        "biome": "minecraft:plains", "features": False, "lakes": False,
+        "layers": [
+            {"block": "minecraft:bedrock", "height": 1},
+            {"block": "minecraft:dirt", "height": 2},
+            {"block": "minecraft:grass_block", "height": 1},
+        ],
+    }
+    path.write_text(
+        f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={port}\nlevel-name=rp-doctor-world\n"
+        "level-type=minecraft:flat\ngenerate-structures=false\nmax-players=2\nview-distance=2\n"
+        "simulation-distance=2\nspawn-protection=0\npause-when-empty-seconds=-1\n"
+        "enable-query=false\nenable-rcon=false\n"
+        + "generator-settings=" + json.dumps(generator, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def require_clean_completed_log(output: str, label: str) -> None:
+    """A phase marker cannot excuse an error anywhere in the completed boot."""
+    if re.search(r"Accessing poi chunk off-main|\[.*(?:ERROR|FATAL)\]:|Watchdog", output):
+        raise RuntimeError(label + " has a completed-log error")
+
+
 def require_container_attempt_marker(output: str, phase: str) -> None:
     """Require native single-use execution proof from the actual server boot log."""
     if phase not in ("SEED", "RESTART"):
@@ -175,24 +200,7 @@ def main() -> None:
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
-    (root / "server.properties").write_text(
-        f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={port}\nlevel-name=rp-doctor-world\n"
-        "level-type=minecraft:flat\ngenerate-structures=false\nmax-players=2\nview-distance=2\n"
-        "simulation-distance=2\nspawn-protection=0\npause-when-empty-seconds=-1\n"
-        "enable-query=false\nenable-rcon=false\n", encoding="utf-8")
-    if args.fresh_model_defaults_only:
-        # Empty flat-world generator settings produce a real MapLike/layers ERROR
-        # during world creation. Configure valid layers rather than allowing the error.
-        generator = {
-            "biome": "minecraft:plains", "features": False, "lakes": False,
-            "layers": [
-                {"block": "minecraft:bedrock", "height": 1},
-                {"block": "minecraft:dirt", "height": 2},
-                {"block": "minecraft:grass_block", "height": 1},
-            ],
-        }
-        with (root / "server.properties").open("a", encoding="utf-8") as properties:
-            properties.write("generator-settings=" + json.dumps(generator, separators=(",", ":")) + "\n")
+    write_disposable_server_properties(root / "server.properties", port)
     (root / "bukkit.yml").write_text("settings:\n  allow-end: false\n", encoding="utf-8")
     if not args.fresh_model_defaults_only:
         (root / "plugins/Slimefun/config.yml").write_text(
@@ -289,6 +297,8 @@ def main() -> None:
                         "Entity task for Slimefun"):
             if failure in output:
                 raise RuntimeError("Native probe reported a task/ownership failure; inspect " + log.name)
+        if args.numeric_refresh_only:
+            require_clean_completed_log(output, "Numeric probe " + log.name)
 
     try:
         if args.fresh_model_defaults_only:
@@ -323,8 +333,7 @@ def main() -> None:
                 if mappings.is_file():
                     shutil.copy2(mappings, snapshot)
                 complete = Path(log.name).read_text(encoding="utf-8", errors="replace")
-                if re.search(r"Accessing poi chunk off-main|\[.*(?:ERROR|FATAL)\]:|Watchdog", complete):
-                    raise RuntimeError("Fresh-model probe has a completed-log error: " + log.name)
+                require_clean_completed_log(complete, "Fresh-model probe " + log.name)
                 marker = (proof / (phase + ".pass")).read_text(encoding="utf-8").strip()
                 if not marker.startswith("RESOURCE_PACK_DOCTOR_PROBE_PASS " + phase + " | ") or complete.count(marker) != 1:
                     raise RuntimeError("Missing unique native model proof: " + phase)
@@ -404,7 +413,7 @@ def main() -> None:
             print(json.dumps(evidence, indent=2), flush=True)
             return
         if args.quickshop_api_only:
-            # This entire server and its QuickShop SQLite DB were created in
+            # This entire server and its QuickShop local H2 store were created in
             # a new disposable work directory. Native in-memory projection
             # is read-only; a separate synthetic persisted row test writes
             # ONLY to this throwaway database, never a production server.

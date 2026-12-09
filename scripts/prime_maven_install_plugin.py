@@ -31,6 +31,10 @@ RESOURCES_GOAL = "org.apache.maven.plugins:maven-resources-plugin:3.5.0:resource
 COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.16.0/maven-compiler-plugin-3.16.0"
 COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile"
 TEST_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:testCompile"
+ADDON_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.15.0/maven-compiler-plugin-3.15.0"
+ADDON_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile"
+JAR_PLUGIN = "org/apache/maven/plugins/maven-jar-plugin/3.5.1/maven-jar-plugin-3.5.1"
+JAR_GOAL = "org.apache.maven.plugins:maven-jar-plugin:3.5.1:jar"
 ANTRUN_PLUGIN = "org/apache/maven/plugins/maven-antrun-plugin/3.1.0/maven-antrun-plugin-3.1.0"
 ANTRUN_GOAL = "org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run"
 SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.6.1/maven-surefire-plugin-3.6.1"
@@ -95,6 +99,10 @@ def inventory(repo):
             "Pinned Maven resources plugin not in seed")
     require(COMPILER_PLUGIN + ".jar" in entries and COMPILER_PLUGIN + ".pom" in entries,
             "Pinned Maven compiler plugin not in seed")
+    require(ADDON_COMPILER_PLUGIN + ".jar" in entries and ADDON_COMPILER_PLUGIN + ".pom" in entries,
+            "Pinned Maven addon compiler plugin not in seed")
+    require(JAR_PLUGIN + ".jar" in entries and JAR_PLUGIN + ".pom" in entries,
+            "Pinned Maven JAR plugin not in seed")
     require(ANTRUN_PLUGIN + ".jar" in entries and ANTRUN_PLUGIN + ".pom" in entries,
             "Pinned Maven antrun plugin not in seed")
     require(SUREFIRE_PLUGIN + ".jar" in entries and SUREFIRE_PLUGIN + ".pom" in entries,
@@ -156,6 +164,22 @@ def build_seed(raw_repo, seed_repo):
         with (target.parent / "_remote.repositories").open("a", encoding="utf-8") as origin:
             origin.write(path.name + ">central=\n")
     return inventory(seed_repo)
+
+
+def verify_jar_run(work):
+    """Require a real archive with the freshly compiled class and resource."""
+    packaged = work / "target/bootstrap-1.jar"
+    compiled = work / "target/classes/Bootstrap.class"
+    require(compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
+            "Maven JAR fixture was not compiled")
+    require(packaged.is_file() and zipfile.is_zipfile(packaged), "Maven JAR fixture was not packaged")
+    with zipfile.ZipFile(packaged) as archive:
+        require(archive.testzip() is None, "Maven JAR fixture has corrupt entries")
+        for name, source in (("Bootstrap.class", compiled),
+                             ("bootstrap.txt", work / "src/main/resources/bootstrap.txt")):
+            require(source.is_file() and archive.namelist().count(name) == 1
+                    and archive.read(name) == source.read_bytes(),
+                    "Maven JAR fixture contents differ: " + name)
 
 
 def verify_surefire_run(work):
@@ -234,6 +258,31 @@ def prime(output):
             code = stream_maven_command(compiler_command, cwd=work, env=dict(os.environ), log=log)
         require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
                 "Pinned Maven compiler plugin bootstrap failed")
+        # HotbarPets pins 3.15.0 and failed on that exact POM despite the 3.16.0
+        # seed. Use a separate project so neither compiler can reuse the other's output.
+        addon_work = work / "addon-compiler"
+        addon_work.mkdir()
+        addon_pom = addon_work / "pom.xml"
+        addon_pom.write_text(pom.read_text(encoding="utf-8"), encoding="utf-8")
+        addon_java = addon_work / "src/main/java/AddonBootstrap.java"
+        addon_java.parent.mkdir(parents=True)
+        addon_java.write_text("final class AddonBootstrap {}\n", encoding="utf-8")
+        addon_compiled = addon_work / "target/classes/AddonBootstrap.class"
+        addon_compiler_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
+            "-Dmaven.compiler.release=21", ADDON_COMPILER_GOAL]
+        addon_compiler_command[addon_compiler_command.index("-f") + 1] = str(addon_pom)
+        with (output / "addon-compiler-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(addon_compiler_command, cwd=addon_work, env=dict(os.environ), log=log)
+        require(code == 0 and addon_compiled.is_file()
+                and addon_compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
+                "Pinned Maven addon compiler plugin bootstrap failed")
+        # LiteXpansion's Maven 3.10.2 lifecycle requested JAR 3.5.1 and hit
+        # Central 429. Package and inspect real class/resource bytes.
+        jar_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [JAR_GOAL]
+        with (output / "jar-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(jar_command, cwd=work, env=dict(os.environ), log=log)
+        require(code == 0, "Pinned Maven JAR plugin bootstrap failed")
+        verify_jar_run(work)
         # MilitaryArsenal's next failure was Central 429 resolving antrun 3.1.0.
         # Exercise a real Ant target in the disposable project, not a metadata fetch.
         synthetic_target = '<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>' \
@@ -291,8 +340,9 @@ def prime(output):
             code = stream_maven_command(offline, cwd=work, env=dict(os.environ), log=log,
                                         max_attempts=1)
         require(code == 0, "Maven install plugin seed does not work offline")
-        # Remove only this synthetic output; the offline copy must run anew.
-        copied.unlink()
+        # Delete the whole synthetic target, including compiler incremental
+        # state and the archive. Every offline goal must produce fresh output.
+        shutil.rmtree(work / "target")
         offline_resources = [part if not part.startswith("-Dmaven.repo.local=")
                              else "-Dmaven.repo.local=" + str(validation) for part in resources_command]
         offline_resources.insert(1, "-o")
@@ -301,9 +351,6 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0 and copied.is_file() and copied.read_bytes() == content,
                 "Maven resources plugin seed does not work offline")
-        # Delete the whole synthetic target, including compiler incremental
-        # state, so offline validation cannot succeed by reusing a class.
-        shutil.rmtree(work / "target")
         offline_compiler = [part if not part.startswith("-Dmaven.repo.local=")
                             else "-Dmaven.repo.local=" + str(validation) for part in compiler_command]
         offline_compiler.insert(1, "-o")
@@ -312,6 +359,25 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
                 "Maven compiler plugin seed does not work offline")
+        shutil.rmtree(addon_work / "target")
+        offline_addon_compiler = [part if not part.startswith("-Dmaven.repo.local=")
+                                  else "-Dmaven.repo.local=" + str(validation)
+                                  for part in addon_compiler_command]
+        offline_addon_compiler.insert(1, "-o")
+        with (output / "addon-compiler-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_addon_compiler, cwd=addon_work, env=dict(os.environ),
+                                        log=log, max_attempts=1)
+        require(code == 0 and addon_compiled.is_file()
+                and addon_compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
+                "Maven addon compiler plugin seed does not work offline")
+        require(not (work / "target/bootstrap-1.jar").exists(), "Stale synthetic Maven JAR")
+        offline_jar = [part if not part.startswith("-Dmaven.repo.local=")
+                       else "-Dmaven.repo.local=" + str(validation) for part in jar_command]
+        offline_jar.insert(1, "-o")
+        with (output / "jar-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_jar, cwd=work, env=dict(os.environ), log=log, max_attempts=1)
+        require(code == 0, "Maven JAR plugin seed does not work offline")
+        verify_jar_run(work)
         require(not proof.exists(), "Stale synthetic Ant proof")
         offline_ant = [part if not part.startswith("-Dmaven.repo.local=")
                        else "-Dmaven.repo.local=" + str(validation) for part in ant_command]
@@ -335,8 +401,9 @@ def prime(output):
         require(code == 0, "Maven Surefire plugin seed does not work offline")
         verify_surefire_run(work)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 5, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
-                    "compiler_goal": COMPILER_GOAL, "antrun_goal": ANTRUN_GOAL,
+        json.dumps({"schema": 6, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+                    "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
+                    "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
                     "surefire_goal": SUREFIRE_GOAL, "test_dependency": TEST_DEPENDENCY, "files": entries},
                    sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(entries)} verified Central dependency files")
@@ -347,9 +414,11 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 5 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 6 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
+            and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
+            and manifest.get("jar_goal") == JAR_GOAL
             and manifest.get("antrun_goal") == ANTRUN_GOAL
             and manifest.get("surefire_goal") == SUREFIRE_GOAL
             and manifest.get("test_dependency") == TEST_DEPENDENCY,

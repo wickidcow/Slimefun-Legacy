@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import zipfile
 
 from scripts import prime_maven_install_plugin as seed
 
@@ -50,7 +51,8 @@ class MavenSeedTests(unittest.TestCase):
         (self.ant_jar.parent / "_remote.repositories").write_text(
             self.ant_jar.name + ">central=\n" + self.ant_pom.name + ">central=\n",
             encoding="utf-8")
-        for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT):
+        for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
+                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
             pom = self.repo / (coordinate + ".pom")
             jar.parent.mkdir(parents=True)
@@ -63,8 +65,9 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 5, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
-            "compiler_goal": seed.COMPILER_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
+            "schema": 6, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
+            "jar_goal": seed.JAR_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
             "surefire_goal": seed.SUREFIRE_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
 
@@ -73,7 +76,8 @@ class MavenSeedTests(unittest.TestCase):
         seed.restore(self.seed, self.destination)
         self.assertEqual(self.jar.read_bytes(),
                          (self.destination / self.jar.relative_to(self.repo)).read_bytes())
-        for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT):
+        for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
+                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN):
             for suffix in (".jar", ".pom"):
                 self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
                                  (self.destination / (coordinate + suffix)).read_bytes())
@@ -102,7 +106,7 @@ class MavenSeedTests(unittest.TestCase):
             seed.restore(self.seed, self.destination)
         self.assertFalse(self.destination.exists())
 
-    def assert_missing_test_runtime_rejected(self, coordinate, message):
+    def assert_missing_pinned_artifact_rejected(self, coordinate, message):
         for suffix, retained_suffix in ((".jar", ".pom"), (".pom", ".jar")):
             with self.subTest(coordinate=coordinate, suffix=suffix):
                 missing = self.repo / (coordinate + suffix)
@@ -119,21 +123,50 @@ class MavenSeedTests(unittest.TestCase):
                 marker.write_text(original_marker, encoding="utf-8")
 
     def test_missing_surefire_plugin_rejected(self):
-        self.assert_missing_test_runtime_rejected(seed.SUREFIRE_PLUGIN, "Surefire plugin not in seed")
+        self.assert_missing_pinned_artifact_rejected(seed.SUREFIRE_PLUGIN, "Surefire plugin not in seed")
 
     def test_missing_junit_dependency_rejected(self):
-        self.assert_missing_test_runtime_rejected(seed.TEST_ARTIFACT, "JUnit test dependency not in seed")
+        self.assert_missing_pinned_artifact_rejected(seed.TEST_ARTIFACT, "JUnit test dependency not in seed")
+
+    def test_missing_addon_compiler_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.ADDON_COMPILER_PLUGIN, "addon compiler plugin not in seed")
+
+    def test_missing_jar_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.JAR_PLUGIN, "JAR plugin not in seed")
 
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        data = json.loads(manifest.read_text())
-        data["schema"] = 4
-        data.pop("surefire_goal")
-        data.pop("test_dependency")
-        manifest.write_text(json.dumps(data))
-        with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
-            seed.restore(self.seed, self.destination)
-        self.assertFalse(self.destination.exists())
+        for schema in (4, 5):
+            with self.subTest(schema=schema):
+                self.write_manifest()
+                data = json.loads(manifest.read_text())
+                data["schema"] = schema
+                data.pop("addon_compiler_goal")
+                data.pop("jar_goal")
+                if schema == 4:
+                    data.pop("surefire_goal")
+                    data.pop("test_dependency")
+                manifest.write_text(json.dumps(data))
+                with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
+                    seed.restore(self.seed, self.destination)
+                self.assertFalse(self.destination.exists())
+
+    def test_wrong_or_missing_addon_build_pin_rejected(self):
+        manifest = self.seed / "manifest.json"
+        for key, value in (("addon_compiler_goal", seed.COMPILER_GOAL), ("addon_compiler_goal", None),
+                           ("jar_goal", "org.apache.maven.plugins:maven-jar-plugin:3.5.0:jar"),
+                           ("jar_goal", None)):
+            with self.subTest(key=key, value=value):
+                self.write_manifest()
+                data = json.loads(manifest.read_text())
+                if value is None:
+                    data.pop(key)
+                else:
+                    data[key] = value
+                manifest.write_text(json.dumps(data))
+                with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
+                    seed.restore(self.seed, self.destination)
+                self.assertFalse(self.destination.exists())
 
     def test_wrong_or_missing_test_runtime_pin_rejected(self):
         manifest = self.seed / "manifest.json"
@@ -247,6 +280,68 @@ class MavenSeedTests(unittest.TestCase):
         self.assertEqual(seed.inventory(self.repo), entries)
         self.assertFalse((rebuilt / "sfl").exists())
         self.assertFalse((rebuilt / "failed.lastUpdated").exists())
+
+
+class JarProofTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.work = Path(self.temp.name)
+        self.compiled = self.work / "target/classes/Bootstrap.class"
+        self.compiled.parent.mkdir(parents=True)
+        self.compiled.write_bytes(b"\xca\xfe\xba\xbecompiled fixture")
+        self.resource = self.work / "src/main/resources/bootstrap.txt"
+        self.resource.parent.mkdir(parents=True)
+        self.resource.write_bytes(b"Slimefun CI dependency closure\n")
+        self.packaged = self.work / "target/bootstrap-1.jar"
+        self.entries = {"Bootstrap.class": self.compiled.read_bytes(), "bootstrap.txt": self.resource.read_bytes()}
+        self.write_archive(self.entries)
+
+    def write_archive(self, entries):
+        with zipfile.ZipFile(self.packaged, "w") as archive:
+            for name, content in entries.items():
+                archive.writestr(name, content)
+
+    def test_exact_packaged_bytes_accepted(self):
+        seed.verify_jar_run(self.work)
+
+    def test_missing_or_invalid_archive_rejected(self):
+        self.packaged.unlink()
+        with self.assertRaisesRegex(RuntimeError, "was not packaged"):
+            seed.verify_jar_run(self.work)
+        self.packaged.write_bytes(b"not an archive")
+        with self.assertRaisesRegex(RuntimeError, "was not packaged"):
+            seed.verify_jar_run(self.work)
+
+    def test_nonclass_input_rejected(self):
+        self.compiled.write_bytes(b"not a compiled class")
+        with self.assertRaisesRegex(RuntimeError, "was not compiled"):
+            seed.verify_jar_run(self.work)
+
+    def test_missing_or_changed_archive_member_rejected(self):
+        for name in self.entries:
+            for missing in (True, False):
+                with self.subTest(name=name, missing=missing):
+                    entries = dict(self.entries)
+                    if missing:
+                        del entries[name]
+                    else:
+                        entries[name] = b"different bytes"
+                    self.write_archive(entries)
+                    with self.assertRaisesRegex(RuntimeError, "contents differ"):
+                        seed.verify_jar_run(self.work)
+
+    def test_duplicate_archive_member_rejected(self):
+        with self.assertWarns(UserWarning):
+            with zipfile.ZipFile(self.packaged, "a") as archive:
+                archive.writestr("Bootstrap.class", self.compiled.read_bytes())
+        with self.assertRaisesRegex(RuntimeError, "contents differ"):
+            seed.verify_jar_run(self.work)
+
+    def test_corrupt_archive_rejected(self):
+        self.packaged.write_bytes(self.packaged.read_bytes().replace(b"compiled fixture", b"tampered fixture"))
+        with self.assertRaisesRegex(RuntimeError, "corrupt entries"):
+            seed.verify_jar_run(self.work)
 
 
 class SurefireProofTests(unittest.TestCase):

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Fail-closed checks for the disposable Doctor connected-player retirement probe."""
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from scripts.resource_pack_doctor_probe import (
@@ -8,7 +11,96 @@ from scripts.resource_pack_doctor_probe import (
     require_container_loot_guard_marker,
     require_entity_loot_guard_marker,
     require_adjacent_hopper_guard_marker,
+    require_clean_completed_log,
+    write_disposable_server_properties,
 )
+
+
+class DisposableFlatWorldTest(unittest.TestCase):
+    def test_serialized_flat_world_has_valid_layers_before_boot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "server.properties"
+            write_disposable_server_properties(path, 0)
+            properties = dict(line.split("=", 1) for line in path.read_text().splitlines())
+        self.assertEqual("minecraft:flat", properties["level-type"])
+        generator = json.loads(properties["generator-settings"])
+        self.assertTrue(generator["layers"])
+        self.assertTrue(all(isinstance(layer["block"], str) and layer["block"].startswith("minecraft:")
+                            and type(layer["height"]) is int and layer["height"] > 0
+                            for layer in generator["layers"]))
+        self.assertEqual("minecraft:bedrock", generator["layers"][0]["block"])
+        self.assertEqual("minecraft:grass_block", generator["layers"][-1]["block"])
+        self.assertEqual(4, sum(layer["height"] for layer in generator["layers"]))
+        self.assertFalse(generator["features"])
+        self.assertFalse(generator["lakes"])
+
+    def test_every_mode_writes_layers_before_compiling_or_booting_the_fixture(self):
+        from unittest.mock import patch
+        from scripts.resource_pack_doctor_probe import main
+
+        class SetupComplete(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            template = base / "template"
+            template.mkdir()
+            for name in ("libraries", "cache", "versions"):
+                (template / name).mkdir()
+            (template / "server.jar").write_bytes(b"unused before compilation")
+            core = base / "core.jar"
+            core.write_bytes(b"unused before compilation")
+            modes = ([], ["--fresh-model-defaults-only"], ["--numeric-refresh-only"],
+                     ["--numeric-refresh-only", "--expect-folia"])
+            for index, flags in enumerate(modes):
+                work = base / ("fixture-" + str(index))
+                args = ["probe", "--core", str(core), "--work-dir", str(work),
+                        "--java-home", str(base / "java"), "--server-template", str(template), *flags]
+                with self.subTest(mode=flags), patch("sys.argv", args):
+                    with patch("scripts.resource_pack_doctor_probe.subprocess.run",
+                               side_effect=SetupComplete) as compile_fixture:
+                        with self.assertRaises(SetupComplete):
+                            main()
+                    self.assertEqual("javac", Path(compile_fixture.call_args.args[0][0]).name)
+                    properties = dict(line.split("=", 1) for line in (work / "server.properties").read_text().splitlines())
+                    self.assertTrue(json.loads(properties["generator-settings"])["layers"])
+                    if "--numeric-refresh-only" in flags:
+                        self.assertIn("STEEL_INGOT: 0\n", (work / "plugins/Slimefun/item-models.yml").read_text())
+                    if "--fresh-model-defaults-only" in flags:
+                        self.assertEqual([], list((work / "plugins/Slimefun").iterdir()))
+
+
+class CompletedBootLogTest(unittest.TestCase):
+    clean = (
+        '[14:28:11 INFO]: Done (12.0s)! For help, type "help"\n'
+        '[14:28:13 INFO]: RESOURCE_PACK_DOCTOR_PROBE_PASS numeric-checkpoint | 26.3\n'
+        '[14:28:27 INFO]: Stopping server\n'
+        '[14:28:28 INFO]: All RegionFile I/O tasks to complete\n'
+    )
+
+    def test_normal_completed_log_and_unrelated_warning_are_accepted(self):
+        require_clean_completed_log(self.clean + '[14:28:28 WARN]: This is an offline fixture\n', "Numeric probe")
+
+    def test_invalid_or_missing_flat_layers_are_not_hidden_by_phase_success(self):
+        for message in ('No key layers in MapLike[{}]', 'Unknown registry key in ResourceKey[minecraft:block]: bad:block'):
+            with self.subTest(message=message), self.assertRaises(RuntimeError):
+                require_clean_completed_log('[14:28:10 ERROR]: ' + message + '\n' + self.clean, "Numeric probe")
+
+    def test_errors_before_and_after_success_and_during_shutdown_are_rejected(self):
+        failures = (
+            '[14:28:10 ERROR]: Fixture startup failed\n',
+            '[14:28:28 FATAL]: Native storage shutdown failed\n',
+            '[14:28:28] [Region Shutdown Thread/ERROR]: Native shutdown failed\n',
+            'java.lang.IllegalStateException: Accessing poi chunk off-main\n',
+            '[14:28:28 WARN]: Watchdog detected a stalled server\n',
+        )
+        lines = self.clean.splitlines(keepends=True)
+        for label in ("Numeric probe", "Fresh-model probe"):
+            for failure in failures:
+                for position in (0, 2, len(lines)):
+                    with self.subTest(label=label, failure=failure, position=position), self.assertRaises(RuntimeError):
+                        require_clean_completed_log(''.join(lines[:position]) + failure
+                                                    + ''.join(lines[position:]), label)
 
 
 CLIENT = (
