@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "status": "PENDING_BINARY_UPLOAD_AND_QUALIFICATION",
+  "target": "4.1.84",
+  "mapping": {
+    "path": "src/main/resources/item-models.yml",
+    "entries": 2588,
+    "sha256": "366efe628f2a98d8d1bf6af4104495d8b9dc33e8cab1261c54aa6ed30d05868e",
+    "git_blob": "941d029dbba26eebc77e9c45e558d4a35b2484a5"
+  },
+  "java": {
+    "name": "SlimefunLegacyRPv2.zip",
+    "staging_path": "compatibility/resource-packs/v84/SlimefunLegacyRPv2.zip",
+    "size_bytes": 10208814,
+    "sha256": "486129869a5ff85a3d26bfbe28ea1658889569a4930c89ba9028661b27562905"
+  },
+  "geyser": {
+    "name": "SlimefunLegacyRP_Geyser.zip",
+    "staging_path": "compatibility/resource-packs/v84/SlimefunLegacyRP_Geyser.zip",
+    "size_bytes": 2423982,
+    "sha256": "8698e611f3894e5ca6da25eb6c33460bb9289457d1731a7f0dc81cca01a66c13",
+    "mcpack_version": [
+      1,
+      0,
+      6
+    ],
+    "mcpack_sha256": "86f4b79ce757db28431cefad2c438bb348f3e0d99fa712a35f72abf2f61dd68d"
+  },
+  "hotbar_pets": {
+    "HOTBAR_PET_BED": 2310100,
+    "HOTBAR_PET_COPPER_GOLEM": 2310162,
+    "HOTBAR_PET_BREEZE": 2310164,
+    "HOTBAR_PET_NAUTILUS": 2310166
+  },
+  "notes": [
+    "Candidate metadata only; not a live release pin.",
+    "Both exact archives must be added and validated before merging or publishing. Java pack release must be pinned to a new immutable official asset; keep historical pins/assets intact.",
+    "Geyser archive includes custom_mappings; update Bedrock validation and packaging for the new archive layout.",
+    "Reconcile exact mapping digest with Doctor PRs #744 and #747 and fresh-install defaults #719. Coordinate release acceptance #738. No client or Geyser runtime certification.",
+    "Verify redistribution permission and preserve credits, including Dexter_4 for head fixes."
+  ]
+}
