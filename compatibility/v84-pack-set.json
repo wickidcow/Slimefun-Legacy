@@ -5,21 +5,21 @@
   "assets": {
     "java": {
       "name": "SlimefunLegacyRPv2.zip",
-      "size": 10208814,
-      "sha256": "486129869a5ff85a3d26bfbe28ea1658889569a4930c89ba9028661b27562905"
+      "size": 10209391,
+      "sha256": "f864c2e4aeb1948d0df01c048be9cf92b80a13481bda9e38cb451e1131ac4958"
     },
     "models": {
       "name": "SlimefunRP-item-models-yml.zip",
-      "size": 20995,
-      "sha256": "2099d456892ccdf2f061b5beb1bb8a32c23919be95c44813ba331c58ceea8321"
+      "size": 21000,
+      "sha256": "0ab18341dabc9426aa3bcf9605089fcb992e466ee2700b2cb9edf2f4020be333"
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 2424043,
-      "sha256": "811018c4e9f74e2c6e13969a1b6f2dfae027b555f006f66d97a40126b242e116"
+      "size": 2424256,
+      "sha256": "8c94e980a791e546f0e0ee58aba0f515dd901d596d36f87a0ef0383e6ef6f10f"
     }
   },
-  "model_map_sha256": "366efe628f2a98d8d1bf6af4104495d8b9dc33e8cab1261c54aa6ed30d05868e",
+  "model_map_sha256": "a7e8c41569d4ea84ce9b399fb7bc92175e27a28e0df66a9d69c9b420a6b2439b",
   "mapping_count": 2588,
   "geyser_mapping_count": 2523,
   "slimefun_mcpack": {
@@ -28,5 +28,5 @@
   },
   "official_source": null,
   "review_evidence": {},
-  "notes": "Static Hotbar Pets candidates; all three packs are paired. Runtime/client and distribution review and exact official source are pending. Existing v4.1.78 Geyser carry is not accepted for v84."
+  "notes": "Static Hotbar Pets candidates with owner-reported Bed Pet rendering correction: 26.2+ uses vanilla composite bed fallback, not removed minecraft:bed special model. Numeric entries and Bedrock mcpack unchanged; YAML pack digest and Geyser provenance synchronized. Runtime/client and distribution review and exact official source pending."
 }

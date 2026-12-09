@@ -2,7 +2,7 @@
 # Candidate: publish only with the exact matching approved core and Java pack.
 # Existing servers: use Doctor resource-pack refresh; do NOT blindly overwrite your live configuration.
 # Unlisted IDs use the core default behavior. Existing nonzero custom values are preserved by Doctor.
-# Java pack SHA-256: 486129869a5ff85a3d26bfbe28ea1658889569a4930c89ba9028661b27562905
+# Java pack SHA-256: f864c2e4aeb1948d0df01c048be9cf92b80a13481bda9e38cb451e1131ac4958
 
 SLIMEFUN_GUIDE: 2200001
 _UI_BACKGROUND: 2200002
