@@ -15,6 +15,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.thebusybiscuit.slimefun4.core.networks.NetworkManager;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BlockListener;
 import java.lang.reflect.Field;
@@ -73,6 +74,9 @@ class InventoryLifecycleSafetyTest {
         server.addSimpleWorld("old_world");
         server.addSimpleWorld("unrelated_world");
         fixture = new InventoryReadTestPlugin(server);
+        // The retained test constructor does not invoke onUnitTestStart.
+        // Use its real, empty network service so bulk cleanup is exercised.
+        field(Slimefun.class, "networkManager").set(Slimefun.instance(), new NetworkManager(200));
         new BlockPreset();
         new UniversalPreset();
         store = new Store(directory.resolve("legacy.db"));
@@ -785,6 +789,20 @@ class InventoryLifecycleSafetyTest {
         assertTrue(
                 controller.isInventoryMutationBlocked(location),
                 "Only the complete outer loader may release the source guard");
+        assertTrue(data.isInventoryPersistenceRetired(), "Committed migration must retire the old source generation");
+        assertNull(controller.getBlockDataFromCache(location));
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+        int inventoryWrites = controller.inventorySubmissions.size();
+        int metadataWrites = controller.metadataSubmissions.size();
+        // Retained addon/ticker references cannot submit data after the source
+        // row has been removed by the migration transaction.
+        controller.saveBlockInventoryAsync(data).join();
+        data.scheduleUpdateData("late-source-callback");
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+        assertEquals(inventoryWrites, controller.inventorySubmissions.size());
+        assertEquals(metadataWrites, controller.metadataSubmissions.size());
         // This test intercepts the atomic adapter boundary; separate production-adapter tests exercise persistence
         // ordering.
     }

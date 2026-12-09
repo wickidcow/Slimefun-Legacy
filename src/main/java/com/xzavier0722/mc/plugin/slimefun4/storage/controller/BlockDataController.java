@@ -2309,6 +2309,10 @@ public class BlockDataController extends ADataController {
             if (chunk != null) {
                 var removed = chunk.removeBlockDataCacheInternal(source);
                 if (removed != null) {
+                    // The transaction has already deleted this source record.
+                    // Retained references must not submit or acknowledge writes
+                    // against a later machine occupying the same location.
+                    retireBlockInventoryPersistence(removed);
                     removed.setPendingRemove(true);
                     removed.setIsDataLoaded(false);
                     var menu = removed.getBlockMenu();
