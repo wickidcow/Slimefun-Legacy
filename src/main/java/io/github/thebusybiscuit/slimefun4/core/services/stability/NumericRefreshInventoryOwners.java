@@ -61,6 +61,8 @@ final class NumericRefreshInventoryOwners {
     static boolean isManagedClassName(String name) {
         return name.equals("net.guizhanss.infinityexpansion2.implementation.items.storage.StorageUnit")
                 || name.equals("io.ncbpfluffybear.fluffymachines.items.Barrel")
+                || name.equals("me.mmmjjkx.betterChests.items.chests.SimpleDrawer")
+                || name.equals("me.mmmjjkx.betterChests.items.chests.ie.IEStorageUnit")
                 || name.startsWith("io.github.sefiraat.networks.")
                 || name.startsWith("com.ytdd9527.networksexpansion.");
     }

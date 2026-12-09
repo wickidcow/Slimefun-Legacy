@@ -24,6 +24,14 @@ class TestNumericRefreshInventoryOwners {
                 "io.ncbpfluffybear.fluffymachines.items.BarrelOther"));
         assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
                 "io.github.sefiraat.networksOther.Example"));
+        assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
+                "me.mmmjjkx.betterChests.items.chests.SimpleDrawer"));
+        assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
+                "me.mmmjjkx.betterChests.items.chests.ie.IEStorageUnit"));
+        assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
+                "me.mmmjjkx.betterChests.items.chests.SimpleDrawerOther"));
+        assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
+                "me.mmmjjkx.betterChests.items.chests.OrdinaryChest"));
     }
 
     @Test
