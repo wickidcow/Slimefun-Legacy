@@ -12,6 +12,13 @@ from pathlib import Path, PurePosixPath
 import re
 import zipfile
 
+if __package__:
+    from . import verify_v84_hotbar_pets as hotbar
+    from . import verify_v84_infernal_expansion as infernal
+else:
+    import verify_v84_hotbar_pets as hotbar
+    import verify_v84_infernal_expansion as infernal
+
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
          "geyser": "SlimefunLegacyRP_Geyser.zip"}
 LEGACY_GEYSER = "e11e5f8e6ede75a17421039e50178e83e11e9cf7f020e99596cfc078801b8c58"
@@ -87,6 +94,24 @@ def model_routes(value, target):
             yield from model_routes(child, target)
 
 
+def verify_atlas_files(atlas, names):
+    """Validate actual texture targets, not merely the existence of icon keys."""
+    require(isinstance(atlas, dict), "Invalid Bedrock item atlas")
+    for icon, entry in atlas.items():
+        require(isinstance(entry, dict), "Invalid Bedrock atlas entry: " + icon)
+        textures = entry.get("textures")
+        targets = [textures] if isinstance(textures, str) else textures
+        require(isinstance(targets, list) and bool(targets), "Missing Bedrock texture target: " + icon)
+        for target in targets:
+            require(isinstance(target, str) and target.startswith("textures/")
+                    and "\\" not in target and ".." not in PurePosixPath(target).parts,
+                    "Invalid Bedrock texture target: " + icon)
+            extensions = (".png", ".tga", ".jpg", ".jpeg")
+            candidates = (target,) if target.endswith(extensions) else tuple(target + ext for ext in extensions)
+            require(any(candidate in names for candidate in candidates),
+                    "Missing Bedrock texture file: " + target)
+
+
 def verify(manifest, source, paths, release_dir=None):
     require(manifest.get("schema") == 1 and manifest.get("release") == "4.1.84",
             "Wrong pack-set schema or release")
@@ -117,6 +142,8 @@ def verify(manifest, source, paths, release_dir=None):
             require(all(len(rows) == 1 for rows in routes.values()), "Missing or ambiguous sword model route")
             require(routes[2302210] == routes[HISTORICAL] and routes[2302210] != routes[2201900],
                     "Java sword routes are not correctly separated")
+        hotbar.verify_java(models, archive)
+        infernal.verify_java(models, archive)
     with zipfile.ZipFile(io.BytesIO(raws["geyser"])) as archive:
         names = read_archive(archive)
         provenance = unique_json(archive.read("AUDIT/provenance.json"))
@@ -144,11 +171,14 @@ def verify(manifest, source, paths, release_dir=None):
         for name in sorted(n for n in names if n.endswith(".mcpack")):
             raw = archive.read(name)
             with zipfile.ZipFile(io.BytesIO(raw)) as nested:
-                read_archive(nested)
+                nested_names = read_archive(nested)
                 if name == mcpack["path"]:
                     require(sha(raw) == mcpack["sha256"], "Slimefun mcpack digest mismatch")
                     atlas = unique_json(nested.read("textures/item_texture.json"))["texture_data"]
                     require(set(pairs.values()) <= set(atlas), "Missing Bedrock atlas icon")
+                    hotbar.verify_bedrock(pairs, atlas, nested)
+                    infernal.verify_bedrock(pairs, atlas, nested)
+                    verify_atlas_files(atlas, nested_names)
         require(mcpack["path"] in names, "Missing Slimefun mcpack")
     if release_dir is not None:
         require(manifest.get("status") == "VERIFIED" and set(manifest.get("review_evidence", {})) == REVIEW

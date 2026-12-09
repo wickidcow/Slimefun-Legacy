@@ -3,16 +3,26 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
 import org.bukkit.Location;
+import org.bukkit.block.Container;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.BundleMeta;
+import org.bukkit.inventory.meta.ItemMeta;
 
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
@@ -118,17 +128,59 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     // Keep the native equality check and explicitly compare all model lanes;
     // a legacy or incomplete ItemMeta implementation must not report a false success.
-    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {
-        if (actual == null || !expected.equals(actual)) return false;
-        var first = expected.getItemMeta();
-        var second = actual.getItemMeta();
-        if (first == null || second == null) return Objects.equals(first, second);
+    static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {
+        return sameNumericSlot(expected, actual, 0);
+    }
+
+    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
+        return actual != null && expected.equals(actual)
+                && sameNumericMeta(expected.getItemMeta(), actual.getItemMeta(), depth);
+    }
+
+    static boolean sameNumericMeta(@Nullable ItemMeta first, @Nullable ItemMeta second, int depth) {
+        if (!Objects.equals(first, second)) return false;
+        if (first == null) return true;
         var firstModel = first.getCustomModelDataComponent();
         var secondModel = second.getCustomModelDataComponent();
-        return firstModel.getFloats().equals(secondModel.getFloats())
-                && firstModel.getFlags().equals(secondModel.getFlags())
-                && firstModel.getStrings().equals(secondModel.getStrings())
-                && firstModel.getColors().equals(secondModel.getColors());
+        if (!firstModel.getFloats().equals(secondModel.getFloats())
+                || !firstModel.getFlags().equals(secondModel.getFlags())
+                || !firstModel.getStrings().equals(secondModel.getStrings())
+                || !firstModel.getColors().equals(secondModel.getColors())) return false;
+        // Native equality above still applies beyond the supported traversal
+        // depth; never recursively inspect an unbounded nested payload.
+        if (depth >= ItemModelEnableExecutor.MAX_CONTAINER_DEPTH) return true;
+        if (first instanceof BundleMeta bundle) {
+            return second instanceof BundleMeta other
+                    && sameNumericContents(bundle.getItems(), other.getItems(), depth + 1);
+        }
+        if (first instanceof BlockStateMeta block && block.hasBlockState()
+                && block.getBlockState() instanceof Container container) {
+            if (!(second instanceof BlockStateMeta other) || !other.hasBlockState()
+                    || !(other.getBlockState() instanceof Container otherContainer)) return false;
+            boolean firstLoot = DoctorPhysicalInventoryAccess.hasAttachedLootTable(container);
+            boolean secondLoot = DoctorPhysicalInventoryAccess.hasAttachedLootTable(otherContainer);
+            if (firstLoot || secondLoot) return firstLoot == secondLoot;
+            return sameNumericContents(
+                    Arrays.asList(container.getSnapshotInventory().getContents()),
+                    Arrays.asList(otherContainer.getSnapshotInventory().getContents()), depth + 1);
+        }
+        return true;
+    }
+
+    static boolean sameNumericContents(List<ItemStack> expected, List<ItemStack> actual, int depth) {
+        if (expected.size() != actual.size()) return false;
+        for (int slot = 0; slot < expected.size(); slot++) {
+            ItemStack first = expected.get(slot);
+            ItemStack second = actual.get(slot);
+            if (isEmptyNumericSlot(first) && isEmptyNumericSlot(second)) continue;
+            if (isEmptyNumericSlot(first) || isEmptyNumericSlot(second)
+                    || !sameNumericSlot(first, second, depth)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isEmptyNumericSlot(@Nullable ItemStack item) {
+        return item == null || item.getType().isAir() || item.getAmount() <= 0;
     }
 
     // The two built-in filtered nodes share this fixed layout. Never touch
@@ -158,7 +210,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             boolean attempted = false;
             try {
                 if (prepared) {
-                    if (!owner.stillOwns(inventory, identity) || !before.equals(inventory.getItem(slot))
+                    if (!owner.stillOwns(inventory, identity) || !sameNumericSlot(before, inventory.getItem(slot))
                             || before.getAmount() != after.getAmount() || before.getType() != after.getType()) {
                         throw new IOException("Cargo filter changed before metadata publication");
                     }
@@ -171,7 +223,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     }
                     attempted = true;
                     owner.menu().replaceExistingItem(slot, after, false);
-                    if (!after.equals(inventory.getItem(slot))) {
+                    if (!sameNumericSlot(after, inventory.getItem(slot))) {
                         throw new IOException("Cargo filter rejected repaired metadata");
                     }
                     applied = true;
@@ -180,9 +232,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             } catch (IOException | RuntimeException | LinkageError failure) {
                 try {
                     if (attempted && owner.stillOwns(inventory, identity)
-                            && after.equals(inventory.getItem(slot))) {
+                            && sameNumericSlot(after, inventory.getItem(slot))) {
                         owner.menu().replaceExistingItem(slot, before, false);
-                        if (!before.equals(inventory.getItem(slot))) {
+                        if (!sameNumericSlot(before, inventory.getItem(slot))) {
                             throw new IOException("Cargo filter restoration could not be verified");
                         }
                     }
@@ -217,6 +269,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 if (!item.setItemMeta(staged.getItemMeta())) {
                     throw new IOException("The server rejected repaired item metadata");
                 }
+                if (isNumericRefresh() && !sameNumericSlot(staged, item)) {
+                    throw new IOException("Prepared numeric item metadata could not be verified");
+                }
                 applied = true;
             }
         } catch (IOException | LinkageError | RuntimeException failure) {
@@ -229,6 +284,90 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                             failure);
         }
         report.mergeItemModels(stagedReport, applied);
+        return applied;
+    }
+
+    /** Owner-scoped numeric cursor repair, including preview and deferred callbacks. */
+    void inspectNumericCursor(Player player, ItemDoctorReport report, BooleanSupplier authorized) {
+        inspectOwnedNumericStack(
+                () -> authorized.getAsBoolean()
+                        && DoctorPhysicalInventoryAccess.canInspectEntity(
+                                player, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)
+                        && player.isOnline(),
+                player::getItemOnCursor,
+                player::setItemOnCursor,
+                report,
+                "player:" + player.getUniqueId() + ":cursor");
+    }
+
+    /** Never mutate an entity after its ownership or validity has been lost. */
+    void inspectNumericDropped(Item item, ItemDoctorReport report, BooleanSupplier authorized) {
+        inspectOwnedNumericStack(
+                () -> authorized.getAsBoolean()
+                        && DoctorPhysicalInventoryAccess.canInspectEntity(
+                                item, Slimefun.getSchedulerService()::isOwnedByCurrentRegion),
+                item::getItemStack,
+                item::setItemStack,
+                report,
+                "entity:" + item.getUniqueId());
+    }
+
+    /**
+     * Detached preparation, durable journal, exact owner/slot revalidation and
+     * readback for numeric stacks without an Inventory slot. Never compensate
+     * an unattempted write or overwrite a foreign replacement during recovery.
+     */
+    boolean inspectOwnedNumericStack(
+            BooleanSupplier owner,
+            Supplier<ItemStack> read,
+            Consumer<ItemStack> write,
+            ItemDoctorReport report,
+            String identity) {
+        ItemDoctorReport staged = new ItemDoctorReport(repair);
+        ItemStack original = null;
+        ItemStack candidate = null;
+        boolean attempted = false;
+        boolean applied = false;
+        try {
+            if (!isNumericRefresh() || !owner.getAsBoolean()) return false;
+            ItemStack live = read.get();
+            if (live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
+            original = live.clone();
+            candidate = original.clone();
+            if (!inspectItem(candidate, staged, identity)) return false;
+            if (original.getType() != candidate.getType()
+                    || original.getAmount() != candidate.getAmount()
+                    || sameNumericSlot(original, candidate)
+                    || !owner.getAsBoolean()
+                    || !sameNumericSlot(original, read.get())
+                    || !owner.getAsBoolean()) {
+                throw new IOException("Owned item changed before numeric metadata publication");
+            }
+            attempted = true;
+            write.accept(candidate.clone());
+            if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
+                throw new IOException("Owned item rejected the prepared numeric metadata");
+            }
+            applied = true;
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            try {
+                if (attempted
+                        && owner.getAsBoolean()
+                        && sameNumericSlot(candidate, read.get())
+                        && owner.getAsBoolean()) {
+                    write.accept(original.clone());
+                    if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get())) {
+                        throw new IOException("Owned item restoration could not be verified");
+                    }
+                }
+            } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            report.failure();
+            Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an owned item.", failure);
+        } finally {
+            report.mergeItemModels(staged, applied);
+        }
         return applied;
     }
 
@@ -249,27 +388,32 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport staged = new ItemDoctorReport(this.repair);
         boolean changed = this.inspectItem(candidate, staged, "frame:" + frame.getUniqueId());
         boolean applied = false;
+        boolean attempted = false;
         try {
             if (changed) {
-                if (!frame.isValid() || !original.equals(frame.getItem())
+                if (!frame.isValid() || !sameNumericSlot(original, frame.getItem())
                         || original.getAmount() != candidate.getAmount()
                         || original.getType() != candidate.getType()) {
                     throw new IOException("Frame item changed before numeric metadata publication");
                 }
+                attempted = true;
                 frame.setItem(candidate, false);
-                if (!candidate.equals(frame.getItem())) {
+                if (!sameNumericSlot(candidate, frame.getItem())) {
                     throw new IOException("Frame rejected the prepared item metadata");
                 }
                 applied = true;
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
-            // Only undo a value this operation actually installed. Never overwrite
-            // an unrelated item placed by another integration.
+            // A matching value may have been installed by another integration
+            // before our write. Never restore it unless our write was attempted.
             try {
-                if (changed && frame.isValid() && candidate.equals(frame.getItem())) {
+                if (attempted && frame.isValid() && sameNumericSlot(candidate, frame.getItem())) {
                     frame.setItem(original, false);
+                    if (!sameNumericSlot(original, frame.getItem())) {
+                        throw new IOException("Frame item restoration could not be verified");
+                    }
                 }
-            } catch (RuntimeException | LinkageError rollbackFailure) {
+            } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
                 failure.addSuppressed(rollbackFailure);
             }
             report.failure();

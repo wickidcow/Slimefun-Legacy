@@ -543,6 +543,14 @@ public final class ItemDoctorReport {
             LegacyItemSchemaValidation.Status status,
             String detail) {}
 
+    void recordVerifiedItemModelRepairs(long models, long stacks) {
+        if (models < 0L || stacks < 0L) {
+            throw new IllegalArgumentException("Negative verified repair counts");
+        }
+        this.itemModelRepairs.addAndGet(models);
+        this.repairedStacks.addAndGet(stacks);
+    }
+
     void mergeItemModels(ItemDoctorReport staged, boolean applied) {
         this.scannedStacks.addAndGet(staged.getScannedStacks());
         this.slimefunStacks.addAndGet(staged.getSlimefunStacks());
@@ -564,8 +572,7 @@ public final class ItemDoctorReport {
                         .computeIfAbsent((String) id, ignored -> new AtomicLong())
                         .addAndGet((long) count));
         if (applied) {
-            this.itemModelRepairs.addAndGet(staged.getItemModelRepairs());
-            this.repairedStacks.addAndGet(staged.getRepairedStacks());
+            recordVerifiedItemModelRepairs(staged.getItemModelRepairs(), staged.getRepairedStacks());
         }
     }
 }

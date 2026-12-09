@@ -454,8 +454,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             clean,
             modeled(clean, List.of(99123F), false),
             modeled(clean, List.of(), true),
-            bundle(clean),
-            shulker(clean),
+            bundle(modeled(clean, List.of(), true)),
+            numericNestedShulker(modeled(clean, List.of(), true)),
             modeled(item("UNAVAILABLE_ADDON_ID"), List.of(99123F), false),
             updated,
             item("BRONZE_INGOT")
@@ -464,8 +464,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             updated,
             before[1],
             modeled(clean, List.of(MODEL), true),
-            bundle(updated),
-            shulker(updated),
+            bundle(modeled(clean, List.of(MODEL), true)),
+            numericNestedShulker(modeled(clean, List.of(MODEL), true)),
             before[5],
             updated,
             before[7]
@@ -662,6 +662,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             require(expected("numeric-after-" + slot).equals(near.getItem(slot)),
                     "Numeric refresh failed exact metadata/quantity check at slot " + slot);
         }
+        verifyNumericNestedChildren(near.getItem(3), near.getItem(4));
         verifyNumericFrame("near", false);
         verifyNumericFrame("glow", true);
         verifyMachine(10, 8);
@@ -1483,6 +1484,41 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         meta.setBlockState(state);
         item.setItemMeta(meta);
         return item;
+    }
+
+    private ItemStack numericNestedShulker(ItemStack child) {
+        ItemStack item = shulker(child);
+        var meta = (BlockStateMeta) item.getItemMeta();
+        Container state = (Container) meta.getBlockState();
+        state.getSnapshotInventory().setItem(7, modeled(item("STEEL_INGOT"), List.of(99123F), true));
+        meta.setBlockState(state);
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    private void verifyNumericNestedChildren(ItemStack bundle, ItemStack shulker) {
+        var bundleItems = ((BundleMeta) bundle.getItemMeta()).getItems();
+        require(bundleItems.size() == 1, "Numeric bundle size changed");
+        var state = (Container) ((BlockStateMeta) shulker.getItemMeta()).getBlockState();
+        var inventory = state.getSnapshotInventory();
+        ItemStack preserved = inventory.getItem(7);
+        require(preserved != null && preserved.equals(modeled(item("STEEL_INGOT"), List.of(99123F), true)),
+                "Numeric nested custom neighbor was altered");
+        for (ItemStack child : List.of(bundleItems.getFirst(), inventory.getItem(0))) {
+            require(child != null && child.getAmount() == 32, "Numeric nested quantity changed");
+            var model = child.getItemMeta().getCustomModelDataComponent();
+            require(model.getFloats().equals(List.of(MODEL))
+                            && model.getFlags().equals(List.of(true, false))
+                            && model.getStrings().equals(List.of("itemsadder:custom"))
+                            && model.getColors().equals(List.of(Color.RED)),
+                    "Numeric nested model lanes were not preserved");
+        }
+        for (int slot = 0; slot < inventory.getSize(); slot++) {
+            if (slot != 0 && slot != 7) {
+                ItemStack unused = inventory.getItem(slot);
+                require(unused == null || unused.getType().isAir(), "Numeric nested empty slot was changed");
+            }
+        }
     }
 
     private Path file(String name) {

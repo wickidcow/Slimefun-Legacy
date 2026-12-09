@@ -21,31 +21,110 @@ def archive(entries):
     return raw.getvalue()
 
 
+def hotbar_fixture():
+    java = {"pack.mcmeta": json.dumps({"overlays": {"entries": [
+        {"directory": "sfl_26_1_plus", "min_format": 84, "max_format": 9999},
+        {"directory": "sfl_26_2_plus", "min_format": 88, "max_format": 9999},
+    ]}})}
+    items, atlas, textures = {}, {}, {}
+    for item_id, (carrier, number) in gate.hotbar.PETS.items():
+        resource = "item/legacy_additions/" + item_id.lower()
+        model = "hotbarpets:" + resource
+        java["assets/hotbarpets/models/" + resource + ".json"] = json.dumps({
+            "parent": "minecraft:item/generated", "textures": {"layer0": model}})
+        java["assets/hotbarpets/textures/" + resource + ".png"] = gate.hotbar.PNG + b"synthetic"
+        for index, layer in enumerate(gate.hotbar.LAYERS):
+            fallback = {"type": "minecraft:model", "model": "minecraft:item/" + carrier}
+            if carrier == "red_bed":
+                if index == 0:
+                    fallback = {"type": "minecraft:special", "model": {"type": "minecraft:bed"}}
+                elif index == 1:
+                    fallback = {"type": "minecraft:composite", "models": [
+                        {"type": "minecraft:special", "model": {"type": "minecraft:bed", "part": part}}
+                        for part in ("head", "foot")]}
+                else:
+                    fallback = {"type": "minecraft:composite", "models": [
+                        {"type": "minecraft:model", "model": "minecraft:block/red_bed_" + part}
+                        for part in ("head", "foot")]}
+            java[layer + "assets/minecraft/items/" + carrier + ".json"] = json.dumps({"model": {
+                "type": "minecraft:range_dispatch", "property": "minecraft:custom_model_data",
+                "fallback": fallback, "entries": [
+                    {"threshold": number, "model": {"type": "minecraft:model", "model": model}},
+                    {"threshold": number + 1, "model": fallback},
+                ]}})
+        icon = item_id.lower()
+        target = "textures/items/" + icon
+        items["minecraft:" + carrier] = [{"custom_model_data": number,
+                                          "bedrock_identifier": "test:" + str(number),
+                                          "bedrock_options": {"icon": icon}}]
+        atlas[icon] = {"textures": target}
+        textures[target + ".png"] = gate.hotbar.PNG + b"synthetic"
+    return java, items, atlas, textures
+
+
+def infernal_fixture():
+    java, items, atlas, textures, dispatches = {}, {}, {}, {}, {}
+    for item, (carrier, number) in gate.infernal.ROUTES.items():
+        resource = "item/legacy_additions/" + item.lower()
+        target = "infernalexpansion:" + resource
+        java["assets/infernalexpansion/models/" + resource + ".json"] = json.dumps({
+            "parent": "minecraft:item/generated", "textures": {"layer0": target}})
+        java["assets/infernalexpansion/textures/" + resource + ".png"] = gate.infernal.PNG + b"synthetic"
+        fallback = {"type": "model", "model": "item/" + carrier}
+        node = dispatches.setdefault(carrier, {"type": "range_dispatch", "property": "custom_model_data",
+                                               "fallback": fallback, "entries": []})
+        node["entries"].extend([{"threshold": number, "model": {"type": "minecraft:model", "model": target}},
+                                {"threshold": number + 1, "model": fallback}])
+        icon = "sfl_legacy." + carrier + "_" + str(number)
+        texture = "textures/items/sfl_legacy/" + carrier + "_" + str(number)
+        items.setdefault("minecraft:" + carrier, []).append({
+            "custom_model_data": number, "bedrock_identifier": "test:" + str(number),
+            "bedrock_options": {"icon": icon}})
+        atlas[icon] = {"textures": texture}
+        textures[texture + ".png"] = gate.infernal.PNG + b"synthetic"
+    for carrier, node in dispatches.items():
+        if carrier in ("firework_star", "nether_star"):
+            node = {"type": "minecraft:select", "property": "custom_model_data", "index": 0,
+                    "cases": [], "fallback": node}
+        java["assets/minecraft/items/" + carrier + ".json"] = json.dumps({"model": node})
+    return java, items, atlas, textures
+
+
 class PackSetTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.mapping = b"IE_INFINITY_SWORD: 2302210\nSUPREME_SWORD_SUPREME: 2201900\nMOLTEN_[TEST]: 2200001\n"
+        self.mapping += "".join(f"{key}: {number}\n" for key, (_, number) in gate.hotbar.PETS.items()).encode()
+        self.mapping += "".join(f"{key}: {number}\n" for key, (_, number) in gate.infernal.ROUTES.items()).encode()
+        pet_java, pet_items, pet_atlas, pet_textures = hotbar_fixture()
+        inf_java, inf_items, inf_atlas, inf_textures = infernal_fixture()
         carrier = {"model": {"type": "minecraft:range_dispatch", "property": "minecraft:custom_model_data",
                              "entries": [{"threshold": value, "model": {"type": "minecraft:model", "model": name}}
                                          for value, name in ((2302210, "test:infinity"),
                                                              (2305143, "test:infinity"),
                                                              (2201900, "test:supreme"))]}}
-        self.java = archive({"pack.mcmeta": "{}", "pack.png": b"synthetic",
+        self.java_entries = {"pack.png": b"synthetic",
                              "assets/minecraft/items/player_head.json": "{}",
                              "sfl_26_1_plus/assets/minecraft/items/player_head.json": "{}",
-                             "assets/minecraft/items/netherite_sword.json": json.dumps(carrier)})
+                             "assets/minecraft/items/netherite_sword.json": json.dumps(carrier), **pet_java, **inf_java}
+        self.java = archive(self.java_entries)
         self.models = archive({gate.MAP_NAME: self.mapping, "README.txt": "synthetic",
                                "SHA256SUMS.txt": gate.sha(self.mapping) + "  " + gate.MAP_NAME + "\n"
                                + gate.sha(self.java) + "  " + gate.NAMES["java"] + "\n"})
-        mcpack = archive({"textures/item_texture.json": json.dumps({"texture_data": {"inf": {}, "sup": {}}})})
+        self.atlas = {"inf": {"textures": "textures/items/inf"},
+                      "sup": {"textures": "textures/items/sup"}, **pet_atlas, **inf_atlas}
+        self.mcpack_entries = {"textures/items/inf.png": b"synthetic", "textures/items/sup.png": b"synthetic",
+                              **pet_textures, **inf_textures,
+                              "textures/item_texture.json": json.dumps({"texture_data": self.atlas})}
+        mcpack = archive(self.mcpack_entries)
         self.mcpack_path = "Geyser-Spigot/packs/fixture.mcpack"
         self.geyser_entries = {
             "AUDIT/provenance.json": json.dumps({"input_java_sha256": gate.sha(self.java),
                                                   "input_models_yaml_sha256": gate.sha(self.mapping),
                                                   "input_models_zip_sha256": gate.sha(self.models)}),
-            "Geyser-Spigot/custom_mappings/fixture.json": json.dumps({"items": {"minecraft:netherite_sword": [
+            "Geyser-Spigot/custom_mappings/fixture.json": json.dumps({"items": {**pet_items, **inf_items, "minecraft:netherite_sword": [
                 {"custom_model_data": value, "bedrock_identifier": "test:" + str(value),
                  "bedrock_options": {"icon": icon}}
                 for value, icon in ((2302210, "inf"), (2305143, "inf"), (2201900, "sup"))]}}),
@@ -53,8 +132,8 @@ class PackSetTests(unittest.TestCase):
         }
         self.paths = {key: self.root / name for key, name in gate.NAMES.items()}
         self.manifest = {"schema": 1, "release": "4.1.84", "status": "STAGING", "assets": {},
-                         "model_map_sha256": gate.sha(self.mapping), "mapping_count": 3,
-                         "geyser_mapping_count": 3, "review_evidence": {},
+                         "model_map_sha256": gate.sha(self.mapping), "mapping_count": 15,
+                         "geyser_mapping_count": 15, "review_evidence": {},
                          "slimefun_mcpack": {"path": self.mcpack_path, "sha256": gate.sha(mcpack)}}
         self.stage("java", self.java)
         self.stage("models", self.models)
@@ -68,7 +147,7 @@ class PackSetTests(unittest.TestCase):
         return gate.verify(self.manifest, self.mapping, self.paths, release_dir)
 
     def test_structural_pass_is_not_publication_approval(self):
-        self.assertEqual(3, self.verify()["model_ids"])
+        self.assertEqual(15, self.verify()["model_ids"])
         with self.assertRaisesRegex(ValueError, "not qualified"):
             self.verify(self.root)
 
@@ -106,6 +185,93 @@ class PackSetTests(unittest.TestCase):
         self.manifest["slimefun_mcpack"]["sha256"] = gate.sha(raw)
         self.stage("geyser", archive(self.geyser_entries))
         with self.assertRaisesRegex(ValueError, "Missing Bedrock atlas icon"):
+            self.verify()
+
+
+    def restage_java(self, entries):
+        self.java = archive(entries)
+        self.stage("java", self.java)
+        self.models = archive({gate.MAP_NAME: self.mapping, "README.txt": "synthetic",
+                               "SHA256SUMS.txt": gate.sha(self.mapping) + "  " + gate.MAP_NAME + "\n"
+                               + gate.sha(self.java) + "  " + gate.NAMES["java"] + "\n"})
+        self.stage("models", self.models)
+        self.geyser_entries["AUDIT/provenance.json"] = json.dumps({
+            "input_java_sha256": gate.sha(self.java),
+            "input_models_yaml_sha256": gate.sha(self.mapping),
+            "input_models_zip_sha256": gate.sha(self.models)})
+        self.stage("geyser", archive(self.geyser_entries))
+
+    def test_bed_renderer_regression_refused_even_with_updated_pins(self):
+        entries = dict(self.java_entries)
+        entries["sfl_26_2_plus/assets/minecraft/items/red_bed.json"] = entries[
+            "sfl_26_1_plus/assets/minecraft/items/red_bed.json"]
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "removed renderer"):
+            self.verify()
+
+    def test_missing_bed_overlay_refused_even_with_updated_pins(self):
+        entries = dict(self.java_entries)
+        del entries["sfl_26_2_plus/assets/minecraft/items/red_bed.json"]
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "Missing HotbarPets asset"):
+            self.verify()
+
+    def test_pet_guard_refused_even_with_updated_pins(self):
+        entries = dict(self.java_entries)
+        path = "assets/minecraft/items/breeze_spawn_egg.json"
+        node = json.loads(entries[path])
+        node["model"]["entries"].pop()
+        entries[path] = json.dumps(node)
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "vanilla fallback guard"):
+            self.verify()
+
+    def test_missing_pet_texture_refused_even_with_updated_pins(self):
+        entries = dict(self.java_entries)
+        del entries["assets/hotbarpets/textures/item/legacy_additions/hotbar_pet_nautilus.png"]
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "pet artwork"):
+            self.verify()
+
+    def test_missing_bedrock_pet_texture_refused_even_with_updated_pins(self):
+        entries = dict(self.mcpack_entries)
+        del entries["textures/items/hotbar_pet_bed.png"]
+        raw = archive(entries)
+        self.geyser_entries[self.mcpack_path] = raw
+        self.manifest["slimefun_mcpack"]["sha256"] = gate.sha(raw)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "Missing Bedrock pet artwork"):
+            self.verify()
+
+    def test_infernal_guard_rejected_even_with_updated_pins(self):
+        entries = dict(self.java_entries)
+        path = "assets/minecraft/items/firework_star.json"
+        node = json.loads(entries[path])
+        node["model"]["fallback"]["entries"] = [
+            row for row in node["model"]["fallback"]["entries"] if row["threshold"] != 2310505]
+        entries[path] = json.dumps(node)
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "InfernalExpansion model route or guard"):
+            self.verify()
+
+    def test_infernal_bedrock_missing_artwork_rejected(self):
+        entries = dict(self.mcpack_entries)
+        del entries["textures/items/sfl_legacy/emerald_2310502.png"]
+        raw = archive(entries)
+        self.geyser_entries[self.mcpack_path] = raw
+        self.manifest["slimefun_mcpack"]["sha256"] = gate.sha(raw)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "Missing InfernalExpansion Bedrock artwork"):
+            self.verify()
+
+    def test_atlas_key_without_texture_file_rejected_even_with_updated_pins(self):
+        entries = dict(self.mcpack_entries)
+        del entries["textures/items/sup.png"]
+        raw = archive(entries)
+        self.geyser_entries[self.mcpack_path] = raw
+        self.manifest["slimefun_mcpack"]["sha256"] = gate.sha(raw)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "Missing Bedrock texture file"):
             self.verify()
 
     def test_qualified_synthetic_layout_requires_exact_five_files_and_embedded_map(self):

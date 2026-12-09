@@ -772,6 +772,8 @@ public final class ResourcePackDoctorService {
             long scanned = 0L;
             long rewritten = 0L;
             long deferred = 0L;
+            long pendingNumericRows = 0L;
+            long numericRowFailures = 0L;
             long coldCachedRows = 0L;
             long coldCachedOwners = 0L;
             boolean busy = false;
@@ -801,6 +803,7 @@ public final class ResourcePackDoctorService {
                 if (!busy) {
                     var requests = new ArrayList<PersistedItemStorageMaintenance.RewriteRequest>();
                     var ownedRequests = new ArrayList<PersistedItemStorageMaintenance.OwnedRewriteRequest>();
+                    var preparedReports = new LinkedHashMap<String, PreparedRepairCounts>();
                     for (PersistedItemStorageMaintenance.OwnedItemRecord owned : records) {
                         var record = owned.record();
                         ++scanned;
@@ -811,7 +814,21 @@ public final class ResourcePackDoctorService {
                             ++deferred;
                             continue;
                         }
-                        ItemStack item = record.deserializeItem();
+                        ItemStack item;
+                        if (numeric) {
+                            var decoded = attemptNumericRow(record::deserializeItem);
+                            if (decoded.failure() != null) {
+                                persisted.failure();
+                                ++deferred;
+                                if (++numericRowFailures <= 8) {
+                                    logNumericRowFailure(record.identity(), decoded.failure());
+                                }
+                                continue;
+                            }
+                            item = decoded.value();
+                        } else {
+                            item = record.deserializeItem();
+                        }
                         if (item == null) {
                             if (record.storedValue().isBinary()
                                     && record.storedValue().binaryCopy().length == 0) continue;
@@ -819,12 +836,55 @@ public final class ResourcePackDoctorService {
                             ++deferred;
                             continue;
                         }
-                        if (!executor.inspectItem(item, persisted, record.identity()) || !repair) continue;
-                        PersistedItemStorageMaintenance.StoredItemValue replacement =
-                                PersistedItemStorageMaintenance.StoredItemValue.current(item);
-                        if (!item.equals((Object) replacement.deserialize())) {
-                            throw new IOException("Rewritten database item failed round-trip");
+                        if (numeric) {
+                            // The inspected item is a detached database-row image.
+                            // Retain observations now; count repairs only after a
+                            // verified owner-bound write receipt identifies this row.
+                            ItemDoctorReport staged = new ItemDoctorReport(repair);
+                            boolean changed;
+                            try {
+                                changed = executor.inspectItem(item, staged, record.identity());
+                            } finally {
+                                persisted.mergeItemModels(staged, false);
+                            }
+                            if (staged.getFailures() != 0L) {
+                                ++deferred;
+                                continue;
+                            }
+                            if (!changed || !repair) continue;
+                            ++pendingNumericRows;
+                            if (preparedReports.putIfAbsent(record.identity(), new PreparedRepairCounts(
+                                    staged.getItemModelRepairs(), staged.getRepairedStacks())) != null) {
+                                throw new IOException("Duplicate prepared persisted inventory row");
+                            }
+                        } else if (!executor.inspectItem(item, persisted, record.identity()) || !repair) {
+                            continue;
                         }
+                        PersistedItemStorageMaintenance.StoredItemValue replacement;
+                        if (numeric) {
+                            var encoded = attemptNumericRow(() -> {
+                                var value = PersistedItemStorageMaintenance.StoredItemValue.current(item);
+                                if (!ResourcePackModelExecutor.sameNumericSlot(item, value.deserialize())) {
+                                    throw new IOException("Rewritten numeric database item failed round-trip");
+                                }
+                                return value;
+                            });
+                            if (encoded.failure() != null) {
+                                persisted.failure();
+                                // Already included in pendingNumericRows. Do not double-count deferrals.
+                                if (++numericRowFailures <= 8) {
+                                    logNumericRowFailure(record.identity(), encoded.failure());
+                                }
+                                continue;
+                            }
+                            replacement = encoded.value();
+                        } else {
+                            replacement = PersistedItemStorageMaintenance.StoredItemValue.current(item);
+                            if (!item.equals((Object) replacement.deserialize())) {
+                                throw new IOException("Rewritten database item failed round-trip");
+                            }
+                        }
+                        // Journal errors remain fatal for the batch, never a row-local skip.
                         this.job.backup().row(record.identity(), record.storedValue());
                         if (numeric) {
                             ownedRequests.add(new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));
@@ -833,10 +893,16 @@ public final class ResourcePackDoctorService {
                         }
                     }
                     if (repair && (!requests.isEmpty() || !ownedRequests.isEmpty())) {
-                        PersistedItemStorageMaintenance.RewriteSummary result =
-                                numeric ? maintenance.rewriteOwned(ownedRequests) : maintenance.rewrite(requests);
+                        PersistedItemStorageMaintenance.RewriteSummary result;
+                        if (numeric) {
+                            var receipt = maintenance.rewriteOwnedWithReceipt(ownedRequests);
+                            result = receipt.summary();
+                            accountVerifiedPersistedRepairs(persisted, preparedReports, receipt.verifiedIdentities());
+                        } else {
+                            result = maintenance.rewrite(requests);
+                            deferred += (long) (result.stale() + result.loaded() + result.missing());
+                        }
                         rewritten = result.rewritten();
-                        deferred += (long) (result.stale() + result.loaded() + result.missing());
                         busy = result.busy();
                         if (result.failures() != 0 || !result.rollbackComplete()) {
                             persisted.failure();
@@ -859,8 +925,12 @@ public final class ResourcePackDoctorService {
             }
             if (busy) {
                 persisted.failure();
-                ++deferred;
+                if (pendingNumericRows == 0L) ++deferred;
             }
+            // Includes stale, loaded, missing, busy and failed prepared numeric
+            // rows exactly once. No candidate is a durable repair merely because
+            // its detached serialization succeeded.
+            deferred += pendingNumericRows - (executor.isNumericRefresh() ? rewritten : 0L);
             persisted.markComplete();
             SweepResult result = new SweepResult(loaded, persisted, scanned, rewritten, deferred, busy,
                     coldCachedRows, coldCachedOwners);
@@ -869,6 +939,46 @@ public final class ResourcePackDoctorService {
                 completion.accept(result);
             });
         });
+    }
+
+    private void logNumericRowFailure(String identity, Throwable failure) {
+        this.plugin.getLogger().log(Level.WARNING,
+                "Numeric texture refresh preserved unreadable or unencodable row " + identity, failure);
+    }
+
+    // Only detached codec work is isolated. Journal, write and receipt errors
+    // must still stop the batch. A successful null decode is an empty row,
+    // not a codec exception; the caller checks the saved representation.
+    @FunctionalInterface
+    interface NumericRowOperation<T> {
+        T run() throws IOException;
+    }
+
+    record NumericRowResult<T>(T value, Throwable failure) {}
+
+    static <T> NumericRowResult<T> attemptNumericRow(NumericRowOperation<T> operation) {
+        try {
+            return new NumericRowResult<>(operation.run(), null);
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            return new NumericRowResult<>(null, failure);
+        }
+    }
+
+    record PreparedRepairCounts(long models, long stacks) {}
+
+    static void accountVerifiedPersistedRepairs(ItemDoctorReport report,
+            Map<String, PreparedRepairCounts> prepared, java.util.Set<String> verified) {
+        if (!prepared.keySet().containsAll(verified)) {
+            throw new IllegalStateException("Persisted write receipt contains an unknown row");
+        }
+        long models = 0L;
+        long stacks = 0L;
+        for (String identity : verified) {
+            PreparedRepairCounts counts = prepared.get(identity);
+            models = Math.addExact(models, counts.models());
+            stacks = Math.addExact(stacks, counts.stacks());
+        }
+        report.recordVerifiedItemModelRepairs(models, stacks);
     }
 
     public String status() {

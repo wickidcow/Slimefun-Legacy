@@ -107,6 +107,13 @@ final class ResourcePackDoctorListener implements Listener {
             if (currentExecutor == null) {
                 return;
             }
+            if (currentExecutor.isNumericRefresh()) {
+                if (event.getPlayer() instanceof Player player) {
+                    currentExecutor.inspectNumericCursor(
+                            player, this.report, () -> this.service.deferredExecutor() == currentExecutor);
+                }
+                return;
+            }
             ItemStack cursor = event.getPlayer().getItemOnCursor();
             if (currentExecutor.inspectItem(
                     cursor,
@@ -121,6 +128,13 @@ final class ResourcePackDoctorListener implements Listener {
     public void onPickup(EntityPickupItemEvent event) {
         ResourcePackModelExecutor executor = this.service.deferredExecutor();
         if (executor == null || !(event.getEntity() instanceof Player)) {
+            return;
+        }
+        if (executor.isNumericRefresh()) {
+            executor.inspectNumericDropped(
+                    event.getItem(),
+                    this.report,
+                    () -> this.service.deferredExecutor() == executor && !event.isCancelled());
             return;
         }
         ItemStack item = event.getItem().getItemStack();
@@ -290,6 +304,11 @@ final class ResourcePackDoctorListener implements Listener {
         } else if (entity instanceof Item) {
             Item dropped = (Item) entity;
             ResourcePackModelExecutor executor = this.service.deferredExecutor();
+            if (executor != null && executor.isNumericRefresh()) {
+                executor.inspectNumericDropped(
+                        dropped, this.report, () -> this.service.deferredExecutor() == executor);
+                return;
+            }
             ItemStack item = dropped.getItemStack();
             if (executor != null
                     && executor.inspectItem(item, this.report, "entity:" + String.valueOf(dropped.getUniqueId()))) {

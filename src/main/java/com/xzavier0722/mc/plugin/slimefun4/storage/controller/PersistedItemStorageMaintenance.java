@@ -115,7 +115,7 @@ public final class PersistedItemStorageMaintenance {
      * exact original representation.
      */
     public @Nonnull RewriteSummary rewrite(@Nonnull List<RewriteRequest> requests) {
-        return rewriteGated(requests, null);
+        return rewriteGated(requests, null, null);
     }
 
     /**
@@ -128,6 +128,15 @@ public final class PersistedItemStorageMaintenance {
      * addon's private cache, or an addon's transfer/quantity invariants.
      */
     public @Nonnull RewriteSummary rewriteOwned(@Nonnull List<OwnedRewriteRequest> requests) {
+        return rewriteOwnedWithReceipt(requests).summary();
+    }
+
+    /**
+     * Returns exact identities only for rows independently read back under
+     * the owner and controller gates. A failed/rolled-back batch has no
+     * verified identities, including when restoration is uncertain.
+     */
+    public @Nonnull OwnedRewriteReceipt rewriteOwnedWithReceipt(@Nonnull List<OwnedRewriteRequest> requests) {
         Objects.requireNonNull(requests, "requests");
         Map<String, String> expectedOwners = new HashMap<>();
         List<RewriteRequest> plain = new ArrayList<>();
@@ -139,11 +148,14 @@ public final class PersistedItemStorageMaintenance {
             }
             plain.add(new RewriteRequest(row, request.replacement()));
         }
-        return rewriteGated(List.copyOf(plain), Map.copyOf(expectedOwners));
+        Set<String> verified = new HashSet<>();
+        RewriteSummary summary = rewriteGated(List.copyOf(plain), Map.copyOf(expectedOwners), verified);
+        return new OwnedRewriteReceipt(summary, verified);
     }
 
     private RewriteSummary rewriteGated(
-            List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners) {
+            List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners,
+            @Nullable Set<String> verifiedIdentities) {
         Objects.requireNonNull(requests, "requests");
         if (requests.isEmpty()) {
             return new RewriteSummary(false, 0, 0, 0, 0, 0, true);
@@ -153,7 +165,7 @@ public final class PersistedItemStorageMaintenance {
         AtomicBoolean readGateAcquired = new AtomicBoolean();
         boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() ->
                 readGateAcquired.set(controller.runIfReadExecutorIdle(
-                        () -> result.set(rewriteWhileGated(requests, expectedOwners)))));
+                        () -> result.set(rewriteWhileGated(requests, expectedOwners, verifiedIdentities)))));
 
         if (!writeGateAcquired || !readGateAcquired.get()) {
             return RewriteSummary.busyResult();
@@ -209,7 +221,8 @@ public final class PersistedItemStorageMaintenance {
     }
 
     private RewriteSummary rewriteWhileGated(
-            List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners) {
+            List<RewriteRequest> requests, @Nullable Map<String, String> expectedOwners,
+            @Nullable Set<String> verifiedIdentities) {
         Map<InventoryOwner, String> currentOwners =
                 expectedOwners == null ? Map.of() : readInventoryOwnerIds();
         Map<String, PersistedItemRecord> live = readPersistedRows(expectedOwners != null);
@@ -263,8 +276,14 @@ public final class PersistedItemStorageMaintenance {
                     }
                 }
             }
+            if (verifiedIdentities != null) {
+                for (PersistedItemRecord original : applied) {
+                    verifiedIdentities.add(original.identity());
+                }
+            }
             return new RewriteSummary(false, applied.size(), stale, loaded, missing, 0, true);
         } catch (RuntimeException | LinkageError failure) {
+            if (verifiedIdentities != null) verifiedIdentities.clear();
             if (expectedOwners != null) {
                 boolean restored = restoreOwnedWrites(applied, intended, expectedOwners);
                 return new RewriteSummary(false, 0, stale, loaded, missing, 1, restored);
@@ -592,6 +611,18 @@ public final class PersistedItemStorageMaintenance {
     public record SnapshotResult(boolean available, List<PersistedItemRecord> records) {
         public SnapshotResult {
             records = List.copyOf(records);
+        }
+    }
+
+    public record OwnedRewriteReceipt(RewriteSummary summary, Set<String> verifiedIdentities) {
+        public OwnedRewriteReceipt {
+            Objects.requireNonNull(summary, "summary");
+            verifiedIdentities = Set.copyOf(verifiedIdentities);
+            if (summary.rewritten() != verifiedIdentities.size()
+                    || ((summary.busy() || summary.failures() != 0 || !summary.rollbackComplete())
+                            && !verifiedIdentities.isEmpty())) {
+                throw new IllegalArgumentException("Inconsistent owner-bound write receipt");
+            }
         }
     }
 

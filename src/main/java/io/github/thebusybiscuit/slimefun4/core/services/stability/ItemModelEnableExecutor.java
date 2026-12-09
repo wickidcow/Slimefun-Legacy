@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,7 +41,7 @@ import org.bukkit.persistence.PersistentDataType;
  */
 final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
-    private static final int MAX_CONTAINER_DEPTH = 4;
+    static final int MAX_CONTAINER_DEPTH = 4;
     static final NamespacedKey IE2_STORAGE_DISPLAY = new NamespacedKey("infinityexpansion2", "display_item");
     static final NamespacedKey FLUFFY_STORAGE_DISPLAY = new NamespacedKey("fluffymachines", "fluffykey");
     static final NamespacedKey IE2_MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
@@ -227,6 +228,9 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             }
 
             Optional<String> resultingId = Slimefun.getItemDataService().getItemData(item);
+            if (refresh != null && !ResourcePackModelExecutor.sameNumericMeta(currentMeta, item.getItemMeta(), 0)) {
+                throw new IllegalStateException("Numeric model metadata could not be verified after preparation");
+            }
             if ((guide != null ? !guide.equals(guideMode(item))
                     : resultingId.isEmpty() || !slimefunId.equals(resultingId.get()))
                     || (refresh != null && !originalMeta.getPersistentDataContainer()
@@ -257,6 +261,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     }
 
     private boolean inspectNestedItems(ItemStack item, ItemDoctorReport report, int depth) {
+        if (refresh != null) return inspectNumericNestedItems(item, report, depth);
         boolean changed = false;
 
         ItemMeta meta = item.getItemMeta();
@@ -284,6 +289,85 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         }
 
         return changed;
+    }
+
+    /**
+     * Work exclusively on detached snapshots. A failed child or rejected outer
+     * setter makes the enclosing stack ineligible for the journaled publication.
+     */
+    private boolean inspectNumericNestedItems(ItemStack item, ItemDoctorReport report, int depth) {
+        ItemMeta meta = item.getItemMeta();
+        long failuresBefore = report.getFailures();
+        if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
+            List<ItemStack> contents = new ArrayList<>();
+            boolean changed = false;
+            for (ItemStack child : bundle.getItems()) {
+                ItemStack copy = copyNumericChild(child);
+                changed |= inspectItem(copy, report, depth);
+                contents.add(copy);
+            }
+            if (!changed || report.getFailures() != failuresBefore) return false;
+            bundle.setItems(contents.stream().map(ItemStack::clone).toList());
+            if (!ResourcePackModelExecutor.sameNumericContents(contents, bundle.getItems(), depth)) {
+                throw new IllegalStateException("Numeric bundle preparation changed its expected contents");
+            }
+            publishNumericNestedMeta(item, bundle);
+            return true;
+        }
+        if (meta instanceof BlockStateMeta blockMeta && blockMeta.hasBlockState()
+                && blockMeta.getBlockState() instanceof Container container) {
+            if (DoctorPhysicalInventoryAccess.hasAttachedLootTable(container)) {
+                report.itemModelReadinessDeferred("nested container has unresolved loot table");
+                return false;
+            }
+            Inventory inventory = container.getSnapshotInventory();
+            List<ItemStack> contents = new ArrayList<>();
+            List<Integer> changedSlots = new ArrayList<>();
+            report.inventoryScanned();
+            for (int slot = 0; slot < inventory.getSize(); slot++) {
+                ItemStack copy = copyNumericChild(inventory.getItem(slot));
+                if (inspectItem(copy, report, depth)) changedSlots.add(slot);
+                contents.add(copy);
+            }
+            if (changedSlots.isEmpty() || report.getFailures() != failuresBefore) return false;
+            for (int slot : changedSlots) {
+                inventory.setItem(slot, contents.get(slot).clone());
+            }
+            if (!ResourcePackModelExecutor.sameNumericContents(
+                    contents, Arrays.asList(inventory.getContents()), depth)) {
+                throw new IllegalStateException("Numeric container preparation changed its expected slots");
+            }
+            blockMeta.setBlockState(container);
+            if (!(blockMeta.getBlockState() instanceof Container prepared)
+                    || DoctorPhysicalInventoryAccess.hasAttachedLootTable(prepared)
+                    || !ResourcePackModelExecutor.sameNumericContents(
+                            contents, Arrays.asList(prepared.getSnapshotInventory().getContents()), depth)) {
+                throw new IllegalStateException("Numeric container state rejected the prepared slots");
+            }
+            publishNumericNestedMeta(item, blockMeta);
+            return true;
+        }
+        return false;
+    }
+
+    private static ItemStack copyNumericChild(@Nullable ItemStack child) {
+        if (child == null) return null;
+        ItemStack copy = child.clone();
+        if (!ResourcePackModelExecutor.sameNumericSlot(child, copy)) {
+            throw new IllegalStateException("Nested numeric item could not be copied exactly");
+        }
+        return copy;
+    }
+
+    static void publishNumericNestedMeta(ItemStack item, ItemMeta expected) {
+        Material type = item.getType();
+        int amount = item.getAmount();
+        if (!item.setItemMeta(expected.clone())
+                || item.getType() != type
+                || item.getAmount() != amount
+                || !ResourcePackModelExecutor.sameNumericMeta(expected, item.getItemMeta(), 0)) {
+            throw new IllegalStateException("Numeric nested metadata publication could not be verified");
+        }
     }
 
     private String guideMode(ItemStack item) {
