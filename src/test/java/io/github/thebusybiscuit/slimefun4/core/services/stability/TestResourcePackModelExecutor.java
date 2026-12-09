@@ -705,6 +705,71 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void numericRefreshDefersPrivatePortableMarkersEvenWhenMalformedOrMissingSlimefunId() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        Map<String, List<String>> keys = Map.of(
+                "danktech2", List.of("dank_instance", "trash_instance"),
+                "betterchests", List.of("drawer_portable_item_v2", "drawer_portable_count_v2",
+                        "item", "stored", "display", "empty"));
+        for (boolean repair : List.of(false, true)) {
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(repair,
+                    (identity, before) -> Assertions.fail("Private record must not be journaled as an ordinary item"),
+                    new ItemModelEnableExecutor(repair, plan));
+            for (var entry : keys.entrySet()) {
+                String reason = entry.getKey().equals("danktech2")
+                        ? "DankTech2 private pack or filter requires owner migration"
+                        : "BetterChests private portable record or display requires owner migration";
+                for (String key : entry.getValue()) {
+                    for (ItemStack item : List.of(modeled(this.item(), 2305060.0f),
+                            new ItemStack(Material.IRON_INGOT, 3))) {
+                        ItemMeta meta = item.getItemMeta();
+                        // Deliberately invalid type; key presence is enough to defer.
+                        meta.getPersistentDataContainer().set(
+                                new NamespacedKey(entry.getKey(), key), PersistentDataType.STRING, "opaque");
+                        item.setItemMeta(meta);
+                        ItemStack before = item.clone();
+                        ItemDoctorReport report = new ItemDoctorReport(repair);
+                        Assertions.assertFalse(executor.inspectItem(item, report));
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, item));
+                        Assertions.assertEquals(Map.of(reason, 1L), report.getItemModelReadinessDeferralCounts());
+                        Assertions.assertEquals(0L, report.getItemModelCandidates());
+                        Assertions.assertEquals(0L, report.getItemModelRepairs());
+                        Assertions.assertEquals(0L, report.getFailures());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void numericRefreshDoesNotDeferUnrelatedKeysWithSimilarNames() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack item = modeled(this.item(), 2305060.0f);
+        ItemMeta meta = item.getItemMeta();
+        for (NamespacedKey key : List.of(new NamespacedKey("external", "dank_instance"),
+                new NamespacedKey("danktech2", "dank_instance_other"),
+                new NamespacedKey("betterchests", "display_other"),
+                new NamespacedKey("external", "stored"))) {
+            meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, "keep");
+        }
+        item.setItemMeta(meta);
+        ItemStack expected = modeled(item, 2200080.0f);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(true,
+                (identity, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        Assertions.assertTrue(executor.inspectItem(item, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, item));
+        Assertions.assertEquals(0L, report.getItemModelReadinessDeferrals());
+        Assertions.assertEquals(1L, report.getItemModelRepairs());
+    }
+
+    @Test
     void numericRefreshNeverWritesIe2PrivateDisplayTemplateDirectly() {
         this.mappings.setValue(ID, (Object) 2200080);
         this.registerTemplate(true);

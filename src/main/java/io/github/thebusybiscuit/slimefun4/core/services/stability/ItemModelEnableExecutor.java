@@ -30,6 +30,7 @@ import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
+import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
 /**
@@ -47,6 +48,18 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     static final NamespacedKey FLUFFY_STORAGE_DISPLAY = new NamespacedKey("fluffymachines", "fluffykey");
     static final NamespacedKey IE2_MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
     private static final String MOB_CARD = "IE_MOB_DATA_CARD";
+    private static final NamespacedKey[] DANK_PRIVATE_KEYS = {
+        new NamespacedKey("danktech2", "dank_instance"),
+        new NamespacedKey("danktech2", "trash_instance")
+    };
+    private static final NamespacedKey[] BETTER_CHESTS_PRIVATE_KEYS = {
+        new NamespacedKey("betterchests", "drawer_portable_item_v2"),
+        new NamespacedKey("betterchests", "drawer_portable_count_v2"),
+        new NamespacedKey("betterchests", "item"),
+        new NamespacedKey("betterchests", "stored"),
+        new NamespacedKey("betterchests", "display"),
+        new NamespacedKey("betterchests", "empty")
+    };
 
     private final boolean repair;
     private final Map<String, Integer> bundledModels;
@@ -99,6 +112,13 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         report.stackScanned();
         boolean changed = false;
         try {
+            if (refresh != null && item.hasItemMeta()) {
+                String privateReason = privateStorageReason(item.getItemMeta().getPersistentDataContainer());
+                if (privateReason != null) {
+                    report.itemModelReadinessDeferred(privateReason);
+                    return false;
+                }
+            }
             Optional<String> storedId = Slimefun.getItemDataService().getItemData(item);
             // Private display templates belong to their storage owner. The
             // dedicated adapter must update the reserve identity and buffers
@@ -128,6 +148,22 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             Slimefun.logger().log(Level.WARNING, "Hosted-pack Doctor skipped a failing ItemStack.", exception);
             return changed;
         }
+    }
+
+    // Exact owner keys, including malformed/partial records: do not invoke an addon
+    // codec from a generic scan or update the outer model independently of its owner.
+    private static @Nullable String privateStorageReason(PersistentDataContainer data) {
+        for (NamespacedKey key : DANK_PRIVATE_KEYS) {
+            if (data.has(key)) {
+                return "DankTech2 private pack or filter requires owner migration";
+            }
+        }
+        for (NamespacedKey key : BETTER_CHESTS_PRIVATE_KEYS) {
+            if (data.has(key)) {
+                return "BetterChests private portable record or display requires owner migration";
+            }
+        }
+        return null;
     }
 
     private boolean inspectCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
