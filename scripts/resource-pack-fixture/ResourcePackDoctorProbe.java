@@ -545,10 +545,20 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         return method.invoke(network, location.getBlock());
     }
 
-    private static List<Float> cargoModel(Object snapshot) throws Exception {
-        var field = snapshot.getClass().getDeclaredField("items");
-        field.setAccessible(true);
-        var items = (List<?>) field.get(snapshot);
+    private static List<Float> cargoModel(Object filter) throws Exception {
+        var publicationField = filter.getClass().getDeclaredField("publication");
+        publicationField.setAccessible(true);
+        Object publication = publicationField.get(filter);
+        var current = publication.getClass().getDeclaredMethod("current");
+        current.setAccessible(true);
+        Object generation = current.invoke(publication);
+        var snapshotAccessor = generation.getClass().getDeclaredMethod("snapshot");
+        snapshotAccessor.setAccessible(true);
+        Object snapshot = snapshotAccessor.invoke(generation);
+        require(snapshot != null, "Cargo filter snapshot is not published");
+        var itemsAccessor = snapshot.getClass().getDeclaredMethod("items");
+        itemsAccessor.setAccessible(true);
+        var items = (List<?>) itemsAccessor.invoke(snapshot);
         require(!items.isEmpty() && items.getFirst() instanceof ItemStack, "Cargo filter snapshot missing");
         return ((ItemStack) items.getFirst()).getItemMeta().getCustomModelDataComponent().getFloats();
     }
