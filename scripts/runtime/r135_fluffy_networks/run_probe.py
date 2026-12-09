@@ -114,7 +114,8 @@ def validated_core_version(value: str, label: str) -> str:
     return value
 
 
-def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | None = None) -> dict | None:
+def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | None = None,
+            *, albion_diagnostic_preview: bool = False) -> dict | None:
     with zipfile.ZipFile(bundle) as archive:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
@@ -131,6 +132,38 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
             else FLUFFY_R153
         )
     expected_versions["wickidcow/SF_NetworksExp"] = NETWORK_VERSIONS[revision]
+    diagnostic = manifest.get("build_mode") == "albion-diagnostic-overlay"
+    if diagnostic != albion_diagnostic_preview:
+        raise RuntimeError("Explicit isolated Albion diagnostic admission is required")
+    if diagnostic:
+        from scripts.stage_albion_diagnostic import BASE_SHA, PINS
+        if (os.environ.get("GITHUB_REF") != "refs/heads/diagnostic/v84-albion-matched-20261208"
+                or revision != 160 or manifest.get("eligible_for_release") is not False
+                or manifest.get("base_bundle_sha256") != BASE_SHA):
+            raise RuntimeError("Refusing non-diagnostic use of unpublished addon pins")
+        rows = manifest.get("addons", [])
+        if len(rows) != 45 or len({r["repository"] for r in rows}) != 45:
+            raise RuntimeError("Wrong Albion diagnostic roster")
+        previews = {r["slug"]: r for r in rows if "diagnostic_preview" in r}
+        if set(previews) != set(PINS):
+            raise RuntimeError("Wrong Albion diagnostic replacement roster")
+        for slug, pin in PINS.items():
+            repo, plugin, version, source, run_id, artifact_id, size, digest = pin
+            row = previews[slug]
+            proof = row["diagnostic_preview"]
+            if (row["repository"] != repo or row["version"] != version or row["commit"] != source
+                    or row["sha256"] != digest or proof["artifact_id"] != artifact_id
+                    or proof["run_id"] != run_id or proof["bytes"] != size):
+                raise RuntimeError("Wrong exact Albion addon receipt: " + slug)
+        for row in rows:
+            name = row["jar"]
+            if Path(name).name != name:
+                raise RuntimeError("Unsafe Albion diagnostic JAR name")
+            binary = work / "plugins" / name
+            if not binary.is_file() or binary.is_symlink() or sha256(binary) != row["sha256"]:
+                raise RuntimeError("Wrong Albion diagnostic installed JAR: " + name)
+        fluffy = previews["fluffymachines"]
+        expected_versions["wickidcow/SF_FluffyMachines"] = (fluffy["jar"], fluffy["commit"])
 
     workspace = (Path.cwd() / "build").resolve()
     if not work.is_relative_to(workspace) or work.name != "full-stack-26.3":
@@ -190,6 +223,7 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
             archive.write(item, item.relative_to(classes).as_posix())
     return {
         "status": "STARTED", "schema": 1, "bundle_revision": revision,
+        **({"scope": "ALBION_DIAGNOSTIC_ONLY", "eligible_for_release": False} if diagnostic else {}),
         "source_core_version": source_core_version,
         "expected_core_version": core_version,
         "plugin_jar_sha256": sha256(plugin_jar), "tested_addons": resolved,
@@ -444,12 +478,15 @@ def main() -> int:
                         help="Require new candidate Paxel patterns; never use for historical released core")
     parser.add_argument("--retain-failure-evidence", action="store_true",
                         help="Retain the stopped disposable runtime on native probe failure")
+    parser.add_argument("--albion-diagnostic-preview", action="store_true",
+                        help="Only for the exact isolated v84 Albion diagnostic branch")
     args = parser.parse_args()
     work = args.runtime_dir.resolve()
     java = Path(os.environ["JAVA_HOME"]) / "bin" / "java"
     if not java.is_file():
         raise RuntimeError("The native r135 test requires a complete JDK 25")
-    evidence = prepare(work, args.bundle.resolve(), java, args.expected_core_version)
+    evidence = prepare(work, args.bundle.resolve(), java, args.expected_core_version,
+                       albion_diagnostic_preview=args.albion_diagnostic_preview)
     execute_probe(work, java, args.bundle.resolve(), evidence,
                   args.timeout, args.verify_paxel_recipes, args.retain_failure_evidence)
     return 0

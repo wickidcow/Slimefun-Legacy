@@ -1,0 +1,148 @@
+name: Albion v84 Matched Diagnostic
+on:
+  push:
+    branches: ['diagnostic/v84-albion-matched-20261208']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: albion-v84-matched-diagnostic
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/diagnostic/v84-albion-matched-20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Acquire and validate exact independent diagnostic inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate/inputs
+          gh api repos/wickidcow/Slimefun-Legacy/actions/artifacts/16195920297/zip > candidate/original.zip
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+          from scripts.stage_albion_diagnostic import PINS
+          target = Path("candidate/inputs")
+          for slug, pin in PINS.items():
+              repo, plugin, version, source, run, artifact, size, digest = pin
+              for suffix, endpoint in (
+                  ("-run.json", f"repos/{repo}/actions/runs/{run}"),
+                  ("-artifact.json", f"repos/{repo}/actions/artifacts/{artifact}"),
+                  (".jar", f"repos/{repo}/actions/artifacts/{artifact}/zip"),
+              ):
+                  with (target / (slug + suffix)).open("xb") as out:
+                      subprocess.run(["gh", "api", endpoint], stdout=out, check=True, timeout=180)
+          PY
+          python3 scripts/stage_albion_diagnostic.py --verify-receipts \
+            --original candidate/original.zip --inputs candidate/inputs \
+            --output candidate/Albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION.zip \
+            --receipt candidate/admission.json --core-source "$(git rev-parse HEAD)"
+          python3 - <<'PY'
+          from pathlib import Path
+          from scripts.stage_albion_diagnostic import stage, PINS
+          root = Path("candidate")
+          outer = (root / "original.zip").read_bytes()
+          jars = {slug: (root / "inputs" / (slug + ".jar")).read_bytes() for slug in PINS}
+          source = __import__("json").loads((root / "admission.json").read_text())["core_source_commit"]
+          rebuilt, _ = stage(outer, jars, source)
+          if rebuilt != (root / "Albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION.zip").read_bytes():
+              raise RuntimeError("Diagnostic overlay is not deterministic")
+          for args in (
+              (outer + b"x", jars, source),
+              (outer, {**jars, "justenoughguide": jars["fluffymachines"]}, source),
+              (outer, {k: v for k, v in jars.items() if k != "fluffymachines"}, source),
+              (outer, jars, "master"),
+          ):
+              try:
+                  stage(*args)
+              except ValueError:
+                  continue
+              raise RuntimeError("Diagnostic negative control was accepted")
+          PY
+      - name: Compile and test one staged core
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/build.log -- ./gradlew clean test shadowJar --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun-Legacy-DIAGNOSTIC.jar
+          sha256sum candidate/Slimefun-Legacy-DIAGNOSTIC.jar > candidate/core.sha256
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/core-source.txt
+      - name: Boot the exact 45-addon diagnostic twice on Paper 26.3 build 273
+        env:
+          ALBION_DIAGNOSTIC_PREVIEW: '1'
+          SERVER_MINECRAFT_VERSION: '26.3'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/full_stack_runtime_smoke.sh candidate/Slimefun-Legacy-DIAGNOSTIC.jar \
+            candidate/Albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION.zip build/full-stack-26.3
+          test "$(wc -l < build/full-stack-26.3/expected-addons.txt)" -eq 45
+          test ! -s build/full-stack-26.3/dependency-gated-addons.txt
+          sha256sum --check --strict candidate/core.sha256
+          python3 - <<'PY'
+          from pathlib import Path
+          from scripts.runtime.r135_fluffy_networks.run_probe import BAD_LOG
+          for label in ("first", "second"):
+              text = (Path("build/full-stack-26.3") / f"{label}.normalized.log").read_text()
+              match = BAD_LOG.search(text)
+              if match:
+                  raise RuntimeError(f"{label} boot/shutdown contained a strict runtime error: {match.group()}")
+          PY
+      - name: Replay native Networks and Fluffy conservation and Paxel recipes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.runtime.r135_fluffy_networks.run_probe \
+            --albion-diagnostic-preview --verify-paxel-recipes --retain-failure-evidence \
+            --runtime-dir build/full-stack-26.3 \
+            --bundle candidate/Albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION.zip
+          sha256sum --check --strict candidate/core.sha256
+      - name: Retain diagnostic source, admission and native evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: albion-v84-diagnostic-evidence
+          path: |
+            candidate/admission.json
+            candidate/build.log
+            candidate/core.sha256
+            candidate/core-source.txt
+            candidate/inputs/*-run.json
+            candidate/inputs/*-artifact.json
+            build/test-results/test/
+            build/full-stack-26.3/*.log
+            build/full-stack-26.3/*.txt
+            build/full-stack-26.3/native-r135-result.json
+            build/full-stack-26.3/plugins/worldedit-runtime.json
+            build/full-stack-26.3-failure-evidence/
+          if-no-files-found: warn
+      - name: Retain successful diagnostic-only candidate (not an owner-ready build)
+        uses: actions/upload-artifact@v7
+        with:
+          name: albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION
+          path: |
+            candidate/Slimefun-Legacy-DIAGNOSTIC.jar
+            candidate/Albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION.zip
+            candidate/admission.json
+            candidate/core-source.txt
+            candidate/core.sha256
+          if-no-files-found: error

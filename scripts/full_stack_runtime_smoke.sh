@@ -226,7 +226,15 @@ else
         jq -r '.message // "Paper downloads service returned an unknown error"' <<<"$BUILDS_RESPONSE" >&2
         exit 1
     fi
-    if [[ "$MC_VERSION" == "26.2" ]]; then
+    if [[ "${ALBION_DIAGNOSTIC_PREVIEW:-0}" == "1" ]]; then
+        [[ "${GITHUB_REF:-}" == 'refs/heads/diagnostic/v84-albion-matched-20261208' && "$MC_VERSION" == "26.3" ]]
+        SERVER_URL='https://fill-data.papermc.io/v1/objects/2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364/paper-26.3-273.jar'
+        jq -e --arg url "$SERVER_URL" \
+            '[.[] | select(.id == 273 and .channel == "STABLE" and .downloads."server:default".url == $url and .downloads."server:default".checksums.sha256 == "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364" and .downloads."server:default".size == 55322066)] | length == 1' \
+            >/dev/null <<<"$BUILDS_RESPONSE"
+        SERVER_BUILD=273
+        SERVER_CHANNEL=STABLE
+    elif [[ "$MC_VERSION" == "26.2" ]]; then
         SERVER_URL="$(jq -r 'first(.[] | select(.channel == "STABLE") | .downloads."server:default".url) // empty' <<<"$BUILDS_RESPONSE")"
         SERVER_BUILD="$(jq -r 'first(.[] | select(.channel == "STABLE") | .id) // empty' <<<"$BUILDS_RESPONSE")"
         SERVER_CHANNEL="STABLE"
@@ -242,6 +250,10 @@ if [[ -z "$SERVER_URL" || -z "$SERVER_BUILD" ]]; then
 fi
 
 runtime_download "$SERVER_URL" "$WORK_DIR/server.jar"
+if [[ "${ALBION_DIAGNOSTIC_PREVIEW:-0}" == "1" ]]; then
+    test "$(stat -c %s "$WORK_DIR/server.jar")" -eq 55322066
+    printf '%s  %s\n' '2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364' "$WORK_DIR/server.jar" | sha256sum --check --strict
+fi
 MANIFEST_ADDON_COUNT=$(( $(wc -l < "$WORK_DIR/expected-addons.txt") + $(wc -l < "$WORK_DIR/dependency-gated-addons.txt") ))
 printf 'Software: %s\nMinecraft: %s\n%s build: %s\nChannel: %s\nManifest addons: %s\nRequired-enable addons: %s\nDependency-gated addons: %s\n' \
     "$SOFTWARE_NAME" "$MC_VERSION" "$SOFTWARE_NAME" "$SERVER_BUILD" "$SERVER_CHANNEL" "$MANIFEST_ADDON_COUNT" \
