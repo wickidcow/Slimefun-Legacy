@@ -110,6 +110,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                             chest(FAR_BLOCK + 8, FAR_BLOCK + 8).getBlockInventory()
                                     .setItem(0, expected("old-0"));
                             seedNumericFrame(FAR_BLOCK + 4, FAR_BLOCK + 4, true, "far");
+                            seedNumericFrame(FAR_BLOCK + 6, FAR_BLOCK + 4, false, "far-regular");
                             pass("numeric-seed");
                         });
                         return;
@@ -193,6 +194,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                                 require(expected("clean-0").equals(chest(FAR_BLOCK + 8, FAR_BLOCK + 8)
                                         .getBlockInventory().getItem(0)), "Deferred numeric chest was not refreshed");
                                 verifyNumericFrame("far", true);
+                                verifyNumericFrame("far-regular", false);
                                 pass("numeric-deferred");
                             });
                         });
@@ -479,6 +481,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         }
         seedNumericFrame(4, 4, false, "near");
         seedNumericFrame(6, 4, true, "glow");
+        seedNumericFrame(4, 6, false, "custom");
         prepareMachine(10, 8);
 
         // A real persisted unloaded block inventory, not just a GUI snapshot.
@@ -582,38 +585,88 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Location location = new Location(world, x + 0.5, 81.5, z + 0.5);
         ItemStack display = expected("old-0");
         display.setAmount(1);
+        if ("custom".equals(name)) {
+            display = modeled(display, List.of(99123F), true);
+        }
+        ItemStack displayed = display;
         Class<? extends ItemFrame> frameType = glow ? GlowItemFrame.class : ItemFrame.class;
         ItemFrame frame = world.spawn(location, frameType, entity -> {
             entity.setFacingDirection(BlockFace.SOUTH, true);
             entity.setFixed(true);
             entity.setVisible(false);
+            entity.setGlowing(glow);
             entity.setRotation(Rotation.CLOCKWISE_45);
             entity.setItemDropChance(0.25F);
-            entity.setItem(display, false);
+            entity.setItem(displayed, false);
             entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING, name);
+            // Synthetic lock/protection metadata; not claimed to be the actual
+            // InvisibleItemFrames plugin's schema or protection behavior.
+            entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:lock-owner"),
+                    PersistentDataType.STRING, OWNER);
+            entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:lock-flags"),
+                    PersistentDataType.BYTE_ARRAY, new byte[] {1, 7, -1});
+            entity.addScoreboardTag("doctor-probe-locked");
         });
         require(frame.isValid(), "Native frame fixture did not spawn");
+        save("numeric-frame-" + name + "-before", frame.getItem());
         Files.writeString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid"),
                 frame.getUniqueId().toString());
     }
 
     private void verifyNumericFrame(String name, boolean glow) throws Exception {
+        verifyNumericFrame(name, glow, true);
+    }
+
+    private void verifyNumericFrame(String name, boolean glow, boolean refreshed) throws Exception {
         UUID id = UUID.fromString(Files.readString(
                 getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid")));
         var entity = Bukkit.getEntity(id);
         require(entity instanceof ItemFrame && Bukkit.isOwnedByCurrentRegion(entity),
                 "Frame must remain present on its owner region");
         ItemFrame frame = (ItemFrame) entity;
-        ItemStack expected = expected("clean-0");
+        boolean custom = "custom".equals(name);
+        ItemStack original = expected("numeric-frame-" + name + "-before");
+        ItemStack expected = refreshed && !custom ? expected("clean-0") : original;
         expected.setAmount(1);
-        require(expected.equals(frame.getItem()), "Frame model refresh did not preserve exact stack " + name);
+        require(expected.equals(frame.getItem())
+                        && expected.getItemMeta().getCustomModelDataComponent().getFloats()
+                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getFloats())
+                        && expected.getItemMeta().getCustomModelDataComponent().getFlags()
+                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getFlags())
+                        && expected.getItemMeta().getCustomModelDataComponent().getStrings()
+                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getStrings())
+                        && expected.getItemMeta().getCustomModelDataComponent().getColors()
+                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getColors()),
+                "Frame model refresh did not preserve exact stack " + name);
         require((frame instanceof GlowItemFrame) == glow && frame.isFixed() && !frame.isVisible()
-                        && frame.getRotation() == Rotation.CLOCKWISE_45
+                        && frame.isGlowing() == glow && frame.getRotation() == Rotation.CLOCKWISE_45
                         && frame.getFacing() == BlockFace.SOUTH
                         && Float.compare(frame.getItemDropChance(), 0.25F) == 0
                         && name.equals(frame.getPersistentDataContainer().get(
-                                key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING)),
-                "Frame rotation, attachment, type, flags or PDC changed");
+                                key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING))
+                        && OWNER.equals(frame.getPersistentDataContainer().get(
+                                key("resourcepackdoctorprobe:lock-owner"), PersistentDataType.STRING))
+                        && Arrays.equals(new byte[] {1, 7, -1}, frame.getPersistentDataContainer().get(
+                                key("resourcepackdoctorprobe:lock-flags"), PersistentDataType.BYTE_ARRAY))
+                        && frame.getScoreboardTags().contains("doctor-probe-locked"),
+                "Frame rotation, attachment, type, flags or protection metadata changed: " + name);
+        if (refreshed) {
+            var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
+            require(backup != null, "Missing frame migration journal");
+            String identity = Base64.getEncoder().encodeToString(
+                    ("frame:" + id).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            long records = 0;
+            for (String line : Files.readAllLines(backup.resolve("items.tsv"))) {
+                String[] fields = line.split("\\t", -1);
+                if (!identity.equals(fields[0])) continue;
+                records++;
+                require(fields.length == 3 && "B".equals(fields[1]), "Invalid frame journal record");
+                ItemStack before = DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2]));
+                require(original.equals(before), "Frame journal did not preserve original item " + name);
+            }
+            require(records == (custom ? 0L : 1L),
+                    "Missing or duplicate frame before-image, or custom item unexpectedly journaled: " + name);
+        }
     }
 
     private void verifyNumericCheckpoint(boolean confirmed) throws Exception {
@@ -627,6 +680,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             require(expected("numeric-before-" + slot).equals(near.getItem(slot)),
                     "Numeric scan or pre-restart confirmation changed slot " + slot);
         }
+        verifyNumericFrame("near", false, false);
+        verifyNumericFrame("glow", true, false);
+        verifyNumericFrame("custom", false, false);
         require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
                         && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
                 "Numeric refresh changed external resource-pack delivery");
@@ -665,6 +721,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         verifyNumericNestedChildren(near.getItem(3), near.getItem(4));
         verifyNumericFrame("near", false);
         verifyNumericFrame("glow", true);
+        verifyNumericFrame("custom", false);
         verifyMachine(10, 8);
         var blocks = Slimefun.getDatabaseManager().getBlockDataController();
         require(expected("clean-0").equals(read(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner())),
