@@ -3,15 +3,30 @@
   "release": "4.1.84",
   "status": "STAGING",
   "assets": {
-    "java": {"name": "SlimefunLegacyRPv2.zip", "size": 10204629, "sha256": "45006a2bcaf99655826b1c7281f45465ab81dfcd79debd335ac5afaea45ff6ff"},
-    "models": {"name": "SlimefunRP-item-models-yml.zip", "size": 20807, "sha256": "016e15c6dbdd52fe40c72a8cf650e17d4ab1de55435a7d0479d3aa89f80526c4"},
-    "geyser": {"name": "SlimefunLegacyRP_Geyser.zip", "size": 2423441, "sha256": "77951dff8bde96deadd707c917b62b20ffe45c029dc5c57cf5450202bfa1a4da"}
+    "java": {
+      "name": "SlimefunLegacyRPv2.zip",
+      "size": 10334678,
+      "sha256": "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee"
+    },
+    "models": {
+      "name": "SlimefunRP-item-models-yml.zip",
+      "size": 21282,
+      "sha256": "385345146cbe22bcb810915da801056dc4707bdc354e4394a651af3910e83759"
+    },
+    "geyser": {
+      "name": "SlimefunLegacyRP_Geyser.zip",
+      "size": 2475532,
+      "sha256": "940d20be95ff9affc1c4818f9a1cdfcc6ccc789fa10467e52ec95f140330c271"
+    }
   },
-  "model_map_sha256": "f97d75b33b1348d41acc26a8899d724d2ecc18364156fd027f623999c1dd3836",
-  "mapping_count": 2585,
-  "geyser_mapping_count": 2520,
-  "slimefun_mcpack": {"path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.5.mcpack", "sha256": "67269e686d7a254248d6a5a5a2d2fef699f450c997561f08ec0654aac254b0db"},
+  "model_map_sha256": "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757",
+  "mapping_count": 2596,
+  "geyser_mapping_count": 2531,
+  "slimefun_mcpack": {
+    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.7.mcpack",
+    "sha256": "9d5f51588c5174c5bad363269370daea2bd18bf2218b5a40a14c9cdd06842881"
+  },
   "official_source": null,
   "review_evidence": {},
-  "notes": "Static candidates, not approved release assets. Client tests, exact official publication provenance and redistribution review remain pending. Existing v4.1.78 Geyser carry is not accepted for v84."
+  "notes": "Static eight-item InfernalExpansion texture addition, including automatic Ender Piglin Talisman. Owner confirmed previous Albion 26.3 Bed Pet fix in client screenshot; Bed Pet and old mappings preserved exactly. New IDs 2310500–2310514 (even only). Matching Java/models/Geyser archives staged locally. Existing release evidence gates stay pending; no official binary source, native/client confirmation for new assets or redistribution review."
 }

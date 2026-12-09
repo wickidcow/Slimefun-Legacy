@@ -86,6 +86,25 @@ jobs:
           cp "${jars[0]}" candidate/Slimefun-Legacy-DIAGNOSTIC.jar
           sha256sum candidate/Slimefun-Legacy-DIAGNOSTIC.jar > candidate/core.sha256
           printf '%s\n' "$SOURCE_COMMIT" > candidate/core-source.txt
+      - name: Verify compiled core embeds the current approved diagnostic map
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import zipfile
+          mapping = Path("src/main/resources/item-models.yml").read_bytes()
+          pin = json.loads(Path("compatibility/v84-pack-set.json").read_text())
+          if pin["status"] != "STAGING" or pin["mapping_count"] != 2596:
+              raise RuntimeError("Unexpected diagnostic map contract")
+          if hashlib.sha256(mapping).hexdigest() != pin["model_map_sha256"]:
+              raise RuntimeError("Source mapping and pack pin differ")
+          with zipfile.ZipFile("candidate/Slimefun-Legacy-DIAGNOSTIC.jar") as core:
+              if core.read("item-models.yml") != mapping:
+                  raise RuntimeError("Compiled core has stale resource-pack mappings")
+          print("Exact current 2,596-entry mapping embedded; this remains a diagnostic")
+          PY
       - name: Boot the exact 45-addon diagnostic twice on Paper 26.3 build 273
         env:
           ALBION_DIAGNOSTIC_PREVIEW: '1'
@@ -116,6 +135,19 @@ jobs:
             --runtime-dir build/full-stack-26.3 \
             --bundle candidate/Albion-v84-DIAGNOSTIC-NOT-FOR-PRODUCTION.zip
           sha256sum --check --strict candidate/core.sha256
+      - name: Native numeric Doctor scan and restart with the identical compiled core
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' '2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364' build/full-stack-26.3/server.jar | sha256sum --check --strict
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar build/full-stack-26.3/server.jar \
+            --core candidate/Slimefun-Legacy-DIAGNOSTIC.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/albion-numeric-refresh" \
+            --numeric-refresh-only
+          test -s "$RUNNER_TEMP/albion-numeric-refresh/PASS.txt"
+          sha256sum --check --strict candidate/core.sha256
       - name: Retain diagnostic source, admission and native evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -134,6 +166,10 @@ jobs:
             build/full-stack-26.3/native-r135-result.json
             build/full-stack-26.3/plugins/worldedit-runtime.json
             build/full-stack-26.3-failure-evidence/
+            ${{ runner.temp }}/albion-numeric-refresh/*.log
+            ${{ runner.temp }}/albion-numeric-refresh/PASS.txt
+            ${{ runner.temp }}/albion-numeric-refresh/evidence.json
+            ${{ runner.temp }}/albion-numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
           if-no-files-found: warn
       - name: Retain successful diagnostic-only candidate (not an owner-ready build)
         uses: actions/upload-artifact@v7
