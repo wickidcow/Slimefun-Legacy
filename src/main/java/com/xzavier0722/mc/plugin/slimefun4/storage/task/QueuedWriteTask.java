@@ -2,6 +2,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.task;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.Map;
@@ -31,11 +32,13 @@ public class QueuedWriteTask implements Runnable {
                 return;
             }
 
-            var task = next();
-            while (!aborted && task != null) {
+            var entry = next();
+            while (entry != null) {
                 try {
-                    task.run();
+                    entry.task.run();
+                    entry.succeed();
                 } catch (Throwable e) {
+                    entry.fail(e);
                     recordFailure(e);
                     try {
                         onError(e);
@@ -44,7 +47,7 @@ public class QueuedWriteTask implements Runnable {
                         recordFailure(callbackFailure);
                     }
                 }
-                task = next();
+                entry = next();
             }
 
             try {
@@ -85,8 +88,47 @@ public class QueuedWriteTask implements Runnable {
         return queue.offer(entry);
     }
 
+    /**
+     * Queues one uncompacted block-parent mutation and returns its individual execution result.
+     *
+     * <p>The receipt completes only when this entry returns or throws, independently of failures in other entries or
+     * queue callbacks. It does not prove that the supplied runnable performs an atomic database transaction. Parent
+     * entries remain FIFO lifecycle boundaries; compacted child entries are deliberately not supported here.
+     *
+     * <p>Aborting cancels entries that have not been claimed for execution. An already claimed entry reports its actual
+     * result, since abort cannot roll back a database operation that has started. Completing or cancelling the returned
+     * dependent future cannot change the internal receipt or prevent execution.
+     *
+     * @return a dependent receipt, or {@code null} if this queue no longer accepts work
+     * @throws IllegalArgumentException if the key does not describe a block-parent mutation
+     */
+    public synchronized CompletableFuture<Void> queueBlockRecordWithReceipt(RecordKey key, Runnable next) {
+        if (key.getScope() != DataScope.BLOCK_RECORD) {
+            throw new IllegalArgumentException("Individual write receipts require a block record");
+        }
+        if (done || aborted) {
+            return null;
+        }
+
+        var receipt = new CompletableFuture<Void>();
+        tasks.clear();
+        queue.offer(new WriteEntry(key, next, receipt));
+        return receipt.copy();
+    }
+
     public void abort() {
-        aborted = true;
+        var discarded = new ArrayList<WriteEntry>();
+        synchronized (this) {
+            aborted = true;
+            discarded.addAll(queue);
+            queue.clear();
+            tasks.clear();
+        }
+        // Receipt callbacks may submit more work through the controller. Do not
+        // invoke them while holding this queue's monitor and reverse its lock order.
+        for (var entry : discarded) {
+            entry.fail(new CancellationException("Queued write entry was aborted before execution"));
+        }
         if (!started.get()) {
             finish();
         }
@@ -104,7 +146,10 @@ public class QueuedWriteTask implements Runnable {
         return completion.copy();
     }
 
-    private synchronized Runnable next() {
+    private synchronized WriteEntry next() {
+        if (aborted) {
+            return null;
+        }
         var entry = queue.poll();
         if (entry == null) {
             done = true;
@@ -112,16 +157,36 @@ public class QueuedWriteTask implements Runnable {
         }
         // Older segments can still contain the same key. Only remove this entry's index.
         tasks.remove(entry.key, entry);
-        return entry.task;
+        // Removing the entry claims it for execution. A later abort must not
+        // report cancellation for an operation that could already have committed.
+        return entry;
     }
 
     private static final class WriteEntry {
         private final RecordKey key;
+        private final CompletableFuture<Void> receipt;
         private Runnable task;
 
         private WriteEntry(RecordKey key, Runnable task) {
+            this(key, task, null);
+        }
+
+        private WriteEntry(RecordKey key, Runnable task, CompletableFuture<Void> receipt) {
             this.key = key;
             this.task = task;
+            this.receipt = receipt;
+        }
+
+        private void succeed() {
+            if (receipt != null) {
+                receipt.complete(null);
+            }
+        }
+
+        private void fail(Throwable failure) {
+            if (receipt != null) {
+                receipt.completeExceptionally(failure);
+            }
         }
 
         @Override
