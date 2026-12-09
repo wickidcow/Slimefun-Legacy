@@ -18,6 +18,9 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -25,6 +28,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -42,6 +46,9 @@ import lombok.extern.slf4j.Slf4j;
 public abstract class ADataController {
     private final DataType dataType;
     private final Map<ScopeKey, QueuedWriteTask> scheduledWriteTasks;
+    /** Generic bodies have unknown mutation scope and remain tracked even on executor fallback threads. */
+    private final Set<GenericWriteTask> genericWriteTasks;
+
     private final ScopedLock lock;
     private final Object writeSubmissionLock;
 
@@ -84,6 +91,7 @@ public abstract class ADataController {
     protected ADataController(DataType dataType) {
         this.dataType = dataType;
         scheduledWriteTasks = new ConcurrentHashMap<>();
+        genericWriteTasks = ConcurrentHashMap.newKeySet();
         lock = new ScopedLock();
         writeSubmissionLock = new Object();
         logger = Logger.getLogger("SF-" + dataType.name() + "-Controller");
@@ -145,15 +153,17 @@ public abstract class ADataController {
      */
     @OverridingMethodsMustInvokeSuper
     public void shutdown() {
-        if (destroyed || shuttingDown) {
-            return;
+        synchronized (writeSubmissionLock) {
+            if (destroyed || shuttingDown) {
+                return;
+            }
+            shuttingDown = true;
         }
-        shuttingDown = true;
         readExecutor.shutdownNow();
         callbackExecutor.shutdownNow();
 
         try {
-            int totalTask = scheduledWriteTasks.size();
+            int totalTask = getPendingWriteTaskCount();
             int pendingTask = totalTask;
             var stalledTimer = new TaskTimer();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
@@ -164,7 +174,7 @@ public abstract class ADataController {
                     pendingTask, String.format("%.1f", completedPercent)
                 });
                 TimeUnit.SECONDS.sleep(1);
-                int currentTask = scheduledWriteTasks.size();
+                int currentTask = getPendingWriteTaskCount();
 
                 if (pendingTask == currentTask && stalledTimer.peek() / 1000 > 10) {
                     Slimefun.logger().warning("Detected a long-running save task. Thread dump follows:");
@@ -177,12 +187,12 @@ public abstract class ADataController {
                 pendingTask = currentTask;
             }
 
-            lastShutdownClean = scheduledWriteTasks.isEmpty() && !writeFailureObserved;
+            lastShutdownClean = getPendingWriteTaskCount() == 0 && !writeFailureObserved;
             if (lastShutdownClean) {
                 logger.info("Data save completed.");
-            } else if (!scheduledWriteTasks.isEmpty()) {
+            } else if (getPendingWriteTaskCount() != 0) {
                 logger.log(
-                        Level.SEVERE, "Timed out with {0} pending database write task(s).", scheduledWriteTasks.size());
+                        Level.SEVERE, "Timed out with {0} pending database write task(s).", getPendingWriteTaskCount());
             } else {
                 logger.severe("One or more database write tasks failed; shutdown is not clean.");
             }
@@ -191,6 +201,9 @@ public abstract class ADataController {
             Thread.currentThread().interrupt();
             logger.log(Level.WARNING, "Interrupted while saving data", e);
         }
+        if (getPendingWriteTaskCount() != 0) {
+            abortUnclaimedGenericWrites();
+        }
         writeExecutor.shutdown();
         if (serialWriteExecutor != null) {
             serialWriteExecutor.shutdown();
@@ -198,10 +211,12 @@ public abstract class ADataController {
         try {
             if (!writeExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
                 lastShutdownClean = false;
+                abortUnclaimedGenericWrites();
                 writeExecutor.shutdownNow();
             }
             if (serialWriteExecutor != null && !serialWriteExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
                 lastShutdownClean = false;
+                abortUnclaimedGenericWrites();
                 serialWriteExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
@@ -209,6 +224,13 @@ public abstract class ADataController {
             Thread.currentThread().interrupt();
             logger.log(Level.WARNING, "Interrupted while waiting for database writers to stop", e);
         } finally {
+            // Admission may have registered a task just before shutdown, while its
+            // submitter has not reached the executor yet. Retire only bodies that
+            // still have not been claimed. A running write keeps its actual receipt.
+            abortUnclaimedGenericWrites();
+            if (getPendingWriteTaskCount() != 0 || writeFailureObserved) {
+                lastShutdownClean = false;
+            }
             dataAdapter = null;
             destroyed = true;
         }
@@ -364,47 +386,68 @@ public abstract class ADataController {
     }
 
     /**
-     * Returns the completion state for the write queue currently registered to the supplied scope.
+     * Returns the completion state for the supplied scoped queue and every currently registered generic write.
      *
      * <p>This is a snapshot, not a permanent barrier: writes scheduled after this method releases the scope lock are
-     * represented by a later queue and must be checked again before destructive cache eviction.
+     * represented by a later queue and must be checked again before destructive cache eviction. Generic bodies have
+     * unknown mutation scope and therefore intersect every location. A body may submit later scoped work; this snapshot
+     * does not include that future work transitively.
      *
      * @param scopeKey the write scope to inspect
-     * @return a future that completes when the currently registered queue drains
+     * @return a future that completes when the currently registered scoped queue and generic bodies finish
      */
     protected CompletableFuture<Void> getCurrentWriteCompletion(ScopeKey scopeKey) {
         checkDestroy();
-        lock.lock(scopeKey);
-        try {
-            var task = scheduledWriteTasks.get(scopeKey);
-            return task == null ? CompletableFuture.completedFuture(null) : task.getCompletionFuture();
-        } finally {
-            lock.unlock(scopeKey);
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            lock.lock(scopeKey);
+            try {
+                var completions = genericWriteCompletions();
+                var task = scheduledWriteTasks.get(scopeKey);
+                if (task != null) {
+                    completions.add(task.getCompletionFuture());
+                }
+                return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
+            } finally {
+                lock.unlock(scopeKey);
+            }
         }
     }
 
     /**
-     * Returns a completion snapshot for all currently registered write queues whose scope matches the supplied filter.
+     * Returns a completion snapshot for matching scoped queues and every currently registered generic write.
      *
      * <p>The returned future represents only queues visible during this snapshot. Callers performing destructive cache
-     * work must rescan before eviction so a write queued concurrently after this snapshot cannot be missed.
+     * work must rescan before eviction so a write queued concurrently after this snapshot cannot be missed. Generic
+     * scope is unknown and intersects every filter, including a filter that selects no scoped queue. Work submitted by
+     * a generic body after this snapshot is not included transitively.
      *
      * @param scopeFilter selects write scopes to include in the snapshot
-     * @return a future that completes after all matching queues from this snapshot have drained
+     * @return a future that completes after all matching scoped queues and generic bodies from this snapshot finish
      */
     protected CompletableFuture<Void> getCurrentWriteCompletion(Predicate<ScopeKey> scopeFilter) {
         checkDestroy();
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            var completions = genericWriteCompletions();
+            scheduledWriteTasks.forEach((scope, task) -> {
+                if (scopeFilter.test(scope)) {
+                    completions.add(task.getCompletionFuture());
+                }
+            });
+            return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
+        }
+    }
+
+    // Called only while the same monitor that admits and retires generic work is held.
+    private ArrayList<CompletableFuture<Void>> genericWriteCompletions() {
         var completions = new ArrayList<CompletableFuture<Void>>();
-        scheduledWriteTasks.forEach((scope, task) -> {
-            if (scopeFilter.test(scope)) {
-                completions.add(task.getCompletionFuture());
-            }
-        });
-        return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
+        genericWriteTasks.forEach(task -> completions.add(task.completion()));
+        return completions;
     }
 
     /**
-     * Runs a short critical section only if no currently registered write queue matches the supplied scope filter.
+     * Runs a short critical section only if no matching scoped queue or unknown-scope generic body is registered.
      * New write registration is held until the action returns.
      *
      * @param scopeFilter selects write scopes that would make the action unsafe
@@ -414,7 +457,9 @@ public abstract class ADataController {
     protected boolean runIfWriteScopesIdle(Predicate<ScopeKey> scopeFilter, Runnable action) {
         checkDestroy();
         synchronized (writeSubmissionLock) {
-            if (scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
+            checkDestroy();
+            if (!genericWriteTasks.isEmpty()
+                    || scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
                 return false;
             }
             action.run();
@@ -435,7 +480,9 @@ public abstract class ADataController {
     protected boolean runIfAllWriteWorkIdle(Runnable action) {
         checkDestroy();
         synchronized (writeSubmissionLock) {
-            if (!scheduledWriteTasks.isEmpty()
+            checkDestroy();
+            if (!genericWriteTasks.isEmpty()
+                    || !scheduledWriteTasks.isEmpty()
                     || !isExecutorIdle(writeExecutor)
                     || !isExecutorIdle(serialWriteExecutor)) {
                 return false;
@@ -515,10 +562,118 @@ public abstract class ADataController {
     }
 
     protected void scheduleWriteTask(Runnable run) {
+        scheduleWriteTaskWithCompletion(run);
+    }
+
+    /**
+     * Admits a generic background write and returns a defensive receipt for that body's actual outcome.
+     *
+     * <p>The unknown mutation scope is registered before executor admission, including when the configured executor
+     * uses a fallback thread. Executor admission and body execution happen outside the submission monitor, so an inline
+     * executor cannot run database work or completion callbacks while holding it. Sequential callers still submit each
+     * task before that call returns; this does not impose a global order on concurrent callers. Idle-gate actions retain
+     * their existing no-write contract and must not call this method.
+     *
+     * <p>Completing or cancelling the returned future cannot cancel the body or retire its registration. A thrown
+     * executor admission failure is preserved for legacy void callers. If the executor already claimed the body before
+     * throwing, the retained receipt still reports its actual eventual result. Existing controller checks inside the
+     * body remain in force during shutdown. This is not a transaction, scope reservation or transitive write barrier.
+     */
+    protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(Runnable run) {
         checkDestroy();
+        var task = new GenericWriteTask(Objects.requireNonNull(run, "Write task cannot be null"));
         synchronized (writeSubmissionLock) {
             checkDestroy();
-            writeExecutor.submit(run);
+            genericWriteTasks.add(task);
+        }
+        try {
+            writeExecutor.execute(task);
+        } catch (RuntimeException | Error failure) {
+            // An executor is permitted to have dispatched before reporting failure.
+            // Only an unclaimed body can be safely aborted here.
+            if (!task.abortBeforeClaim(failure)) {
+                writeFailureObserved = true;
+                lastShutdownClean = false;
+            }
+            throw failure;
+        }
+        return task.completion();
+    }
+
+    private void abortUnclaimedGenericWrites() {
+        List<GenericWriteTask> pending;
+        synchronized (writeSubmissionLock) {
+            pending = List.copyOf(genericWriteTasks);
+        }
+        // Completing a receipt can invoke caller continuations. Keep those
+        // callbacks outside the admission monitor, including during shutdown.
+        for (var task : pending) {
+            task.abortBeforeClaim(
+                    new CancellationException("Generic write was aborted before execution during shutdown"));
+        }
+    }
+
+    private enum GenericWriteState {
+        QUEUED,
+        CLAIMED,
+        SETTLED
+    }
+
+    private final class GenericWriteTask implements Runnable {
+        private final Runnable body;
+        private final AtomicReference<GenericWriteState> state = new AtomicReference<>(GenericWriteState.QUEUED);
+        private final CompletableFuture<Void> receipt = new CompletableFuture<>();
+
+        private GenericWriteTask(Runnable body) {
+            this.body = body;
+        }
+
+        private CompletableFuture<Void> completion() {
+            return receipt.copy();
+        }
+
+        @Override
+        public void run() {
+            if (!state.compareAndSet(GenericWriteState.QUEUED, GenericWriteState.CLAIMED)) {
+                return;
+            }
+            Throwable failure = null;
+            try {
+                body.run();
+            } catch (Throwable thrown) {
+                // The old ExecutorService.submit path captured Throwable in its
+                // FutureTask. Keep that body-outcome behavior and report it here.
+                failure = thrown;
+            } finally {
+                state.set(GenericWriteState.SETTLED);
+                settle(failure);
+            }
+            if (failure != null) {
+                logger.log(Level.SEVERE, "Exception thrown while executing generic database write task", failure);
+            }
+        }
+
+        private boolean abortBeforeClaim(Throwable failure) {
+            if (!state.compareAndSet(GenericWriteState.QUEUED, GenericWriteState.SETTLED)) {
+                return false;
+            }
+            settle(failure);
+            return true;
+        }
+
+        private void settle(Throwable failure) {
+            synchronized (writeSubmissionLock) {
+                if (failure != null) {
+                    writeFailureObserved = true;
+                    lastShutdownClean = false;
+                }
+                genericWriteTasks.remove(this);
+            }
+            if (failure == null) {
+                receipt.complete(null);
+            } else {
+                receipt.completeExceptionally(failure);
+            }
         }
     }
 
@@ -573,7 +728,7 @@ public abstract class ADataController {
     }
 
     public int getPendingWriteTaskCount() {
-        return scheduledWriteTasks.size();
+        return scheduledWriteTasks.size() + genericWriteTasks.size();
     }
 
     public boolean isShuttingDown() {
