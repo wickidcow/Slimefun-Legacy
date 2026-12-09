@@ -420,7 +420,7 @@ class TestResourcePackModelExecutor {
     @Test
     void bundledNumericRefreshPlanKeepsInfinityAndSupremeModelsDistinct() throws IOException {
         NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
-        Assertions.assertEquals(2588, plan.targets().size());
+        Assertions.assertEquals(2596, plan.targets().size());
         Assertions.assertEquals(106, plan.previous().size());
         Assertions.assertEquals(2302210, plan.targets().get("IE_INFINITY_SWORD").intValue());
         Assertions.assertEquals(2201900, plan.targets().get("SUPREME_SWORD_SUPREME").intValue());
@@ -442,6 +442,31 @@ class TestResourcePackModelExecutor {
         Map<String, Integer> pets = Map.of("HOTBAR_PET_BED", 2310100, "HOTBAR_PET_COPPER_GOLEM", 2310162,
                 "HOTBAR_PET_BREEZE", 2310164, "HOTBAR_PET_NAUTILUS", 2310166);
         for (var entry : pets.entrySet()) {
+            String id = entry.getKey();
+            int target = entry.getValue();
+            Assertions.assertEquals(target, plan.targets().get(id).intValue());
+            Assertions.assertFalse(plan.previous().containsKey(id));
+            Assertions.assertTrue(plan.allowsConfig(id, 0, false));
+            Assertions.assertFalse(plan.allowsConfig(id, 0, true));
+            Assertions.assertTrue(plan.allowsConfig(id, target, true));
+            Assertions.assertFalse(plan.allowsConfig(id, target + 1, false));
+            Assertions.assertFalse(plan.isPrevious(id, target + 1.0f));
+        }
+    }
+
+    @Test
+    void bundledNumericRefreshPlanCoversInfernalExpansionAndProtectsCustomOverrides() throws IOException {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        Map<String, Integer> infernal = Map.of(
+                "PIGLIN_TALISMAN", 2310500,
+                "ENDER_PIGLIN_TALISMAN", 2310502,
+                "ANCIENT_RUNE_THERMAL_WALK", 2310504,
+                "ANCIENT_RUNE_BED", 2310506,
+                "PORTABLE_NETHER_TELEPORTER", 2310508,
+                "PYROMANIAC_BLAZE_ROD", 2310510,
+                "FIREBALL_LAUNCHER", 2310512,
+                "PIGLIN_ATTRACTOR", 2310514);
+        for (var entry : infernal.entrySet()) {
             String id = entry.getKey();
             int target = entry.getValue();
             Assertions.assertEquals(target, plan.targets().get(id).intValue());

@@ -5,28 +5,28 @@
   "assets": {
     "java": {
       "name": "SlimefunLegacyRPv2.zip",
-      "size": 10209391,
-      "sha256": "f864c2e4aeb1948d0df01c048be9cf92b80a13481bda9e38cb451e1131ac4958"
+      "size": 10334678,
+      "sha256": "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee"
     },
     "models": {
       "name": "SlimefunRP-item-models-yml.zip",
-      "size": 21000,
-      "sha256": "0ab18341dabc9426aa3bcf9605089fcb992e466ee2700b2cb9edf2f4020be333"
+      "size": 21282,
+      "sha256": "385345146cbe22bcb810915da801056dc4707bdc354e4394a651af3910e83759"
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 2424256,
-      "sha256": "8c94e980a791e546f0e0ee58aba0f515dd901d596d36f87a0ef0383e6ef6f10f"
+      "size": 2475532,
+      "sha256": "940d20be95ff9affc1c4818f9a1cdfcc6ccc789fa10467e52ec95f140330c271"
     }
   },
-  "model_map_sha256": "a7e8c41569d4ea84ce9b399fb7bc92175e27a28e0df66a9d69c9b420a6b2439b",
-  "mapping_count": 2588,
-  "geyser_mapping_count": 2523,
+  "model_map_sha256": "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757",
+  "mapping_count": 2596,
+  "geyser_mapping_count": 2531,
   "slimefun_mcpack": {
-    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.6.mcpack",
-    "sha256": "86f4b79ce757db28431cefad2c438bb348f3e0d99fa712a35f72abf2f61dd68d"
+    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.7.mcpack",
+    "sha256": "9d5f51588c5174c5bad363269370daea2bd18bf2218b5a40a14c9cdd06842881"
   },
   "official_source": null,
   "review_evidence": {},
-  "notes": "Static Hotbar Pets candidates with owner-reported Bed Pet rendering correction: 26.2+ uses vanilla composite bed fallback, not removed minecraft:bed special model. Numeric entries and Bedrock mcpack unchanged; YAML pack digest and Geyser provenance synchronized. Runtime/client and distribution review and exact official source pending."
+  "notes": "Static eight-item InfernalExpansion texture addition, including automatic Ender Piglin Talisman. Owner confirmed previous Albion 26.3 Bed Pet fix in client screenshot; Bed Pet and old mappings preserved exactly. New IDs 2310500–2310514 (even only). Matching Java/models/Geyser archives staged locally. Existing release evidence gates stay pending; no official binary source, native/client confirmation for new assets or redistribution review."
 }
