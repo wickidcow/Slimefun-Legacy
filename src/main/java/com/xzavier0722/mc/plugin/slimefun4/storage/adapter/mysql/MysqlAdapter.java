@@ -60,6 +60,11 @@ public class MysqlAdapter extends SqlCommonAdapter<MysqlConfig> {
 
     @Override
     public void setData(RecordKey key, RecordSet item) {
+        if (isBlockRecordRelocation(key)) {
+            relocateBlockRecord(mapTable(key.getScope()), key, item);
+            return;
+        }
+
         var data = item.getAllValues();
         var fields = data.keySet();
         var fieldStr = SqlUtils.buildFieldStr(fields);

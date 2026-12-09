@@ -100,6 +100,7 @@ def main() -> int:
         "verify_doctor_backpack_item_id_migration.py",
         "verify_storage_migration_scope_coverage.py",
         "verify_inventory_persistence_correctness.py",
+        "test_scoped_write_submission_contract.py",
         "verify_resource_pack_migration.py",
         "verify_release_resource_pack.py",
         "verify_documentation_consolidation.py",

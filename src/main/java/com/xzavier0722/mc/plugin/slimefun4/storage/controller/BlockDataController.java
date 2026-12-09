@@ -459,9 +459,6 @@ public class BlockDataController extends ADataController {
 
             return;
         }
-        // fix issue # 992 # 1099
-        invSnapshots.remove(removed.getKey());
-
         if (!removed.isDataLoaded()) {
             return;
         }
@@ -601,6 +598,12 @@ public class BlockDataController extends ADataController {
         var removed = chunk.removeBlockDataCacheInternal(LocationUtils.getLocKey(location));
         if (removed == null && chunk.isDataLoaded()) {
             return null;
+        }
+        // Retire this exact inventory generation before the parent delete is queued.
+        // Any already submitted writes precede deletion; a chained save that has
+        // not submitted yet must never write into the replacement generation.
+        if (removed != null) {
+            retireBlockInventoryPersistence(removed);
         }
         // Preserve the existing cache tombstone and record-cascade behavior. Only a
         // private, fully preflighted migration may reach this with its source guard set.
@@ -858,6 +861,26 @@ public class BlockDataController extends ADataController {
         if (LocationUtils.isSameLoc(blockData.getLocation(), target)) {
             return;
         }
+        if (blockData.isInventoryPersistenceRetired()
+                || getBlockDataFromCache(blockData.getLocation()) != blockData) {
+            throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
+        }
+        // A parent primary-key update cannot replace an existing machine record.
+        // Refuse a known occupied destination before removing either cached owner.
+        if (getBlockDataFromCache(target) != null) {
+            throw new IllegalStateException("Cannot move Slimefun block data onto an occupied location: "
+                    + LocationUtils.getLocKey(target));
+        }
+
+        // An inventory stage can still submit writes to its original location after a move.
+        // Refuse known unsettled endpoints before changing tickers, menus or cache ownership.
+        // This admission check is not a cross-owner write barrier.
+        requireSettledMoveInventory(blockData.getKey());
+        requireSettledMoveInventory(LocationUtils.getLocKey(target));
+        var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
+        // A failed delayed submission must remain retryable at the original
+        // owner. Do not detach the source cache before this preflight.
+        flushMoveSourceDelayedData(scopeKey);
 
         var hasTicker = false;
 
@@ -886,11 +909,13 @@ public class BlockDataController extends ADataController {
                 if (chunkData == null) {
                     chunkData = getChunkDataCache(chunk, true);
                 }
-                key.addField(FieldKey.CHUNK);
             } else {
                 chunkData = getChunkDataCache(target.getChunk(), true);
             }
 
+            // The chunk index and location must describe the same persisted owner.
+            // In particular, a cross-chunk primary-key update must not retain the old chunk.
+            key.addField(FieldKey.CHUNK);
             chunkData.addBlockCacheInternal(newBlockData, true);
 
             if (menu != null) {
@@ -904,18 +929,6 @@ public class BlockDataController extends ADataController {
             data.put(FieldKey.LOCATION, newBlockData.getKey());
             data.put(FieldKey.CHUNK, chunkData.getKey());
             data.put(FieldKey.SLIMEFUN_ID, blockData.getSfId());
-            var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
-            synchronized (delayedWriteTasks) {
-                var it = delayedWriteTasks.entrySet().iterator();
-                while (it.hasNext()) {
-                    var next = it.next();
-                    if (scopeKey.equals(next.getKey().getParent())) {
-                        next.getValue().runUnsafely();
-                        it.remove();
-                    }
-                }
-            }
-
             scheduleWriteTask(scopeKey, key, data, true);
 
             if (hasTicker) {
@@ -925,6 +938,28 @@ public class BlockDataController extends ADataController {
             if (menu != null) {
                 menu.unlock();
             }
+        }
+    }
+
+    private void flushMoveSourceDelayedData(ScopeKey scopeKey) {
+        synchronized (delayedWriteTasks) {
+            var iterator = delayedWriteTasks.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                if (scopeKey.equals(entry.getKey().getParent())) {
+                    if (!entry.getValue().runNow()) {
+                        throw new IllegalStateException("Cannot move Slimefun block data with failed delayed writes");
+                    }
+                    iterator.remove();
+                }
+            }
+        }
+    }
+
+    private void requireSettledMoveInventory(String location) {
+        var pending = inventorySaveChains.get("block:" + location);
+        if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {
+            throw new IllegalStateException("Cannot move Slimefun block data with unsettled inventory: " + location);
         }
     }
 
@@ -1504,6 +1539,9 @@ public class BlockDataController extends ADataController {
      * changed-slot write batch has reached the database queue completion boundary.
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        if (blockData.isInventoryPersistenceRetired()) {
+            return CompletableFuture.completedFuture(null);
+        }
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
@@ -1515,16 +1553,22 @@ public class BlockDataController extends ADataController {
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
-            return chainInventorySave(
-                    chainKey,
-                    () -> persistInventoryStage(
+            return chainInventorySave(chainKey, () -> {
+                synchronized (blockData.inventoryPersistenceLock()) {
+                    if (blockData.isInventoryPersistenceRetired()) {
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    return persistInventoryStage(
                             snapshotKey,
                             new LocationKey(DataScope.NONE, blockData.getLocation()),
                             contents,
                             stagedSnapshot,
                             stagedWrites,
                             menu,
-                            changeSequence));
+                            changeSequence,
+                            blockData);
+                }
+            });
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
             // Keep the previous persisted baseline and let a later save retry this state.
@@ -1551,10 +1595,17 @@ public class BlockDataController extends ADataController {
         checkDestroy();
         requireMutableScope(chunk.getWorld(), chunk);
         var cKey = LocationUtils.getChunkKey(chunk);
-        var cache = loadedChunk.remove(cKey);
+        var cache = loadedChunk.get(cKey);
 
-        if (cache != null && cache.isDataLoaded()) {
-            cache.getAllBlockData().forEach(this::clearBlockCacheAndTasks);
+        if (cache != null) {
+            var owners = cache.getAllBlockData();
+            // A partially loaded chunk can already contain real block owners.
+            // Retire them before dropping the cache, even when chunk loading is incomplete.
+            owners.forEach(this::retireBlockInventoryPersistence);
+            loadedChunk.remove(cKey, cache);
+            if (cache.isDataLoaded()) {
+                owners.forEach(this::clearBlockCacheAndTasks);
+            }
         }
         deleteChunkAndBlockDataDirectly(cKey);
     }
@@ -1572,7 +1623,9 @@ public class BlockDataController extends ADataController {
         // 1. remove block cache
         var loadedBlockData = new HashSet<SlimefunBlockData>();
         for (var chunkData : getAllLoadedChunkData(world)) {
-            loadedBlockData.addAll(chunkData.getAllBlockData());
+            var owners = chunkData.getAllBlockData();
+            owners.forEach(this::retireBlockInventoryPersistence);
+            loadedBlockData.addAll(owners);
             chunkData.removeAllCacheInternal();
         }
 
@@ -1630,7 +1683,8 @@ public class BlockDataController extends ADataController {
                             stagedSnapshot,
                             stagedWrites,
                             menu,
-                            changeSequence));
+                            changeSequence,
+                            null));
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
             // Keep the previous persisted baseline and let a later save retry this state.
@@ -1638,22 +1692,35 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private CompletableFuture<Void> chainInventorySave(
+    CompletableFuture<Void> chainInventorySave(
             @Nonnull String chainKey, @Nonnull java.util.function.Supplier<CompletableFuture<Void>> saveAttempt) {
+        var next = new CompletableFuture<Void>();
+        CompletableFuture<Void> previous;
         synchronized (inventorySaveChains) {
-            CompletableFuture<Void> previous = inventorySaveChains.get(chainKey);
-            CompletableFuture<Void> start = previous == null
-                    ? CompletableFuture.completedFuture(null)
-                    : previous.handle((ignored, failure) -> null);
-            CompletableFuture<Void> next = start.thenCompose(ignored -> saveAttempt.get());
-            inventorySaveChains.put(chainKey, next);
-            next.whenComplete((ignored, failure) -> {
-                synchronized (inventorySaveChains) {
-                    inventorySaveChains.remove(chainKey, next);
-                }
-            });
-            return next;
+            // Reserve the successor before running any continuation. A completed
+            // predecessor can invoke thenCompose inline on the submitting thread.
+            previous = inventorySaveChains.put(chainKey, next);
         }
+
+        // Never invoke a stage, per-container lock or writer submission while
+        // holding the global inventory-chain monitor. Unrelated owners must be
+        // able to submit independently.
+        CompletableFuture<Void> start = previous == null
+                ? CompletableFuture.completedFuture(null)
+                : previous.handle((ignored, failure) -> null);
+        start.thenCompose(ignored -> saveAttempt.get()).whenComplete((ignored, failure) -> {
+            synchronized (inventorySaveChains) {
+                inventorySaveChains.remove(chainKey, next);
+            }
+            if (failure == null) {
+                next.complete(null);
+            } else {
+                next.completeExceptionally(failure);
+            }
+        });
+        // An addon completing or cancelling its returned future must not release
+        // another save before the actual database stage is acknowledged.
+        return next.copy();
     }
 
     private CompletableFuture<Void> persistInventoryStage(
@@ -1663,7 +1730,8 @@ public class BlockDataController extends ADataController {
             @Nullable InvSnapshot stagedSnapshot,
             @Nonnull Map<Integer, InventoryWrite> stagedWrites,
             @Nullable DirtyChestMenu menu,
-            long changeSequence) {
+            long changeSequence,
+            @Nullable SlimefunBlockData blockOwner) {
         requireCompleteInventoryLoad(snapshotKey);
         InvSnapshot acknowledged = invSnapshots.get(snapshotKey);
         Set<Integer> changed = uncertainInventoryBaselines.contains(snapshotKey)
@@ -1695,17 +1763,34 @@ public class BlockDataController extends ADataController {
 
         CompletableFuture<Void> batch = CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
         return batch.whenComplete((ignored, failure) -> {
-            if (failure == null) {
-                acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
-                uncertainInventoryBaselines.remove(snapshotKey);
+            if (blockOwner == null) {
+                completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
             } else {
-                // A failed/partially submitted batch has an unknown database
-                // baseline. Force the next retry to rewrite/delete every staged
-                // slot, including the contents == null deletion case.
-                invSnapshots.remove(snapshotKey);
-                uncertainInventoryBaselines.add(snapshotKey);
+                synchronized (blockOwner.inventoryPersistenceLock()) {
+                    if (!blockOwner.isInventoryPersistenceRetired()) {
+                        completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
+                    }
+                }
             }
         });
+    }
+
+    private void completeInventoryStage(
+            @Nonnull String snapshotKey,
+            @Nullable InvSnapshot stagedSnapshot,
+            @Nullable DirtyChestMenu menu,
+            long changeSequence,
+            @Nullable Throwable failure) {
+        if (failure == null) {
+            acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
+            uncertainInventoryBaselines.remove(snapshotKey);
+        } else {
+            // A failed/partially submitted batch has an unknown database
+            // baseline. Force the next retry to rewrite/delete every staged
+            // slot, including the contents == null deletion case.
+            invSnapshots.remove(snapshotKey);
+            uncertainInventoryBaselines.add(snapshotKey);
+        }
     }
 
     private void acknowledgeInventoryStage(
@@ -1950,17 +2035,37 @@ public class BlockDataController extends ADataController {
     }
 
     void scheduleDelayedBlockDataUpdate(SlimefunBlockData blockData, String key) {
+        if (blockData.isInventoryPersistenceRetired()) {
+            return;
+        }
         requireNoPendingUniversalMigration(blockData.getKey());
         var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);
         reqKey.addCondition(FieldKey.LOCATION, blockData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
+        // Set and delete target the same persisted field. Build the complete key
+        // before indexing the delayed task, and keep it immutable afterwards.
+        reqKey.addField(FieldKey.DATA_VALUE);
+        Runnable update = () -> {
+            synchronized (blockData.inventoryPersistenceLock()) {
+                // A looper snapshot can retain an old task even after removal clears
+                // the delayed-task map. Only the still-live generation may submit it.
+                if (!blockData.isInventoryPersistenceRetired()) {
+                    scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key));
+                }
+            }
+        };
         if (enableDelayedSaving) {
-            scheduleDelayedUpdateTask(
-                    new LinkedKey(scopeKey, reqKey),
-                    () -> scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key)));
+            synchronized (delayedWriteTasks) {
+                // Removal sets the volatile retired flag before clearing this map.
+                // Check again here so an old caller cannot replace a new task.
+                // Do not hold the per-block lock while acquiring the delayed-task monitor.
+                if (!blockData.isInventoryPersistenceRetired()) {
+                    scheduleDelayedUpdateTask(new LinkedKey(scopeKey, reqKey), update);
+                }
+            }
         } else {
-            scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key));
+            update.run();
         }
     }
 
@@ -1991,10 +2096,11 @@ public class BlockDataController extends ADataController {
     private void scheduleBlockDataUpdate(ScopeKey scopeKey, RecordKey reqKey, String lKey, String key, String val) {
         requireNoPendingUniversalMigration(lKey);
         if (val == null) {
-            scheduleDeleteTask(scopeKey, reqKey, false);
+            // Deletion must share the location queue with parent lifecycle mutations
+            // and field writes, not race them in a separate record-key queue.
+            scheduleDeleteTask(scopeKey, reqKey, true);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.LOCATION, lKey);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
@@ -2104,6 +2210,14 @@ public class BlockDataController extends ADataController {
         deleteData(req);
     }
 
+    private void retireBlockInventoryPersistence(SlimefunBlockData blockData) {
+        synchronized (blockData.inventoryPersistenceLock()) {
+            blockData.retireInventoryPersistence();
+            invSnapshots.remove(blockData.getKey());
+            uncertainInventoryBaselines.remove(blockData.getKey());
+        }
+    }
+
     private void clearBlockCacheAndTasks(SlimefunBlockData blockData) {
         var l = blockData.getLocation();
         if (blockData.isDataLoaded() && Slimefun.getRegistry().getTickerBlocks().contains(blockData.getSfId())) {
@@ -2202,6 +2316,10 @@ public class BlockDataController extends ADataController {
             if (chunk != null) {
                 var removed = chunk.removeBlockDataCacheInternal(source);
                 if (removed != null) {
+                    // The transaction has already deleted this source record.
+                    // Retained references must not submit or acknowledge writes
+                    // against a later machine occupying the same location.
+                    retireBlockInventoryPersistence(removed);
                     removed.setPendingRemove(true);
                     removed.setIsDataLoaded(false);
                     var menu = removed.getBlockMenu();

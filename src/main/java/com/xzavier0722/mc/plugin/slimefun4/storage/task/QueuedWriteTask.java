@@ -1,6 +1,8 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.task;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.Map;
@@ -10,8 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class QueuedWriteTask implements Runnable {
-    private final Queue<RecordKey> queue = new LinkedList<>();
-    private final Map<RecordKey, Runnable> tasks = new HashMap<>();
+    private final Queue<WriteEntry> queue = new LinkedList<>();
+    private final Map<RecordKey, WriteEntry> tasks = new HashMap<>();
     private final CompletableFuture<Void> completion = new CompletableFuture<>();
     private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean finished = new AtomicBoolean();
@@ -30,11 +32,13 @@ public class QueuedWriteTask implements Runnable {
                 return;
             }
 
-            var task = next();
-            while (!aborted && task != null) {
+            var entry = next();
+            while (entry != null) {
                 try {
-                    task.run();
+                    entry.task.run();
+                    entry.succeed();
                 } catch (Throwable e) {
+                    entry.fail(e);
                     recordFailure(e);
                     try {
                         onError(e);
@@ -43,7 +47,7 @@ public class QueuedWriteTask implements Runnable {
                         recordFailure(callbackFailure);
                     }
                 }
-                task = next();
+                entry = next();
             }
 
             try {
@@ -66,14 +70,65 @@ public class QueuedWriteTask implements Runnable {
             return false;
         }
 
-        if (tasks.put(key, next) == null) {
-            return queue.offer(key);
+        // A block parent mutation is a lifecycle boundary. Keep it in FIFO order and
+        // never compact a later child or parent write into the preceding generation.
+        if (key.getScope() == DataScope.BLOCK_RECORD) {
+            tasks.clear();
+            return queue.offer(new WriteEntry(key, next));
         }
-        return true;
+
+        var existing = tasks.get(key);
+        if (existing != null) {
+            existing.task = next;
+            return true;
+        }
+
+        var entry = new WriteEntry(key, next);
+        tasks.put(key, entry);
+        return queue.offer(entry);
+    }
+
+    /**
+     * Queues one uncompacted block-parent mutation and returns its individual execution result.
+     *
+     * <p>The receipt completes only when this entry returns or throws, independently of failures in other entries or
+     * queue callbacks. It does not prove that the supplied runnable performs an atomic database transaction. Parent
+     * entries remain FIFO lifecycle boundaries; compacted child entries are deliberately not supported here.
+     *
+     * <p>Aborting cancels entries that have not been claimed for execution. An already claimed entry reports its actual
+     * result, since abort cannot roll back a database operation that has started. Completing or cancelling the returned
+     * dependent future cannot change the internal receipt or prevent execution.
+     *
+     * @return a dependent receipt, or {@code null} if this queue no longer accepts work
+     * @throws IllegalArgumentException if the key does not describe a block-parent mutation
+     */
+    public synchronized CompletableFuture<Void> queueBlockRecordWithReceipt(RecordKey key, Runnable next) {
+        if (key.getScope() != DataScope.BLOCK_RECORD) {
+            throw new IllegalArgumentException("Individual write receipts require a block record");
+        }
+        if (done || aborted) {
+            return null;
+        }
+
+        var receipt = new CompletableFuture<Void>();
+        tasks.clear();
+        queue.offer(new WriteEntry(key, next, receipt));
+        return receipt.copy();
     }
 
     public void abort() {
-        aborted = true;
+        var discarded = new ArrayList<WriteEntry>();
+        synchronized (this) {
+            aborted = true;
+            discarded.addAll(queue);
+            queue.clear();
+            tasks.clear();
+        }
+        // Receipt callbacks may submit more work through the controller. Do not
+        // invoke them while holding this queue's monitor and reverse its lock order.
+        for (var entry : discarded) {
+            entry.fail(new CancellationException("Queued write entry was aborted before execution"));
+        }
         if (!started.get()) {
             finish();
         }
@@ -91,13 +146,53 @@ public class QueuedWriteTask implements Runnable {
         return completion.copy();
     }
 
-    private synchronized Runnable next() {
-        var key = queue.poll();
-        if (key == null) {
+    private synchronized WriteEntry next() {
+        if (aborted) {
+            return null;
+        }
+        var entry = queue.poll();
+        if (entry == null) {
             done = true;
             return null;
         }
-        return tasks.remove(key);
+        // Older segments can still contain the same key. Only remove this entry's index.
+        tasks.remove(entry.key, entry);
+        // Removing the entry claims it for execution. A later abort must not
+        // report cancellation for an operation that could already have committed.
+        return entry;
+    }
+
+    private static final class WriteEntry {
+        private final RecordKey key;
+        private final CompletableFuture<Void> receipt;
+        private Runnable task;
+
+        private WriteEntry(RecordKey key, Runnable task) {
+            this(key, task, null);
+        }
+
+        private WriteEntry(RecordKey key, Runnable task, CompletableFuture<Void> receipt) {
+            this.key = key;
+            this.task = task;
+            this.receipt = receipt;
+        }
+
+        private void succeed() {
+            if (receipt != null) {
+                receipt.complete(null);
+            }
+        }
+
+        private void fail(Throwable failure) {
+            if (receipt != null) {
+                receipt.completeExceptionally(failure);
+            }
+        }
+
+        @Override
+        public String toString() {
+            return key.toString();
+        }
     }
 
     private void recordFailure(Throwable failure) {
