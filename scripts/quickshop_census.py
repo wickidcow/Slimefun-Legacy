@@ -8,6 +8,7 @@ import argparse
 import json
 import re
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -78,8 +79,12 @@ def read_persisted(path, prefix):
             LEFT JOIN {data} d ON d.id=s.data LIMIT ?""", (MAX_ROWS + 1,)).fetchall()
         if len(rows) > MAX_ROWS:
             raise ValueError("persisted census exceeded row limit")
-        parents = db.execute(f"SELECT id FROM {shops} LIMIT ?", (MAX_ROWS + 1,)).fetchall()
+        parents = db.execute(f"SELECT id, data FROM {shops} LIMIT ?", (MAX_ROWS + 1,)).fetchall()
         parent_ids = unique_ids([row[0] for row in parents])
+        # Count references from ALL parents, not only mapped or registered shops.
+        pointers = {shop_id(sid): shop_id(pointer) for sid, pointer in parents}
+        frequencies = Counter(pointers.values())
+        shared = {sid for sid, pointer in pointers.items() if frequencies[pointer] > 1}
     result = {}
     for raw_id, world, parent, record, provider in rows:
         sid = shop_id(raw_id)
@@ -90,7 +95,7 @@ def read_persisted(path, prefix):
         if record is not None and (not isinstance(provider, str) or not 0 < len(provider) <= 255):
             raise ValueError("invalid persisted provider")
         result[sid] = (world, parent is not None, record is not None, provider)
-    return result, parent_ids - result.keys()
+    return result, parent_ids - result.keys(), shared
 
 
 def census(snapshot, persisted=None):
@@ -107,7 +112,8 @@ def census(snapshot, persisted=None):
            "total_coverage": "UNVERIFIED", "migration_verified": False}
     if persisted is None:
         return out
-    rows, unmapped = persisted
+    rows, unmapped, shared = persisted
+    persisted_ids = rows.keys() | unmapped
     missing = rows.keys() - registered
     world_missing, provider_missing, orphan, unknown = set(), set(), set(), set()
     for sid in missing:
@@ -125,7 +131,15 @@ def census(snapshot, persisted=None):
                persisted_incomplete_rows=incomplete_rows,
                persisted_registered=len(rows.keys() & registered),
                persisted_loaded=len(rows.keys() & loaded),
-               persisted_unrepresented=len(missing), registered_not_persisted=len(registered - rows.keys()),
+               persisted_unrepresented=len(missing),
+               persisted_id_union=len(persisted_ids),
+               persisted_total_unrepresented=len(persisted_ids - registered),
+               persisted_unmapped_registered=len(unmapped & registered),
+               persisted_unmapped_unrepresented=len(unmapped - registered),
+               registered_not_persisted=len(registered - persisted_ids),
+               persisted_shared_pointer_parents=len(shared),
+               persisted_shared_pointer_registered=len(shared & registered),
+               persisted_shared_pointer_unmapped=len(shared & unmapped),
                unrepresented_world_unavailable=len(world_missing),
                unrepresented_provider_unavailable=len(provider_missing),
                unrepresented_missing_record=len(orphan), unrepresented_unknown=len(unknown),

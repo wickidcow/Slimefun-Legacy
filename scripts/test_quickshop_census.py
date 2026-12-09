@@ -93,5 +93,51 @@ class QuickShopCensusTest(unittest.TestCase):
             read_persisted(self.path, "qs_")
 
 
+    def test_unmapped_registered_is_not_absent_persistence(self):
+        self.snapshot["registered"].append("8")
+        self.snapshot["loaded"].append("8")
+        result = census(self.snapshot, read_persisted(self.path, "qs_"))
+        self.assertEqual(result["persisted_id_union"], 8)
+        self.assertEqual(result["persisted_total_unrepresented"], 5)
+        self.assertEqual(result["persisted_unmapped_registered"], 1)
+        self.assertEqual(result["persisted_unmapped_unrepresented"], 0)
+        self.assertEqual(result["registered_not_persisted"], 1)
+        self.assertEqual(result["persisted_loaded"], 1)
+        self.assertFalse(result["migration_verified"])
+
+    def test_shared_pointer_counts_include_unmapped_parent(self):
+        before = hashlib.sha256(self.path.read_bytes()).digest()
+        result = census(self.snapshot, read_persisted(self.path, "qs_"))
+        self.assertEqual(result["persisted_shared_pointer_parents"], 5)
+        self.assertEqual(result["persisted_shared_pointer_registered"], 2)
+        self.assertEqual(result["persisted_shared_pointer_unmapped"], 1)
+        self.assertEqual(result["persisted_total_unrepresented"], 6)
+        self.assertEqual(result["persisted_unmapped_unrepresented"], 1)
+        self.assertEqual(before, hashlib.sha256(self.path.read_bytes()).digest())
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_shared_missing_data_pointer_is_not_proof_of_data_row(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE qs_shops SET data=99 WHERE id=8")
+        result = census(self.snapshot, read_persisted(self.path, "qs_"))
+        self.assertEqual(result["persisted_shared_pointer_parents"], 6)
+        self.assertEqual(result["persisted_incomplete_rows"], 2)
+        self.assertFalse(result["migration_verified"])
+
+    def test_malformed_parent_pointer_refused(self):
+        for value in (None, 0, -1, "invalid", 1.5):
+            with self.subTest(value=value):
+                with closing(sqlite3.connect(self.path)) as db, db:
+                    db.execute("UPDATE qs_shops SET data=? WHERE id=8", (value,))
+                with self.assertRaises(ValueError):
+                    read_persisted(self.path, "qs_")
+
+    def test_unmapped_parents_cannot_exceed_bound(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO qs_shops VALUES (10,1),(11,1)")
+        with patch("quickshop_census.MAX_ROWS", 8), self.assertRaises(ValueError):
+            read_persisted(self.path, "qs_")
+
+
 if __name__ == "__main__":
     unittest.main()

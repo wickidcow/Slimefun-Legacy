@@ -1,9 +1,9 @@
 {
   "manifest_version": 1,
   "reviewed_on": "2026-12-09",
-  "denominator_reader_status": "DESIGN_ONLY_NOT_IMPLEMENTED_OR_EXECUTED",
+  "denominator_reader_status": "NO_ADAPTER_EMPTY_ZIP_PROBES_ONLY",
   "source_verification": {
-    "file_count": 16,
+    "file_count": 17,
     "byte_size_git_blob_sha1_and_sha256_rechecked": true
   },
   "tag_resolutions": [
@@ -180,6 +180,39 @@
       "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/jdbc/JdbcStatement.java",
       "sha256": "9cf9fd59768eb3f2e80d29bb4da7a8212fe3324ce20481b4d751535de2ac6b60",
       "bytes": 50112
+    },
+    {
+      "repo": "h2database/h2database",
+      "commit": "1ba3590b5d29581a14b018b966e5da0a8ff2994c",
+      "path": "h2/src/main/org/h2/command/dml/Set.java",
+      "blob": "d0020a7307089c39ed71ef5f30350b5dbbfceb05",
+      "name": "h2-Set.java",
+      "url": "https://raw.githubusercontent.com/h2database/h2database/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/command/dml/Set.java",
+      "sha256": "9b46d853a2058967649a2b9bd903acd3edcdd7eb38d8365fa691d0f09f32c426",
+      "bytes": 24040
     }
-  ]
+  ],
+  "mode_correction_reviewed_on": "2026-12-09",
+  "empty_zip_profile_experiments": {
+    "reviewed_on": "2026-12-09",
+    "first": {
+      "result": "REFUSED_AT_MODE_GUARD",
+      "explicit_mode_property": false,
+      "observed_mode_recorded": false,
+      "receipt_sha256": "f46cc20f397a6cd2a9c3d97da08527b9eeff231531f74645321b232acf1ea748"
+    },
+    "corrected": {
+      "result": "EMPTY_ZIP_PROFILE_PASS",
+      "explicit_mode_property": "MYSQL",
+      "observed_active_mode": "MySQL",
+      "receipt_sha256": "c88cb3c6d9912ed81dd1cdf6a587a076cfdf4dd75f679a404302331927a1486a",
+      "independent_verification_sha256": "cc8138e80a5ad1cf3ca0537d2321d29b006a2ff1c65ddb6453aaf2f6a11606a2",
+      "parent_projection": "IDs only; no parent data-pointer projection"
+    },
+    "adapter_qualified": false,
+    "nonempty_validation": false,
+    "os_isolation_guarantee": false,
+    "matched_census_acceptance": false,
+    "migration_verified": false
+  }
 }

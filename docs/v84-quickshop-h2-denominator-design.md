@@ -2,8 +2,11 @@
 
 ## Status and decision
 
-**Design only. No H2 adapter was implemented, no JDBC connection was opened,
-and no database was created, upgraded, queried or changed during this review.**
+**No reusable H2 adapter has been implemented or qualified.** The initial
+design review and checkpoint `9275acadb48dc2f9f89d2a66325ea5d2ead2275a` opened
+no JDBC connection. The separate empty ZIP experiments recorded in section 9
+followed that checkpoint; their bounded results do not qualify the proposed
+adapter, nonempty records, a matched census, migration or release acceptance.
 
 A future denominator reader should be a small standalone process using the
 exact H2 driver already loaded by the pinned official QuickShop binary. It
@@ -24,7 +27,7 @@ commit `7c75feea625d45cf20f77683e8182f54e4af1539`; the official H2
 `version-2.1.214` tag was reviewed at
 `1ba3590b5d29581a14b018b966e5da0a8ff2994c`. These are dated tag resolutions;
 all source references below use the immutable commits.
-Sixteen relevant source files were retrieved at those immutable commits and
+Seventeen relevant source files were retrieved at those immutable commits and
 checked against their Git blob IDs and SHA-256 hashes. The
 [reviewed source manifest](v84-quickshop-h2-sources.json) records the review
 date, tag resolutions, and each immutable URL, commit, blob, size and SHA-256.
@@ -54,6 +57,7 @@ Primary sources:
 - [H2 connection read-only and timeout implementation](https://github.com/h2database/h2database/blob/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/jdbc/JdbcConnection.java)
 - [H2 engine open behavior](https://github.com/h2database/h2database/blob/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/engine/Engine.java)
 - [H2 database open/close and temporary-file handling](https://github.com/h2database/h2database/blob/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/engine/Database.java)
+- [H2 mode command implementation](https://github.com/h2database/h2database/blob/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/main/org/h2/command/dml/Set.java)
 - [H2 2.1.214 documented read-only and ZIP database modes](https://github.com/h2database/h2database/blob/1ba3590b5d29581a14b018b966e5da0a8ff2994c/h2/src/docsrc/html/features.html)
 
 ## 2. What the already stopped local fixture establishes
@@ -77,9 +81,10 @@ The retained provider directory contains no `shops.lock.db` or matching
 temporary/trace database file. The source configuration was unchanged across
 both boots. Startup logs report database version 21 and zero loaded shop rows.
 
-These observations are not an independent database denominator or a catalog
-fingerprint: the store has not been opened for inspection. Its expected empty
-result is a future first control, not an already executed H2 comparison.
+At the initial design checkpoint these were file/log observations, with no
+independent database denominator or catalog fingerprint. Section 9 records
+the later observations from separate ZIP copies. The retained original store
+was never opened through JDBC.
 
 ## 3. Schema and API conclusions
 
@@ -105,18 +110,20 @@ source permits many historical data rows; those rows are not all active shops.
 
 The census relationship is `shop_map.shop -> shops.id -> data.id`. Start from
 the mapping table with LEFT JOINs so missing parents/data remain observable.
-Read all parent IDs separately, under the same bounds, to count unmapped
-parents without treating them as active shops or deletion candidates.
+Read all parent IDs and selected data-row pointers separately, under the same
+bounds, including unmapped parents. This supports the parent-union and shared
+pointer counts described below; unmapped parents are not assumed to be active
+shops or deletion candidates.
 
 QuickShop's normal `listShops` query starts with INNER JOINs, reads broad row
 data and can return only successfully assembled records. Its database-helper
 constructor calls table creation, column upgrades and version checks. Neither
 is an appropriate independent, read-only denominator source.
 
-The actual H2 JDBC column types, identifier casing, key/index metadata and
-schema fingerprint still need to be qualified on a disposable snapshot. The
-MySQL-style source declarations alone do not establish the normalized H2
-catalog representation. Preserve that distinction in the acceptance receipt.
+Section 9 records actual column types, identifier casing and primary keys
+from one empty snapshot. A reusable profile still needs independent schema,
+index and nonempty qualification. MySQL-style source declarations alone do
+not establish the normalized H2 catalog representation.
 
 ## 4. Proposed snapshot and process boundary
 
@@ -146,10 +153,11 @@ catalog representation. Preserve that distinction in the acceptance receipt.
    unexpected source/snapshot change or companion file invalidates the result,
    even if queries appeared successful.
 
-The ZIP route is a proposed profile and must be tested before adoption. Its
-random-access behavior can be slower than ordinary files. A later normal-file
-snapshot profile would need independent immutable-filesystem qualification;
-it must never fall back to opening the retained provider directory.
+The ZIP route has only the bounded empty experiment in section 9; the broader
+profile still requires qualification before adoption. Its random-access
+behavior can be slower than ordinary files. A later normal-file snapshot
+profile would need independent immutable-filesystem qualification; it must
+never fall back to opening the retained provider directory.
 
 ## 5. Actual read-only connection requirements
 
@@ -158,8 +166,14 @@ must be present and `IFEXISTS=TRUE` must prevent accidentally creating an empty
 database. Keep automatic server mode off, disable trace-file output, and allow
 no arbitrary URL properties or initialization commands. Confirm the exact
 driver/product version and `Connection.isReadOnly()` before reading rows.
-Require the stored MySQL compatibility setting expected for this profile;
-inspect it rather than changing it with `SET MODE`.
+Specify `MODE=MYSQL` in the reviewed fixed URL, matching QuickShop's explicit
+H2 connection configuration. Record the observed active mode before applying
+its strict MySQL guard. It is connection/database-object state, not a persisted
+schema marker: H2 initializes REGULAR, consumes an optional connection `MODE`
+property, and its `Set.MODE` branch only calls the in-memory mode setter.
+The original requirement to infer MySQL mode from the reopened snapshot was
+incorrect. Do not issue SQL `SET MODE`, accept caller-supplied mode properties,
+or change a guard dynamically to clear a refusal.
 
 `Connection.setReadOnly(true)` is insufficient: H2 2.1.214's implementation
 ignores that setter. H2 also calls temporary-file cleanup on open/close, so a
@@ -179,9 +193,13 @@ unsupported generated expressions or an unexpected schema version. Compare a
 normalized metadata fingerprint with the separately reviewed profile. Retain
 the fingerprint and relevant column/key metadata privately in the receipt.
 
-The planned mapping projection contains only stable mapping ID, a bounded
+The planned mapping projection contains only the stable shop ID, a bounded
 world key, parent/data existence, and a bounded provider key. The second
-projection contains parent IDs. Use metadata-verified quoted identifiers;
+projection contains each unique parent ID and its selected data-row pointer,
+including parents absent from `shop_map`. Validate both IDs and pointers as
+positive Java-long values; refuse null, fractional, nonpositive or overflowing
+pointers. Count repeated pointers across all parents before filtering by
+mapping or runtime registration. Use metadata-verified quoted identifiers;
 validate an explicit prefix against the existing strict identifier policy.
 Bind data parameters and keep the SQL text fixed.
 
@@ -214,11 +232,24 @@ The native runtime report remains valid independently, with
 failed H2 comparison must return failure plus UNVERIFIED, never empty persisted
 counts, a partial CENSUS_ONLY result, or a fallback to a live provider.
 
-On a fully qualified stopped snapshot, classify mapped records, mapped records
-present in runtime, loaded records, unmapped parents, missing parent/data,
-unregistered mapped records and runtime IDs absent from the snapshot. Missing
-world/provider availability evidence leaves the cause unknown. A saved record
-absent from registration is not a registered unloaded shop.
+On a fully qualified stopped snapshot, let M be mapped IDs and P all parent
+IDs. Keep `persisted_mapped`, `persisted_registered`, `persisted_loaded` and
+`persisted_unrepresented` mapped-only. Report the size of M union P as
+`persisted_id_union`, and the union IDs absent from runtime registration as
+`persisted_total_unrepresented`. Split P minus M into
+`persisted_unmapped_registered` and `persisted_unmapped_unrepresented`;
+`registered_not_persisted` excludes IDs present in either M or P.
+
+For all parent IDs whose data pointer is used by multiple parents, report
+`persisted_shared_pointer_parents`, plus its registered and unmapped subsets
+as `persisted_shared_pointer_registered` and
+`persisted_shared_pointer_unmapped`. These count parent IDs, not pointer
+groups. A shared pointer may reference no data row; it proves neither shared
+physical stock nor migration safety.
+
+Retain missing-parent/data and unavailable-world/provider classifications.
+Missing availability evidence leaves the cause unknown. A saved record absent
+from registration is not a registered unloaded shop.
 
 Even a complete persisted snapshot count does not prove that its records and
 the runtime capture describe the same epoch. If that relationship is not
@@ -235,13 +266,15 @@ input/output; null/oversized required keys; timeout; incomplete output; lost
 read-only status; unexpected file changes; or unverified capture/snapshot
 alignment. Do not expose raw provider exceptions or private identifiers.
 
-## 8. Proposed qualification sequence, not executed
+## 8. Proposed adapter qualification sequence
+
+The one-off empty experiments below do not implement or qualify this sequence.
 
 1. Add a focused reader and protocol in an independent change, with explicit
    compile/runtime/source pins. Keep existing SQLite behavior separate.
-2. Qualify read-only opening and metadata validation on a byte-identical
-   snapshot of the stopped empty fixture. Expected mapped/parent counts are
-   zero, but this expectation must be measured before any pass claim.
+2. Qualify the adapter's own read-only opening, metadata and parent-pointer
+   projection on a byte-identical snapshot of the stopped empty fixture.
+   The one-off measured zeros below are not a test of that future adapter.
 3. In separately created synthetic stores, exercise nonempty IDs, maximum
    Java-long precision, unloaded runtime shops, missing parents/data, unmapped
    parents, duplicate mappings, invalid IDs, version/type/prefix mismatches,
@@ -254,3 +287,60 @@ alignment. Do not expose raw provider exceptions or private identifiers.
 5. Only then consider a properly stopped, independently isolated owner clone
    with an established capture/snapshot epoch. Keep real migration, stock,
    non-op economy transactions and Albion acceptance as separate gates.
+
+## 9. Dated empty ZIP experiments and mode correction (2026-12-09)
+
+Two separately authorized experiments used fresh single-entry ZIP copies of
+the same trusted, normally stopped empty fixture. The first result was
+preserved unchanged. Source review of H2 `Set.java`, blob
+`d0020a7307089c39ed71ef5f30350b5dbbfceb05`, SHA-256
+`9b46d853a2058967649a2b9bd903acd3edcdd7eb38d8365fa691d0f09f32c426`,
+confirmed the mode-state correction above. The second reader changed only
+its fixed snapshot path, the internally specified `MODE=MYSQL`, and reporting
+the observed active mode before the unchanged strict guard. All other
+read-only, identity, schema and bounds checks were retained.
+
+| Experiment | Result | Evidence |
+| --- | --- | --- |
+| First ZIP URL without explicit mode | Refused at its MySQL-mode guard; exit 1 in 0.500 seconds | Receipt SHA-256 `f46cc20f397a6cd2a9c3d97da08527b9eeff231531f74645321b232acf1ea748` |
+| Fresh ZIP URL with fixed `MODE=MYSQL` | Empty ZIP-profile checks passed; exit 0 in 0.451 seconds | Receipt SHA-256 `c88cb3c6d9912ed81dd1cdf6a587a076cfdf4dd75f679a404302331927a1486a` |
+
+The first attempt verified read-only access and driver version, then stopped
+before catalog, schema and count checks. Its exact mode string was not
+retained; no specific returned value is claimed. The corrected attempt
+observed `MySQL`, driver/product `2.1.214 (2022-06-13)`, read-only engine state
+before and after, catalog `SHOPS`, schema `PUBLIC`, twelve base tables, and
+database version `21`. Required column and primary-key metadata passed.
+
+The corrected attempt executed eight fixed bounded SELECT statements and
+measured zero mapped rows, shop parents, data rows, LEFT JOIN rows, parent-ID
+rows and unmapped-parent rows. Its parent query selected **IDs only**. It did
+not execute the prospective parent `(id, data pointer)` projection or qualify
+shared-pointer, parent-union or nonempty census behavior. The observed
+four-table metadata fingerprint was
+`f84e9a6006b7efaaeb3e1428392ceb4da229084ffbceb0963dce7ac91391d733`;
+it is evidence from this empty fixture, not an adopted universal schema profile.
+
+The stopped store and each ZIP entry retained SHA-256
+`52f910534e063a4c10ec35aba6b0c92553fddcedf80cf46af4bbcab3db74075c`.
+The single-entry ZIP retained SHA-256
+`ef831800368dacaf31d92259a8dbb65850d681e86476db2ed6de81ee5e9187e8`.
+Both source/snapshot directory inventories were unchanged, including all 130
+entries in the original provider directory. The original path was never
+passed to either JDBC child. Independent verification of the corrected
+receipt, source/class/driver hashes, SQL, ZIP CRC/content and before/after
+inventories is recorded in verification receipt SHA-256
+`cc8138e80a5ad1cf3ca0537d2321d29b006a2ff1c65ddb6453aaf2f6a11606a2`.
+
+Each child had a 128 MiB heap, 32 MiB direct-memory cap, 30-second process
+deadline, five-second query timeout and 32 KiB combined-output bound. These
+limits were not stress-tested. No caller-authored SQL SET, DDL, explicit
+transaction, maintenance, provider initialization, mutation or network
+connection was requested. JDBC timeout/read-only APIs retain their own
+session operations. There was no normal-file fallback or further attempt.
+
+These experiments do not establish OS isolation, nonempty validation,
+capture/snapshot epoch alignment, matched-census acceptance, migration or
+release qualification. The earlier native runtime captures remain runtime-only
+with total coverage UNVERIFIED. The proposed reusable H2 adapter and its
+remaining qualification gates are still open.

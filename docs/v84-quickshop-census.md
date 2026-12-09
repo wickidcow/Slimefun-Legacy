@@ -21,8 +21,10 @@ close that denominator gap. Keep any backend-specific snapshot as separate
 private evidence; do not pass an H2 file or MySQL dump to the SQLite option.
 
 The [proposed H2 denominator design](v84-quickshop-h2-denominator-design.md)
-records the reviewed schema, source pins, read-only boundaries and refusal
-requirements. It is design-only: no H2 adapter has been implemented or executed.
+records the reviewed schema, source pins, read-only boundaries, refusal
+requirements and a separately qualified empty ZIP experiment. No reusable H2
+adapter has been implemented, and that bounded experiment does not establish
+nonempty shop coverage or a matched runtime/persisted census.
 
 ## Capture on the disposable Paper 26.3 clone
 
@@ -89,6 +91,22 @@ record is not a registered unloaded shop. Where complete availability
 evidence exists, classify missing parent/data first, unavailable world next,
 then unavailable provider; otherwise report the reason as unknown.
 These are observed conditions, not proven exclusive causes of failed loading.
+
+The mapped counters (including `persisted_registered`, `persisted_loaded`
+and `persisted_unrepresented`) describe mapped IDs only. The union of mapped
+IDs and all shop parents is reported separately as `persisted_id_union`,
+with `persisted_total_unrepresented` counting that union minus registered IDs.
+Unmapped parents are split into registered and unrepresented counts.
+`registered_not_persisted` excludes IDs present in either persisted table.
+The union is a record-ID denominator, not a count of valid active listings.
+
+Multiple stable shop IDs can refer to the same `shops.data` pointer, including
+unmapped parents. Count all such parent IDs and their registered/unmapped
+subsets. A shared pointer is not proof of a valid target row, shared physical
+stock, or permission to modify it. Treat it as an ambiguity requiring
+owner-specific review, not an invitation to mutate the shared row. Invalid
+parent pointers refuse the census; historical unreferenced data rows are not
+active shop IDs. The report contains no raw identifiers.
 
 Upstream evidence (exact 6.3.0.4 source):
 - [DataTables](https://github.com/QuickShop-Community/QuickShop-Hikari/blob/6.3.0.4/quickshop-bukkit/src/main/java/com/ghostchu/quickshop/database/DataTables.java)
