@@ -7,6 +7,11 @@ import re
 import sys
 from pathlib import Path
 
+if __package__:
+    from .verify_inventory_persistence_correctness import verify_scoped_write_submission
+else:
+    from verify_inventory_persistence_correctness import verify_scoped_write_submission
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -167,28 +172,11 @@ def main() -> int:
 
     # Backpack snapshots acknowledge completed queue batches, not individual
     # runnables that may be compacted/replaced inside QueuedWriteTask.
-    controller = compact(
-        read(
-            root,
-            "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java",
-        )
+    raw_controller = read(
+        root, "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java"
     )
-    require(
-        controller,
-        "protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(",
-        "completion-returning scoped write submission",
-    )
-    require(
-        controller,
-        "return queuedTask.getCompletionFuture()",
-        "existing accepting queue completion",
-    )
-    require_before(
-        controller,
-        "CompletableFuture<Void> completion = queuedTask.getCompletionFuture()",
-        "writeExecutor.submit(queuedTask)",
-        "new queue completion captured before executor submission",
-    )
+    verify_scoped_write_submission(raw_controller)
+    controller = compact(raw_controller)
 
     profile = compact(
         read(
