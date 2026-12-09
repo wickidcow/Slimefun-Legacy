@@ -101,11 +101,47 @@ def main() -> int:
         "data.put(FieldKey.INVENTORY_ITEM, item)",
         "ItemStack serialization before async save chain",
     )
-    require(
-        storage,
-        "CompletableFuture<Void> next = start.thenCompose(ignored -> saveAttempt.get())",
-        "serialized per-inventory save attempts",
+    # The successor must be reserved under the chain monitor BEFORE any
+    # continuation can execute inline. Check the revised structure rather
+    # than the historical thenCompose-under-monitor implementation.
+    chain_start = storage.find("CompletableFuture<Void> chainInventorySave(")
+    chain_end = storage.find("private CompletableFuture<Void> persistInventoryStage(", chain_start)
+    if chain_start < 0 or chain_end <= chain_start:
+        raise SystemExit("Inventory persistence correctness failed: missing save-chain method")
+    chain = storage[chain_start:chain_end]
+    reservation = "synchronized (inventorySaveChains) { previous = inventorySaveChains.put(chainKey, next); }"
+    # Drop comments only for this narrow structure check.
+    raw_storage = read(root, "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java")
+    uncommented = compact(re.sub(r"//[^\n]*", "", raw_storage))
+    chain_start = uncommented.find("CompletableFuture<Void> chainInventorySave(")
+    chain_end = uncommented.find("private CompletableFuture<Void> persistInventoryStage(", chain_start)
+    chain = uncommented[chain_start:chain_end]
+    require(chain, "var next = new CompletableFuture<Void>()", "private successor barrier")
+    require(chain, reservation, "atomic per-owner successor reservation without inline stage execution")
+    require_before(
+        chain,
+        reservation,
+        "start.thenCompose(ignored -> saveAttempt.get()).whenComplete(",
+        "invoke stage outside the chain reservation monitor",
     )
+    require(chain, "previous.handle((ignored, failure) -> null)", "failed predecessor permits exact next save")
+    require(chain, "inventorySaveChains.remove(chainKey, next)", "remove only the completed successor identity")
+    require(chain, "next.complete(null)", "successful database stage releases internal barrier")
+    require(chain, "next.completeExceptionally(failure)", "failed database stage releases barrier exceptionally")
+    require_before(
+        chain,
+        "start.thenCompose(ignored -> saveAttempt.get()).whenComplete(",
+        "next.complete(null)",
+        "internal success follows actual stage completion",
+    )
+    require_before(
+        chain,
+        "start.thenCompose(ignored -> saveAttempt.get()).whenComplete(",
+        "next.completeExceptionally(failure)",
+        "internal failure follows actual stage completion",
+    )
+    require(chain, "return next.copy()", "external caller cannot complete or cancel the internal barrier")
+    forbid(chain, "return next;", "exposed internal successor future")
     require(storage, "InvSnapshot acknowledged = invSnapshots.get(snapshotKey)", "last acknowledged snapshot baseline")
     require(
         storage,
