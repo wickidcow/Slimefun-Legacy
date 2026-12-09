@@ -872,6 +872,12 @@ public class BlockDataController extends ADataController {
                     + LocationUtils.getLocKey(target));
         }
 
+        // An inventory stage can still submit writes to its original location after a move.
+        // Refuse known unsettled endpoints before changing tickers, menus or cache ownership.
+        // This admission check is not a cross-owner write barrier.
+        requireSettledMoveInventory(blockData.getKey());
+        requireSettledMoveInventory(LocationUtils.getLocKey(target));
+
         var hasTicker = false;
 
         if (blockData.isDataLoaded() && Slimefun.getRegistry().getTickerBlocks().contains(blockData.getSfId())) {
@@ -940,6 +946,13 @@ public class BlockDataController extends ADataController {
             if (menu != null) {
                 menu.unlock();
             }
+        }
+    }
+
+    private void requireSettledMoveInventory(String location) {
+        var pending = inventorySaveChains.get("block:" + location);
+        if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {
+            throw new IllegalStateException("Cannot move Slimefun block data with unsettled inventory: " + location);
         }
     }
 

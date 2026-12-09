@@ -552,6 +552,58 @@ class InventoryLifecycleSafetyTest {
         assertEquals(deletes, controller.deleted.size());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void moveRefusesPendingInventoryAtEitherEndpoint(boolean destination) {
+        Location target = location.clone().add(32, 0, 0);
+        String endpoint = LocationUtils.getLocKey(destination ? target : location);
+        var pending = new CompletableFuture<Void>();
+        var reserved = controller.chainInventorySave("block:" + endpoint, () -> pending);
+        assertFalse(reserved.isDone());
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertTrue(controller.writes.isEmpty());
+        assertTrue(controller.deleted.isEmpty());
+
+        pending.complete(null);
+        reserved.join();
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.blockRecordSubmissions.size());
+    }
+
+    @Test
+    void moveRefusesFailedInventoryUntilSourceSaveIsConfirmed() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        controller.inventoryCompletion = CompletableFuture.failedFuture(new IllegalStateException("failed write"));
+        var failed = controller.saveBlockInventoryAsync(data);
+        assertTrue(failed.isCompletedExceptionally());
+        Location target = location.clone().add(32, 0, 0);
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(menu, data.getBlockMenu());
+        assertEquals(9, menu.getItemInSlot(8).getAmount());
+        assertNull(controller.getBlockDataFromCache(target));
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        controller.saveBlockInventoryAsync(data).join();
+        controller.move(data, target);
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.blockRecordSubmissions.size());
+    }
+
     @Test
     void staleMenuSaveCannotAcknowledgeReplacementInventory() throws Exception {
         store.put(validBytes());
