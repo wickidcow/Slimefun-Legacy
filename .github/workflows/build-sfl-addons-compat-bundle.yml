@@ -47,6 +47,8 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
   pull_request:
     paths:
       - '.github/workflows/native-live-identity-monitor.yml'
@@ -92,6 +94,8 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
   workflow_dispatch:
   schedule:
     - cron: '17 6 * * 0'

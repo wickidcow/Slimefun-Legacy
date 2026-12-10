@@ -17,7 +17,11 @@ import org.bukkit.configuration.file.YamlConfiguration;
 /** Exact, immutable numeric migration policy; never infer an old ID from a numeric range. */
 record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer> previous, String fingerprint) {
     // Advance only together with the approved release pack/reference map.
-    static final String V84_MAP_SHA256 = "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757";
+    static final String V84_MAP_SHA256 = "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf";
+    private static final String COMMENT_CORRECTION_MAP =
+            "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf";
+    private static final String BEFORE_COMMENT_CORRECTION =
+            "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757";
 
     NumericPackRefreshPlan {
         targets = Map.copyOf(targets);
@@ -55,8 +59,7 @@ record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer>
                 }
                 int old = Integer.parseInt(pair[0]);
                 int target = Integer.parseInt(pair[1]);
-                if (old <= 0 || old == target || (float) old != (double) old
-                        || targets.getOrDefault(id, 0) != target) {
+                if (old <= 0 || old == target || (float) old != (double) old || targets.getOrDefault(id, 0) != target) {
                     throw new NumberFormatException("not an exact historical/target pair");
                 }
                 previous.put(id, old);
@@ -70,6 +73,17 @@ record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer>
         return new NumericPackRefreshPlan(targets, previous, mapHash + ":" + digest(aliases));
     }
 
+    /**
+     * The checksum comment correction changed no numeric row. Bind this exception
+     * to both exact map digests and the unchanged alias bytes. Future map revisions
+     * must never inherit authorization from either of these development builds.
+     */
+    boolean matchesJournal(String recorded) {
+        if (fingerprint.equals(recorded)) return true;
+        return fingerprint.startsWith(COMMENT_CORRECTION_MAP + ":")
+                && recorded.equals(BEFORE_COMMENT_CORRECTION + fingerprint.substring(COMMENT_CORRECTION_MAP.length()));
+    }
+
     boolean isPrevious(String id, float value) {
         int old = previous.getOrDefault(id, 0);
         return old > 0 && Float.compare(value, (float) old) == 0;
@@ -77,8 +91,9 @@ record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer>
 
     boolean allowsConfig(String id, int configured, boolean repair) {
         int target = targets.getOrDefault(id, 0);
-        return target > 0 && (configured == target || (!repair
-                && (configured == 0 || previous.getOrDefault(id, -1) == configured)));
+        return target > 0
+                && (configured == target
+                        || (!repair && (configured == 0 || previous.getOrDefault(id, -1) == configured)));
     }
 
     private static byte[] resource(String path) throws IOException {

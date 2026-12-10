@@ -1,5 +1,6 @@
 package io.github.wickidcow.validation;
 
+import com.google.gson.Gson;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
@@ -19,8 +20,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -105,11 +108,25 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     case "fresh-defaults-custom" -> verifyFreshModelDefaults(0, 2200001, 73421, 2300000);
                     case "fresh-defaults-missing" -> verifyFreshModelDefaults(0, 0, 0, 0);
                     case "quickshop-api" -> verifyQuickShopPublicRuntime();
-                    case "quickshop-db-prepare" -> {
-                        prepareQuickShopDisposableSqlFixture();
+                    case "quickshop-db-prepare", "quickshop-numeric-prepare", "quickshop-pair-prepare" -> {
+                        if (args[0].startsWith("quickshop-pair-")) QuickShopPairProbe.requireIsolation(this);
+                        prepareQuickShopDisposableSqlFixture(args[0]);
                         return;
                     }
-                    case "quickshop-db-restart" -> verifyQuickShopDisposableSqlFixture();
+                    case "quickshop-pair-veto", "quickshop-pair-apply", "quickshop-pair-rollback" -> {
+                        changeQuickShopPair(args[0]);
+                        return;
+                    }
+                    case "quickshop-pair-before",
+                            "quickshop-pair-reopen",
+                            "quickshop-pair-restored",
+                            "quickshop-db-restart",
+                            "quickshop-numeric-preview",
+                            "quickshop-numeric-checkpoint",
+                            "quickshop-numeric-active",
+                            "quickshop-numeric-resume",
+                            "quickshop-numeric-restart",
+                            "quickshop-numeric-idempotent" -> verifyQuickShopDisposableSqlFixture(args[0], null);
                     case "identity-output-restart" ->
                         ItemIdentityProbe.verifyOutputRestart(getDataFolder().toPath());
                     case "prepare" -> {
@@ -134,6 +151,20 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     }
                     case "numeric-preview" -> verifyNumericCheckpoint(false);
                     case "numeric-checkpoint" -> verifyNumericCheckpoint(true);
+                    case "upgrade-once", "upgrade-restarted", "upgrade-off" -> {
+                        idle();
+                        var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+                        require(!doctor.isNumericStorageRefreshActive() && doctor.status().contains("repair OFF"),
+                                "Numeric upgrade listener or storage adapter unexpectedly active");
+                        require(doctor.backupPath() != null && Files.isRegularFile(
+                                doctor.backupPath().resolve("numeric-refresh.sha256")), "Saved upgrade lost its backup");
+                    }
+                    case "upgrade-live" -> {
+                        idle();
+                        var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+                        require(doctor.isNumericStorageRefreshActive() && doctor.status().contains("repair ON"),
+                                "Explicit live upgrade authorization missing");
+                    }
                     case "numeric-verified" -> verifyNumericRefresh();
                     case "numeric-lazy" -> {
                         // Simulate a delayed normal loader in the disposable
@@ -961,8 +992,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private void verifyNumericRefresh() throws Exception {
         idle();
         require(
-                Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("refresh: active"),
-                "Numeric migration is not active after restart");
+                Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("refresh: checkpoint ready"),
+                "Numeric checkpoint missing after restart");
         require(
                 Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (int) MODEL
                         && Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
@@ -1664,17 +1695,45 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 .info("SFL_QUICKSHOP_IN_MEMORY_PROJECTION_PASS " + "no-sql=true;no-registration=true;no-trades=true");
     }
 
+    // IDs from QuickShop-Hikari 6.3.0.4 SellingType and BuyingType.
+    private enum Listing {
+        SELLING(0, 27.25d),
+        BUYING(1, 14.75d);
+
+        final int type;
+        final double price;
+
+        Listing(int type, double price) {
+            this.type = type;
+            this.price = price;
+        }
+    }
+
+    private Listing listing(String action) throws Exception {
+        if (action.startsWith("quickshop-db-")) return Listing.SELLING;
+        Path marker = getDataFolder().toPath().resolve("disposable-shop-side.txt");
+        require(Files.isRegularFile(marker) && !Files.isSymbolicLink(marker), "Missing disposable shop type");
+        return switch (Files.readString(marker)) {
+            case "BUYING\n" -> Listing.BUYING;
+            case "SELLING\n" -> Listing.SELLING;
+            default -> throw new IllegalStateException("Unrecognized disposable shop type");
+        };
+    }
+
     /**
      * This is a TEST PLUGIN ONLY, loaded exclusively in a brand-new disposable
      * server directory. It deliberately creates one synthetic shop in that
-     * server's isolated QuickShop SQLite database; production Doctor never
+     * server's isolated QuickShop database; production Doctor never
      * calls registration or any database writer.
      */
-    private void prepareQuickShopDisposableSqlFixture() throws Exception {
+    private void prepareQuickShopDisposableSqlFixture(String action) throws Exception {
+        var listing = listing(action);
+        boolean numeric = action.equals("quickshop-numeric-prepare");
+        boolean steel = numeric || action.equals("quickshop-pair-prepare");
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
         require(loc.getBlock().getType().isAir(), "QuickShop disposable SQL test site was already used");
         require(
-                !Files.exists(getDataFolder().toPath().resolve("quickshop-db-prepare.pass")),
+                !Files.exists(getDataFolder().toPath().resolve(action + ".pass")),
                 "Refusing duplicate disposable shop insertion");
         var quickShop = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
         require(quickShop != null && quickShop.isEnabled(), "Official QuickShop is absent");
@@ -1699,14 +1758,21 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(
                 managerType.getMethod("getShop", Location.class).invoke(manager, loc) == null,
                 "Refusing to replace an existing shop");
-        var old = quickShopPersistedItem();
-        var stock = old.clone();
-        stock.setAmount(23);
-        byte[] stockBytes = stock.serializeAsBytes();
+        var old = quickShopPersistedItem(steel);
         loc.getBlock().setType(Material.CHEST);
         var chest = (Chest) loc.getBlock().getState();
-        require(chest.getBlockInventory().getItem(0) == null, "Disposable QuickShop chest must begin empty");
-        chest.getBlockInventory().setItem(0, stock);
+        var inventory = chest.getBlockInventory();
+        require(inventory.isEmpty() && inventory.getSize() == 27, "Expected an empty single QuickShop chest");
+        inventory.setContents(quickShopStock(steel));
+        verifyQuickShopStock(chest, quickShopStock(steel));
+        if (numeric) {
+            var block = loc.getWorld().getBlockAt(10, 180, 6);
+            require(block.getType().isAir(), "Refusing to replace an existing control block");
+            block.setType(Material.CHEST);
+            var control = ((Chest) block.getState()).getBlockInventory();
+            require(control.isEmpty(), "Unexpected existing control inventory");
+            control.setItem(0, inventory.getItem(0).clone());
+        }
         Object owner = userImpl.getMethod("createFullFilled", UUID.class, String.class, boolean.class)
                 .invoke(null, UUID.fromString(OWNER), "DoctorSynthetic", true);
         Object symbol = blockPos.getConstructor(Location.class).newInstance(loc);
@@ -1736,11 +1802,11 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         api,
                         -1L,
                         loc,
-                        27.25d,
+                        listing.price,
                         old.clone(),
                         owner,
                         false,
-                        managerImpl.getField("SELLING_TYPE").get(null),
+                        managerImpl.getField(listing.name() + "_TYPE").get(null),
                         managerImpl.getField("ACTIVE_STATE").get(null),
                         Map.of(),
                         null,
@@ -1752,9 +1818,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         Map.of(),
                         benefitImpl.getConstructor().newInstance(),
                         countCache.getConstructor().newInstance());
-        require(
-                Arrays.equals(stockBytes, chest.getBlockInventory().getItem(0).serializeAsBytes()),
-                "Creating in-memory shop changed physical chest stock");
+        verifyQuickShopStock(chest, quickShopStock(steel));
         // registerShop(..., true) is used ONLY in this disposable fixture:
         // unlike prospective saveToInfoStorage, it deliberately writes a
         // synthetic row to a fresh isolated QuickShop test database.
@@ -1763,27 +1827,103 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         registration.whenComplete((result, failure) -> at(0, 0, 1L, () -> {
             try {
                 require(failure == null, "QuickShop test database registration failed");
-                require(
-                        ((Number) shopType.getMethod("getShopId").invoke(shop)).longValue() > 0,
-                        "QuickShop assigned no persisted shop ID");
-                verifyQuickShopDisposableSqlFixture();
-                pass("quickshop-db-prepare");
+                long registeredId = ((Number) shopType.getMethod("getShopId").invoke(shop)).longValue();
+                require(registeredId > 0, "QuickShop assigned no persisted shop ID");
+                verifyQuickShopDisposableSqlFixture(action, registeredId);
+                pass(action);
             } catch (Throwable problem) {
                 fail(problem);
             }
         }));
     }
 
-    private ItemStack quickShopPersistedItem() {
-        var old = new ItemStack(Material.PAPER, 1);
+    private ItemStack quickShopPersistedItem(boolean numeric) {
+        // The synthetic PAPER/CARBONADO matcher fixture is ineligible for numeric refresh.
+        // The separate owner test needs a registered ID with its actual base material.
+        var old = new ItemStack(numeric ? Material.IRON_INGOT : Material.PAPER, 1);
         var meta = old.getItemMeta();
-        meta.displayName(
-                Component.text("Carbonado").decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
+        meta.displayName(Component.text(numeric ? "Steel Ingot" : "Carbonado")
+                .decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
         meta.lore(List.of(Component.text("Original shop stock")));
-        meta.getPersistentDataContainer().set(key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
+        meta.getPersistentDataContainer()
+                .set(key("slimefun:slimefun_item"), PersistentDataType.STRING, numeric ? "STEEL_INGOT" : "CARBONADO");
         meta.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
         old.setItemMeta(meta);
         return old;
+    }
+
+    /** Two matching sale stacks, two similar-looking controls and unrelated physical inventory. */
+    private ItemStack[] quickShopStock(boolean numeric) {
+        var stock = new ItemStack[27];
+        stock[0] = quickShopPersistedItem(numeric);
+        stock[0].setAmount(23);
+        stock[8] = quickShopPersistedItem(numeric);
+        stock[8].setAmount(7);
+        var differentId = stock[8].getItemMeta();
+        differentId
+                .getPersistentDataContainer()
+                .set(
+                        key("slimefun:slimefun_item"),
+                        PersistentDataType.STRING,
+                        numeric ? "DAMASCUS_STEEL_INGOT" : "CARBON");
+        stock[8].setItemMeta(differentId);
+        stock[13] = quickShopPersistedItem(numeric);
+        stock[13].setAmount(11);
+        var typed = stock[13].getItemMeta();
+        typed.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.STRING, "72527");
+        stock[13].setItemMeta(typed);
+        stock[18] = quickShopPersistedItem(numeric);
+        stock[18].setAmount(5);
+        stock[26] = new ItemStack(Material.EMERALD, 13);
+        return stock;
+    }
+
+    private record QuickShopSlot(int amount, String sha256) {}
+
+    private QuickShopSlot[] verifyQuickShopStock(Chest chest, ItemStack[] expected) throws Exception {
+        var data = (org.bukkit.block.data.type.Chest) chest.getBlockData();
+        require(data.getType() == org.bukkit.block.data.type.Chest.Type.SINGLE, "QuickShop chest changed shape");
+        var contents = chest.getBlockInventory().getContents();
+        require(contents.length == expected.length, "QuickShop inventory size changed");
+        var slots = new QuickShopSlot[contents.length];
+        var digest = MessageDigest.getInstance("SHA-256");
+        for (int i = 0; i < contents.length; i++) {
+            var actual = contents[i];
+            if (expected[i] == null) {
+                require(actual == null || actual.getType().isAir(), "Unexpected item in empty QuickShop slot " + i);
+                slots[i] = new QuickShopSlot(0, "");
+                continue;
+            }
+            require(actual != null && actual.getAmount() == expected[i].getAmount(), "QuickShop count changed at " + i);
+            byte[] raw = actual.serializeAsBytes();
+            require(Arrays.equals(expected[i].serializeAsBytes(), raw), "QuickShop item bytes changed at " + i);
+            slots[i] = new QuickShopSlot(actual.getAmount(), HexFormat.of().formatHex(digest.digest(raw)));
+        }
+        return slots;
+    }
+
+    private void changeQuickShopPair(String action) throws Exception {
+        // Check the live SQL row, owner, template, projection and every physical slot immediately before mutation.
+        var pair = checkQuickShopFixture(
+                action.endsWith("-rollback") ? "quickshop-pair-reopen" : "quickshop-pair-before", null, false);
+        var candidate = modeled(quickShopPersistedItem(true), List.of(MODEL), false);
+        if (action.endsWith("-veto")) {
+            pair.verifyVeto(candidate);
+            verifyQuickShopDisposableSqlFixture(action, null);
+            pass(action);
+            return;
+        }
+        var update = pair.change(candidate, action.endsWith("-rollback"));
+        update.whenComplete((result, failure) -> at(0, 0, 2L, () -> {
+            if (failure != null) throw new IllegalStateException("Disposable Hikari update failed", failure);
+            // A completed future can also mean an ignored or cancelled update. Read the database again.
+            verifyQuickShopDisposableSqlFixture(action, null);
+            pass(action);
+        }));
+    }
+
+    private void verifyQuickShopDisposableSqlFixture(String action, Long registeredId) throws Exception {
+        checkQuickShopFixture(action, registeredId, true);
     }
 
     /**
@@ -1791,17 +1931,23 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
      * then check a physical-world chest after an independent JVM restart.
      * All item, owner and price data are synthetic and never logged.
      */
-    private void verifyQuickShopDisposableSqlFixture() throws Exception {
+    private QuickShopPairProbe checkQuickShopFixture(String action, Long registeredId, boolean publish)
+            throws Exception {
+        var listing = listing(action);
+        boolean numeric = action.startsWith("quickshop-numeric-");
+        boolean paired = action.startsWith("quickshop-pair-");
+        boolean changed = action.equals("quickshop-pair-apply") || action.equals("quickshop-pair-reopen");
+        if (paired) QuickShopPairProbe.requireIsolation(this);
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
         require(loc.getBlock().getType() == Material.CHEST, "Persisted QuickShop fixture chest missing after restart");
-        ItemStack sale = quickShopPersistedItem();
-        ItemStack expectedStock = sale.clone();
-        expectedStock.setAmount(23);
-        ItemStack stock =
-                ((Chest) loc.getBlock().getState()).getBlockInventory().getItem(0);
-        require(
-                stock != null && Arrays.equals(expectedStock.serializeAsBytes(), stock.serializeAsBytes()),
-                "QuickShop test chest stock quantity or metadata changed");
+        ItemStack sale = quickShopPersistedItem(numeric || paired);
+        var expectedStock = quickShopStock(numeric || paired);
+        if (changed) {
+            sale = modeled(sale, List.of(MODEL), false);
+            for (int index : List.of(0, 18))
+                expectedStock[index] = modeled(expectedStock[index], List.of(MODEL), false);
+        }
+        var slots = verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock);
         var quickShop = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
         require(quickShop != null && quickShop.isEnabled(), "Official QuickShop unavailable");
         var loader = quickShop.getClass().getClassLoader();
@@ -1819,9 +1965,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(records.size() == 1, "QuickShop disposable database must contain exactly one shop row");
         Object record = records.getFirst();
         Object info = recordType.getMethod("getInfoRecord").invoke(record);
-        require(
-                ((Number) infoType.getMethod("getShopId").invoke(info)).longValue() > 0,
-                "Persisted QuickShop database record lost its shop ID");
+        long sqlId = ((Number) infoType.getMethod("getShopId").invoke(info)).longValue();
+        require(sqlId > 0 && (registeredId == null || registeredId == sqlId), "QuickShop SQL row identity changed");
         require(
                 loc.getWorld().getName().equals(infoType.getMethod("getWorld").invoke(info))
                         && ((Number) infoType.getMethod("getX").invoke(info)).intValue() == loc.getBlockX()
@@ -1841,7 +1986,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 owner != null && ((String) userType.getMethod("serialize").invoke(owner)).equals(OWNER),
                 "QuickShop persisted the wrong real-player UUID owner");
         require(
-                Double.doubleToLongBits(27.25d)
+                Double.doubleToLongBits(listing.price)
                         == Double.doubleToLongBits(
                                 ((Number) dataType.getMethod("getPrice").invoke(data)).doubleValue()),
                 "QuickShop persisted the wrong exact shop price");
@@ -1850,6 +1995,13 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var shopType = Class.forName("com.ghostchu.quickshop.api.shop.Shop", true, loader);
         Object loaded = managerType.getMethod("getShop", Location.class).invoke(manager, loc);
         require(loaded != null, "QuickShop persisted row was not restored to runtime shop lookup");
+        long loadedId = ((Number) shopType.getMethod("getShopId").invoke(loaded)).longValue();
+        require(loadedId == sqlId, "Loaded QuickShop ID differs from the SQL row");
+        require(
+                Double.doubleToLongBits(listing.price)
+                        == Double.doubleToLongBits(
+                                ((Number) shopType.getMethod("getPrice").invoke(loaded)).doubleValue()),
+                "QuickShop loaded shop price changed");
         Object loadedOwner = shopType.getMethod("getOwner").invoke(loaded);
         require(
                 loadedOwner != null
@@ -1859,6 +2011,58 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(
                 view != null && Arrays.equals(sale.serializeAsBytes(), view.serializeAsBytes()),
                 "QuickShop loaded shop sale item does not equal original native item bytes");
+        require(
+                Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock)),
+                "Reading the QuickShop row changed stock");
+        String phase = action.substring(action.lastIndexOf('-') + 1);
+        var observation = new java.util.LinkedHashMap<String, Object>();
+        observation.put("phase", phase);
+        if (registeredId != null) observation.put("registered_id", registeredId);
+        observation.put("sql_id", sqlId);
+        observation.put("loaded_id", loadedId);
+        observation.put(
+                "total_items",
+                Arrays.stream(slots).mapToInt(QuickShopSlot::amount).sum());
+        observation.put("slots", slots);
+        if (paired || numeric) {
+            var type = Class.forName("com.ghostchu.quickshop.api.shop.IShopType", true, loader);
+            Object loadedType = shopType.getMethod("shopType").invoke(loaded);
+            int live = (int) type.getMethod("id").invoke(loadedType);
+            int sql = (int) dataType.getMethod("getType").invoke(data);
+            boolean offline = Bukkit.getPlayer(UUID.fromString(OWNER)) == null;
+            require(
+                    offline
+                            && sql == listing.type
+                            && live == listing.type
+                            && listing.name().equals(type.getMethod("identifier").invoke(loadedType))
+                            && (boolean) type.getMethod("isBuying").invoke(loadedType) == (listing == Listing.BUYING),
+                    "Unexpected Hikari listing type or online test owner");
+            observation.put("owner_offline", offline);
+            observation.put("sql_type", sql);
+            observation.put("loaded_type", live);
+        }
+        QuickShopPairProbe pair = null;
+        if (paired) {
+            pair = new QuickShopPairProbe(this, loader, manager, loaded, loc, sqlId, sale, expectedStock);
+            observation.put("pair", pair.inspect(phase, data, quickShopPersistedItem(true), quickShopStock(true)));
+        }
+        if (!publish) return pair;
+        if (numeric) {
+            var direct = managerType.getMethod("getShop", Location.class, boolean.class);
+            var managed = direct.invoke(manager, loc, true);
+            var control = loc.getWorld().getBlockAt(10, 180, 6).getLocation();
+            require(
+                    managed != null
+                            && ((Number) shopType.getMethod("getShopId").invoke(managed)).longValue() == sqlId
+                            && direct.invoke(manager, control, true) == null,
+                    "QuickShop owner or control lookup changed");
+            observation.put("numeric", verifyQuickShopNumericControl(phase, control));
+        }
+        Files.writeString(
+                getDataFolder().toPath().resolve(action + ".json"),
+                new Gson().toJson(observation) + "\n",
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE);
         Files.writeString(
                 getDataFolder().toPath().resolve("quickshop-db-observed.txt"),
                 "synthetic-only=true;isolated-sql-row=true;shop-loaded=true;"
@@ -1867,6 +2071,106 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         getLogger()
                 .info("SFL_QUICKSHOP_DISPOSABLE_SQL_PROOF_PASS "
                         + "synthetic-only=true;no-trades=true;not-production=true");
+        return pair;
+    }
+
+    /** The production numeric scan must defer the loaded shop and refresh its exact unowned twin. */
+    private Map<String, Object> verifyQuickShopNumericControl(String phase, Location control) throws Exception {
+        idle();
+        var service = Slimefun.getItemDoctorService();
+        var doctor = service.getResourcePackDoctor();
+        boolean active = Set.of("active", "resume", "restart", "idempotent").contains(phase);
+        boolean checkpoint = phase.equals("checkpoint");
+        require(
+                Slimefun.getItemTextureService().getModelData("STEEL_INGOT")
+                        == (active || checkpoint ? (int) MODEL : 0),
+                "Unexpected STEEL_INGOT mapping");
+        require(
+                !CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
+                        && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
+                "QuickShop test changed external pack delivery");
+        if (active) {
+            require(!doctor.isNumericStorageRefreshActive() && doctor.status().contains("checkpoint ready"),
+                    "One-time upgrade pass must not activate continuous numeric repair");
+        } else if (checkpoint) {
+            require(doctor.status().contains("awaiting-restart"), "No restart barrier after confirmation");
+        } else {
+            require(
+                    !Files.exists(Slimefun.instance().getDataFolder().toPath().resolve("resource-pack-doctor.yml")),
+                    "Numeric preview saved authorization");
+        }
+        require(control.getBlock().getType() == Material.CHEST, "Control chest disappeared");
+        var chest = (Chest) control.getBlock().getState();
+        var inventory = chest.getBlockInventory();
+        require(
+                inventory.getSize() == 27
+                        && ((org.bukkit.block.data.type.Chest) chest.getBlockData()).getType()
+                                == org.bukkit.block.data.type.Chest.Type.SINGLE,
+                "Control chest changed shape");
+        var original = quickShopStock(true)[0];
+        var expected = active ? modeled(original, List.of(MODEL), false) : original;
+        var actual = inventory.getItem(0);
+        require(
+                actual != null
+                        && actual.equals(expected)
+                        && Arrays.equals(actual.serializeAsBytes(), expected.serializeAsBytes()),
+                "Control stack changed outside the approved numeric model lane or did not refresh");
+        for (int i = 1; i < inventory.getSize(); i++) {
+            var stack = inventory.getItem(i);
+            require(stack == null || stack.getType().isAir(), "Unexpected item in control slot " + i);
+        }
+
+        long managed = 0;
+        long candidates = 0;
+        long repairs = 0;
+        if (!phase.equals("prepare")) {
+            var report = service.getLastReport();
+            require(report != null && report.getFailures() == 0, "Numeric QuickShop sweep missing or failed");
+            managed = report.getItemModelReadinessDeferralCounts()
+                    .getOrDefault("QuickShop managed stock: coordinated sale-template migration required", 0L);
+            candidates = report.getItemModelCandidateCounts().getOrDefault("STEEL_INGOT", 0L);
+            repairs = report.getItemModelRepairs();
+            require(managed > 0, "Production scan did not defer the populated shop");
+            if (phase.equals("preview")) require(candidates > 0, "Matched control was not eligible");
+            if (!phase.equals("active")) require(repairs == 0, "Preview or repeated sweep reported new repairs");
+        }
+        int journaled = 0;
+        if (active || checkpoint) {
+            Path backup = doctor.backupPath();
+            require(backup != null, "Numeric QuickShop backup missing");
+            Path journal = backup.resolve("items.tsv");
+            String block = "block:" + control.getWorld().getUID() + ":";
+            if (Files.exists(journal)) {
+                for (String line : Files.readAllLines(journal)) {
+                    String[] fields = line.split("\t", -1);
+                    require(fields.length == 3 && "B".equals(fields[1]), "Malformed numeric journal");
+                    String id =
+                            new String(Base64.getDecoder().decode(fields[0]), java.nio.charset.StandardCharsets.UTF_8);
+                    require(!id.startsWith(block + "6:180:6:"), "Managed QuickShop stock entered the numeric journal");
+                    if (!id.startsWith(block + "10:180:6:")) continue;
+                    var before =
+                            DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2]));
+                    require(
+                            id.equals(block + "10:180:6:0") && original.equals(before),
+                            "Wrong control slot or before-image");
+                    journaled++;
+                }
+            }
+            require(journaled == (active ? 1 : 0), "Missing or duplicate control before-image");
+        }
+        String hash =
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(actual.serializeAsBytes()));
+        return Map.of(
+                "control_sha256",
+                hash,
+                "control_before_images",
+                journaled,
+                "managed_deferrals",
+                managed,
+                "steel_candidates",
+                candidates,
+                "repairs",
+                repairs);
     }
 
     private Chest chest(int x, int z) {

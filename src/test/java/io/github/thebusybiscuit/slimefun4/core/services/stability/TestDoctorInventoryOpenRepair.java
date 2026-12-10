@@ -1,9 +1,12 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -12,17 +15,24 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunChunkData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEvent;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.PlayerInventory;
@@ -48,7 +58,9 @@ class TestDoctorInventoryOpenRepair {
 
     @BeforeEach
     void setup() throws Exception {
-        fixture = new InventoryReadTestPlugin(MockBukkit.mock());
+        var server = MockBukkit.mock();
+        server.addSimpleWorld("doctor-automatic");
+        fixture = new InventoryReadTestPlugin(server);
         Slimefun.getCfg().setValue("stability.item-doctor.enabled", true);
         Slimefun.getCfg().setValue("stability.item-doctor.repair-opened-inventories", true);
         service = new ItemDoctorService(Slimefun.instance());
@@ -174,6 +186,98 @@ class TestDoctorInventoryOpenRepair {
         verify(player, never()).isValid();
         verify(player, never()).isOnline();
         verify(player, never()).getItemOnCursor();
+    }
+
+    @Test
+    void manualOnlyModeSkipsAllPresentationEventsBeforeReadingTheirTargets() {
+        for (String key : List.of(
+                "repair-player-on-join",
+                "repair-opened-inventories",
+                "repair-chunks-on-load",
+                "repair-picked-up-items")) {
+            Slimefun.getCfg().setValue("stability.item-doctor." + key, false);
+        }
+        assertTrue(service.isEnabled());
+        assertFalse(service.isAutomaticRepairEnabled());
+        var join = mock(PlayerJoinEvent.class);
+        var chunkLoad = mock(ChunkLoadEvent.class);
+        var menus = mock(SlimefunChunkDataLoadEvent.class);
+        var pickup = mock(EntityPickupItemEvent.class);
+        clearInvocations(event, scheduler, player);
+        service.onJoin(join);
+        service.onInventoryOpen(event);
+        service.onChunkLoad(chunkLoad);
+        service.onSlimefunChunkDataLoad(menus);
+        service.onPickup(pickup);
+        verifyNoInteractions(join, event, chunkLoad, menus, pickup, scheduler, player);
+        assertTrue(callbacks.isEmpty());
+        Slimefun.getCfg().setValue("stability.item-doctor.repair-picked-up-items", true);
+        assertTrue(service.isAutomaticRepairEnabled());
+        Slimefun.getCfg().setValue("stability.item-doctor.enabled", false);
+        assertFalse(service.isAutomaticRepairEnabled());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"enabled", "repair-player-on-join"})
+    void disablingJoinRepairRetiresPreviouslyQueuedWork(String setting) {
+        Slimefun.getCfg().setValue("stability.item-doctor.repair-player-on-join", true);
+        var join = mock(PlayerJoinEvent.class);
+        when(join.getPlayer()).thenReturn(player);
+        when(scheduler.runForLater(any(Entity.class), any(Runnable.class), anyLong()))
+                .thenAnswer(call -> {
+                    callbacks.add(call.getArgument(1));
+                    return mock(TaskHandle.class);
+                });
+        service.onJoin(join);
+        assertEquals(1, callbacks.size());
+        Slimefun.getCfg().setValue("stability.item-doctor." + setting, false);
+        clearInvocations(player);
+        callbacks.getFirst().run();
+        verifyNoInteractions(player, playerInventory);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"enabled", "repair-chunks-on-load"})
+    void disabledChunkRepairSkipsPhysicalAndDatabaseInventoriesWithoutRetry(String setting) {
+        Slimefun.getCfg().setValue("stability.item-doctor.repair-chunks-on-load", true);
+        var chunk = mock(Chunk.class);
+        var location = new Location(mock(World.class), 0, 0, 0);
+        var block = mock(Block.class);
+        var data = mock(SlimefunChunkData.class);
+        var chunkLoad = mock(ChunkLoadEvent.class);
+        when(chunkLoad.getChunk()).thenReturn(chunk);
+        when(data.getChunk()).thenReturn(chunk);
+        when(chunk.getBlock(0, 0, 0)).thenReturn(block);
+        when(block.getLocation()).thenReturn(location);
+        when(chunk.isLoaded()).thenReturn(true);
+        when(scheduler.runAt(any(Location.class), any(Runnable.class))).thenAnswer(call -> {
+            callbacks.add(call.getArgument(1));
+            return mock(TaskHandle.class);
+        });
+        when(scheduler.runAtLater(any(Location.class), any(Runnable.class), anyLong()))
+                .thenAnswer(call -> {
+                    callbacks.add(call.getArgument(1));
+                    return mock(TaskHandle.class);
+                });
+        service.onChunkLoad(chunkLoad);
+        service.onSlimefunChunkDataLoad(new SlimefunChunkDataLoadEvent(data));
+        assertEquals(2, callbacks.size());
+        Slimefun.getCfg().setValue("stability.item-doctor." + setting, false);
+        clearInvocations(chunk, data, scheduler);
+        callbacks.forEach(Runnable::run);
+        verifyNoInteractions(chunk, data, scheduler);
+    }
+
+    @Test
+    void onlyNumericSweepsReserveRoomForOutstandingWorkAndLimitNewTargets() {
+        assertEquals(12, ItemDoctorService.inventoryDispatchBudget(12, false, 7));
+        assertEquals(1, ItemDoctorService.inventoryDispatchBudget(0, false, 0));
+        assertEquals(4, ItemDoctorService.inventoryDispatchBudget(Integer.MAX_VALUE, true, 0));
+        assertEquals(1, ItemDoctorService.inventoryDispatchBudget(12, true, 3));
+        assertEquals(0, ItemDoctorService.inventoryDispatchBudget(12, true, 4));
+        assertEquals(0, ItemDoctorService.inventoryDispatchBudget(2, true, 9));
+        assertEquals(2, ItemDoctorService.inventoryDispatchBudget(2, true, 0));
+        assertEquals(1, ItemDoctorService.inventoryDispatchBudget(0, true, 0));
     }
 
     private void queue() {

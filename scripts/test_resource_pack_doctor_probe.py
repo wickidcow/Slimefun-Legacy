@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail-closed checks for the disposable Doctor connected-player retirement probe."""
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -15,13 +16,29 @@ from scripts.resource_pack_doctor_probe import (
     require_adjacent_hopper_guard_marker,
     require_clean_completed_log,
     require_completed_probe_log,
+    require_manual_pass_count,
     require_phase_proof,
+    read_quickshop_snapshot,
+    require_quickshop_pair,
+    require_quickshop_numeric,
+    require_quickshop_sql,
+    require_quickshop_restart,
     require_identity_timing,
     wait_for_native_probe,
     wait_for_player_probe,
     execute_probe_phase,
     write_disposable_server_properties,
 )
+
+
+class NumericRestartTest(unittest.TestCase):
+    def test_restarted_checkpoint_requires_only_manual_passes(self):
+        line = "[INFO] Resource-pack Doctor pass: 12 live/backpack stacks scanned\n"
+        require_manual_pass_count("Live repair is OFF.", 0)
+        require_manual_pass_count(line * 2, 2)
+        for seen, expected in ((1, 0), (1, 2), (3, 2)):
+            with self.subTest(seen=seen, expected=expected), self.assertRaises(RuntimeError):
+                require_manual_pass_count(line * seen, expected)
 
 
 class DisposableFlatWorldTest(unittest.TestCase):
@@ -76,6 +93,353 @@ class DisposableFlatWorldTest(unittest.TestCase):
                         self.assertIn("STEEL_INGOT: 0\n", (work / "plugins/Slimefun/item-models.yml").read_text())
                     if "--fresh-model-defaults-only" in flags:
                         self.assertEqual([], list((work / "plugins/Slimefun").iterdir()))
+
+
+class QuickShopSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.proof = Path(temporary.name)
+        self.prepare = self.proof / "quickshop-db-prepare.json"
+        self.restart = self.proof / "quickshop-db-restart.json"
+        self.prepare.write_text(json.dumps(self.snapshot("prepare")))
+        self.restart.write_text(json.dumps(self.snapshot("restart")))
+        self.prepared = read_quickshop_snapshot(self.proof, "prepare")
+
+    @staticmethod
+    def snapshot(phase):
+        slots = [{"amount": 0, "sha256": ""} for _ in range(27)]
+        for index, amount in ((0, 23), (8, 7), (13, 11), (18, 5), (26, 13)):
+            slots[index] = {"amount": amount, "sha256": f"{index + 1:064x}"}
+        result = {"phase": phase, "sql_id": 53, "loaded_id": 53, "total_items": 59, "slots": slots}
+        if phase == "prepare":
+            result["registered_id"] = 53
+        return result
+
+    def test_all_slots_and_original_registration_survive_two_distinct_boots(self):
+        require_quickshop_restart(self.proof, self.prepared)
+        for path in (self.prepare, self.restart):
+            original = path.read_bytes()
+            path.unlink()
+            with self.subTest(missing=path.name), self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+            path.write_bytes(original)
+
+    def test_changed_database_and_runtime_ids_cannot_agree_on_a_different_row(self):
+        for changed in ({"loaded_id": 54}, {"sql_id": 54}, {"loaded_id": 54, "sql_id": 54},
+                        {"sql_id": True, "loaded_id": 1}, {"sql_id": 0, "loaded_id": 0},
+                        {"phase": "prepare"}, {"registered_id": 53}):
+            self.restart.write_text(json.dumps(self.snapshot("restart") | changed))
+            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+        self.prepare.write_text(json.dumps(self.snapshot("prepare") | {"registered_id": 99}))
+        with self.assertRaises(RuntimeError):
+            read_quickshop_snapshot(self.proof, "prepare")
+
+    def test_duplicates_missing_slots_and_incorrect_totals_rejected_on_each_boot(self):
+        for phase, path in (("prepare", self.prepare), ("restart", self.restart)):
+            for change in (
+                lambda s: s["slots"].pop(1),
+                lambda s: s["slots"].__setitem__(1, s["slots"][0]),
+                lambda s: s["slots"][13].update(sha256=s["slots"][8]["sha256"]),
+                lambda s: s["slots"][26].update(amount=12),
+                lambda s: s["slots"][9].update(sha256="a" * 64),
+                lambda s: s["slots"][7].update(amount=False),
+                lambda s: s["slots"][18].update(sha256="bad"),
+                lambda s: s.update(total_items=58),
+            ):
+                changed = self.snapshot(phase)
+                change(changed)
+                path.write_text(json.dumps(changed))
+                with self.subTest(phase=phase, line=change.__code__.co_firstlineno), self.assertRaises(RuntimeError):
+                    read_quickshop_snapshot(self.proof, phase)
+
+    def test_metadata_swap_and_unrelated_item_change_preserve_counts_but_must_fail(self):
+        swapped = self.snapshot("restart")
+        a, b = swapped["slots"][8], swapped["slots"][13]
+        a["sha256"], b["sha256"] = b["sha256"], a["sha256"]
+        unrelated = self.snapshot("restart")
+        unrelated["slots"][26]["sha256"] = "b" * 64
+        for changed in (swapped, unrelated):
+            self.restart.write_text(json.dumps(changed))
+            with self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+
+    def test_preparation_receipt_cannot_be_replaced_or_replayed(self):
+        altered = self.snapshot("prepare")
+        altered["slots"][0]["sha256"] = "c" * 64
+        self.prepare.write_text(json.dumps(altered))
+        with self.assertRaises(RuntimeError):
+            require_quickshop_restart(self.proof, self.prepared)
+        self.prepare.write_text(json.dumps(self.prepared))
+        for value in ("{", json.dumps(self.prepared), '{"sql_id": 9,' + json.dumps(self.snapshot("restart"))[1:]):
+            self.restart.write_text(value)
+            with self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+
+
+class QuickShopEconomyTest(unittest.TestCase):
+    def test_stage_only_preverified_dependencies(self):
+        import hashlib
+        from scripts import resource_pack_doctor_probe as probe
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            plugins = source / "plugins"
+            plugins.mkdir()
+            pins = {name: hashlib.sha256(name.encode()).hexdigest() for name in probe.QUICKSHOP_ECONOMY}
+            first, second = pins
+            (source / first).write_bytes(first.encode())
+            with patch.object(probe, "QUICKSHOP_ECONOMY", pins):
+                for broken in ("missing", "wrong", "link"):
+                    with self.subTest(broken=broken):
+                        path = source / second
+                        if broken == "wrong":
+                            path.write_bytes(b"wrong")
+                        if broken == "link":
+                            path.symlink_to(source / first)
+                        with self.assertRaises(RuntimeError):
+                            probe.install_quickshop_economy(source, plugins)
+                        self.assertEqual([], list(plugins.iterdir()))
+                        path.unlink(missing_ok=True)
+                (source / second).write_bytes(second.encode())
+                self.assertEqual(pins, probe.install_quickshop_economy(source, plugins))
+                with self.assertRaises(RuntimeError):
+                    probe.install_quickshop_economy(source, plugins)
+                self.assertEqual(set(pins), {p.name for p in plugins.iterdir()})
+
+
+class QuickShopNumericTest(unittest.TestCase):
+    phases = ("prepare", "preview", "checkpoint", "active", "resume", "restart", "idempotent")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.proof = Path(temporary.name)
+        self.captured = {}
+        for phase in self.phases:
+            self.write(phase, self.snapshot(phase))
+
+    def snapshot(self, phase):
+        data = QuickShopSnapshotTest.snapshot(phase)
+        data.update(sql_type=0, loaded_type=0, owner_offline=True)
+        active = phase in ("active", "resume", "restart", "idempotent")
+        data["numeric"] = {
+            "control_sha256": "b" * 64 if active else data["slots"][0]["sha256"],
+            "control_before_images": int(active),
+            "managed_deferrals": int(phase != "prepare"),
+            "steel_candidates": int(phase in ("preview", "checkpoint", "active")),
+            "repairs": int(phase == "active"),
+        }
+        return data
+
+    def write(self, phase, data):
+        (self.proof / f"quickshop-numeric-{phase}.json").write_text(json.dumps(data))
+        self.captured[phase] = data
+
+    def test_requires_all_seven_fresh_sql_snapshots_across_three_boots(self):
+        require_quickshop_numeric(self.proof, self.captured)
+        for phase in self.phases:
+            (self.proof / f"quickshop-numeric-{phase}.json").unlink()
+            with self.subTest(phase=phase), self.assertRaises(RuntimeError):
+                require_quickshop_numeric(self.proof, self.captured)
+            self.write(phase, self.snapshot(phase))
+        with self.assertRaises(RuntimeError):
+            require_quickshop_numeric(self.proof, dict(reversed(list(self.captured.items()))))
+        with self.assertRaises(RuntimeError):
+            require_quickshop_sql(self.proof)
+
+    def test_unvisited_owner_missing_control_duplicate_journal_or_repeat_repair_fail(self):
+        for phase, field, value in (
+            ("preview", "managed_deferrals", 0), ("preview", "steel_candidates", 0),
+            ("checkpoint", "control_before_images", 1), ("checkpoint", "control_sha256", "b" * 64),
+            ("active", "control_sha256", self.captured["prepare"]["slots"][0]["sha256"]),
+            ("active", "managed_deferrals", 0), ("active", "control_before_images", 0),
+            ("resume", "managed_deferrals", True), ("resume", "repairs", 1),
+            ("restart", "control_before_images", 2), ("restart", "control_sha256", "c" * 64),
+            ("idempotent", "repairs", 1), ("idempotent", "managed_deferrals", 0),
+        ):
+            changed = self.snapshot(phase)
+            changed["numeric"][field] = value
+            self.write(phase, changed)
+            with self.subTest(phase=phase, field=field, value=value), self.assertRaises(RuntimeError):
+                require_quickshop_numeric(self.proof, self.captured)
+            self.write(phase, self.snapshot(phase))
+
+    def test_each_sweep_must_keep_original_identity_and_every_item_byte(self):
+        for phase in self.phases[1:]:
+            for mode in ("sql", "stock"):
+                changed = self.snapshot(phase)
+                if mode == "sql":
+                    changed.update(sql_id=82, loaded_id=82)
+                else:
+                    changed["slots"][26]["sha256"] = "c" * 64
+                self.write(phase, changed)
+                with self.subTest(phase=phase, mode=mode), self.assertRaises(RuntimeError):
+                    require_quickshop_numeric(self.proof, self.captured)
+                self.write(phase, self.snapshot(phase))
+
+    def test_buying_requires_the_expected_sql_and_runtime_type_at_every_restart(self):
+        for phase in self.phases:
+            self.write(phase, self.snapshot(phase) | {"sql_type": 1, "loaded_type": 1})
+        require_quickshop_numeric(self.proof, self.captured, side="BUYING")
+        with self.assertRaises(RuntimeError):
+            require_quickshop_numeric(self.proof, self.captured, side="SELLING")
+        for phase in self.phases:
+            valid = self.captured[phase]
+            for change in ({"sql_type": 0}, {"loaded_type": 0}, {"owner_offline": False},
+                           {"owner_offline": 1}, {"sql_type": True}, {"loaded_type": 1.0}):
+                self.write(phase, valid | change)
+                with self.subTest(phase=phase, change=change), self.assertRaises(RuntimeError):
+                    require_quickshop_numeric(self.proof, self.captured, side="BUYING")
+                self.write(phase, valid)
+
+    def test_side_option_requires_a_disposable_numeric_or_pair_fixture(self):
+        import contextlib
+        import io
+        from scripts.resource_pack_doctor_probe import main
+        args = ["probe", "--core", "unused.jar", "--java-home", "unused", "--server-jar", "unused.jar",
+                "--work-dir", "unused-world", "--quickshop-side"]
+        for flags in (["BUYING"], ["SELLING", "--quickshop-api-only", "--quickshop-jar", "unused"],
+                      ["OTHER", "--quickshop-numeric-only", "--quickshop-economy-dir", "unused"]):
+            with self.subTest(flags=flags), patch("sys.argv", args + flags), patch("pathlib.Path.mkdir") as mkdir:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    main()
+                self.assertEqual(2, caught.exception.code)
+                mkdir.assert_not_called()
+
+    def test_quickshop_numeric_requires_its_own_paper_fixture_before_setup(self):
+        import contextlib
+        import io
+        from scripts.resource_pack_doctor_probe import main
+        args = ["probe", "--core", "unused.jar", "--java-home", "unused", "--server-jar", "unused.jar",
+                "--work-dir", "unused-world", "--quickshop-numeric-only", "--quickshop-economy-dir", "unused"]
+        for conflict in (None, "--numeric-refresh-only", "--quickshop-api-only", "--fresh-model-defaults-only",
+                         "--expect-folia", "--verify-paxel-player"):
+            flags = [] if conflict is None else ["--quickshop-jar", "unused.jar", conflict]
+            with self.subTest(flag=conflict), patch("sys.argv", args + flags), patch("pathlib.Path.mkdir") as mkdir:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    main()
+                self.assertEqual(2, caught.exception.code)
+                mkdir.assert_not_called()
+
+
+class QuickShopPairTest(unittest.TestCase):
+    phases = ("prepare", "before", "veto", "apply", "reopen", "rollback", "restored")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.proof = Path(temp.name)
+        self.image = self.proof / "quickshop-pair-before.bin"
+        self.image.write_bytes(b"synthetic-only")
+        self.captured = {}
+        for phase in self.phases:
+            self.write(phase, self.snapshot(phase))
+
+    def snapshot(self, phase):
+        data = QuickShopSnapshotTest.snapshot(phase)
+        data.update(sql_type=0, loaded_type=0, owner_offline=True)
+        changed = phase in ("apply", "reopen")
+        data["pair"] = {
+            "matching_slots": [0, 18], "model": 2200080 if changed else 0,
+            "before_sha256": hashlib.sha256(b"synthetic-only").hexdigest(),
+            "settings_sha256": "a" * 64, "sale_sha256": ("c" if changed else "b") * 64,
+        }
+        if changed:
+            data["slots"][0]["sha256"] = "d" * 64
+            data["slots"][18]["sha256"] = "e" * 64
+        return data
+
+    def write(self, phase, data):
+        (self.proof / f"quickshop-pair-{phase}.json").write_text(json.dumps(data))
+        self.captured[phase] = data
+
+    def test_seven_distinct_observations_and_verified_readback(self):
+        require_quickshop_pair(self.proof, self.captured)
+        partial = {}
+        for phase in self.phases:
+            partial[phase] = self.captured[phase]
+            require_quickshop_pair(self.proof, partial, through=phase)
+            if phase != "restored":
+                with self.assertRaises(RuntimeError):
+                    require_quickshop_pair(self.proof, partial)
+        with self.assertRaises(RuntimeError):
+            require_quickshop_pair(self.proof, dict(reversed(list(partial.items()))))
+        (self.proof / "quickshop-pair-veto.json").unlink()
+        with self.assertRaises(RuntimeError):
+            require_quickshop_pair(self.proof, self.captured)
+
+    def test_reopened_buying_listing_cannot_be_replaced_by_a_selling_row(self):
+        for phase in self.phases:
+            self.write(phase, self.snapshot(phase) | {"sql_type": 1, "loaded_type": 1})
+            partial = {k: self.captured[k] for k in self.phases[:self.phases.index(phase) + 1]}
+            require_quickshop_pair(self.proof, partial, through=phase, side="BUYING")
+        for phase in self.phases:
+            valid = self.captured[phase]
+            for change in ({"sql_type": 0}, {"loaded_type": 0}, {"sql_type": 0, "loaded_type": 0},
+                           {"owner_offline": False}, {"loaded_type": True}):
+                self.write(phase, valid | change)
+                with self.subTest(phase=phase, change=change), self.assertRaises(RuntimeError):
+                    require_quickshop_pair(self.proof, self.captured, side="BUYING")
+                self.write(phase, valid)
+        with self.assertRaises(ValueError):
+            read_quickshop_snapshot(self.proof, "reopen", paired=True, side="OTHER")
+
+    def test_missing_or_changed_before_image_stops_transition(self):
+        for contents in (None, b"", b"other", b"x" * 131073):
+            if contents is None:
+                self.image.unlink()
+            else:
+                self.image.write_bytes(contents)
+            with self.subTest(size=len(contents) if contents is not None else None), self.assertRaises(RuntimeError):
+                require_quickshop_pair(self.proof, self.captured)
+
+    def test_stock_only_template_only_incomplete_rollback_and_metadata_loss_rejected(self):
+        for phase in self.phases:
+            for index in (0, 8, 13, 18, 26):
+                changed = self.snapshot(phase)
+                changed["slots"][index]["sha256"] = "f" * 64
+                if phase == "apply" and index in (0, 18):
+                    changed["slots"][index] = self.captured["prepare"]["slots"][index]
+                self.write(phase, changed)
+                with self.subTest(phase=phase, slot=index), self.assertRaises(RuntimeError):
+                    require_quickshop_pair(self.proof, self.captured)
+                self.write(phase, self.snapshot(phase))
+            changed = self.snapshot(phase)
+            changed["pair"]["sale_sha256"] = ("b" if phase in ("apply", "reopen") else "c") * 64
+            self.write(phase, changed)
+            with self.subTest(phase=phase), self.assertRaises(RuntimeError):
+                require_quickshop_pair(self.proof, self.captured)
+            self.write(phase, self.snapshot(phase))
+
+    def test_substitution_stale_proof_changed_terms_or_wrong_matcher_cannot_pass(self):
+        for key, value in (("matching_slots", [False, 18]), ("matching_slots", [0, 13]),
+                           ("model", 0), ("before_sha256", "a" * 64), ("settings_sha256", "e" * 64),
+                           ("sale_sha256", "f" * 64)):
+            changed = self.snapshot("reopen")
+            changed["pair"][key] = value
+            self.write("reopen", changed)
+            with self.subTest(field=key), self.assertRaises(RuntimeError):
+                require_quickshop_pair(self.proof, self.captured)
+        self.write("reopen", self.snapshot("reopen"))
+        self.write("restored", self.snapshot("restored") | {"loaded_id": 81, "sql_id": 81})
+        with self.assertRaises(RuntimeError):
+            require_quickshop_pair(self.proof, self.captured)
+
+    def test_pair_mode_rejects_wrong_inputs_before_creating_a_server(self):
+        import contextlib
+        import io
+        from scripts.resource_pack_doctor_probe import main
+        args = ["probe", "--core", "unused.jar", "--java-home", "unused", "--server-jar", "unused.jar",
+                "--work-dir", "unused-world", "--quickshop-transaction-only", "--quickshop-jar", str(self.image)]
+        for extra in ([], ["--quickshop-economy-dir", "unused"],
+                      ["--quickshop-economy-dir", "unused", "--quickshop-numeric-only"],
+                      ["--quickshop-economy-dir", "unused", "--quickshop-api-only"]):
+            with self.subTest(flags=extra), patch("sys.argv", args + extra), patch("pathlib.Path.mkdir") as mkdir:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    main()
+                self.assertEqual(2, caught.exception.code)
+                mkdir.assert_not_called()
 
 
 class CompletedBootLogTest(unittest.TestCase):
@@ -178,7 +542,7 @@ class CompletedProbeLogTest(unittest.TestCase):
                 with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
                     require_completed_probe_log(output, mode, strict=True)
 
-    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0):
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False, paired=False, third=False):
         """Execute the real nested stop body with a controlled, non-JVM process."""
         import ast
         from types import SimpleNamespace
@@ -193,12 +557,14 @@ class CompletedProbeLogTest(unittest.TestCase):
         namespace = {
             "Path": Path,
             "command": command,
-            "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh),
+            "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh,
+                                    quickshop_numeric_only=shop_numeric, quickshop_transaction_only=paired),
             "require_completed_probe_log": require_completed_probe_log,
+            "require_manual_pass_count": require_manual_pass_count,
         }
         exec(compile(function, probe.__file__, "exec"), namespace)
         with tempfile.TemporaryDirectory() as temporary:
-            log = (Path(temporary) / "console.log").open("w", encoding="utf-8")
+            log = (Path(temporary) / ("console-3.log" if third else "console.log")).open("w", encoding="utf-8")
             log.write(self.clean)
 
             def finish(*, timeout):
@@ -220,6 +586,13 @@ class CompletedProbeLogTest(unittest.TestCase):
             finally:
                 log.close()
 
+    def test_third_boot_rejects_a_late_extra_sweep_even_at_shutdown(self):
+        line = "[INFO] Resource-pack Doctor pass: 3 stacks scanned\n"
+        for shop in (False, True):
+            self.run_actual_stop(not shop, False, line * 2, shop_numeric=shop, third=True)
+            with self.assertRaisesRegex(RuntimeError, "manual Doctor passes"):
+                self.run_actual_stop(not shop, False, line * 3, shop_numeric=shop, third=True)
+
     def test_actual_stop_rejects_late_watchdog_and_poi_for_every_mode(self):
         failures = (
             "[14:28:28 ERROR]: [FoliaWatchdogThread] Tick region has not responded\n",
@@ -239,6 +612,12 @@ class CompletedProbeLogTest(unittest.TestCase):
     def test_actual_stop_keeps_nonzero_exit_refusal(self):
         with self.assertRaisesRegex(RuntimeError, "Server exited with 137"):
             self.run_actual_stop(False, False, "", exit_code=137)
+
+    def test_numeric_shop_rejects_shutdown_errors(self):
+        with self.assertRaisesRegex(RuntimeError, "completed-log"):
+            self.run_actual_stop(False, False, self.deliberate_policy_error, shop_numeric=True)
+        with self.assertRaisesRegex(RuntimeError, "completed-log"):
+            self.run_actual_stop(False, False, self.deliberate_policy_error, paired=True)
 
 
 class NativeProbeCompletionTest(unittest.TestCase):

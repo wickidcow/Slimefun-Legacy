@@ -25,6 +25,10 @@ else:
     import verify_v84_texture_bundle as textures
 
 REPOSITORY = "wickidcow/SFL_RP_Official"
+# The default Legacy sender uses releases/latest/download/SlimefunLegacyRP.zip.
+# This compatibility name belongs to the official pack release only.
+HOSTED_ALIAS = "SlimefunLegacyRP.zip"
+SOURCE_ASSETS = {**packs.NAMES, "hosted_alias": HOSTED_ALIAS}
 CORE = "Slimefun-Legacy4.1.84.jar"
 BUNDLE = "SF_Addons_1.21.11-26.3.zip"
 PIN_PATH = "compatibility/v84-pack-set.json"
@@ -66,8 +70,8 @@ def approved_source(manifest):
     require(positive(source["release_id"]) and re.fullmatch(r"[0-9a-f]{40}", str(source["source_commit"])),
             "Invalid exact official release or source commit")
     ids = source["asset_ids"]
-    require(isinstance(ids, dict) and set(ids) == set(packs.NAMES)
-            and all(positive(value) for value in ids.values()) and len(set(ids.values())) == 3,
+    require(isinstance(ids, dict) and set(ids) == set(SOURCE_ASSETS)
+            and all(positive(value) for value in ids.values()) and len(set(ids.values())) == len(SOURCE_ASSETS),
             "Missing or duplicate official pack asset IDs")
     return source
 
@@ -80,11 +84,11 @@ def verify_remote(manifest, source, release, tag_commit):
     assets = release.get("assets")
     require(isinstance(assets, list), "Missing official assets")
     selected = {}
-    for key, name in packs.NAMES.items():
+    for key, name in SOURCE_ASSETS.items():
         matches = [asset for asset in assets if asset.get("name") == name]
         require(len(matches) == 1, "Missing or duplicate official asset: " + name)
         row = matches[0]
-        pin = manifest["assets"][key]
+        pin = manifest["assets"]["java" if key == "hosted_alias" else key]
         require(row.get("id") == source["asset_ids"][key] and row.get("state") == "uploaded"
                 and row.get("size") == pin["size"] and row.get("digest") == "sha256:" + pin["sha256"],
                 "Official pack asset identity differs: " + name)
@@ -101,8 +105,11 @@ def api(path):
 
 def remote_receipt(manifest, source):
     repo, tag = source["repository"], source["release_tag"]
-    return verify_remote(manifest, source, api(f"repos/{repo}/releases/tags/{tag}"),
-                         api(f"repos/{repo}/commits/{tag}"))
+    commit = api(f"repos/{repo}/commits/{tag}")
+    tagged = verify_remote(manifest, source, api(f"repos/{repo}/releases/tags/{tag}"), commit)
+    latest = verify_remote(manifest, source, api(f"repos/{repo}/releases/latest"), commit)
+    require(tagged == latest, "Official latest and tagged pack assets differ")
+    return tagged
 
 
 def download(source, name, directory):
@@ -138,6 +145,11 @@ def stage(root: Path, dist: Path):
         for name in packs.NAMES.values():
             download(source, name, staged)
         paths = {key: staged / name for key, name in packs.NAMES.items()}
+        # Keep this extra download out of both the staged and final five-file layouts.
+        with tempfile.TemporaryDirectory(prefix=".v84-hosted-", dir=dist.parent) as hosted:
+            download(source, HOSTED_ALIAS, Path(hosted))
+            alias = packs.check_file(Path(hosted) / HOSTED_ALIAS, manifest["assets"]["java"])
+            require(alias == paths["java"].read_bytes(), "Hosted SlimefunLegacyRP.zip differs from Java v2")
         result = packs.verify(manifest, (root / "src/main/resources/item-models.yml").read_bytes(),
                               paths, release_dir=staged)
         java_pin = dict(manifest["assets"]["java"], release_tag=source["release_tag"], stability="stable")

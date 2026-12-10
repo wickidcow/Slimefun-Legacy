@@ -15,9 +15,17 @@ import zipfile
 if __package__:
     from . import verify_v84_hotbar_pets as hotbar
     from . import verify_v84_infernal_expansion as infernal
+    from . import verify_v84_geyser_pack_identity as identity
+    from . import verify_v84_ie2_routes as ie2_routes
+    from .verify_v84_archive_paths import verify_archive_paths
+    from .verify_v84_mapping_collisions import verify_mapping_collisions
 else:
     import verify_v84_hotbar_pets as hotbar
     import verify_v84_infernal_expansion as infernal
+    import verify_v84_geyser_pack_identity as identity
+    import verify_v84_ie2_routes as ie2_routes
+    from verify_v84_archive_paths import verify_archive_paths
+    from verify_v84_mapping_collisions import verify_mapping_collisions
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
          "geyser": "SlimefunLegacyRP_Geyser.zip"}
@@ -47,7 +55,9 @@ def unique_json(raw):
     return json.loads(raw, object_pairs_hook=pairs)
 
 
-def read_archive(archive):
+def read_archive(archive, *, portable=True):
+    if portable:
+        verify_archive_paths(archive)
     names = archive.namelist()
     require(len(names) == len(set(names)), "Duplicate ZIP member")
     for name in names:
@@ -94,6 +104,23 @@ def model_routes(value, target):
             yield from model_routes(child, target)
 
 
+def verify_sword_layers(archive, names):
+    carrier = "assets/minecraft/items/netherite_sword.json"
+    chosen = carrier
+    for layer in hotbar.LAYERS:
+        # Later overlays inherit the most recent applicable selector, not
+        # necessarily the root selector. Validate each effective version.
+        if layer + carrier in names:
+            chosen = layer + carrier
+        require(chosen in names, "Missing sword selector: " + chosen)
+        node = unique_json(archive.read(chosen))
+        routes = {number: list(model_routes(node, number)) for number in (*SWORDS.values(), HISTORICAL)}
+        require(all(len(rows) == 1 and isinstance(rows[0], dict) for rows in routes.values()),
+                "Missing or ambiguous sword model route: " + chosen)
+        require(routes[2302210] == routes[HISTORICAL] and routes[2302210] != routes[2201900],
+                "Java sword routes are not correctly separated: " + chosen)
+
+
 def verify_atlas_files(atlas, names):
     """Validate actual texture targets, not merely the existence of icon keys."""
     require(isinstance(atlas, dict), "Invalid Bedrock item atlas")
@@ -136,12 +163,7 @@ def verify(manifest, source, paths, release_dir=None):
         require({"pack.mcmeta", "pack.png"} <= names, "Incomplete Java pack")
         for layer in ("", "sfl_26_1_plus/"):
             require(layer + "assets/minecraft/items/player_head.json" in names, "Missing head compatibility layer")
-            carrier = "assets/minecraft/items/netherite_sword.json"
-            node = unique_json(archive.read(layer + carrier if layer + carrier in names else carrier))
-            routes = {number: list(model_routes(node, number)) for number in (*SWORDS.values(), HISTORICAL)}
-            require(all(len(rows) == 1 for rows in routes.values()), "Missing or ambiguous sword model route")
-            require(routes[2302210] == routes[HISTORICAL] and routes[2302210] != routes[2201900],
-                    "Java sword routes are not correctly separated")
+        verify_sword_layers(archive, names)
         hotbar.verify_java(models, archive)
         infernal.verify_java(models, archive)
     with zipfile.ZipFile(io.BytesIO(raws["geyser"])) as archive:
@@ -164,11 +186,14 @@ def verify(manifest, source, paths, release_dir=None):
                     pairs[key] = row["bedrock_options"]["icon"]
                     identifiers.add(identifier)
         require(len(pairs) == manifest["geyser_mapping_count"], "Unexpected Slimefun Bedrock mapping count")
+        mapping_identities = verify_mapping_collisions(archive)
+        require(mapping_identities["legacy_pairs"] == len(pairs), "Legacy mapping census differs")
         carrier = "minecraft:netherite_sword"
         require(pairs[(carrier, 2302210)] == pairs[(carrier, HISTORICAL)]
                 and pairs[(carrier, 2302210)] != pairs[(carrier, 2201900)], "Bedrock sword icon mismatch")
         mcpack = manifest["slimefun_mcpack"]
-        for name in sorted(n for n in names if n.endswith(".mcpack")):
+        for name in sorted(n for n in names if n.lower().endswith(".mcpack")
+                           or (n.startswith(identity.PACK_DIR) and n.lower().endswith(".zip"))):
             raw = archive.read(name)
             with zipfile.ZipFile(io.BytesIO(raw)) as nested:
                 nested_names = read_archive(nested)
@@ -180,6 +205,8 @@ def verify(manifest, source, paths, release_dir=None):
                     infernal.verify_bedrock(pairs, atlas, nested)
                     verify_atlas_files(atlas, nested_names)
         require(mcpack["path"] in names, "Missing Slimefun mcpack")
+        pack_identities = identity.verify_pack_identities(archive, mcpack["path"])
+    ie2_pair_count = None
     if release_dir is not None:
         require(manifest.get("status") == "VERIFIED" and set(manifest.get("review_evidence", {})) == REVIEW
                 and all(isinstance(x, str) and x.strip() for x in manifest["review_evidence"].values()),
@@ -194,10 +221,15 @@ def verify(manifest, source, paths, release_dir=None):
             path = release_dir / name
             require(path.is_file() and not path.is_symlink(), "Missing ordinary release archive")
             with zipfile.ZipFile(path) as archive:
-                read_archive(archive)
+                read_archive(archive, portable=False)
                 if name == core:
                     require(archive.read(MAP_NAME) == mapping, "Final JAR embedded map mismatch")
+        with zipfile.ZipFile(io.BytesIO(raws["java"])) as archive:
+            ie2_pair_count = ie2_routes.verify_current_pairs(archive, models, pairs)
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
+            "bedrock_pack_identities": pack_identities,
+            "bedrock_mapping_identities": mapping_identities,
+            "ie2_exact_pairs_per_layer": ie2_pair_count,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
             "scope": "static pack synchronization only; not client qualification"}
 

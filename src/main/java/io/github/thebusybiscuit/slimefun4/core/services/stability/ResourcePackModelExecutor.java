@@ -305,7 +305,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             Consumer<ItemStack> write,
             ItemDoctorReport report,
             String identity) {
-        ItemDoctorReport staged = new ItemDoctorReport(repair);
+        ItemDoctorReport staged = null;
         ItemStack original = null;
         ItemStack candidate = null;
         boolean attempted = false;
@@ -314,6 +314,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             if (!isNumericRefresh() || !owner.getAsBoolean()) return false;
             ItemStack live = read.get();
             if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
+            staged = new ItemDoctorReport(repair);
             original = live.clone();
             candidate = original.clone();
             if (!inspectItem(candidate, staged, identity)) return false;
@@ -348,7 +349,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             report.failure();
             Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an owned item.", failure);
         } finally {
-            report.mergeItemModels(staged, applied);
+            if (staged != null) report.mergeItemModels(staged, applied);
         }
         return applied;
     }

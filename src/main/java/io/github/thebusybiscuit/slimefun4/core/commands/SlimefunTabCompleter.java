@@ -182,7 +182,7 @@ class SlimefunTabCompleter implements TabCompleter {
                 return createReturnList(
                         List.of("status", "scan", "plan", "verify", "repair", "recovery", "backpacks"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && isResourcePackDoctor(args[1])) {
-                return createReturnList(List.of("status", "install", "uninstall", "refresh", "resume"), args[2]);
+                return createReturnList(List.of("status", "install", "uninstall", "refresh", "resume", "live", "off"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("item-models")) {
                 return createReturnList(
                         List.of("status", "scan", "repair", "remove-resourcepack-texture-ids", "enable-pack"), args[2]);
@@ -208,6 +208,11 @@ class SlimefunTabCompleter implements TabCompleter {
                 && args[1].equalsIgnoreCase("storage")
                 && (args[2].equalsIgnoreCase("backpacks") || args[2].equalsIgnoreCase("backpack"))) {
             return createReturnList(List.of("scan", "quarantine"), args[3]);
+        } else if (args.length == 4
+                && args[0].equalsIgnoreCase("doctor")
+                && isResourcePackDoctor(args[1])
+                && args[2].equalsIgnoreCase("live")) {
+            return createReturnList(List.of("confirm"), args[3]);
         } else if (args.length == 4
                 && args[0].equalsIgnoreCase("doctor")
                 && isResourcePackDoctor(args[1])

@@ -124,7 +124,7 @@ final class DoctorCommand extends SubCommand {
                         + Slimefun.getExternalIntegrationService().getActiveFailureCount()
                         + " &8| &7Observed: &e"
                         + Slimefun.getExternalIntegrationService().getObservedFailureCount());
-        send(sender, "&7Automatic item repair: " + (service.isEnabled() ? "&aEnabled" : "&cDisabled"));
+        send(sender, "&7Automatic English repair: " + (service.isAutomaticRepairEnabled() ? "&aOn" : "&cOff"));
         AddonDoctorService addonDoctors = new AddonDoctorService(plugin);
         send(
                 sender,

@@ -19,19 +19,90 @@ class StagePackSetTests(unittest.TestCase):
                        for index, (key, name) in enumerate(packs.NAMES.items())},
             "official_source": {"repository": gate.REPOSITORY, "release_tag": "v4.0.4",
                                 "release_id": 17, "source_commit": "a" * 40,
-                                "asset_ids": {"java": 11, "models": 12, "geyser": 13}},
+                                "asset_ids": {"java": 11, "models": 12, "geyser": 13, "hosted_alias": 14}},
         }
+        raw = packs.NAMES["java"].encode()
+        self.manifest["assets"]["java"].update(size=len(raw), sha256=packs.sha(raw))
         self.source = self.manifest["official_source"]
         self.release = {"id": 17, "tag_name": "v4.0.4", "draft": False, "prerelease": False,
                         "assets": [dict(pin, id=self.source["asset_ids"][key], state="uploaded",
                                         digest="sha256:" + pin["sha256"])
                                    for key, pin in self.manifest["assets"].items()]}
+        self.release["assets"].append(dict(self.release["assets"][0], id=14, name="SlimefunLegacyRP.zip"))
         self.commit = {"sha": "a" * 40}
+
+    @staticmethod
+    def fake_download(source, name, directory):
+        payload = packs.NAMES["java"] if name == "SlimefunLegacyRP.zip" else name
+        (directory / name).write_bytes(payload.encode())
 
     def test_exact_source_and_assets(self):
         self.assertEqual(self.source, gate.approved_source(self.manifest))
-        self.assertEqual(set(packs.NAMES), set(gate.verify_remote(
+        self.assertEqual({*packs.NAMES, "hosted_alias"}, set(gate.verify_remote(
             self.manifest, self.source, self.release, self.commit)))
+
+    def test_hosted_alias_pin_must_exist_and_be_distinct(self):
+        for value in (None, 0, True, 11):
+            candidate = copy.deepcopy(self.manifest)
+            ids = candidate["official_source"]["asset_ids"]
+            if value is None:
+                del ids["hosted_alias"]
+            else:
+                ids["hosted_alias"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "official pack asset IDs"):
+                gate.approved_source(candidate)
+
+    def test_hosted_alias_metadata_must_match_the_pinned_java_pack(self):
+        for changes in ({"name": "unrelated.zip"}, {"size": 1}, {"digest": "sha256:" + "1" * 64},
+                        {"id": 15}, {"state": "new"}):
+            release = copy.deepcopy(self.release)
+            release["assets"][-1].update(changes)
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "SlimefunLegacyRP.zip"):
+                gate.verify_remote(self.manifest, self.source, release, self.commit)
+        release = copy.deepcopy(self.release)
+        release["assets"].append(dict(release["assets"][-1], id=15))
+        with self.assertRaisesRegex(ValueError, "duplicate official asset"):
+            gate.verify_remote(self.manifest, self.source, release, self.commit)
+
+    def test_default_latest_route_must_resolve_the_reviewed_official_release(self):
+        repo = "repos/" + gate.REPOSITORY
+        docs = {repo + "/releases/tags/v4.0.4": self.release,
+                repo + "/commits/v4.0.4": self.commit, repo + "/releases/latest": self.release}
+        with patch.object(gate, "api", side_effect=docs.__getitem__):
+            gate.remote_receipt(self.manifest, self.source)
+            for stale in (dict(self.release, id=18, tag_name="v4.0.5"),
+                          dict(self.release, assets=self.release["assets"][:-1])):
+                docs[repo + "/releases/latest"] = stale
+                with self.subTest(id=stale["id"]), self.assertRaises(ValueError):
+                    gate.remote_receipt(self.manifest, self.source)
+
+    def test_stale_downloaded_alias_or_java_rejected_before_staging_any_pack(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            for name in (gate.CORE, gate.BUNDLE):
+                (dist / name).write_bytes(b"synthetic release input")
+            mapping = root / "src/main/resources/item-models.yml"
+            mapping.parent.mkdir(parents=True)
+            mapping.write_bytes(b"synthetic map")
+
+            for stale in ("SlimefunLegacyRP.zip", packs.NAMES["java"]):
+                def download(source, name, directory):
+                    if name == stale:
+                        (directory / name).write_bytes(b"stale prior Java pack")
+                    else:
+                        self.fake_download(source, name, directory)
+
+                with self.subTest(name=stale), patch.object(
+                        gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
+                        gate, "remote_receipt", return_value={}), patch.object(
+                        gate, "download", side_effect=download), patch.object(
+                        packs, "verify") as structural, patch.object(gate.textures, "verify"):
+                    with self.assertRaisesRegex(ValueError, "SlimefunLegacyRP.zip"):
+                        gate.stage(root, dist)
+                    structural.assert_not_called()
+                self.assertEqual({gate.CORE, gate.BUNDLE}, {p.name for p in dist.iterdir()})
 
     def test_pending_review_refuses_before_any_download(self):
         self.manifest["status"] = "STAGING"
@@ -77,11 +148,9 @@ class StagePackSetTests(unittest.TestCase):
             mapping = root / "src/main/resources/item-models.yml"
             mapping.parent.mkdir(parents=True)
             mapping.write_bytes(b"synthetic map")
-            def fake_download(source, name, directory):
-                (directory / name).write_bytes(name.encode())
             with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
                     gate, "remote_receipt", side_effect=[{"state": "before"}, {"state": "changed"}]), patch.object(
-                    gate, "download", side_effect=fake_download), patch.object(
+                    gate, "download", side_effect=self.fake_download), patch.object(
                     packs, "verify", return_value={"synthetic": True}) as structural, patch.object(
                     gate.textures, "verify") as texture:
                 with self.assertRaisesRegex(ValueError, "release changed"):
@@ -100,11 +169,9 @@ class StagePackSetTests(unittest.TestCase):
             mapping = root / "src/main/resources/item-models.yml"
             mapping.parent.mkdir(parents=True)
             mapping.write_bytes(b"synthetic map")
-            def fake_download(source, name, directory):
-                (directory / name).write_bytes(name.encode())
             with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
                     gate, "remote_receipt", return_value={"state": "same"}), patch.object(
-                    gate, "download", side_effect=fake_download), patch.object(
+                    gate, "download", side_effect=self.fake_download), patch.object(
                     packs, "verify", return_value={"synthetic": True}), patch.object(gate.textures, "verify"):
                 receipt = gate.stage(root, dist)
             self.assertEqual({"synthetic": True}, receipt["verification"])

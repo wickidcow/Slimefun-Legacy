@@ -41,7 +41,8 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
-        if (this.service.deferredExecutor() == null) {
+        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        if (expected == null) {
             return;
         }
         Player player = event.getPlayer();
@@ -49,11 +50,13 @@ final class ResourcePackDoctorListener implements Listener {
                 .runForLater(
                         (Entity) player,
                         () -> {
-                            if (player.isOnline()) {
+                            if (this.service.deferredExecutor() == expected && player.isOnline()) {
                                 this.inventory(
+                                        expected,
                                         (Inventory) player.getInventory(),
                                         "player:" + String.valueOf(player.getUniqueId()) + ":inventory");
                                 this.inventory(
+                                        expected,
                                         player.getEnderChest(),
                                         "player:" + String.valueOf(player.getUniqueId()) + ":ender-chest");
                             }
@@ -63,27 +66,22 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onOpen(InventoryOpenEvent event) {
-        if (this.service.deferredExecutor() == null) {
-            return;
-        }
-        Inventory opened = event.getInventory();
-        InventoryHolder holder = opened.getHolder();
         ResourcePackModelExecutor executor = this.service.deferredExecutor();
         if (executor == null) {
             return;
         }
+        Inventory opened = event.getInventory();
+        InventoryHolder holder = opened.getHolder();
         Runnable repair = () -> {
-            Object object;
-            if (holder instanceof PlayerBackpack) {
-                PlayerBackpack backpack = (PlayerBackpack) holder;
-                object = "backpack:" + String.valueOf(backpack.getUniqueId());
-            } else {
-                object = executor.inventoryIdentity(opened);
-            }
-            this.inventory(opened, (String) object);
+            if (this.service.deferredExecutor() != executor) return;
+            String identity = holder instanceof PlayerBackpack backpack
+                    ? "backpack:" + backpack.getUniqueId()
+                    : executor.inventoryIdentity(opened);
+            this.inventory(executor, opened, identity);
         };
         if (executor.isNumericRefresh() && holder instanceof BlockMenu menu && menu.getLocation() != null) {
             Slimefun.getSchedulerService().runAt(menu.getLocation(), () -> {
+                if (this.service.deferredExecutor() != executor) return;
                 var data = Slimefun.getDatabaseManager()
                         .getBlockDataController()
                         .getBlockDataFromCache(menu.getLocation());
@@ -101,22 +99,23 @@ final class ResourcePackDoctorListener implements Listener {
             Slimefun.getSchedulerService().runFor((Entity) event.getPlayer(), repair);
         }
         Slimefun.getSchedulerService().runFor((Entity) event.getPlayer(), () -> {
+            if (this.service.deferredExecutor() != executor) return;
             this.inventory(
+                    executor,
                     (Inventory) event.getPlayer().getInventory(),
                     "player:" + String.valueOf(event.getPlayer().getUniqueId()) + ":inventory");
-            ResourcePackModelExecutor currentExecutor = this.service.deferredExecutor();
-            if (currentExecutor == null) {
+            if (this.service.deferredExecutor() != executor) {
                 return;
             }
-            if (currentExecutor.isNumericRefresh()) {
+            if (executor.isNumericRefresh()) {
                 if (event.getPlayer() instanceof Player player) {
-                    currentExecutor.inspectNumericCursor(
-                            player, this.report, () -> this.service.deferredExecutor() == currentExecutor);
+                    executor.inspectNumericCursor(
+                            player, this.report, () -> this.service.deferredExecutor() == executor);
                 }
                 return;
             }
             ItemStack cursor = event.getPlayer().getItemOnCursor();
-            if (currentExecutor.inspectItem(
+            if (executor.inspectItem(
                     cursor,
                     this.report,
                     "player:" + String.valueOf(event.getPlayer().getUniqueId()) + ":cursor")) {
@@ -156,10 +155,18 @@ final class ResourcePackDoctorListener implements Listener {
             if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) {
                 return;
             }
+            if (expected.isNumericRefresh()) {
+                // Only live upgrade work uses the continuation. Capture positions, then
+                // read current block states on the owning region in each later slice.
+                var anchor = chunk.getBlock(0, 0, 0).getLocation();
+                visitChunkSlice(chunk, anchor, expected, chunk.getTileEntities(), 0, chunk.getEntities(), 0);
+                return;
+            }
             for (BlockState blockState : chunk.getTileEntities()) {
                 Inventory inventory = DoctorPhysicalInventoryAccess.getInventory(blockState);
                 if (inventory == null) continue;
                 this.inventory(
+                        expected,
                         inventory,
                         "block:" + String.valueOf(chunk.getWorld().getUID()) + ":" + blockState.getX() + ":"
                                 + blockState.getY() + ":" + blockState.getZ());
@@ -170,6 +177,47 @@ final class ResourcePackDoctorListener implements Listener {
                 }
             }
         });
+    }
+
+    private void visitChunkSlice(
+            Chunk chunk,
+            Location anchor,
+            ResourcePackModelExecutor expected,
+            BlockState[] tiles,
+            int tileIndex,
+            Entity[] entities,
+            int entityIndex) {
+        var scheduler = Slimefun.getSchedulerService();
+        if (this.service.deferredExecutor() != expected
+                || !scheduler.isOwnedByCurrentRegion(anchor)
+                || !chunk.isLoaded()) return;
+        for (int remaining = 4; remaining > 0; remaining--) {
+            if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) return;
+            if (tileIndex < tiles.length) {
+                BlockState state = tiles[tileIndex++].getBlock().getState();
+                Inventory inventory = DoctorPhysicalInventoryAccess.getInventory(state);
+                if (inventory != null) {
+                    this.inventory(
+                            expected,
+                            inventory,
+                            "block:" + chunk.getWorld().getUID() + ":" + state.getX() + ":" + state.getY() + ":"
+                                    + state.getZ());
+                }
+            } else if (entityIndex < entities.length) {
+                Entity entity = entities[entityIndex++];
+                if (entity instanceof ItemFrame || DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
+                    scheduler.runFor(entity, () -> inspectEntity(entity, expected));
+                }
+            } else {
+                return;
+            }
+        }
+        if (tileIndex < tiles.length || entityIndex < entities.length) {
+            int nextTile = tileIndex;
+            int nextEntity = entityIndex;
+            scheduler.runAtLater(
+                    anchor, () -> visitChunkSlice(chunk, anchor, expected, tiles, nextTile, entities, nextEntity), 1L);
+        }
     }
 
     // Entity storage can become available after the terrain's ChunkLoadEvent.
@@ -190,18 +238,19 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onSlimefunChunkLoad(SlimefunChunkDataLoadEvent event) {
-        if (this.service.deferredExecutor() != null) {
-            this.repairMenus(event.getChunkData(), 20);
+        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        if (expected != null) {
+            this.repairMenus(event.getChunkData(), 20, expected);
         }
     }
 
-    private void repairMenus(SlimefunChunkData chunk, int attempts) {
+    private void repairMenus(SlimefunChunkData chunk, int attempts, ResourcePackModelExecutor active) {
         Slimefun.getSchedulerService()
                 .runAtLater(
                         chunk.getChunk().getBlock(0, 0, 0).getLocation(),
                         () -> {
-                            ResourcePackModelExecutor active = this.service.deferredExecutor();
-                            if (active == null || !chunk.getChunk().isLoaded()) {
+                            if (this.service.deferredExecutor() != active
+                                    || !chunk.getChunk().isLoaded()) {
                                 return;
                             }
                             if (active.isNumericRefresh()) {
@@ -217,7 +266,7 @@ final class ResourcePackDoctorListener implements Listener {
                             for (SlimefunBlockData data : chunk.getAllBlockData()) {
                                 if (data.isDataLoaded()) continue;
                                 if (attempts > 0) {
-                                    this.repairMenus(chunk, attempts - 1);
+                                    this.repairMenus(chunk, attempts - 1, active);
                                 } else {
                                     this.plugin
                                             .getLogger()
@@ -233,13 +282,9 @@ final class ResourcePackDoctorListener implements Listener {
                                 if (menu == null
                                         || data.isPendingRemove()
                                         || controller.isInventoryMutationBlocked(data.getLocation())) continue;
-                                ResourcePackModelExecutor current = this.service.deferredExecutor();
-                                if (current == null) return;
-                                boolean changed =
-                                        this.inventory(menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
-                                // An owner-managed or unchanged numeric menu must not be saved by
-                                // this generic sweep. Its owning adapter controls its persistence.
-                                if (current.isNumericRefresh() && !changed) continue;
+                                if (this.service.deferredExecutor() != active) return;
+                                this.inventory(active, menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
+                                if (this.service.deferredExecutor() != active) return;
                                 controller.saveBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
                                     if (failure != null) {
                                         this.plugin
@@ -271,25 +316,32 @@ final class ResourcePackDoctorListener implements Listener {
         }
     }
 
-    private boolean inventory(Inventory inventory, String identity) {
-        InventoryHolder inventoryHolder;
-        ResourcePackModelExecutor executor = this.service.deferredExecutor();
-        boolean changed = executor != null && executor.inspectInventory(inventory, this.report, identity);
-        if (changed && (inventoryHolder = inventory.getHolder()) instanceof PlayerBackpack) {
-            PlayerBackpack backpack = (PlayerBackpack) inventoryHolder;
-            Slimefun.getDatabaseManager()
-                    .getProfileDataController()
-                    .saveBackpackInventoryAsync(backpack)
-                    .whenComplete((ignored, failure) -> {
-                        if (failure != null) {
-                            this.plugin
-                                    .getLogger()
-                                    .log(Level.WARNING, "Could not persist deferred backpack cleanup.", (Throwable)
-                                            failure);
-                        }
-                    });
+    private void inventory(ResourcePackModelExecutor expected, Inventory inventory, String identity) {
+        if (this.service.deferredExecutor() != expected) return;
+        if (!(inventory.getHolder() instanceof PlayerBackpack backpack)) {
+            expected.inspectInventory(inventory, this.report, identity);
+            return;
         }
-        return changed;
+        java.util.concurrent.CompletableFuture<Void> pending;
+        if (expected.isNumericRefresh()) {
+            pending = NumericInventorySave.inspect(
+                    this.report,
+                    staged -> expected.inspectInventory(inventory, staged, identity),
+                    () -> Slimefun.getDatabaseManager()
+                            .getProfileDataController()
+                            .saveBackpackInventoryAsync(backpack));
+        } else {
+            if (!expected.inspectInventory(inventory, this.report, identity)) return;
+            pending = Slimefun.getDatabaseManager().getProfileDataController().saveBackpackInventoryAsync(backpack);
+        }
+        if (pending != null) {
+            pending.whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    this.report.failure();
+                    this.plugin.getLogger().log(Level.WARNING, "Could not persist deferred backpack cleanup.", failure);
+                }
+            });
+        }
     }
 
     private void inspectEntity(Entity entity, ResourcePackModelExecutor expected) {
@@ -311,17 +363,17 @@ final class ResourcePackDoctorListener implements Listener {
         }
         Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
         if (inventory != null) {
-            this.inventory(inventory, "entity:" + String.valueOf(entity.getUniqueId()));
+            this.inventory(expected, inventory, "entity:" + String.valueOf(entity.getUniqueId()));
         } else if (entity instanceof Item) {
             Item dropped = (Item) entity;
-            ResourcePackModelExecutor executor = this.service.deferredExecutor();
-            if (executor != null && executor.isNumericRefresh()) {
-                executor.inspectNumericDropped(dropped, this.report, () -> this.service.deferredExecutor() == executor);
+            if (this.service.deferredExecutor() != expected) return;
+            if (expected.isNumericRefresh()) {
+                expected.inspectNumericDropped(dropped, this.report, () -> this.service.deferredExecutor() == expected);
                 return;
             }
             ItemStack item = dropped.getItemStack();
-            if (executor != null
-                    && executor.inspectItem(item, this.report, "entity:" + String.valueOf(dropped.getUniqueId()))) {
+            if (this.service.deferredExecutor() == expected
+                    && expected.inspectItem(item, this.report, "entity:" + String.valueOf(dropped.getUniqueId()))) {
                 dropped.setItemStack(item);
             }
         }

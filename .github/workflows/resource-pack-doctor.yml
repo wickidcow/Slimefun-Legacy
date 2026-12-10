@@ -28,6 +28,8 @@ on:
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
       - 'compatibility/resource-pack-doctor-runtimes.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'scripts/test_numeric_doctor_runtimes.py'
       - '.github/workflows/resource-pack-doctor.yml'
   push:
     branches: [master]
@@ -57,6 +59,8 @@ on:
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
       - 'compatibility/resource-pack-doctor-runtimes.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'scripts/test_numeric_doctor_runtimes.py'
       - '.github/workflows/resource-pack-doctor.yml'
   workflow_dispatch:
 
@@ -82,12 +86,12 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Verify Doctor and coverage report rejection controls
-        run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_probe_runner scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
+        run: python3 -m unittest scripts.test_numeric_doctor_runtimes scripts.test_resource_pack_doctor_probe scripts.test_identity_probe_runner scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
       - name: Read pinned runtime matrix
         id: matrix
         run: |
           echo "value=$(jq -c '{include:.runtimes}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
-          echo "numeric_value=$(jq -c '{include:[.runtimes[] | select(.label == "paper-26.3-145" or .label == "folia-26.3-30")]}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
+          echo "numeric_value=$(jq -c '{include:([.runtimes[] | select(.label == "paper-26.3-145" or .label == "folia-26.3-30")] + .additional_numeric_runtimes)}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
       - name: Build the exact core under test
         run: |
           set -euo pipefail
@@ -330,7 +334,7 @@ jobs:
     name: Numeric refresh and frames on ${{ matrix.label }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.numeric_matrix) }}
@@ -346,6 +350,7 @@ jobs:
           java-version: '25'
       - name: Download the same pinned server and reuse the compiled core
         env:
+          DOCTOR_SERVER_SIZE: ${{ matrix.size }}
           DOCTOR_SERVER_URL: ${{ matrix.url }}
           DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
         run: |
@@ -353,6 +358,10 @@ jobs:
           source scripts/runtime_download.sh
           runtime_download "$DOCTOR_SERVER_URL" candidate/server.jar
           printf '%s  candidate/server.jar\n' "$DOCTOR_SERVER_SHA256" | sha256sum --check --strict
+          if [[ -n "$DOCTOR_SERVER_SIZE" ]]; then
+            test "$(stat -c %s candidate/server.jar)" = "$DOCTOR_SERVER_SIZE"
+          fi
+          sha256sum candidate/Slimefun-Legacy-doctor.jar candidate/server.jar > candidate/runtime.sha256
       - name: Exercise numeric scan, confirmation, restart and deferred frame repair
         run: |
           set -euo pipefail
@@ -362,13 +371,53 @@ jobs:
             --java-home "$JAVA_HOME" \
             --work-dir "$RUNNER_TEMP/numeric-refresh" \
             --numeric-refresh-only ${{ matrix.folia && '--expect-folia' || '' }}
+          sha256sum -c --strict candidate/runtime.sha256
+      - name: Exercise fresh defaults separately on experimental 26.4 servers
+        if: matrix.experimental
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/fresh-defaults" --fresh-model-defaults-only
+          sha256sum -c --strict candidate/runtime.sha256
+      - name: Bind stopped evidence to the exact launcher and core
+        env:
+          DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
+          EXPERIMENTAL: ${{ matrix.experimental }}
+        run: |
+          set -euo pipefail
+          verify_doctor_run() {
+            local dir="$RUNNER_TEMP/$1" boots="$2" phases="$3"
+            cmp candidate/server.jar "$dir/server.jar"
+            cmp candidate/Slimefun-Legacy-doctor.jar "$dir/plugins/Slimefun.jar"
+            jq -e --arg server "$DOCTOR_SERVER_SHA256" \
+              --arg core "$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)" \
+              --argjson boots "$boots" --argjson phases "$phases" \
+              '.result == "PASS" and .boots == $boots and (.phases|length) == $phases
+               and .server_sha256 == $server and .core_sha256 == $core
+               and (if $boots == 3 then .mode == "numeric-refresh"
+                    and (.upgrade_window | keys) == ["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]
+                    else .initial_slimefun_state == "absent_or_empty" end)' \
+              "$dir/evidence.json"
+          }
+          verify_doctor_run numeric-refresh 3 10
+          if [[ "$EXPERIMENTAL" == true ]]; then
+            verify_doctor_run fresh-defaults 4 4
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: numeric-refresh-${{ matrix.label }}
           path: |
+            candidate/runtime.sha256
+            ${{ runner.temp }}/fresh-defaults/*.log
+            ${{ runner.temp }}/fresh-defaults/evidence.json
+            ${{ runner.temp }}/fresh-defaults/plugins/ResourcePackDoctorProbe/fresh-*.pass
             ${{ runner.temp }}/numeric-refresh/*.log
             ${{ runner.temp }}/numeric-refresh/PASS.txt
             ${{ runner.temp }}/numeric-refresh/evidence.json
             ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/upgrade-*.pass
           if-no-files-found: warn

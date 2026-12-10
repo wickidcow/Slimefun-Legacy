@@ -1,0 +1,44 @@
+"""Separate numeric repair probes from API, full-stack and connected-player qualification."""
+import json
+from pathlib import Path
+import subprocess
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+MATRIX = ROOT / "compatibility/resource-pack-doctor-runtimes.json"
+
+
+class NumericDoctorRuntimes(unittest.TestCase):
+    def test_exact_workflow_matrix_and_build_identities(self):
+        workflow = (ROOT / ".github/workflows/resource-pack-doctor.yml").read_text()
+        lines = [line for line in workflow.splitlines() if 'echo "numeric_value=' in line]
+        self.assertEqual(1, len(lines))
+        expression = lines[0].split("jq -c '", 1)[1].split("'", 1)[0]
+        included = json.loads(subprocess.check_output(["jq", "-c", expression, MATRIX]))["include"]
+        expected = ["paper-26.3-145", "folia-26.3-30", "paper-26.3-273",
+                    "paper-26.4-58-alpha", "purpur-26.4-2663-experimental"]
+        self.assertEqual(expected, [row["label"] for row in included])
+        for row in included:
+            self.assertEqual("25", row["java"])
+            self.assertEqual("26.4" in row["label"], row.get("experimental", False))
+            self.assertEqual(row["label"].startswith("folia-"), row.get("folia", False))
+            self.assertFalse(row.get("connected_players", False))
+        paper, purpur = included[-2:]
+        pin = json.loads((ROOT / "compatibility/paper-26.4-final-build58.json").read_text())
+        self.assertEqual((pin["sha256"], pin["url"], pin["launcher_bytes"]),
+                         (paper["sha256"], paper["url"], paper["size"]))
+        self.assertEqual("https://api.purpurmc.org/v2/purpur/26.4/2663/download", purpur["url"])
+        self.assertEqual("f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6", purpur["sha256"])
+        self.assertEqual(58414833, purpur["size"])
+        self.assertEqual("2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364", included[2]["sha256"])
+        self.assertEqual(f"https://fill-data.papermc.io/v1/objects/{included[2]['sha256']}/paper-26.3-273.jar",
+                         included[2]["url"])
+
+    def test_every_probe_keeps_stopped_receipts(self):
+        workflow = (ROOT / ".github/workflows/resource-pack-doctor.yml").read_text().split("  numeric-refresh:")[1]
+        for required in ("--numeric-refresh-only", "--fresh-model-defaults-only",
+                         "verify_doctor_run numeric-refresh 3 10", "verify_doctor_run fresh-defaults 4 4",
+                         ".server_sha256 == $server and .core_sha256 == $core", "if: always()",
+                         "/numeric-refresh/evidence.json", "/fresh-defaults/evidence.json",
+                         '["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]' ):
+            self.assertIn(required, workflow)

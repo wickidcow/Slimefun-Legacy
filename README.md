@@ -223,6 +223,25 @@ For existing translated servers, use:
 Always review the dry-run results before confirming a repair. Unknown IDs, malformed state, and ambiguous dynamic lore are reported and skipped rather than guessed.
 
 ---
+## Texture upgrades in v4.1.84 (development)
+
+**New server** — Install the matching pack if you want custom textures. New supported items receive their model numbers when created. Leave live repair off.
+
+**Existing server** — Back up the server and databases first. Keep your current model configuration so Doctor can identify custom values. Test the upgrade on an isolated copy. Changing artwork alone requires no item repair.
+
+| Command | When to use it |
+| --- | --- |
+| `/sf doctor rp refresh scan` | Preview eligible changes and review conflicts before maintenance. |
+| `/sf doctor rp refresh confirm` | Prepare the numeric mappings. Stop normally and restart for one repair pass. |
+| `/sf doctor rp status` | Check progress, live repair and the backup location. |
+| `/sf doctor rp resume` | Run another authorized pass after more items become available. |
+| `/sf doctor rp live confirm` | Optionally repair eligible deferred items on join or load for the current session. |
+| `/sf doctor rp off` | Stop new live repairs. Existing changes and backups remain. |
+
+A restart turns live repair off. Recheck with `refresh scan` and review any deferred storage. A successful pass cannot certify offline inventories or private shop and addon storage. See the [upgrade guide](docs/RESOURCE_PACK.md#v84-numeric-texture-refresh-pending-release-qualification).
+
+Automatic English name and lore repair is separate. Its four event options default to off in new configurations. Upgrades preserve saved options.
+
 ## 🛡️ Maintenance highlights
 
 Slimefun Legacy currently includes:

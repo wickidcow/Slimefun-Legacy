@@ -552,6 +552,7 @@ public final class ItemDoctorReport {
     }
 
     void mergeItemModels(ItemDoctorReport staged, boolean applied) {
+        this.inventories.addAndGet(staged.getInventories());
         this.scannedStacks.addAndGet(staged.getScannedStacks());
         this.slimefunStacks.addAndGet(staged.getSlimefunStacks());
         this.itemModelCandidates.addAndGet(staged.getItemModelCandidates());

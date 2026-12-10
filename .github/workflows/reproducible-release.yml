@@ -45,15 +45,8 @@ on:
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
       - 'compatibility/v84-texture-bundle.json'
-      - 'scripts/verify_v84_texture_bundle.py'
-      - 'scripts/test_verify_v84_texture_bundle.py'
       - 'compatibility/v84-pack-set.json'
-      - 'scripts/verify_v84_pack_set.py'
-      - 'scripts/verify_v84_hotbar_pets.py'
-      - 'scripts/verify_v84_infernal_expansion.py'
-      - 'scripts/test_verify_v84_pack_set.py'
-      - 'scripts/stage_v84_pack_set.py'
-      - 'scripts/test_stage_v84_pack_set.py'
+      - 'scripts/*_v84_*.py'
       - 'src/main/resources/item-models.yml'
       - 'scripts/published_storage_pair_lock.json'
       - 'scripts/stage_published_pair.py'
@@ -117,6 +110,11 @@ jobs:
           python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and tuple(map(int,v.split("."))) <= (4,1,84) else "New version requires a reviewed resource-pack contract")' "$VERSION"
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "OUTPUT_NAME=Slimefun-Legacy${VERSION}.jar" >> "$GITHUB_ENV"
+
+      - name: Test v84 pack staging, routes and rejection controls
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*_v84_*.py' -v
+          python3 -O -m unittest discover -s scripts -p 'test_*_v84_*.py' -v
 
       - name: Refuse unqualified v84 pack acceptance before expensive release builds
         if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'
@@ -445,8 +443,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set -v
-          python3 -O -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set -v
           python3 scripts/stage_v84_pack_set.py --root . --dist dist > build/release-verification/v84-pack-set.json
 
       - name: Retain reproducible Java 21 and byte-identity verification

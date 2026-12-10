@@ -52,6 +52,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * 方块数据控制器
@@ -1739,6 +1740,21 @@ public class BlockDataController extends ADataController {
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
         return saveBlockInventoryAsync(blockData, null);
+    }
+
+    /**
+     * Queue a Doctor menu save only for the current block generation. Fail if the owner
+     * retires before the queue finishes, including when the writer skipped this save.
+     * A successful queue completion can include a no-op. It provides neither a fresh
+     * database readback nor an exclusive reservation for a subsequent transfer.
+     */
+    @ApiStatus.Internal
+    public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        return saveBlockInventoryQueueReceiptAsync(blockData).thenAccept(receipt -> {
+            if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
+                throw new IllegalStateException("Inventory owner changed during Doctor save: " + receipt);
+            }
+        });
     }
 
     enum BlockInventoryQueueReceipt {

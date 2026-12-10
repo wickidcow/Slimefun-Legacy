@@ -4,7 +4,10 @@ on:
     paths:
       - '.github/workflows/paper-26.4-integrated-rc2.yml'
       - 'compatibility/paper-26.4-integrated-rc2.json'
+      - 'compatibility/paper-26.4-experimental-runtime.json'
       - 'compatibility/paper-26.4-final-build53.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'scripts/runtime_download.sh'
       - 'scripts/verify_paper_26_4_final_pin.py'
       - 'scripts/test_verify_paper_26_4_final_pin.py'
       - 'scripts/paper_26_4_runtime_smoke.py'
@@ -27,12 +30,14 @@ concurrency:
 
 jobs:
   rc2:
-    name: Exact integrated core / Paper 26.4 RC2 and final alpha build 53
+    name: Exact integrated core / Paper 26.4 RC2 and final alpha build 58
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '25'
@@ -79,10 +84,10 @@ jobs:
             --pin "$PIN" --launcher candidate/paper.jar --core candidate/Slimefun.jar \
             --work-dir "$RUNNER_TEMP/paper264-integrated-rc2"
           sha256sum --check --strict candidate/core.sha256
-      - name: Verify exact final Minecraft 26.4 build 53 inputs
+      - name: Verify exact final Minecraft 26.4 build 58 inputs
         run: |
           set -euo pipefail
-          PIN=compatibility/paper-26.4-final-build53.json
+          PIN=compatibility/paper-26.4-final-build58.json
           mkdir -p candidate/final
           source scripts/runtime_download.sh
           runtime_download 'https://fill.papermc.io/v3/projects/paper/versions/26.4/builds' candidate/final/builds.json
@@ -95,23 +100,23 @@ jobs:
       - name: Compile and test the exact final-version API against the same core source
         run: |
           set -euo pipefail
-          API="$(jq -er '.api_coordinate' compatibility/paper-26.4-final-build53.json)"
-          test "$API" = '26.4.build.53-alpha'
+          API="$(jq -er '.api_coordinate' compatibility/paper-26.4-final-build58.json)"
+          test "$API" = '26.4.build.58-alpha'
           printf '%s\n' "$API" > candidate/final/api-coordinate.txt
           python3 scripts/run_gradle_with_repository_retry.py --log candidate/final/api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
           sha256sum --check --strict candidate/core.sha256
       - name: Reuse the identical baseline core for two final-version alpha boots
         run: |
           set -euo pipefail
-          PIN=compatibility/paper-26.4-final-build53.json
+          PIN=compatibility/paper-26.4-final-build58.json
           printf '%s  candidate/final/paper.jar\n' "$(jq -er '.sha256' "$PIN")" | sha256sum --check --strict
           python3 scripts/paper_26_4_runtime_smoke.py \
             --pin "$PIN" --launcher candidate/final/paper.jar --core candidate/Slimefun.jar \
-            --work-dir "$RUNNER_TEMP/paper264-final-build53"
+            --work-dir "$RUNNER_TEMP/paper264-final-build58"
           sha256sum --check --strict candidate/core.sha256
       - name: Retain exact experimental scope and source evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: paper264-integrated-rc2-evidence
           path: |
@@ -125,9 +130,9 @@ jobs:
           if-no-files-found: warn
       - name: Retain separate final Minecraft 26.4 alpha evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: paper264-final-build53-evidence
+          name: paper264-final-build58-evidence
           path: |
             candidate/final/*.json
             candidate/final/*.log
@@ -135,7 +140,7 @@ jobs:
             candidate/maven-metadata.xml
             candidate/source.txt
             candidate/core.sha256
-            compatibility/paper-26.4-final-build53.json
-            ${{ runner.temp }}/paper264-final-build53/*.log
-            ${{ runner.temp }}/paper264-final-build53/evidence.json
+            compatibility/paper-26.4-final-build58.json
+            ${{ runner.temp }}/paper264-final-build58/*.log
+            ${{ runner.temp }}/paper264-final-build58/evidence.json
           if-no-files-found: warn

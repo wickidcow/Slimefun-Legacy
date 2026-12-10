@@ -243,20 +243,32 @@ ItemsAdder installation, historical production-world data, or the Folia/Purpur/m
 
 ## v84 numeric texture refresh (pending release qualification)
 
-The dedicated command for a server adopting the paired v84 numeric Java pack is:
+On a new server, leave live repair off. Slimefun assigns supported numeric models when it creates items.
+If you only changed the artwork, update the pack and reconnect before considering a repair.
 
-```
-/sf doctor resource-pack refresh scan
-/sf doctor resource-pack refresh confirm
-```
+For an existing server, make a complete backup of the server and databases. Use an isolated copy first.
+Keep the original `item-models.yml` so Doctor can recognize historical values and preserve custom mappings.
 
-Make a full server and database backup first. Keep the server in maintenance mode and use the exact
-`item-models.yml` bundled with the qualified core. Do not overwrite the current config before the scan:
-Doctor needs to distinguish existing custom mappings from recognized historical assignments. The
-scan makes no changes. Confirm journals the original mappings, stages the supported numeric mappings,
-and requires a normal restart. After the restart, the authorized pass resumes; use
-`/sf doctor resource-pack status` and `/sf doctor resource-pack resume` if necessary.
-Wait for database writes to finish, inspect conflicts and deferred counts, then verify with another scan.
+1. Run `/sf doctor rp refresh scan` to preview eligible changes. Check conflicts and deferred owners.
+2. During maintenance, run `/sf doctor rp refresh confirm` to journal the old mappings and prepare the update.
+3. Stop normally and restart. Doctor attempts one pass after registration. Check `/sf doctor rp status`
+   and the console, then repeat the read-only scan. The checkpoint and backup remain available.
+4. Run `/sf doctor rp resume` for another authorized pass if needed. An active numeric checkpoint
+   from an older development build also waits for this explicit command on later boots.
+
+### Temporary live repair
+
+When players or chunks return after the upgrade, `/sf doctor rp live confirm` enables eligible join,
+open, pickup, chunk, frame and supported storage callbacks for this server session. Wait for the first
+pass to finish. This switch does not start a new sweep. Use `/sf doctor rp off` to stop admitting live
+work. A normal restart also turns it off. Existing changes and backups remain. A pass already requested
+can finish independently. Disabling live repair cannot undo a migration.
+
+Numeric sweeps dispatch up to four top-level targets per tick, counting outstanding callbacks and saves
+against the limit. Lower `stability.item-doctor.inventories-per-tick` values still apply. Live chunk callbacks
+process up to four tile or entity entries per chunk slice. Large inventories, nested items, database work
+and backup writes have variable costs. Monitor tick times during upgrades and keep a large sweep in maintenance.
+The separate English repair settings under `stability.item-doctor` retain operator choices on upgrade.
 
 This operation is distinct from install/uninstall (which remove legacy numeric overrides).
 It preserves resource-pack delivery settings, changes only missing/recognized first numeric model
@@ -267,11 +279,11 @@ allowlist covers the 105 differing IE2 IDs from the supplied earlier numeric ref
 Infinity Sword alias `2305143` → `2302210` (106 entries total), not arbitrary IDs. Supreme Sword
 retains `2201900`; the paired Java/Bedrock selectors support both Infinity numbers with separate
 Supreme artwork. Existing custom values remain protected.
-Future join and chunk-load updates reuse the journaled storage traversal, including ordinary loaded
-inventories, persisted Slimefun inventories/backpacks, and supported nested containers. Offline players
-and unloaded vanilla chunks are deferred until loaded; unsupported addon-private storage, unresolved
-IDs, and conflicting models need separate review. This is not a full-world conversion guarantee.
-An updated core mapping or allowlist invalidates the saved refresh fingerprint until a new explicit operation.
+Offline players and unloaded vanilla storage can remain pending. Recheck after the next authorized
+pass or live repair window. Unsupported private storage, unresolved IDs and custom values need separate
+review. Changes to numeric mappings or historical aliases invalidate saved authorization. The corrected
+pack checksum comment preserves the same 2,596 rows and recognizes only the exact preceding map digest
+paired with the same aliases.
 The final v84 release must ship the matching numeric pack and map and pass native migration tests
 before these directions are promoted to production instructions.
 

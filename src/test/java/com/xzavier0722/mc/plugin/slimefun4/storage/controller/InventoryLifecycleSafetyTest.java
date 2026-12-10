@@ -778,6 +778,59 @@ class InventoryLifecycleSafetyTest {
     }
 
     @Test
+    void doctorSaveRejectsBothRetirementWindowsWithoutWritingTheReplacement() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var database = new CompletableFuture<Void>();
+        controller.inventoryCompletion = database;
+        var running = controller.saveCurrentBlockInventoryAsync(data);
+        assertFalse(running.isDone());
+        int submissions = controller.inventorySubmissions.size();
+        assertTrue(submissions > 0);
+        menu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var waiting = controller.saveCurrentBlockInventoryAsync(data);
+        assertFalse(waiting.isDone());
+
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        assertTrue(controller.saveCurrentBlockInventoryAsync(data).isCompletedExceptionally());
+        database.complete(null);
+        assertTrue(running.isCompletedExceptionally());
+        assertTrue(waiting.isCompletedExceptionally());
+        assertEquals(submissions, controller.inventorySubmissions.size());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+        assertNull(controller.saveBlockInventoryAsync(data).join());
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        assertNull(controller.saveCurrentBlockInventoryAsync(replacement).join());
+        int submitted = controller.inventorySubmissions.size();
+        assertNull(controller.saveCurrentBlockInventoryAsync(replacement).join());
+        assertEquals(submitted, controller.inventorySubmissions.size());
+    }
+
+    @Test
+    void doctorSavePropagatesWriterFailureAndPermitsDirtyRetry() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var failed = new IllegalStateException("controlled writer failure");
+        controller.inventoryCompletion = CompletableFuture.failedFuture(failed);
+        var save = controller.saveCurrentBlockInventoryAsync(data);
+        assertSame(
+                failed,
+                assertThrows(java.util.concurrent.CompletionException.class, save::join)
+                        .getCause());
+        assertTrue(menu.isDirty());
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        assertNull(controller.saveCurrentBlockInventoryAsync(data).join());
+        assertFalse(menu.isDirty());
+    }
+
+    @Test
     void exactQueueReceiptRetainsFailureAndCannotReleaseInternalBarrier() throws Exception {
         store.put(validBytes());
         controller.loadBlockData(data);

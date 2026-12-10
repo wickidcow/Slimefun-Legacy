@@ -84,7 +84,13 @@ public final class ResourcePackDoctorService {
                     ResourcePackOwnershipMode.parse(yaml.getString("ownership")),
                     phase,
                     new ResourcePackDoctorBackup(backup));
-            Slimefun.getSchedulerService().runLater(this::resumeAfterStartup, 40L);
+            Job pending = this.job;
+            if (resumeOnStartup(operation, phase)) {
+                Slimefun.getSchedulerService().runLater(() -> resumeAfterStartup(pending), 40L);
+            } else {
+                this.plugin.getLogger().info(
+                        "Numeric upgrade is idle. Live repair is OFF. Use /sf doctor rp status to review.");
+            }
         } catch (Exception | LinkageError failure) {
             this.plugin
                     .getLogger()
@@ -92,8 +98,18 @@ public final class ResourcePackDoctorService {
         }
     }
 
-    private void resumeAfterStartup() {
-        if (this.stopping || this.job == null) {
+    // A prepared upgrade needs the restart barrier exactly once. An old "active"
+    // refresh journal is a manual checkpoint, never consent to scan every boot.
+    static boolean resumeOnStartup(String operation, String phase) {
+        return switch (operation) {
+            case "refresh" -> phase.equals("prepared") || phase.equals("awaiting-restart");
+            case "install", "uninstall" -> true;
+            default -> false;
+        };
+    }
+
+    private synchronized void resumeAfterStartup(Job pending) {
+        if (this.stopping || this.job != pending) {
             return;
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -158,7 +174,7 @@ public final class ResourcePackDoctorService {
 
     public synchronized BeginResult resume(Consumer<SweepResult> completion) {
         if (this.job == null) {
-            return new BeginResult(false, "No saved install/uninstall operation exists.", null);
+            return new BeginResult(false, "No saved resource-pack operation exists.", null);
         }
         if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", this.backupPath());
@@ -236,7 +252,7 @@ public final class ResourcePackDoctorService {
     private BeginResult finishRefreshSetup(Consumer<SweepResult> completion) throws IOException {
         NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
         Path directory = this.job.backup().directory();
-        if (!plan.fingerprint().equals(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
+        if (!plan.matchesJournal(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
             throw new IOException("Numeric refresh policy changed; review and confirm a new scan.");
         }
         if (this.job.phase().equals("prepared")) {
@@ -255,13 +271,63 @@ public final class ResourcePackDoctorService {
             this.job = this.job.withPhase("active");
             this.saveState();
         }
-        this.activeNumericPlan = plan;
-        this.deferredExecutor = new ResourcePackModelExecutor(true, this.job.backup()::item,
-                new ItemModelEnableExecutor(true, plan));
-        if (!this.startSweep(true, completion)) {
-            return new BeginResult(false, "Refresh authorization saved; use resource-pack resume when Doctor is idle.", directory);
+        // Use a private executor for this pass. A sweep must not implicitly authorize
+        // join, pickup, chunk, frame, or addon ticker work, even while it runs.
+        ResourcePackModelExecutor pass = new ResourcePackModelExecutor(
+                true, this.job.backup()::item, new ItemModelEnableExecutor(true, plan));
+        if (!this.startSweep(true, pass, completion)) {
+            return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }
-        return new BeginResult(true, "Numeric texture refresh started. Future join/load refresh remains authorized.", directory);
+        return new BeginResult(true, "One numeric upgrade pass started. " + liveStatus(), directory);
+    }
+
+    /** Explicit upgrade window. Its authorization is never written to disk. */
+    public synchronized BeginResult enableLiveRefresh() {
+        Job current = this.job;
+        if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
+            return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
+        }
+        if (current == null || !current.operation().equals("refresh") || !current.phase().equals("active")
+                || current.backup().directory().equals(this.refreshRestartRequired)) {
+            return new BeginResult(false, "Complete refresh scan, confirmation and restart before live repair.", backupPath());
+        }
+        if (isNumericStorageRefreshActive()) {
+            return new BeginResult(true, liveStatus(), backupPath());
+        }
+        if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
+            return new BeginResult(false, "Wait until Slimefun item registration has finished.", backupPath());
+        }
+        try {
+            var plan = NumericPackRefreshPlan.load();
+            Path directory = current.backup().directory();
+            if (!plan.matchesJournal(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
+                return new BeginResult(false, "Numeric refresh policy changed. Review a new scan first.", directory);
+            }
+            var executor = new ResourcePackModelExecutor(
+                    true, current.backup()::item, new ItemModelEnableExecutor(true, plan));
+            this.activeNumericPlan = plan;
+            this.deferredExecutor = executor;
+            return new BeginResult(true, liveStatus(), directory);
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            this.plugin.getLogger().log(Level.WARNING, "Cannot authorize live upgrade repair.", failure);
+            return new BeginResult(false, "Live repair remains off. Check the log and saved backup.", backupPath());
+        }
+    }
+
+    public synchronized BeginResult disableLiveRefresh() {
+        if (this.job != null && !this.job.operation().equals("refresh")) {
+            return new BeginResult(false, "This switch controls numeric upgrades only. Pack delivery is unchanged.", backupPath());
+        }
+        this.deferredExecutor = null;
+        this.activeNumericPlan = null;
+        return new BeginResult(true, "Live upgrade repair OFF. Existing changes, backups and one-time passes are preserved.",
+                backupPath());
+    }
+
+    private String liveStatus() {
+        return isNumericStorageRefreshActive()
+                ? "Live upgrade repair ON until /sf doctor rp off or restart."
+                : "Live upgrade repair OFF. Use /sf doctor rp live confirm only for deferred upgrade items.";
     }
 
     /**
@@ -293,8 +359,12 @@ public final class ResourcePackDoctorService {
 
             // The common executor also checks the exact menu and owner policy.
             // Managed private groups are intentionally not modified here.
-            if (expected.inspectInventory(menu.toInventory(), report, "BLOCK_INVENTORY:" + data.getKey())) {
-                controller.saveBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
+            var pending = NumericInventorySave.inspect(
+                    report,
+                    staged -> expected.inspectInventory(menu.toInventory(), staged, "BLOCK_INVENTORY:" + data.getKey()),
+                    () -> controller.saveCurrentBlockInventoryAsync(data));
+            if (pending != null) {
+                pending.whenComplete((ignored, failure) -> {
                     if (failure != null) {
                         report.failure();
                         plugin.getLogger().log(Level.WARNING,
@@ -984,7 +1054,12 @@ public final class ResourcePackDoctorService {
     public String status() {
         Job current = this.job;
         if (current == null) {
-            return "No authorized install/uninstall cleanup." + (this.sweepActive.get() ? " (scan running)" : "");
+            return "Live upgrade repair OFF. No saved resource-pack operation."
+                    + (this.sweepActive.get() ? " (scan running)" : "");
+        }
+        if (current.operation().equals("refresh")) {
+            String phase = current.phase().equals("active") ? "checkpoint ready" : current.phase();
+            return "refresh: " + phase + (this.sweepActive.get() ? " (pass running). " : ". ") + liveStatus();
         }
         return current.operation() + ": " + current.phase() + (this.sweepActive.get() ? " (scan running)" : "")
                 + (this.deferredExecutor == null ? " (join/load cleanup paused)" : " (join/load cleanup active)");
@@ -1005,6 +1080,7 @@ public final class ResourcePackDoctorService {
     void shutdown() {
         this.stopping = true;
         this.deferredExecutor = null;
+        this.activeNumericPlan = null;
     }
 
     private String configuredSha1() {

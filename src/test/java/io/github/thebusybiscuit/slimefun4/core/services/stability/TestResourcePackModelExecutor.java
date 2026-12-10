@@ -739,6 +739,31 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void journalCompatibilityIsLimitedToTheProvenCommentOnlyCorrection() throws Exception {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        String previous = "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757";
+        String oldJava = "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee";
+        String javaPack = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
+        try (var source = Slimefun.class.getResourceAsStream("/item-models.yml")) {
+            String yaml = new String(source.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String restored = yaml.replace("# Java pack SHA-256: " + javaPack, "# Java pack SHA-256: " + oldJava);
+            Assertions.assertNotEquals(yaml, restored);
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(restored.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            Assertions.assertEquals(previous, java.util.HexFormat.of().formatHex(digest));
+        }
+        String saved = previous + plan.fingerprint().substring(64);
+        Assertions.assertTrue(plan.matchesJournal(plan.fingerprint()));
+        Assertions.assertTrue(plan.matchesJournal(saved));
+        Assertions.assertFalse(plan.matchesJournal(saved + "x"));
+        Assertions.assertFalse(plan.matchesJournal(previous + ":" + "0".repeat(64)));
+        Assertions.assertFalse(plan.matchesJournal("0".repeat(64) + saved.substring(64)));
+        var later = new NumericPackRefreshPlan(plan.targets(), plan.previous(), "1".repeat(64) + saved.substring(64));
+        Assertions.assertFalse(later.matchesJournal(saved));
+        Assertions.assertFalse(later.matchesJournal(plan.fingerprint()));
+    }
+
+    @Test
     void bundledNumericRefreshPlanPreservesHotbarPetMappingsAndCustomOverrides() throws IOException {
         NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
         Map<String, Integer> pets = Map.of(
@@ -1261,13 +1286,16 @@ class TestResourcePackModelExecutor {
             load.run();
             active.set(second);
             tasks.remove().run();
-            Mockito.verifyNoInteractions(first, second, frame);
+            // The chunk dispatcher selects its policy before enqueueing the entity.
+            if (chunkEvent) Mockito.verify(first).isNumericRefresh();
+            Mockito.verifyNoMoreInteractions(first);
+            Mockito.verifyNoInteractions(second, frame);
 
             // Work scheduled by the replacement job itself must still be delivered.
             load.run();
             tasks.remove().run();
             Mockito.verify(second).inspectFrame(Mockito.same(frame), Mockito.any(), Mockito.any());
-            Mockito.verifyNoInteractions(first);
+            Mockito.verifyNoMoreInteractions(first);
             Assertions.assertTrue(tasks.isEmpty());
             if (chunkEvent) {
                 listener.onChunkLoad(chunks);
@@ -1276,6 +1304,112 @@ class TestResourcePackModelExecutor {
                 Assertions.assertTrue(tasks.isEmpty());
                 Mockito.verify(chunk, Mockito.times(2)).getEntities();
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"off", "unload", "unowned", "continue"})
+    void numericChunkWorkIsSlicedAndRechecksTheCurrentJob(String action) {
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var active = Mockito.mock(ResourcePackModelExecutor.class);
+        Mockito.when(active.isNumericRefresh()).thenReturn(true);
+        Mockito.when(service.deferredExecutor()).thenReturn(active);
+        var tasks = new ArrayDeque<Runnable>();
+        var chunk = Mockito.mock(Chunk.class);
+        var block = Mockito.mock(Block.class);
+        var anchor = new Location(null, 0, 0, 0);
+        var state = Mockito.mock(BlockState.class);
+        Mockito.when(state.getBlock()).thenReturn(block);
+        Mockito.when(block.getState()).thenReturn(state);
+        Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
+        Mockito.when(block.getLocation()).thenReturn(anchor);
+        Mockito.when(chunk.isLoaded()).thenReturn(true);
+        Mockito.when(chunk.getTileEntities()).thenReturn(new BlockState[] {state, state, state, state, state});
+        Mockito.when(chunk.getEntities()).thenReturn(new Entity[0]);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(true);
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runAt(Mockito.eq(anchor), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runAtLater(Mockito.eq(anchor), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(queue);
+        var event = Mockito.mock(ChunkLoadEvent.class);
+        Mockito.when(event.getChunk()).thenReturn(chunk);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            listener.onChunkLoad(event);
+            tasks.remove().run();
+            Mockito.verify(block, Mockito.times(4)).getState();
+            Assertions.assertEquals(1, tasks.size());
+            if (action.equals("off")) Mockito.when(service.deferredExecutor()).thenReturn(null);
+            if (action.equals("unload")) Mockito.when(chunk.isLoaded()).thenReturn(false);
+            if (action.equals("unowned"))
+                Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(false);
+            tasks.remove().run();
+            Mockito.verify(block, Mockito.times(action.equals("continue") ? 5 : 4))
+                    .getState();
+            Assertions.assertTrue(tasks.isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void delayedPlayerWorkCannotBorrowReplacementJob(boolean opening) {
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var first = Mockito.mock(ResourcePackModelExecutor.class);
+        var second = Mockito.mock(ResourcePackModelExecutor.class);
+        var active = new AtomicReference<>(first);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var inventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        var ender = Mockito.mock(Inventory.class);
+        var opened = Mockito.mock(Inventory.class);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.getInventory()).thenReturn(inventory);
+        Mockito.when(player.getEnderChest()).thenReturn(ender);
+        Mockito.when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        Mockito.when(opened.getHolder()).thenReturn(player);
+        var join = Mockito.mock(org.bukkit.event.player.PlayerJoinEvent.class);
+        var open = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(join.getPlayer()).thenReturn(player);
+        Mockito.when(open.getPlayer()).thenReturn(player);
+        Mockito.when(open.getInventory()).thenReturn(opened);
+        var tasks = new ArrayDeque<Runnable>();
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runForLater(Mockito.same(player), Mockito.any(Runnable.class), Mockito.eq(20L)))
+                .thenAnswer(queue);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            Runnable submit = () -> {
+                if (opening) listener.onOpen(open);
+                else listener.onJoin(join);
+                Assertions.assertEquals(opening ? 2 : 1, tasks.size());
+            };
+            submit.run();
+            active.set(second);
+            Mockito.clearInvocations(first, second);
+            while (!tasks.isEmpty()) tasks.remove().run();
+            Mockito.verifyNoInteractions(first, second);
+            submit.run();
+            while (!tasks.isEmpty()) tasks.remove().run();
+            Mockito.verify(second).inspectInventory(Mockito.same(inventory), Mockito.any(), Mockito.anyString());
+            if (opening) {
+                Mockito.verify(second).inventoryIdentity(opened);
+            } else {
+                Mockito.verify(second).inspectInventory(Mockito.same(ender), Mockito.any(), Mockito.anyString());
+            }
+            Mockito.verifyNoInteractions(first);
         }
     }
 
