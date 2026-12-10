@@ -1,0 +1,148 @@
+name: Experimental Purpur 26.4 build 2663 on combined v84
+
+on:
+  push:
+    branches: ['exp/v84-purpur-264-2663-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_COMMIT: '360c4b083e3312b84c07a08c0ddb1298245d294d'
+  INPUT_RUN: '48534880038'
+  CORE_SHA256: '752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7'
+  CORE: candidate/Slimefun-Legacy-doctor.jar
+  PIN: f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+
+jobs:
+  diagnostic:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-doctor-test-input
+          github-token: ${{ github.token }}
+          run-id: ${{ env.INPUT_RUN }}
+          path: candidate
+      - name: Verify exact source and original hosted core
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = '784a30d11ac0a9d042a75c68c4a9d846515582da'
+          printf '%s  %s\n' "$CORE_SHA256" "$CORE" | sha256sum --check --strict
+          python3 scripts/verify_release_artifact.py "$CORE" --root .
+          printf 'source=%s\ntree=%s\ninput_run=%s\ncore_sha256=%s\n' \
+            "$SOURCE_COMMIT" "$(git rev-parse HEAD^{tree})" "$INPUT_RUN" "$CORE_SHA256" > candidate/source.txt
+          java -version 2>> candidate/source.txt
+      - name: Verify upstream experimental build metadata and exact Purpur bytes
+        id: verified
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          base=https://api.purpurmc.org/v2/purpur/26.4/2663
+          runtime_download "$base" candidate/purpur.json
+          runtime_download "$base/download" candidate/server.jar
+          jq -e '.project=="purpur" and .version=="26.4" and (.build|tonumber)==2663 and .result=="SUCCESS"
+                 and .metadata.type=="experimental" and .md5=="4be6f63d384e206d3995deb814ee454b"' candidate/purpur.json
+          test "$(stat -c %s candidate/server.jar)" = 58414833
+          echo '4be6f63d384e206d3995deb814ee454b  candidate/server.jar' | md5sum --check --strict
+          printf '%s  %s\n' "$PIN" candidate/server.jar "$CORE_SHA256" "$CORE" > candidate/verified.sha256
+          sha256sum --check --strict candidate/verified.sha256
+      - name: Numeric Doctor, frame and cargo persistence over three boots
+        run: |
+          set -euo pipefail
+          python3 -B scripts/resource_pack_doctor_probe.py --server-jar candidate/server.jar \
+            --core "$CORE" --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/numeric" --numeric-refresh-only
+      - name: Fresh install, restart, custom mapping and absent-file behavior
+        if: ${{ !cancelled() && steps.verified.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict candidate/verified.sha256
+          python3 -B scripts/resource_pack_doctor_probe.py --server-jar candidate/server.jar \
+            --core "$CORE" --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/defaults" --fresh-model-defaults-only
+      - name: Check closed logs, installed server and phase counts
+        if: ${{ !cancelled() && steps.verified.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict candidate/verified.sha256
+          for mode in numeric defaults; do
+            work="$RUNNER_TEMP/$mode"
+            if [[ $mode == numeric ]]; then boots=3; phases=10; else boots=4; phases=4; fi
+            jq -e --arg server "$PIN" --arg core "$CORE_SHA256" --argjson n "$boots" --argjson count "$phases" \
+              '.result=="PASS" and .boots==$n and (.phases|length)==$count and .server_sha256==$server and .core_sha256==$core' "$work/evidence.json"
+            for ((i=1;i<=boots;i++)); do
+              grep -F 'Loading Purpur 26.4-2663-' "$work/console-$i.log"
+              grep -F 'This server is running Purpur version 26.4-2663-' "$work/console-$i.log"
+              grep -F 'Stopping server' "$work/console-$i.log"
+            done
+            cmp candidate/server.jar "$work/server.jar"
+            cmp "$CORE" "$work/plugins/Slimefun.jar"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: purpur-264-2663-doctor
+          if-no-files-found: error
+          path: |
+            candidate/verified.sha256
+            candidate/source.txt
+            candidate/purpur.json
+            ${{ runner.temp }}/numeric/*.log
+            ${{ runner.temp }}/numeric/evidence.json
+            ${{ runner.temp }}/numeric/plugins/ResourcePackDoctorProbe/numeric-*.pass
+            ${{ runner.temp }}/defaults/*.log
+            ${{ runner.temp }}/defaults/evidence.json
+            ${{ runner.temp }}/defaults/*.yml
+            ${{ runner.temp }}/defaults/plugins/ResourcePackDoctorProbe/fresh-*.pass
+
+  provider:
+    runs-on: ubuntu-latest
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - name: Check the official WorldEdit project for actual 26.4 support
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts import prepare_worldedit_runtime as we
+          project=we.object_json(we.request_bytes(f"{we.API}/project/worldedit",1024*1024,allowed_host="api.modrinth.com"),"project")
+          pid=we.validate_project(project)
+          assert pid=="1u6JkXh5"
+          url=f"{we.API}/project/{pid}/version?game_versions=%5B%2226.4%22%5D"
+          raw=we.request_bytes(url,4*1024*1024,allowed_host="api.modrinth.com")
+          versions=we.object_json(raw,"versions")
+          Path("versions.json").write_bytes(raw)
+          assert isinstance(versions,list)
+          if any("26.4" in x["game_versions"] and we.BUKKIT_LOADERS.intersection(x["loaders"]) for x in versions):
+              ver, f, _, report = we.select_compatible_artifact(versions,pid,"26.4",True,None)
+              report.update(url=f["url"],channel=ver["version_type"],version_id=ver["id"],games=ver["game_versions"])
+          else:
+              report={"available":False,"project_id":pid,"version":"26.4"}
+          print(json.dumps(report))
+          Path("worldedit.json").write_text(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: worldedit-264-availability
+          path: |
+            versions.json
+            worldedit.json
+          if-no-files-found: error
