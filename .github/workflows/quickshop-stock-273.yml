@@ -1,0 +1,93 @@
+name: Doctor model refresh with Hikari-managed and matching ordinary stock
+
+on:
+  push:
+    branches: ['exp/v84-player-shop-model-273-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stock:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      PAPER_SHA: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+      CORE_SHA: 752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7
+      SHOP_SHA: ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '045153fbb0cd8b2db17c62ad5b70cd65eabc7494'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Verify test changes and run offline positive and negative cases
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = '088f3edc8986dda590196ba5fcc8624d6724db9f'
+          test "$(git show -s --format=%P HEAD)" = 'df0b58eb88dacc26413f50cae40104b7dbec8ee7'
+          python3 -B -m unittest scripts.test_resource_pack_doctor_probe
+          python3 -O -B -m unittest scripts.test_resource_pack_doctor_probe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-doctor-test-input
+          run-id: '48534880038'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify the combined JAR and published test dependencies
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          mkdir candidate/economy
+          runtime_download https://github.com/TheNewEconomy/VaultUnlocked/releases/download/2.21.0/VaultUnlocked-2.21.0.jar candidate/economy/VaultUnlocked.jar
+          runtime_download https://github.com/myth-MC/banco/releases/download/1.5.0/banco-modern-1.5.0.jar candidate/economy/banco.jar
+          runtime_download "https://fill-data.papermc.io/v1/objects/$PAPER_SHA/paper-26.3-273.jar" candidate/server.jar
+          runtime_download https://github.com/QuickShop-Community/QuickShop-Hikari/releases/download/6.3.0.4/QuickShop-Hikari-6.3.0.4.jar candidate/QuickShop-Hikari-6.3.0.4.jar
+          printf '%s  %s\n' "$CORE_SHA" candidate/Slimefun-Legacy-doctor.jar \
+            "$PAPER_SHA" candidate/server.jar "$SHOP_SHA" candidate/QuickShop-Hikari-6.3.0.4.jar > candidate/inputs.sha256
+          sha256sum --check --strict candidate/inputs.sha256
+          printf '%s  %s\n' \
+            4e9fcae67e4fc8253d8025fe82a31ae847b27fff680dcbb29c5af1f7ec9410d3 candidate/economy/VaultUnlocked.jar \
+            d4cbef102f5bb04f3bbfa4f7c339bf9220fad008f36e57c54bd06fce4eee12d2 candidate/economy/banco.jar >> candidate/inputs.sha256
+          sha256sum --check --strict candidate/inputs.sha256
+          python3 scripts/verify_quickshop_hikari_api.py --jar candidate/QuickShop-Hikari-6.3.0.4.jar
+      - name: Run production Doctor on both chests and inspect stock and SQL records
+        run: |
+          set -euo pipefail
+          python3 -B scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --quickshop-jar candidate/QuickShop-Hikari-6.3.0.4.jar \
+            --quickshop-numeric-only --quickshop-economy-dir candidate/economy \
+            --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/shop-numeric"
+          sha256sum --check --strict candidate/inputs.sha256
+          cat "$RUNNER_TEMP/shop-numeric/PASS.txt"
+          for boot in 1 2 3; do
+            file="$RUNNER_TEMP/shop-numeric/console-$boot.log"
+            grep -Fi 'Using economy system: banco' "$file"
+            grep -Fi 'Selected economy bridge: BuiltIn-VaultUnlocked' "$file"
+          done
+          jq -e --arg core "$CORE_SHA" --arg shop "$SHOP_SHA" --arg server "$PAPER_SHA" \
+            '.result == "PASS" and .boots == 3 and .mode == "quickshop-numeric-deferral"
+             and .core_sha256 == $core and .server_sha256 == $server and .quickshop_sha256 == $shop
+             and (.phases | length) == 7' "$RUNNER_TEMP/shop-numeric/evidence.json"
+      - name: Retain all stock observations and stopped logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quickshop-model-refresh-273-${{ github.run_id }}
+          if-no-files-found: error
+          path: |
+            candidate/inputs.sha256
+            ${{ runner.temp }}/shop-numeric/*.log
+            ${{ runner.temp }}/shop-numeric/PASS.txt
+            ${{ runner.temp }}/shop-numeric/plugins/ResourcePackDoctorProbe/quickshop-*.pass
+            ${{ runner.temp }}/shop-numeric/plugins/ResourcePackDoctorProbe/quickshop-*.json
+            ${{ runner.temp }}/shop-numeric/plugins/ResourcePackDoctorProbe/quickshop-*.txt
+            ${{ runner.temp }}/shop-numeric/evidence.json
