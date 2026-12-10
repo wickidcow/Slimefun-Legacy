@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.logging.Level;
@@ -602,6 +603,11 @@ public final class ItemDoctorService implements Listener {
                 Inventory inventory = DoctorPhysicalInventoryAccess.getInventory(state);
                 if (inventory != null) {
                     addInventory(inventory, null, null, state.getLocation());
+                } else if (traversalExecutor instanceof ResourcePackModelExecutor models
+                        && models.isNumericRefresh()
+                        && state instanceof InventoryHolder
+                        && DoctorPhysicalInventoryAccess.hasAttachedLootTable(state)) {
+                    report.itemModelReadinessDeferred("unopened physical loot container");
                 }
             }
             for (Entity entity : chunk.getEntities()) {
@@ -711,6 +717,16 @@ public final class ItemDoctorService implements Listener {
                 @Nullable Entity ownerEntity,
                 @Nullable Location ownerLocation,
                 @Nullable String identity) {
+            addInventory(inventory, saveAction, ownerEntity, ownerLocation, identity, null);
+        }
+
+        private void addInventory(
+                Inventory inventory,
+                @Nullable Supplier<CompletableFuture<Void>> saveAction,
+                @Nullable Entity ownerEntity,
+                @Nullable Location ownerLocation,
+                @Nullable String identity,
+                @Nullable BooleanSupplier openGuard) {
             if (inventory == null) {
                 return;
             }
@@ -718,13 +734,53 @@ public final class ItemDoctorService implements Listener {
             synchronized (map) {
                 InventoryTarget existing = this.inventoryTargets.get(inventory);
                 if (existing != null) {
+                    if (openGuard != null || existing.openGuard != null) {
+                        // Two references cannot authorize a shared backpack by merging
+                        // different viewers or save actions into a single visit.
+                        existing.openGuard = () -> false;
+                        report.itemModelOwnerDeferred(false);
+                        return;
+                    }
                     existing.merge(saveAction, ownerEntity, ownerLocation, identity);
                     return;
                 }
                 InventoryTarget target =
                         new InventoryTarget(inventory, saveAction, ownerEntity, ownerLocation, identity);
+                target.openGuard = openGuard;
                 this.inventoryTargets.put(inventory, target);
                 this.inventories.add(target);
+            }
+        }
+
+        private void queueOpenBackpack(Player player, Inventory opened) {
+            try {
+                var scheduler = Slimefun.getSchedulerService();
+                if (opened instanceof org.bukkit.inventory.DoubleChestInventory) return;
+                var target = DoctorOpenedInventoryAccess.capture(player, opened, scheduler);
+                if (target == null) {
+                    report.itemModelOwnerDeferred(false);
+                    return;
+                }
+                if (!(target.holder() instanceof PlayerBackpack backpack)) return;
+                var guard = target.numericGuard(
+                        player,
+                        scheduler,
+                        () -> Slimefun.getDatabaseManager().getBlockDataController(),
+                        () -> !aborted && !shuttingDown,
+                        report);
+                if (!guard.getAsBoolean()) return;
+                addInventory(
+                        opened,
+                        () -> Slimefun.getDatabaseManager()
+                                .getProfileDataController()
+                                .saveBackpackInventoryAsync(backpack),
+                        player,
+                        null,
+                        "backpack:" + backpack.getUniqueId(),
+                        guard);
+            } catch (RuntimeException | LinkageError failure) {
+                report.failure();
+                plugin.getLogger().log(Level.WARNING, "Could not inspect the open backpack owner.", failure);
             }
         }
 
@@ -758,7 +814,9 @@ public final class ItemDoctorService implements Listener {
                             addInventory(player.getEnderChest(), null, player, null);
                             if (traversalExecutor instanceof ResourcePackModelExecutor models) {
                                 Inventory opened = player.getOpenInventory().getTopInventory();
-                                if (opened.getHolder() instanceof PlayerBackpack backpack) {
+                                if (models.isNumericRefresh()) {
+                                    queueOpenBackpack(player, opened);
+                                } else if (opened.getHolder() instanceof PlayerBackpack backpack) {
                                     addInventory(
                                             opened,
                                             () -> Slimefun.getDatabaseManager()
@@ -934,6 +992,11 @@ public final class ItemDoctorService implements Listener {
                 Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
                 if (inventory != null) {
                     addInventory(inventory, null, entity, null);
+                } else if (traversalExecutor instanceof ResourcePackModelExecutor models
+                        && models.isNumericRefresh()
+                        && entity instanceof InventoryHolder
+                        && DoctorPhysicalInventoryAccess.hasAttachedLootTable(entity)) {
+                    report.itemModelReadinessDeferred("unopened entity loot inventory");
                 }
             } catch (RuntimeException ex) {
                 report.failure();
@@ -946,11 +1009,30 @@ public final class ItemDoctorService implements Listener {
                 inventoryTargets.remove(target.inventory());
             }
             try {
+                if (target.openGuard != null) {
+                    if (!target.openGuard.getAsBoolean()) return;
+                    var models = (ResourcePackModelExecutor) traversalExecutor;
+                    if (!report.isRepairMode()) {
+                        models.inspectInventory(target.inventory(), report, target.identity, target.openGuard);
+                        return;
+                    }
+                    var pending = NumericInventorySave.inspect(
+                            report,
+                            staged -> models.inspectInventory(
+                                    target.inventory(), staged, target.identity, target.openGuard),
+                            target.openGuard,
+                            target.saveAction());
+                    if (pending != null) awaitSave(pending, () -> {});
+                    return;
+                }
                 Entity ownerEntity = target.ownerEntity();
                 if (ownerEntity != null
                         && (!DoctorPhysicalInventoryAccess.canInspectEntity(
                                         ownerEntity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)
                                 || DoctorPhysicalInventoryAccess.hasAttachedLootTable(ownerEntity))) {
+                    if (traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh()) {
+                        report.itemModelReadinessDeferred("entity inventory unavailable or unopened");
+                    }
                     return;
                 }
                 Location owner = target.ownerLocation();
@@ -964,8 +1046,8 @@ public final class ItemDoctorService implements Listener {
                         report.itemModelReadinessDeferred("physical container unloaded or unowned");
                         return;
                     }
-                    if (target.nextSlot > 0
-                            || target.inventory().getHolder(false) instanceof org.bukkit.block.Container) {
+                    var current = owner.getBlock().getState(false);
+                    if (target.nextSlot > 0 || current instanceof org.bukkit.block.Container) {
                         target.nextSlot = numeric.inspectPhysicalSlice(
                                 target.inventory(),
                                 owner,
@@ -978,6 +1060,11 @@ public final class ItemDoctorService implements Listener {
                             // callback's pending count. Completion cannot race the handoff.
                             inventories.add(target);
                         }
+                        return;
+                    }
+                    Inventory backing = DoctorPhysicalInventoryAccess.getInventory(current);
+                    if (backing == null || !backing.equals(target.inventory())) {
+                        report.itemModelReadinessDeferred("physical inventory replaced or unavailable");
                         return;
                     }
                 }
@@ -1141,13 +1228,19 @@ public final class ItemDoctorService implements Listener {
             try {
                 if (backpack.isInvalid()) return;
                 report.backpackScanned();
-                if (report.isRepairMode()
-                        && traversalExecutor instanceof ResourcePackModelExecutor models
-                        && models.isNumericRefresh()) {
+                if (traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh()) {
+                    Inventory inventory = backpack.getInventory();
+                    var guard = DoctorOpenedInventoryAccess.maintenanceGuard(
+                            backpack, inventory, () -> !aborted && !shuttingDown, report);
+                    String identity = "backpack:" + backpack.getUniqueId();
+                    if (!report.isRepairMode()) {
+                        models.inspectInventory(inventory, report, identity, guard);
+                        return;
+                    }
                     var pending = NumericInventorySave.inspect(
                             report,
-                            staged -> models.inspectInventory(
-                                    backpack.getInventory(), staged, "backpack:" + backpack.getUniqueId()),
+                            staged -> models.inspectInventory(inventory, staged, identity, guard),
+                            guard,
                             () -> controller.saveBackpackInventoryAsync(backpack));
                     if (pending != null) {
                         saveStarted = true;
@@ -1287,6 +1380,7 @@ public final class ItemDoctorService implements Listener {
         private volatile Location ownerLocation;
         private volatile String identity;
         private int nextSlot;
+        private volatile BooleanSupplier openGuard;
 
         private InventoryTarget(
                 Inventory inventory,

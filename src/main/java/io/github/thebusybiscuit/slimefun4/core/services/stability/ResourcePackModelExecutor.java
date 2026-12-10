@@ -50,11 +50,18 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     }
 
     boolean inspectInventory(Inventory inventory, ItemDoctorReport report, String identity) {
+        return inspectInventory(inventory, report, identity, () -> true);
+    }
+
+    boolean inspectInventory(
+            Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
+        if (!authorized.getAsBoolean()) return false;
         if (isNumericRefresh()) {
             var cargo = NumericRefreshInventoryOwners.findCargoFilterOwner(inventory, identity);
-            if (cargo != null) return inspectCargoFilter(inventory, report, cargo);
-            if (!NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) return false;
-            return inspectNumericInventory(inventory, report, identity);
+            if (cargo != null) return inspectCargoFilter(inventory, report, cargo, authorized);
+            if (!authorized.getAsBoolean()
+                    || !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) return false;
+            return inspectNumericInventory(inventory, report, identity, authorized);
         }
         report.inventoryScanned();
         boolean changed = false;
@@ -71,7 +78,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
      * Numeric refresh publishes detached candidates only after a durable before-image,
      * owner revalidation and exact slot comparison. A rejected slot write is not a repair.
      */
-    private boolean inspectNumericInventory(Inventory inventory, ItemDoctorReport report, String identity) {
+    private boolean inspectNumericInventory(
+            Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
         report.inventoryScanned();
         // Latch the first observed loss of owner authorization for this inventory
         // visit. A later positive check must not resume a retired traversal.
@@ -80,7 +88,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
             @Override
             public boolean getAsBoolean() {
-                if (!lost && !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) {
+                if (!lost
+                        && (!authorized.getAsBoolean()
+                                || !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report))) {
                     lost = true;
                 }
                 return !lost;
@@ -219,66 +229,48 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private static final int[] CARGO_FILTER_SLOTS = {19, 20, 21, 28, 29, 30, 37, 38, 39};
 
     private boolean inspectCargoFilter(
-            Inventory inventory, ItemDoctorReport report, NumericRefreshInventoryOwners.CargoFilterOwner owner) {
+            Inventory inventory,
+            ItemDoctorReport report,
+            NumericRefreshInventoryOwners.CargoFilterOwner owner,
+            BooleanSupplier authorized) {
         String identity = "BLOCK_INVENTORY:" + owner.data().getKey();
         report.inventoryScanned();
         boolean changed = false;
-        boolean invalidated = false;
+        class FilterVisit implements BooleanSupplier {
+            private boolean lost;
+            private boolean invalidated;
+
+            @Override
+            public boolean getAsBoolean() {
+                if (lost) return false;
+                if (!authorized.getAsBoolean()) {
+                    lost = true;
+                } else if (!owner.stillOwns(inventory, identity)) {
+                    report.itemModelOwnerDeferred(false);
+                    lost = true;
+                }
+                return !lost;
+            }
+
+            void publish(int slot, ItemStack item) {
+                if (!invalidated) {
+                    // Evict all snapshots once, before the first owner-thread write.
+                    CargoNet.invalidateNumericFilterSnapshots(owner.data().getLocation());
+                    invalidated = true;
+                }
+                if (!getAsBoolean()) throw new IllegalStateException("Cargo filter owner retired");
+                owner.menu().replaceExistingItem(slot, item, false);
+            }
+        }
+        var visit = new FilterVisit();
         for (int slot : CARGO_FILTER_SLOTS) {
-            if (!owner.stillOwns(inventory, identity)) {
-                report.itemModelOwnerDeferred(false);
-                break;
-            }
-            ItemStack current = inventory.getItem(slot);
-            if (current == null || current.getType().isAir()) continue;
-            ItemStack before = current.clone();
-            ItemStack after = current.clone();
-            ItemDoctorReport staged = new ItemDoctorReport(repair);
-            // Prepare a detached stack, including the durable before-image;
-            // the generic matcher/metadata policy is unchanged.
-            boolean prepared = inspectItem(after, staged, identity + ":" + slot);
-            boolean applied = false;
-            boolean attempted = false;
-            try {
-                if (prepared) {
-                    if (!owner.stillOwns(inventory, identity)
-                            || !sameNumericSlot(before, inventory.getItem(slot))
-                            || before.getAmount() != after.getAmount()
-                            || before.getType() != after.getType()) {
-                        throw new IOException("Cargo filter changed before metadata publication");
-                    }
-                    if (!invalidated) {
-                        // Routing runs on the owning region. Evict old snapshots
-                        // before publication; an outstanding loader can only
-                        // complete into its discarded filter instance.
-                        CargoNet.invalidateNumericFilterSnapshots(owner.data().getLocation());
-                        invalidated = true;
-                    }
-                    attempted = true;
-                    owner.menu().replaceExistingItem(slot, after, false);
-                    if (!sameNumericSlot(after, inventory.getItem(slot))) {
-                        throw new IOException("Cargo filter rejected repaired metadata");
-                    }
-                    applied = true;
-                    changed = true;
-                }
-            } catch (IOException | RuntimeException | LinkageError failure) {
-                try {
-                    if (attempted
-                            && owner.stillOwns(inventory, identity)
-                            && sameNumericSlot(after, inventory.getItem(slot))) {
-                        owner.menu().replaceExistingItem(slot, before, false);
-                        if (!sameNumericSlot(before, inventory.getItem(slot))) {
-                            throw new IOException("Cargo filter restoration could not be verified");
-                        }
-                    }
-                } catch (IOException | RuntimeException | LinkageError rollback) {
-                    failure.addSuppressed(rollback);
-                }
-                report.failure();
-                Slimefun.logger().log(Level.WARNING, "Numeric refresh deferred a Cargo filter slot.", failure);
-            }
-            report.mergeItemModels(staged, applied);
+            if (!visit.getAsBoolean()) break;
+            changed |= inspectOwnedNumericStack(
+                    visit,
+                    () -> inventory.getItem(slot),
+                    item -> visit.publish(slot, item),
+                    report,
+                    identity + ":" + slot);
         }
         return changed;
     }
@@ -348,7 +340,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     /**
      * Detached preparation, durable journal, exact owner/slot revalidation and
-     * readback for numeric stacks without an Inventory slot. Never compensate
+     * readback for numeric stacks, including owner-controlled inventory slots. Never compensate
      * an unattempted write or overwrite a foreign replacement during recovery.
      */
     boolean inspectOwnedNumericStack(

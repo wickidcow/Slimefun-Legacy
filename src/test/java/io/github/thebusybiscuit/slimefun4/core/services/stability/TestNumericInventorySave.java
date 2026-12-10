@@ -70,6 +70,25 @@ class TestNumericInventorySave {
     }
 
     @Test
+    void revokedVisitCannotSaveOrCreditAnEarlierSlot() {
+        var report = new ItemDoctorReport(true);
+        var active = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var failed = NumericInventorySave.inspect(
+                report,
+                staged -> {
+                    boolean changed = visit(staged);
+                    active.set(false);
+                    return changed;
+                },
+                active::get,
+                () -> fail("lost owner cannot submit a save"));
+        assertTrue(failed.isCompletedExceptionally());
+        assertEquals(2, report.getItemModelCandidates());
+        assertEquals(0, report.getItemModelRepairs());
+        assertEquals(0, report.getRepairedStacks());
+    }
+
+    @Test
     void failedInspectionRetainsObservationsAndCannotClaimChanges() {
         var report = new ItemDoctorReport(true);
         assertThrows(

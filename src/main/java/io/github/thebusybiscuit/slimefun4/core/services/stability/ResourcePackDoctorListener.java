@@ -7,12 +7,15 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEv
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Iterator;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.block.BlockState;
+import org.bukkit.block.Container;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
@@ -28,7 +31,7 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 
-/** Deferred model cleanup exists only after a saved, explicit install/uninstall authorization. */
+/** Deferred model cleanup requires an authorized, active operation, including opt-in numeric live repair. */
 final class ResourcePackDoctorListener implements Listener {
     private final Slimefun plugin;
     private final ResourcePackDoctorService service;
@@ -70,33 +73,10 @@ final class ResourcePackDoctorListener implements Listener {
         if (executor == null) {
             return;
         }
-        Inventory opened = event.getInventory();
-        InventoryHolder holder = opened.getHolder();
-        Runnable repair = () -> {
-            if (this.service.deferredExecutor() != executor) return;
-            String identity = holder instanceof PlayerBackpack backpack
-                    ? "backpack:" + backpack.getUniqueId()
-                    : executor.inventoryIdentity(opened);
-            this.inventory(executor, opened, identity);
-        };
-        if (executor.isNumericRefresh() && holder instanceof BlockMenu menu && menu.getLocation() != null) {
-            Slimefun.getSchedulerService().runAt(menu.getLocation(), () -> {
-                if (this.service.deferredExecutor() != executor) return;
-                var data = Slimefun.getDatabaseManager()
-                        .getBlockDataController()
-                        .getBlockDataFromCache(menu.getLocation());
-                if (data != null && data.getBlockMenu() == menu && menu.toInventory() == opened) {
-                    this.service.repairReadyNumericMenu(data, executor, this.report);
-                }
-            });
-        } else if (holder instanceof Entity) {
-            Entity entity = (Entity) holder;
-            Slimefun.getSchedulerService().runFor(entity, repair);
-        } else if (opened.getLocation() != null) {
-            Slimefun.getSchedulerService().runAt(opened.getLocation(), repair);
-        } else if (holder instanceof PlayerBackpack
-                || !Slimefun.getSchedulerService().isFolia()) {
-            Slimefun.getSchedulerService().runFor((Entity) event.getPlayer(), repair);
+        if (executor.isNumericRefresh()) {
+            scheduleNumericOpen(event.getPlayer(), event.getInventory(), executor);
+        } else {
+            scheduleLegacyOpen(event, executor);
         }
         Slimefun.getSchedulerService().runFor((Entity) event.getPlayer(), () -> {
             if (this.service.deferredExecutor() != executor) return;
@@ -122,6 +102,112 @@ final class ResourcePackDoctorListener implements Listener {
                 event.getPlayer().setItemOnCursor(cursor);
             }
         });
+    }
+
+    private void scheduleLegacyOpen(InventoryOpenEvent event, ResourcePackModelExecutor executor) {
+        Inventory opened = event.getInventory();
+        InventoryHolder holder = opened.getHolder();
+        Runnable repair = () -> {
+            if (this.service.deferredExecutor() != executor) return;
+            String identity = holder instanceof PlayerBackpack backpack
+                    ? "backpack:" + backpack.getUniqueId()
+                    : executor.inventoryIdentity(opened);
+            this.inventory(executor, opened, identity);
+        };
+        if (holder instanceof Entity) {
+            Entity entity = (Entity) holder;
+            Slimefun.getSchedulerService().runFor(entity, repair);
+        } else if (opened.getLocation() != null) {
+            Slimefun.getSchedulerService().runAt(opened.getLocation(), repair);
+        } else if (holder instanceof PlayerBackpack
+                || !Slimefun.getSchedulerService().isFolia()) {
+            Slimefun.getSchedulerService().runFor((Entity) event.getPlayer(), repair);
+        }
+    }
+
+    private void scheduleNumericOpen(HumanEntity viewer, Inventory opened, ResourcePackModelExecutor executor) {
+        var scheduler = Slimefun.getSchedulerService();
+        var live = service.numericOpenReport();
+        try {
+            // A combined view is never a single stock owner. The chunk sweep handles
+            // physical halves separately, subject to the shop admission rules.
+            var target = opened instanceof org.bukkit.inventory.DoubleChestInventory
+                    ? null
+                    : DoctorOpenedInventoryAccess.capture(viewer, opened, scheduler);
+            if (target == null) {
+                live.itemModelOwnerDeferred(false);
+                return;
+            }
+            BooleanSupplier authorized = target.numericGuard(
+                    viewer,
+                    scheduler,
+                    () -> Slimefun.getDatabaseManager().getBlockDataController(),
+                    () -> service.deferredExecutor() == executor,
+                    live);
+            scheduler.runFor(
+                    viewer,
+                    () -> inspectNumericOpen(viewer, target, executor, authorized, live, 0),
+                    () -> live.itemModelOwnerDeferred(false));
+        } catch (RuntimeException | LinkageError failure) {
+            live.failure();
+            plugin.getLogger().log(Level.WARNING, "Could not capture an open numeric inventory.", failure);
+        }
+    }
+
+    private void inspectNumericOpen(
+            HumanEntity viewer,
+            DoctorOpenedInventoryAccess.Target target,
+            ResourcePackModelExecutor executor,
+            BooleanSupplier authorized,
+            ItemDoctorReport live,
+            int first) {
+        try {
+            if (!authorized.getAsBoolean()) return;
+            Inventory opened = target.opened();
+            if (target.holder() instanceof Container) {
+                int next = executor.inspectPhysicalSlice(
+                        opened, target.location(), live, first, authorized, System::nanoTime);
+                if (next > 0) {
+                    Slimefun.getSchedulerService()
+                            .runForLater(
+                                    viewer,
+                                    () -> inspectNumericOpen(viewer, target, executor, authorized, live, next),
+                                    () -> live.itemModelOwnerDeferred(false),
+                                    1L);
+                }
+            } else if (target.holder() instanceof BlockMenu menu) {
+                var data =
+                        Slimefun.getDatabaseManager().getBlockDataController().getBlockDataFromCache(target.location());
+                if (data != null && data.getBlockMenu() == menu) {
+                    service.repairReadyNumericMenu(data, executor, live, authorized);
+                } else {
+                    live.itemModelOwnerDeferred(false);
+                }
+            } else if (target.holder() instanceof PlayerBackpack backpack) {
+                var pending = NumericInventorySave.inspect(
+                        live,
+                        staged -> executor.inspectInventory(
+                                opened, staged, "backpack:" + backpack.getUniqueId(), authorized),
+                        authorized,
+                        () -> Slimefun.getDatabaseManager()
+                                .getProfileDataController()
+                                .saveBackpackInventoryAsync(backpack));
+                if (pending != null) {
+                    pending.whenComplete((ignored, failure) -> {
+                        if (failure != null) {
+                            live.failure();
+                            plugin.getLogger()
+                                    .log(Level.WARNING, "Could not persist an open numeric backpack.", failure);
+                        }
+                    });
+                }
+            } else if (target.holder() instanceof Entity) {
+                executor.inspectInventory(opened, live, executor.inventoryIdentity(opened), authorized);
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            live.failure();
+            plugin.getLogger().log(Level.WARNING, "Could not finish an open numeric inventory.", failure);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -353,22 +439,17 @@ final class ResourcePackDoctorListener implements Listener {
 
     private void inventory(ResourcePackModelExecutor expected, Inventory inventory, String identity) {
         if (this.service.deferredExecutor() != expected) return;
+        if (expected.isNumericRefresh()) {
+            // Open backpacks have their own guarded persistence path above.
+            expected.inspectInventory(inventory, this.report, identity, () -> service.deferredExecutor() == expected);
+            return;
+        }
         if (!(inventory.getHolder() instanceof PlayerBackpack backpack)) {
             expected.inspectInventory(inventory, this.report, identity);
             return;
         }
-        java.util.concurrent.CompletableFuture<Void> pending;
-        if (expected.isNumericRefresh()) {
-            pending = NumericInventorySave.inspect(
-                    this.report,
-                    staged -> expected.inspectInventory(inventory, staged, identity),
-                    () -> Slimefun.getDatabaseManager()
-                            .getProfileDataController()
-                            .saveBackpackInventoryAsync(backpack));
-        } else {
-            if (!expected.inspectInventory(inventory, this.report, identity)) return;
-            pending = Slimefun.getDatabaseManager().getProfileDataController().saveBackpackInventoryAsync(backpack);
-        }
+        if (!expected.inspectInventory(inventory, this.report, identity)) return;
+        var pending = Slimefun.getDatabaseManager().getProfileDataController().saveBackpackInventoryAsync(backpack);
         if (pending != null) {
             pending.whenComplete((ignored, failure) -> {
                 if (failure != null) {

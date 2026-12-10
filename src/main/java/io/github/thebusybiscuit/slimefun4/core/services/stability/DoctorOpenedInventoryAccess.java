@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
@@ -84,6 +85,38 @@ final class DoctorOpenedInventoryAccess {
         return new Target(opened, holder, location == null ? null : location.clone(), type, left, right);
     }
 
+    // Paper maintenance loads can return a cached gameplay instance. A viewed
+    // backpack belongs to its viewer path, even when the database also lists it.
+    // Folia calls this only inside runWhileMaintenanceBackpackOwned.
+    static BooleanSupplier maintenanceGuard(
+            PlayerBackpack backpack, Inventory inventory, BooleanSupplier active, ItemDoctorReport report) {
+        return latch(
+                () -> active.getAsBoolean()
+                        && !backpack.isInvalid()
+                        && backpack.getInventory() == inventory
+                        && inventory.getViewers().isEmpty(),
+                report);
+    }
+
+    private static BooleanSupplier latch(BooleanSupplier authorized, ItemDoctorReport report) {
+        return new BooleanSupplier() {
+            private boolean lost;
+
+            @Override
+            public boolean getAsBoolean() {
+                if (lost) return false;
+                try {
+                    if (authorized.getAsBoolean()) return true;
+                } catch (RuntimeException | LinkageError failure) {
+                    report.failure();
+                }
+                lost = true;
+                report.itemModelOwnerDeferred(false);
+                return false;
+            }
+        };
+    }
+
     record Target(
             Inventory opened,
             InventoryHolder holder,
@@ -91,6 +124,39 @@ final class DoctorOpenedInventoryAccess {
             Material type,
             PhysicalInventory left,
             PhysicalInventory right) {
+        /**
+         * A menu's holder alone does not identify its storage. Numeric updates
+         * require a current backing inventory even on the Paper main thread.
+         * Combined chests are visited by physical half during chunk traversal.
+         */
+        boolean canRepairNumeric(
+                HumanEntity player, SlimefunScheduler scheduler, Supplier<BlockDataController> controllers) {
+            if (!(holder instanceof BlockMenu
+                            || holder instanceof PlayerBackpack
+                            || holder instanceof Entity
+                            || holder instanceof Container)
+                    || opened instanceof DoubleChestInventory
+                    || !isPlayerAvailable(player, scheduler)
+                    || !canRepair(player, scheduler, controllers)) {
+                return false;
+            }
+            if (holder instanceof PlayerBackpack && !scheduler.isFolia()) {
+                var viewers = opened.getViewers();
+                return viewers.size() == 1 && viewers.getFirst() == player;
+            }
+            return true;
+        }
+
+        // A temporary refusal retires the whole visit, including later slices.
+        BooleanSupplier numericGuard(
+                HumanEntity player,
+                SlimefunScheduler scheduler,
+                Supplier<BlockDataController> controllers,
+                BooleanSupplier active,
+                ItemDoctorReport report) {
+            return latch(() -> active.getAsBoolean() && canRepairNumeric(player, scheduler, controllers), report);
+        }
+
         boolean canRepair(HumanEntity player, SlimefunScheduler scheduler, Supplier<BlockDataController> controllers) {
             // Entity tasks follow the player after a teleport. The inventory from
             // the old event must not follow into another region or closed view.

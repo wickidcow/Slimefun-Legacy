@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
@@ -38,6 +39,7 @@ public final class ResourcePackDoctorService {
     private final ItemDoctorService doctor;
     private final AtomicBoolean sweepActive = new AtomicBoolean();
     private final ItemDoctorReport numericPostLoadReport = new ItemDoctorReport(true);
+    private final ItemDoctorReport numericOpens = new ItemDoctorReport(true);
     private volatile ResourcePackModelExecutor deferredExecutor;
     private volatile Job job;
     private volatile boolean stopping;
@@ -344,14 +346,24 @@ public final class ResourcePackDoctorService {
 
     /** Shared by completed-load, inventory-open and chunk continuation on the owner region. */
     void repairReadyNumericMenu(SlimefunBlockData data, ResourcePackModelExecutor expected, ItemDoctorReport report) {
-        if (expected != deferredExecutor() || !expected.isNumericRefresh()) return;
+        repairReadyNumericMenu(data, expected, report, () -> expected == deferredExecutor());
+    }
+
+    void repairReadyNumericMenu(
+            SlimefunBlockData data,
+            ResourcePackModelExecutor expected,
+            ItemDoctorReport report,
+            BooleanSupplier authorized) {
+        if (expected != deferredExecutor() || !expected.isNumericRefresh() || !authorized.getAsBoolean()) return;
         try {
             Location location = data.getLocation();
             var scheduler = Slimefun.getSchedulerService();
-            if (location.getWorld() == null || !scheduler.isOwnedByCurrentRegion(location)
+            if (location.getWorld() == null
+                    || !scheduler.isOwnedByCurrentRegion(location)
                     || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) return;
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
-            if (!data.isDataLoaded() || data.isPendingRemove()
+            if (!data.isDataLoaded()
+                    || data.isPendingRemove()
                     || controller.isInventoryMutationBlocked(location)
                     || controller.getBlockDataFromCache(location) != data) return;
             var menu = data.getBlockMenu();
@@ -361,14 +373,16 @@ public final class ResourcePackDoctorService {
             // Managed private groups are intentionally not modified here.
             var pending = NumericInventorySave.inspect(
                     report,
-                    staged -> expected.inspectInventory(menu.toInventory(), staged, "BLOCK_INVENTORY:" + data.getKey()),
+                    staged -> expected.inspectInventory(
+                            menu.toInventory(), staged, "BLOCK_INVENTORY:" + data.getKey(), authorized),
+                    authorized,
                     () -> controller.saveCurrentBlockInventoryAsync(data));
             if (pending != null) {
                 pending.whenComplete((ignored, failure) -> {
                     if (failure != null) {
                         report.failure();
-                        plugin.getLogger().log(Level.WARNING,
-                                "Could not persist deferred numeric menu refresh.", failure);
+                        plugin.getLogger()
+                                .log(Level.WARNING, "Could not persist deferred numeric menu refresh.", failure);
                     }
                 });
             }
@@ -1051,6 +1065,17 @@ public final class ResourcePackDoctorService {
         report.recordVerifiedItemModelRepairs(models, stacks);
     }
 
+    ItemDoctorReport numericOpenReport() {
+        return numericOpens;
+    }
+
+    private String numericOpenStatus() {
+        return " Live top inventories since startup (events): managed "
+                + numericOpens.getItemModelManagedOwnerDeferrals() + ", unresolved "
+                + numericOpens.getItemModelUnresolvedOwnerDeferrals() + ", not ready "
+                + numericOpens.getItemModelReadinessDeferrals() + ", failures " + numericOpens.getFailures() + ".";
+    }
+
     public String status() {
         Job current = this.job;
         if (current == null) {
@@ -1059,7 +1084,8 @@ public final class ResourcePackDoctorService {
         }
         if (current.operation().equals("refresh")) {
             String phase = current.phase().equals("active") ? "checkpoint ready" : current.phase();
-            return "refresh: " + phase + (this.sweepActive.get() ? " (pass running). " : ". ") + liveStatus();
+            return "refresh: " + phase + (this.sweepActive.get() ? " (pass running). " : ". ") + liveStatus()
+                    + numericOpenStatus();
         }
         return current.operation() + ": " + current.phase() + (this.sweepActive.get() ? " (scan running)" : "")
                 + (this.deferredExecutor == null ? " (join/load cleanup paused)" : " (join/load cleanup active)");
