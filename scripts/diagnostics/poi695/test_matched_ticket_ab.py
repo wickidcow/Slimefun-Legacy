@@ -41,10 +41,11 @@ class PairedChecks(unittest.TestCase):
             LOGGER + "READY", START + "Done (2s)!",
             LOGGER + f"BEGIN {mode} world={WORLD} seed=-5989838413632257055",
             LOGGER + "FIRST 256,256",
-            LOGGER + ("ADD true" if mode == "ticket" else "SECOND 256,256"),
+            LOGGER + ("SECOND 256,256" if mode == "lookup" else "ADD true"),
+            *([LOGGER + "RELEASE true"] if mode == "release" else []),
             LOGGER + "PASS " + mode, START + "[Server] POI695_ACK_" + mode.upper(),
             START + "Stopping server",
-            LOGGER + ("REMOVE true" if mode == "ticket" else "NO_PLUGIN_TICKET"), ""])
+            LOGGER + {"lookup": "NO_PLUGIN_TICKET", "ticket": "REMOVE true", "release": "DISABLED_RELEASED"}[mode], ""])
 
     def receipt(self, mode, raw):
         log = self.work / (mode + ".console.log")
@@ -55,9 +56,41 @@ class PairedChecks(unittest.TestCase):
         row = {**self.receipt(mode, raw), **changes}
         pair.audit(self.work, row, self.names, self.pins, WORLD)
 
-    def test_both_clean(self):
+    def test_all_clean(self):
         for mode in pair.MODES:
             self.check(mode, self.console(mode))
+
+    def test_candidate_requires_both_pins_and_only_changes_one_plugin(self):
+        original = self.pins[pair.CORE_NAME]
+        meta = {"core_sha256": original, "jar_hashes": self.pins}
+        candidate = self.root / "new.jar"
+        candidate.write_bytes(b"new core")
+        with self.assertRaisesRegex(RuntimeError, "source core"):
+            pair.stage_core(self.work, meta, candidate)
+        with patch.object(pair.full, "ORIGINAL_CORE_SHA", original):
+            with self.assertRaisesRegex(RuntimeError, "wrong candidate"):
+                pair.stage_core(self.work, meta, candidate)
+            self.assertEqual(self.pins, pair.stage_core(self.work, meta, None)["jar_hashes"])
+            with patch.object(pair, "CANDIDATE", pair.paper.sha(candidate)):
+                actual = pair.stage_core(self.work, meta, candidate)
+                self.assertEqual(original, actual["input_core_sha256"])
+                self.assertEqual(original, self.pins[pair.CORE_NAME])
+                self.assertEqual(pair.CANDIDATE, actual["core_sha256"])
+                self.assertEqual({**self.pins, pair.CORE_NAME: pair.CANDIDATE}, actual["jar_hashes"])
+                pair.verify_jars(self.work, actual["jar_hashes"])
+
+    def test_release_must_be_successful_once_before_pass(self):
+        raw = self.console("release")
+        for old, change in [("ADD true", "ADD false"), ("RELEASE true", "RELEASE false"),
+                            ("RELEASE true", "RELEASE true\n" + LOGGER + "RELEASE true"),
+                            ("DISABLED_RELEASED", "REMOVE true"), ("DISABLED_RELEASED", "NO_PLUGIN_TICKET")]:
+            with self.subTest(old=old, change=change), self.assertRaises(RuntimeError):
+                self.check("release", raw.replace(old, change))
+        lines = raw.splitlines()
+        idx = next(i for i, line in enumerate(lines) if line.endswith("RELEASE true"))
+        lines[idx], lines[idx+1] = lines[idx+1], lines[idx]
+        with self.assertRaises(RuntimeError):
+            self.check("release", "\n".join(lines))
 
     def test_evidence_mismatch(self):
         mutations = [
@@ -192,18 +225,22 @@ class PairedChecks(unittest.TestCase):
                 patch.object(pair.full, "exact_bundle", return_value=({}, {})), \
                 patch.object(pair.paper, "extract_paper", side_effect=extract), \
                 patch.object(pair.full, "stage_original_plugins",
-                             return_value={"required_addon_names": self.names, "jar_hashes": pins}), \
+                             return_value={"required_addon_names": self.names, "jar_hashes": pins,
+                                           "core_sha256": pins[pair.CORE_NAME]}), \
+                patch.object(pair.full, "ORIGINAL_CORE_SHA", pins[pair.CORE_NAME]), \
                 patch.object(pair, "WORLD_EDIT", pins["WorldEdit-runtime.jar"]), \
                 patch.object(pair, "PAPER_RUNTIME", pair.paper.sha(bundle)), \
                 patch.object(pair, "compile_helper", side_effect=compile_stub), \
                 patch.object(pair.paper, "run_server", side_effect=run), \
                 patch.object(pair.paper, "region_statuses", side_effect=statuses):
-            for failure in ("neither", "lookup", "ticket"):
+            for failure in ("neither", *pair.MODES):
                 calls.clear()
                 out = self.root / "build" / failure
                 report = pair.execute(self.root, bundle, out, jdk / "bin" / "java")
                 self.assertEqual(calls, [*pair.BOOTS, *pair.MODES], report)
                 self.assertEqual(report, json.loads((out / "result.json").read_text()))
+                for mode in pair.MODES:
+                    self.assertIn("stopped_world", report["cases"][mode])
                 if failure == "neither":
                     self.assertEqual(pair.CLEAN, report["outcome"])
                 else:
@@ -262,6 +299,9 @@ class PairedChecks(unittest.TestCase):
                         pair.HERE / "MatchedTicketProbe.java", *paths], check=True, timeout=30)
         for mode, prop, trace, last in [
                 ("lookup", "none", "LL", "NO_PLUGIN_TICKET"),
+                ("release", "none", "LALR", "DISABLED_RELEASED"),
+                ("release", "failAdd", "LA", "MISSING_TICKET"),
+                ("release", "failRemove", "LALRR", "REMOVE false"),
                 ("ticket", "none", "LALR", "REMOVE true"),
                 ("ticket", "failAdd", "LA", "MISSING_TICKET"),
                 ("ticket", "failRemove", "LALR", "REMOVE false")]:

@@ -1,8 +1,8 @@
-name: POI 695 matched plugin ticket with fixed startup wait
+name: POI 695 ticket lifetime on historical and v84 cores
 
 on:
   push:
-    branches: ['exp/poi695-matched-settle-20261210']
+    branches: ['exp/poi695-lifetime-v84-20261210']
 
 permissions:
   contents: read
@@ -11,6 +11,10 @@ permissions:
 jobs:
   matched-ticket:
     if: github.repository == 'wickidcow/Slimefun-Legacy'
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [historical, candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -22,7 +26,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base=5e7316db99f33d619c1fb81cc3178ffc13763e72
+          base=53d148a12e5b7b81f922c7b689a6f890352ee5c6
           test "$(git show -s --format=%P HEAD)" = "$base"
           python3 - <<'PY'
           import subprocess
@@ -35,9 +39,7 @@ jobs:
           diff = subprocess.check_output(["git", "diff", "--no-renames", "--name-status", "-z",
                                           "HEAD^", "HEAD"]).decode().split("\0")[:-1]
           changes = dict(zip(diff[1::2], diff[::2], strict=True))
-          wanted = {path: "A" for path in expected}
-          wanted["scripts/diagnostics/poi695/paper_only_ab.py"] = "M"
-          if len(diff) != 10 or changes != wanted:
+          if len(diff) != 8 or changes != {path: "M" for path in expected}:
               raise SystemExit("Unexpected change outside the matched ticket experiment")
           PY
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -63,19 +65,33 @@ jobs:
           run-id: '47517682994'
           github-token: ${{ github.token }}
           path: original-bundle
-      - name: Compare on-demand lookups with and without the helper plugin ticket
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: matrix.core == 'candidate'
+        with:
+          name: combined-doctor-test-input
+          run-id: '48534880038'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Compare no ticket, in-command release and disable-time release
+        env:
+          CORE: ${{ matrix.core }}
+        shell: bash
         run: |
           set -euo pipefail
-          python3 -B scripts/diagnostics/poi695/matched_ticket_ab.py \
+          args=(--core "$CORE")
+          if [[ "$CORE" == candidate ]]; then
+            args+=(--candidate candidate/Slimefun-Legacy-doctor.jar)
+          fi
+          python3 -B scripts/diagnostics/poi695/matched_ticket_ab.py "${args[@]}" \
             --artifact original-failure \
             --bundle original-bundle/SF_Addons_1.21.11-26.3.zip \
             --java "$JAVA_HOME/bin/java" \
             --out build/poi695-match
-      - name: Preserve both stopped consoles, helper and any failed worlds
+      - name: Preserve stopped worlds, helper and all closed consoles
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: poi695-match-${{ github.run_id }}-${{ github.run_attempt }}
+          name: poi695-lifetime-${{ matrix.core }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: |
             build/poi695-match/*.json
@@ -84,5 +100,6 @@ jobs:
             build/poi695-match/compiled/POI695MatchedTicket.jar
             build/poi695-match/template/full-stack-26.3/*.console.log
             build/poi695-match/lookup/lookup.console.log
+            build/poi695-match/release/release.console.log
             build/poi695-match/ticket/ticket.console.log
-            build/poi695-match/*-stopped-failure.zip
+            build/poi695-match/*-stopped.zip

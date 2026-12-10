@@ -1,4 +1,4 @@
-"""One pair of unprepared #702 clones. No native retry, release gate or production plugin changes."""
+"""Three matched shutdown arms per core on unprepared #702 clones. No native retry, release gate or production plugin changes."""
 from __future__ import annotations
 
 import argparse
@@ -17,14 +17,16 @@ import native_fullstack_ab as full
 import paper_only_ab as paper
 
 HERE = Path(__file__).resolve().parent
-BASE = "5e7316db99f33d619c1fb81cc3178ffc13763e72"
+BASE = "53d148a12e5b7b81f922c7b689a6f890352ee5c6"
 WORLD_EDIT = "166365c44bad4cd916200b288cf391d3770e3197d1eca84ff74f3914d933e289"
 PAPER_RUNTIME = "8f7a7e5bcf7c0554866b8786aa91255355f4e2f51c7b37dfb04c28a4b6488de8"
 HELPER = "POI695MatchedTicket.jar"
-MODES = ("lookup", "ticket")
+CORE_NAME = "Slimefun-Legacy-full-stack.jar"
+CANDIDATE = "752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7"
+MODES = ("lookup", "release", "ticket")
 BOOTS = ("bootstrap_first", "bootstrap_second")
 PREFIX = "POI695_PAIR "
-CLEAN = "BOTH_CLEAN_DIAGNOSTIC_ONLY"
+CLEAN = "ALL_THREE_CLEAN_DIAGNOSTIC_ONLY"
 require = paper.require
 
 
@@ -62,12 +64,15 @@ def verify_jars(work, expected):
 
 
 def attest(markers, mode, world=None):
-    require(mode in MODES and len(markers) == 6, "unexpected helper events")
+    require(mode in MODES and len(markers) == (7 if mode == "release" else 6), "unexpected helper events")
     uid = re.fullmatch(r"BEGIN " + mode + r" world=([0-9a-f-]{36}) seed=" + str(paper.SEED), markers[1])
     require(uid is not None and str(uuid.UUID(uid[1])) == uid[1], "wrong mode, world or seed")
     require(world is None or uid[1] == world, "different world UUID")
-    expected = ["READY", markers[1], "FIRST 256,256", "ADD true" if mode == "ticket" else "SECOND 256,256",
-                "PASS " + mode, "REMOVE true" if mode == "ticket" else "NO_PLUGIN_TICKET"]
+    last = {"lookup": "NO_PLUGIN_TICKET", "release": "DISABLED_RELEASED", "ticket": "REMOVE true"}
+    expected = ["READY", markers[1], "FIRST 256,256", "SECOND 256,256" if mode == "lookup" else "ADD true"]
+    if mode == "release":
+        expected.append("RELEASE true")
+    expected.extend(["PASS " + mode, last[mode]])
     require(markers == expected, "incorrect or out-of-order ticket evidence")
     return uid[1]
 
@@ -112,16 +117,16 @@ def audit(work, row, names, expected, world=None):
 
 def freeze(work, output, row):
     try:
-        target = output / (row["label"] + "-stopped-failure.zip")
+        target = output / (row["label"] + "-stopped.zip")
         receipt = minimal.freeze_failure(work, target, row)
         with zipfile.ZipFile(target) as archive:
             files = json.loads(archive.read("capture-inventory.json"))["files"]
             require(len(files) == receipt["files"] == len(archive.infolist()) - 1,
-                    "failure archive count changed")
+                    "stopped archive count changed")
             for entry in files:
                 data = archive.read(entry["name"])
                 require(len(data) == entry["size"] and hashlib.sha256(data).hexdigest() == entry["sha256"],
-                        "failure archive digest mismatch")
+                        "stopped archive digest mismatch")
         row["stopped_world"] = receipt
     except Exception as exc:
         row["retention_error"] = repr(exc)
@@ -145,19 +150,37 @@ def run_phase(work, output, java, label, names, expected, world=None):
         except Exception as exc:
             errors.append(repr(exc))
     row["errors"] = errors
-    row["accepted"] = not errors
-    if errors:
+    if errors or label in MODES:
         freeze(work, output, row)
+        if "retention_error" in row:
+            errors.append(row["retention_error"])
+    row["accepted"] = not errors
     return row
 
 
-def execute(artifact, bundle, output, java):
+def stage_core(template, plugins, candidate):
+    jars = plugins["jar_hashes"]
+    target = template / "plugins" / CORE_NAME
+    verify_jars(template, jars)
+    require(plugins["core_sha256"] == jars[CORE_NAME] == full.ORIGINAL_CORE_SHA, "unexpected source core")
+    if candidate is not None:
+        require(candidate.is_file() and not candidate.is_symlink() and paper.sha(candidate) == CANDIDATE,
+                "wrong candidate JAR")
+        shutil.copyfile(candidate, target)
+        jars = {**jars, CORE_NAME: CANDIDATE}
+        verify_jars(template, jars)
+    return {**plugins, "input_core_sha256": full.ORIGINAL_CORE_SHA,
+            "jar_hashes": jars, "core_sha256": jars[CORE_NAME]}
+
+
+def execute(artifact, bundle, output, java, candidate=None):
     require(not output.exists() and not output.is_symlink()
             and (Path.cwd() / "build") in output.resolve().parents, "require a fresh local build directory")
     output.mkdir(parents=True)
     cases = {}
     report = {"base": BASE, "input_run": "47517682994", "seed": paper.SEED,
-              "cases": cases, "outcome": "INCOMPLETE", "schema": "poi695-matched-ticket-settled-v1"}
+              "cases": cases, "outcome": "INCOMPLETE", "schema": "poi695-lifetime-v1",
+              "core": "historical" if candidate is None else "candidate"}
     receipt = output / "result.json"
 
     def write():
@@ -177,6 +200,7 @@ def execute(artifact, bundle, output, java):
                 "wrong patched Paper runtime")
         report["patched_runtime_sha256"] = PAPER_RUNTIME
         plugins = full.stage_original_plugins(artifact / "runtime-state.tar.gz", template, addons)
+        plugins = stage_core(template, plugins, candidate)
         names, original = plugins["required_addon_names"], plugins["jar_hashes"]
         require(original["WorldEdit-runtime.jar"] == WORLD_EDIT, "wrong WorldEdit runtime")
         report["plugins"] = plugins
@@ -200,13 +224,13 @@ def execute(artifact, bundle, output, java):
             shutil.copytree(template, work)
             shutil.copyfile(helper / HELPER, work / "plugins" / HELPER)
             require(inventory(work) == with_helper, "clone mismatch before paired execution")
-        # The first arm's completed-log failure never skips, clears or retries the second arm.
+        # Collect all arms once, including after any genuine failure.
         world = None
         for mode in MODES:
             work = output / mode
             require(inventory(work) == with_helper, "clone changed before start")
             cases[mode] = run_phase(work, output, java, mode, names, expected, world)
-            world = cases[mode].get("world")
+            world = world or cases[mode].get("world")
             write()
         if all(cases[m]["accepted"] for m in MODES):
             report["outcome"] = CLEAN
@@ -225,9 +249,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("artifact", "bundle", "out", "java"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--core", choices=["historical", "candidate"], required=True)
+    parser.add_argument("--candidate", type=Path)
     args = parser.parse_args()
-    result = execute(args.artifact.resolve(), args.bundle.resolve(), args.out.absolute(), args.java.resolve())
-    print(result["outcome"])
+    require((args.core == "candidate") == (args.candidate is not None), "missing or unexpected candidate")
+    result = execute(args.artifact.resolve(), args.bundle.resolve(), args.out.absolute(), args.java.resolve(), args.candidate)
+    print(result["core"], result.get("plugins", {}).get("core_sha256"), result["outcome"])
     for label, row in result["cases"].items():
         print(json.dumps({"phase": label, "accepted": row.get("accepted"), "wait": row.get("ready_wait_seconds"),
                           "exit_code": row.get("exit_code"), "helper": row.get("helper_events"),

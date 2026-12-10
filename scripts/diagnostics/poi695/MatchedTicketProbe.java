@@ -8,11 +8,12 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
 
-/** Disposable Paper 26.3/273 diagnostic for #695. Both modes use the same compiled class. */
+/** Disposable Paper 26.3/273 diagnostic for #695. All modes use the same compiled class. */
 public final class MatchedTicketProbe extends JavaPlugin {
     private static final long SEED = -5989838413632257055L;
     private boolean attempted;
     private Chunk ticket;
+    private boolean released;
     private String mode;
 
     private void mark(String message) {
@@ -36,7 +37,7 @@ public final class MatchedTicketProbe extends JavaPlugin {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         try {
             if (attempted || !Bukkit.isPrimaryThread() || args.length != 1
-                    || !("lookup".equals(args[0]) || "ticket".equals(args[0]))) {
+                    || !("lookup".equals(args[0]) || "release".equals(args[0]) || "ticket".equals(args[0]))) {
                 throw new IllegalStateException("Expected one owner-thread diagnostic command");
             }
             attempted = true;
@@ -48,7 +49,7 @@ public final class MatchedTicketProbe extends JavaPlugin {
             mark("BEGIN " + mode + " world=" + world.getUID() + " seed=" + world.getSeed());
             Chunk first = lookup(world);
             mark("FIRST 256,256");
-            if ("ticket".equals(mode)) {
+            if (!"lookup".equals(mode)) {
                 // At f9a98983 CraftWorld makes its own second FULL lookup after a successful addition.
                 boolean added = first.addPluginChunkTicket(this);
                 if (added) {
@@ -57,6 +58,14 @@ public final class MatchedTicketProbe extends JavaPlugin {
                 mark("ADD " + added);
                 if (!added) {
                     throw new IllegalStateException("Plugin ticket was refused");
+                }
+                if ("release".equals(mode)) {
+                    released = first.removePluginChunkTicket(this);
+                    mark("RELEASE " + released);
+                    if (!released) {
+                        throw new IllegalStateException("Plugin ticket was not released");
+                    }
+                    ticket = null;
                 }
             } else {
                 lookup(world);
@@ -76,6 +85,8 @@ public final class MatchedTicketProbe extends JavaPlugin {
         }
         if (ticket != null) {
             mark("REMOVE " + ticket.removePluginChunkTicket(this));
+        } else if (released) {
+            mark("DISABLED_RELEASED");
         } else if ("lookup".equals(mode)) {
             mark("NO_PLUGIN_TICKET");
         } else {
