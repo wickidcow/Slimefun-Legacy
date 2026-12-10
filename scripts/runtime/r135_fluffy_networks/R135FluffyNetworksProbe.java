@@ -8,9 +8,11 @@ import io.github.sefiraat.networks.network.stackcaches.ItemRequest;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.ncbpfluffybear.fluffymachines.items.Barrel;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.logging.Level;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
@@ -46,8 +48,17 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
     @Override
     public void onDisable() {
         if (heldChunk != null) {
-            heldChunk.removePluginChunkTicket(this);
+            boolean removed = heldChunk.removePluginChunkTicket(this);
+            recordTicket("REMOVE", heldChunk, removed);
+            if (!removed) {
+                getLogger().severe("Could not remove the R135 probe chunk ticket");
+            }
         }
+    }
+
+    private void recordTicket(String action, Chunk chunk, boolean success) {
+        getLogger().info("R135_CHUNK_TICKET " + action + " " + success
+                + " chunk=" + chunk.getX() + "," + chunk.getZ());
     }
 
     @Override
@@ -62,7 +73,11 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
             getLogger().info("R135_INTEGRATION_RESULT PASS");
         } catch (Throwable failure) {
             getLogger().log(Level.SEVERE, "R135 native integration failed", failure);
-            publish("FAIL", failure.toString());
+            try {
+                publish("FAIL", failure.toString());
+            } catch (IOException saveFailure) {
+                getLogger().log(Level.SEVERE, "Could not save R135 native integration evidence", saveFailure);
+            }
             getLogger().severe("R135_INTEGRATION_RESULT FAIL");
         }
         return true;
@@ -79,8 +94,13 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
 
         World world = Bukkit.getWorlds().getFirst();
         Location location = new Location(world, 4096, 72, 4096);
-        heldChunk = world.getChunkAt(location.getBlockX() >> 4, location.getBlockZ() >> 4);
-        heldChunk.addPluginChunkTicket(this);
+        Chunk chunk = world.getChunkAt(location.getBlockX() >> 4, location.getBlockZ() >> 4);
+        boolean added = chunk.addPluginChunkTicket(this);
+        if (added) {
+            heldChunk = chunk;
+        }
+        recordTicket("ADD", chunk, added);
+        check(added, "Could not acquire the R135 probe chunk ticket");
 
         BlockDataController blocks = Slimefun.getDatabaseManager().getBlockDataController();
         blocks.getChunkData(heldChunk);
@@ -295,15 +315,18 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
         }
     }
 
-    private void publish(String status, String explanation) {
+    private void publish(String status, String explanation) throws IOException {
+        Path path = getDataFolder().toPath();
+        Files.createDirectories(path);
+        // The runner sends stop on seeing result.txt. Expose only a complete, closed write.
+        Path temporary = Files.createTempFile(path, "result-", ".tmp");
         try {
-            Path path = getDataFolder().toPath();
-            Files.createDirectories(path);
-            Files.writeString(path.resolve("result.txt"),
+            Files.writeString(temporary,
                     status + System.lineSeparator() + explanation + System.lineSeparator(),
                     StandardCharsets.UTF_8);
-        } catch (Exception failure) {
-            getLogger().log(Level.SEVERE, "Could not save R135 native integration evidence", failure);
+            Files.move(temporary, path.resolve("result.txt"), StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 }

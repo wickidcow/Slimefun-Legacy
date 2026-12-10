@@ -5,6 +5,24 @@ the existing two startup/shutdown cycles have passed. Its registered machine and
 storage operations, pinned addon identities, command, polling, shutdown timing
 and completed-log failure guard are unchanged by failure-evidence retention.
 
+## Ticket evidence
+
+The helper requests a plugin ticket for chunk `(256, 256)` before the barrel
+checks. If Paper refuses the request, the command fails and the helper does
+not attempt to remove an unacquired ticket. A successful ticket stays with the
+helper until `onDisable`. The helper writes its command result to a temporary
+file beside `result.txt` and publishes it with an atomic move. The runner still
+requests shutdown as soon as it reads the result.
+
+After the process exits, the runner records `ticket_events` from the closed
+console. A pass requires exactly one successful add by the helper, the helper's
+command PASS, the server stop message and a successful removal by the helper,
+in that order and for the expected chunk. A malformed command result, missing
+or conflicting receipts, or a later runtime error fails the run even on exit
+zero. The recorded events remain available when a shutdown error takes
+precedence. Ticket removal alone gives no assurance that Paper has finished
+processing neighboring chunks.
+
 ## Retaining a failed stopped runtime
 
 The full-stack workflow passes `--retain-failure-evidence` to this probe. If the
