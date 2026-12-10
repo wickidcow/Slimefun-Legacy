@@ -1,0 +1,8 @@
+name: UpgradeLoad
+version: '1.0'
+main: io.github.wickidcow.validation.UpgradeLoad
+api-version: '1.21.11'
+depend: [Slimefun]
+commands:
+  upgradeload:
+    description: Console-only test on a disposable loopback server

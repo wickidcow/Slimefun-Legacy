@@ -1,0 +1,107 @@
+name: Test bounded physical slot slices across three boots
+on:
+  push:
+    branches: ['exp/v84-physical-slot-ticks-20261210']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 16c7820a1d82def340c0255fc5df433b310c3640
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Confirm exact source and core guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 16c7820a1d82def340c0255fc5df433b310c3640
+          test "$(git rev-parse HEAD^{tree})" = f3db80222a421cbde2d5dc6752c8ca709c3dd2fb
+          python3 -B scripts/verify_doctor_migrations.py .
+          python3 -B scripts/verify_item_doctor_translation_recovery.py .
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun-Legacy-doctor.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun-Legacy-doctor.jar > candidate/core.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sliced-candidate
+          if-no-files-found: error
+          path: |
+            candidate/Slimefun-Legacy-doctor.jar
+            candidate/core.sha256
+            candidate/source.txt
+            candidate/baseline-build.log
+  timing:
+    needs: build
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: paper-26.3-273
+            sha: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - server: paper-26.4-58
+            sha: 395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26
+    env:
+      SERVER_SHA: ${{ matrix.sha }}
+      SERVER: ${{ matrix.server }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: sliced-candidate
+          path: candidate
+      - name: Time the unchanged Doctor artifact across three isolated boots
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 16c7820a1d82def340c0255fc5df433b310c3640
+          test "$(cat candidate/source.txt)" = "$(git rev-parse HEAD~1)"
+          sha256sum --check --strict candidate/core.sha256
+          export CORE="$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)"
+          source scripts/runtime_download.sh
+          runtime_download "https://fill-data.papermc.io/v1/objects/$SERVER_SHA/$SERVER.jar" candidate/server.jar
+          PYTHONPATH=scripts python3 -B scripts/diagnostics/upgrade-load/run.py "$RUNNER_TEMP/workload"
+          cat "$RUNNER_TEMP/workload/metrics.json" >> "$GITHUB_STEP_SUMMARY"
+          python3 -B scripts/resource_pack_doctor_probe.py --server-jar candidate/server.jar --core candidate/Slimefun-Legacy-doctor.jar --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/numeric" --numeric-refresh-only
+          sha256sum --check --strict candidate/core.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: upgrade-load-${{ matrix.server }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/workload/*.log
+            ${{ runner.temp }}/workload/*.json
+            ${{ runner.temp }}/numeric/*.log
+            ${{ runner.temp }}/numeric/evidence.json
+            candidate/core.sha256
