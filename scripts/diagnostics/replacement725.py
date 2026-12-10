@@ -5,6 +5,7 @@ reference bytes. The original storage, log and runtime verification stays in
 the pinned fixture checkout. No attestation or release asset is generated.
 """
 import argparse
+import hashlib
 import json
 import re
 import zipfile
@@ -26,7 +27,13 @@ CORE = {
     "name": "Slimefun-Legacy4.1.83.jar", "descriptor_version": "4.1.83",
     "size": 9062837, "sha256": "752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7",
 }
-LANES = ("paper-26.3", "folia-26.3")
+LANES = ("purpur-26.3", "folia-26.3")
+PURPUR_SHA256 = "e2ce89ba0b73103fad27ff6df86a8a01d32aea538821bddbdaa9a34048677d40"
+FOLIA_SHA256 = "a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab"
+SERVER_URLS = {
+    "purpur-26.3": "https://api.purpurmc.org/v2/purpur/26.3/2646/download",
+    "folia-26.3": f"https://fill-data.papermc.io/v1/objects/{FOLIA_SHA256}/folia-26.3-30.jar",
+}
 
 
 def verify_producer(run, commit, archive):
@@ -49,13 +56,26 @@ def verify_producer(run, commit, archive):
             "Unexpected combined core archive")
 
 
+def diagnostic_lock():
+    require(digest(candidate.LOCK) == "4e982b182cebe91442796635fcfef1519b97a9cb08f68b6836400f0354d12383",
+            "Unexpected historical fixture lock")
+    lock = json.loads(candidate.LOCK.read_text())
+    candidate.validate_lock(lock)
+    require(lock["lanes"]["purpur-26.3"] == {
+        "software": "purpur", "minecraft": "26.3", "build": 2646, "sha256": PURPUR_SHA256,
+    }, "Unexpected Purpur pin")
+    # Keep the historical fixture unchanged on disk. Only this diagnostic uses
+    # the exact Folia 30 binary from the combined Doctor run.
+    lock["lanes"]["folia-26.3"].update(build=30, sha256=FOLIA_SHA256)
+    lock["core"] = CORE
+    candidate.validate_lock(lock)
+    return lock
+
+
 def verify_inputs():
     verify_producer(*(json.loads(Path("core-" + name + ".json").read_text())
                       for name in ("run", "checkout", "artifact")))
-    lock = json.loads(candidate.LOCK.read_text())
-    candidate.validate_lock(lock)
-    lock["core"] = CORE
-    candidate.validate_lock(lock)
+    lock = diagnostic_lock()
     addon = lock["addon"]
     require(addon["source"] == ADDON and addon["run_id"] == 47720786641,
             "Unexpected reference build")
@@ -82,32 +102,61 @@ def verify_inputs():
     return lock, core, distribution, probe
 
 
+def verify_server(lane_name, receipt, jar):
+    lane = diagnostic_lock()["lanes"][lane_name]
+    require(receipt["software"] == lane["software"] and receipt["minecraft"] == lane["minecraft"]
+            and receipt["server_build"] == lane["build"] and receipt["server_url"] == SERVER_URLS[lane_name]
+            and receipt["channel"] == "pinned-experimental"
+            and receipt["server_sha256"] == lane["sha256"], "Unexpected experimental server receipt")
+    require(jar.is_file() and not jar.is_symlink() and digest(jar) == lane["sha256"]
+            and zipfile.is_zipfile(jar), "Wrong pinned launcher bytes")
+    algorithm = receipt["upstream_checksum_algorithm"]
+    if algorithm == "md5" and lane["software"] == "purpur":
+        # Purpur currently supplies MD5. Its independent SHA-256 pin above is mandatory.
+        with jar.open("rb") as stream:
+            expected = hashlib.file_digest(stream, "md5").hexdigest()
+    else:
+        require(algorithm == "sha256", "Unexpected upstream checksum algorithm")
+        expected = lane["sha256"]
+    require(receipt["upstream_checksum"] == expected, "Upstream launcher checksum mismatch")
+
+
 def run(lane_name):
     require(lane_name in LANES, "Unreviewed lane")
     lock, core, distribution, probe = verify_inputs()
     lane = lock["lanes"][lane_name]
     work = Path("evidence") / lane_name
-    # The original Paper downloader validates the current upstream checksum.
-    # Additionally require the historical checksum before the very first boot.
-    original = paper_smoke.download_paper
+    original_boot = paper_smoke.boot
+    original_folia = paper_smoke.FOLIA_PIN, paper_smoke.FOLIA_SHA256, paper_smoke.FOLIA_URL
+    phases = []
 
-    def pinned_paper(directory, version, pin):
-        result = original(directory, version, pin)
-        require(result["server_build"] == lane["build"] and result["server_sha256"] == lane["sha256"],
-                "Paper differs from the historical server")
+    def checked_boot(directory, label, software, *, core_version):
+        require(directory == work.resolve() and software == lane["software"]
+                and core_version == CORE["descriptor_version"], "Wrong boot target")
+        receipt = json.loads((directory / "runtime-receipt.json").read_text())
+        verify_server(lane_name, receipt, directory / "paper.jar")
+        result = original_boot(directory, label, software, core_version=core_version)
+        phases.append(label)
         return result
 
-    # The original Folia downloader already hard-pins the build and digest.
-    if lane["software"] == "paper":
-        paper_smoke.download_paper = pinned_paper
+    # Both upstream downloaders retain their original checksum and JAR checks.
+    # Verify the independent launcher pin before every boot, including the first.
     try:
+        if lane["software"] == "folia":
+            paper_smoke.FOLIA_PIN = lane["build"]
+            paper_smoke.FOLIA_SHA256 = lane["sha256"]
+            paper_smoke.FOLIA_URL = SERVER_URLS[lane_name]
+        paper_smoke.boot = checked_boot
         paper_smoke.main(["--software", lane["software"], "--minecraft", lane["minecraft"],
                           "--server-build", str(lane["build"]), "--source", ADDON,
                           "--core", str(core), "--addon", str(distribution), "--probe", str(probe),
                           "--work", str(work)], core_candidate=CORE)
     finally:
-        paper_smoke.download_paper = original
+        paper_smoke.boot = original_boot
+        paper_smoke.FOLIA_PIN, paper_smoke.FOLIA_SHA256, paper_smoke.FOLIA_URL = original_folia
+    require(tuple(phases) == paper_smoke.RUNTIME_PHASES, "Incomplete or out-of-order native boots")
     result = candidate.verify_result(lock, lane_name, work)
+    verify_server(lane_name, result["receipt"], work / "paper.jar")
     result["inputs"] = {"fixture": FIXTURE, "producer_commit": PRODUCER, "core_filename": core.name,
                         "archive": "combined-doctor-test-input",
                         "addon_and_probe": "local rebuilds matched the historical raw SHA-256 pins"}
