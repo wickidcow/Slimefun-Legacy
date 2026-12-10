@@ -31,6 +31,36 @@ HISTORICAL_CARD_COMMIT = "870ee0e23d1b75f9c25e967cbc3123f2a41ebd24"
 HISTORICAL_CARD_JAR_SHA = "2f710d8c00eed6efa329d1e0e5ae9ee8622f936335acfdd4c04df05a7cb39840"
 HISTORICAL_CARD_BLOB = "584019ecda92cbe854a8cde248a6f019fb5cedca"
 HISTORICAL_CARD_PATH = "scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java"
+CARD_RUNNER_PATH = "scripts/runtime/mob_card_refresh/run.py"
+CARD_RUNNER_ORIGINAL_BLOB = "aab329b0077b22ec179fd0bdfcfaa367080d9d2b"
+CARD_RUNNER_FIXED_COMMIT = "bb72091164591079308d133faf42febc2bd42995"
+CARD_RUNNER_FIXED_BLOB = "d84cff80878215eefbf8440cd8aaa86733493abd"
+CARD_RUNNER_HELPERS = '''# Explicit vanilla classic-flat layers; an empty generator-settings object
+# produces a codec error on modern Paper even when the server falls back.
+FLAT_WORLD_SETTINGS = json.dumps({
+    "biome": "minecraft:plains",
+    "layers": [
+        {"block": "minecraft:bedrock", "height": 1},
+        {"block": "minecraft:dirt", "height": 2},
+        {"block": "minecraft:grass_block", "height": 1},
+    ],
+    "features": False,
+    "lakes": False,
+    "structure_overrides": [],
+}, separators=(",", ":"))
+
+
+def verify_flat_world_log(log: Path) -> None:
+    """Reject the known flat-generator codec error after the JVM has exited."""
+    if not log.is_file() or log.stat().st_size == 0:
+        raise RuntimeError(f"Missing or empty native card console: {log}")
+    with log.open(encoding="utf-8", errors="replace") as console:
+        for line in console:
+            if "No key layers in MapLike" in line:
+                raise RuntimeError(f"Flat-world settings rejected by server: {log}: {line.strip()}")
+
+
+'''
 SOURCE_FILES = (
     "scripts/runtime/release/run.py",
     "scripts/runtime/release/NativeModernizationProbe.java",
@@ -266,9 +296,36 @@ def historical_card_fixture(raw: bytes) -> bytes:
     return source.replace(before, after, 1).replace(old_write, new_write, 1).encode("utf-8")
 
 
+
+def card_runner_fixture(raw: bytes) -> bytes:
+    """Apply the exact addon-owned flat-world runner correction to a staged copy."""
+    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+    if blob != CARD_RUNNER_ORIGINAL_BLOB:
+        raise ValueError("Historical card runner blob differs from the reviewed source")
+    source = raw.decode("utf-8")
+    replacements = (
+        ("def main() -> int:\n", CARD_RUNNER_HELPERS + "def main() -> int:\n"),
+        ('        "level-type=minecraft:flat\\ngenerate-structures=false\\nview-distance=2\\nsimulation-distance=2\\n"\n',
+         '        "level-type=minecraft:flat\\n"\n'
+         '        f"generator-settings={FLAT_WORLD_SETTINGS}\\n"\n'
+         '        "generate-structures=false\\nview-distance=2\\nsimulation-distance=2\\n"\n'),
+        ('    result = plugins / "NativeMobCardRefreshProbe/results.txt"\n',
+         '    verify_flat_world_log(runtime / "console.log")\n'
+         '    result = plugins / "NativeMobCardRefreshProbe/results.txt"\n'),
+    )
+    for before, after in replacements:
+        if source.count(before) != 1:
+            raise ValueError("Historical card runner layout differs from the reviewed source")
+        source = source.replace(before, after, 1)
+    payload = source.encode("utf-8")
+    executed = hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\x00" + payload).hexdigest()
+    if executed != CARD_RUNNER_FIXED_BLOB:
+        raise ValueError("Corrected card runner differs from the pinned addon-owned donor")
+    return payload
+
 def run_native_harness(inputs: Inputs, command: list[str]) -> None:
     # Preserve the exact official checkout and binary for every release row.
-    # Only this one historical Java test needs a reviewed compatibility overlay.
+    # Only the historical Java test and its exact addon-owned world runner are overlaid.
     if inputs.row["source_commit"] != HISTORICAL_CARD_COMMIT:
         subprocess.run(command, check=True)
         return
@@ -282,7 +339,12 @@ def run_native_harness(inputs: Inputs, command: list[str]) -> None:
             raw = source.read_bytes()
             if hashlib.sha256(raw).hexdigest() != inputs.hashes[source]:
                 raise ValueError("Historical harness input changed during staging")
-            payload = historical_card_fixture(raw) if relative == HISTORICAL_CARD_PATH else raw
+            if relative == HISTORICAL_CARD_PATH:
+                payload = historical_card_fixture(raw)
+            elif relative == CARD_RUNNER_PATH:
+                payload = card_runner_fixture(raw)
+            else:
+                payload = raw
             target = staged / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
@@ -290,8 +352,8 @@ def run_native_harness(inputs: Inputs, command: list[str]) -> None:
                                 "executed_sha256": hashlib.sha256(payload).hexdigest()}
         changed = [name for name, values in hashes.items()
                    if values["original_sha256"] != values["executed_sha256"]]
-        if changed != [HISTORICAL_CARD_PATH]:
-            raise ValueError("Historical fixture overlay must change only its one Java source")
+        if set(changed) != {HISTORICAL_CARD_PATH, CARD_RUNNER_PATH} or len(changed) != 2:
+            raise ValueError("Historical fixture overlay must change only its Java fixture and card runner")
         native_command = list(command)
         native_command[1] = str(staged / SOURCE_FILES[0])
         subprocess.run(native_command, check=True)
@@ -304,7 +366,11 @@ def run_native_harness(inputs: Inputs, command: list[str]) -> None:
             json.dump({"schema": 1, "official_source_commit": HISTORICAL_CARD_COMMIT,
                        "official_addon_sha256": HISTORICAL_CARD_JAR_SHA,
                        "core_commit": inputs.core_commit,
-                       "scope": "synthetic historical card fixture only",
+                       "scope": "synthetic historical card fixture and disposable flat-world runner only",
+                       "card_runner": {"path": CARD_RUNNER_PATH,
+                                       "official_blob": CARD_RUNNER_ORIGINAL_BLOB,
+                                       "executed_source_commit": CARD_RUNNER_FIXED_COMMIT,
+                                       "executed_blob": CARD_RUNNER_FIXED_BLOB},
                        "sources": hashes}, receipt, indent=2, sort_keys=True)
             receipt.write("\n")
 

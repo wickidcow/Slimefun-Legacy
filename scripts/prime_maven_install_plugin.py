@@ -39,6 +39,11 @@ ANTRUN_PLUGIN = "org/apache/maven/plugins/maven-antrun-plugin/3.1.0/maven-antrun
 ANTRUN_GOAL = "org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run"
 SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.6.1/maven-surefire-plugin-3.6.1"
 SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test"
+ENFORCER_PLUGIN = "org/apache/maven/plugins/maven-enforcer-plugin/3.6.2/maven-enforcer-plugin-3.6.2"
+ENFORCER_GOAL = "org.apache.maven.plugins:maven-enforcer-plugin:3.6.2:enforce"
+ENFORCER_REJECTION = "SFL Enforcer rejected invalid seed proof"
+SHADE_PLUGIN = "org/apache/maven/plugins/maven-shade-plugin/3.6.2/maven-shade-plugin-3.6.2"
+SHADE_GOAL = "org.apache.maven.plugins:maven-shade-plugin:3.6.2:shade"
 TEST_DEPENDENCY = "junit:junit:4.13.2"
 TEST_ARTIFACT = "junit/junit/4.13.2/junit-4.13.2"
 MAX_FILES = 4096
@@ -107,6 +112,10 @@ def inventory(repo):
             "Pinned Maven antrun plugin not in seed")
     require(SUREFIRE_PLUGIN + ".jar" in entries and SUREFIRE_PLUGIN + ".pom" in entries,
             "Pinned Maven Surefire plugin not in seed")
+    require(ENFORCER_PLUGIN + ".jar" in entries and ENFORCER_PLUGIN + ".pom" in entries,
+            "Pinned Maven Enforcer plugin not in seed")
+    require(SHADE_PLUGIN + ".jar" in entries and SHADE_PLUGIN + ".pom" in entries,
+            "Pinned Maven Shade plugin not in seed")
     require(TEST_ARTIFACT + ".jar" in entries and TEST_ARTIFACT + ".pom" in entries,
             "Pinned JUnit test dependency not in seed")
     return entries
@@ -202,6 +211,63 @@ def verify_surefire_run(work):
             and tests[0].get("name") == "runsPinnedProvider"
             and not any(tests[0].find(tag) is not None for tag in ("failure", "error", "skipped")),
             "Maven Surefire test case did not pass")
+
+
+def verify_enforcer_run(accepted_code, accepted_log, rejected_code, rejected_log):
+    """Require actual rule acceptance and the intended negative-control refusal."""
+    rule = "org.apache.maven.enforcer.rules.property.RequireProperty"
+    require(accepted_code == 0 and f"Rule 0: {rule} passed" in accepted_log
+            and "BUILD SUCCESS" in accepted_log,
+            "Maven Enforcer fixture did not accept the valid property")
+    require(rejected_code == 1 and f"Rule 0: {rule} failed with message:" in rejected_log
+            and ENFORCER_REJECTION in rejected_log and "BUILD FAILURE" in rejected_log,
+            "Maven Enforcer fixture did not reject the invalid property")
+
+
+def run_enforcer_proof(command, work, output, label, offline=False):
+    """Exercise the same pinned rule twice without retrying an intended refusal."""
+    valid_property = "-Dslimefun.seed.proof=verified"
+    require(command.count(valid_property) == 1, "Unexpected Enforcer property argument")
+    retry_options = {"max_attempts": 1} if offline else {}
+    with (output / f"enforcer-{label}.log").open("w+", encoding="utf-8") as log:
+        accepted_code = stream_maven_command(command, cwd=work, env=dict(os.environ), log=log,
+                                             **retry_options)
+        log.seek(0)
+        accepted_log = log.read()
+    # A download or configuration failure cannot qualify the refusal control.
+    require(accepted_code == 0, "Pinned Maven Enforcer plugin execution failed")
+    rejected = ["-Dslimefun.seed.proof=rejected" if part == valid_property else part for part in command]
+    with (output / f"enforcer-{label}-rejected.log").open("w+", encoding="utf-8") as log:
+        rejected_code = stream_maven_command(rejected, cwd=work, env=dict(os.environ), log=log,
+                                             max_attempts=1)
+        log.seek(0)
+        rejected_log = log.read()
+    verify_enforcer_run(accepted_code, accepted_log, rejected_code, rejected_log)
+
+
+def verify_shade_run(work, repo):
+    """Require freshly packaged application bytes and a real shaded dependency."""
+    verify_jar_run(work)
+    shaded = work / "target/bootstrap-shaded.jar"
+    dependency = repo / (TEST_ARTIFACT + ".jar")
+    require(shaded.is_file() and zipfile.is_zipfile(shaded), "Maven Shade fixture was not packaged")
+    require(dependency.is_file() and zipfile.is_zipfile(dependency), "Maven Shade dependency is missing")
+    with zipfile.ZipFile(shaded) as archive, zipfile.ZipFile(dependency) as original:
+        require(archive.testzip() is None and original.testzip() is None,
+                "Maven Shade fixture or dependency has corrupt entries")
+        names = archive.namelist()
+        require(len(names) == len(set(names)), "Maven Shade fixture has duplicate entries")
+        for name, source in (("Bootstrap.class", work / "target/classes/Bootstrap.class"),
+                             ("bootstrap.txt", work / "src/main/resources/bootstrap.txt")):
+            require(names.count(name) == 1 and archive.read(name) == source.read_bytes(),
+                    "Maven Shade application contents differ: " + name)
+        for name in ("org/junit/Assert.class", "LICENSE-junit.txt"):
+            require(names.count(name) == original.namelist().count(name) == 1
+                    and archive.read(name) == original.read(name),
+                    "Maven Shade dependency contents differ: " + name)
+            if name.endswith(".class"):
+                require(original.read(name)[:4] == b"\xca\xfe\xba\xbe",
+                        "Maven Shade dependency class is invalid")
 
 
 def prime(output):
@@ -328,6 +394,50 @@ def prime(output):
             code = stream_maven_command(surefire_command, cwd=work, env=dict(os.environ), log=log)
         require(code == 0, "Pinned Maven Surefire plugin bootstrap failed")
         verify_surefire_run(work)
+        # BetterChests hit Central 429 resolving Enforcer 3.6.2. A valid rule
+        # and an intentionally rejected value prove enforcement, not just resolution.
+        enforcer_work = work / "enforcer"
+        enforcer_work.mkdir()
+        enforcer_pom = enforcer_work / "pom.xml"
+        enforcer_pom.write_text(original_pom.replace("</project>",
+            '<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>'
+            '<artifactId>maven-enforcer-plugin</artifactId><version>3.6.2</version>'
+            '<configuration><fail>true</fail><rules><requireProperty>'
+            '<property>slimefun.seed.proof</property><regex>verified</regex>'
+            f'<regexMessage>{ENFORCER_REJECTION}</regexMessage>'
+            '</requireProperty></rules></configuration></plugin></plugins></build></project>'),
+            encoding="utf-8")
+        enforcer_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
+            "-Dslimefun.seed.proof=verified", ENFORCER_GOAL]
+        enforcer_command[enforcer_command.index("-f") + 1] = str(enforcer_pom)
+        run_enforcer_proof(enforcer_command, enforcer_work, output, "bootstrap")
+        # Gastronomicon, LuckyBlocks and SoulJars hit Central 429 on Shade 3.6.2.
+        # Keep its runtime dependency scope and archive output in a separate project
+        # so the original JAR and Surefire fixtures retain their existing contracts.
+        shade_work = work / "shade"
+        shade_work.mkdir()
+        shade_pom = shade_work / "pom.xml"
+        shade_pom.write_text(original_pom.replace("</project>",
+            f'<dependencies><dependency><groupId>{test_group}</groupId>'
+            f'<artifactId>{test_artifact}</artifactId><version>{test_version}</version>'
+            '</dependency></dependencies><build><plugins><plugin>'
+            '<groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId>'
+            '<version>3.6.2</version><configuration>'
+            '<outputFile>${project.build.directory}/bootstrap-shaded.jar</outputFile>'
+            '</configuration></plugin></plugins></build></project>'), encoding="utf-8")
+        shade_java = shade_work / "src/main/java/Bootstrap.java"
+        shade_java.parent.mkdir(parents=True)
+        shade_java.write_bytes(java.read_bytes())
+        shade_resource = shade_work / "src/main/resources/bootstrap.txt"
+        shade_resource.parent.mkdir(parents=True)
+        shade_resource.write_bytes(content)
+        shade_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
+            "-Dmaven.compiler.release=21", RESOURCES_GOAL, COMPILER_GOAL, JAR_GOAL, SHADE_GOAL]
+        shade_command[shade_command.index("-f") + 1] = str(shade_pom)
+        with (output / "shade-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(shade_command, cwd=shade_work, env=dict(os.environ), log=log)
+        require(code == 0, "Pinned Maven Shade plugin bootstrap failed")
+        verify_shade_run(shade_work, local)
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -400,11 +510,27 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0, "Maven Surefire plugin seed does not work offline")
         verify_surefire_run(work)
+        offline_enforcer = [part if not part.startswith("-Dmaven.repo.local=")
+                            else "-Dmaven.repo.local=" + str(validation) for part in enforcer_command]
+        offline_enforcer.insert(1, "-o")
+        run_enforcer_proof(offline_enforcer, enforcer_work, output, "offline", offline=True)
+        # No compiled class, resource, original or shaded JAR may survive the
+        # online phase; execute every producing goal again using only this seed.
+        shutil.rmtree(shade_work / "target")
+        offline_shade = [part if not part.startswith("-Dmaven.repo.local=")
+                         else "-Dmaven.repo.local=" + str(validation) for part in shade_command]
+        offline_shade.insert(1, "-o")
+        with (output / "shade-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_shade, cwd=shade_work, env=dict(os.environ),
+                                        log=log, max_attempts=1)
+        require(code == 0, "Maven Shade plugin seed does not work offline")
+        verify_shade_run(shade_work, validation)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 6, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+        json.dumps({"schema": 7, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
                     "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
                     "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
-                    "surefire_goal": SUREFIRE_GOAL, "test_dependency": TEST_DEPENDENCY, "files": entries},
+                    "surefire_goal": SUREFIRE_GOAL, "enforcer_goal": ENFORCER_GOAL,
+                    "shade_goal": SHADE_GOAL, "test_dependency": TEST_DEPENDENCY, "files": entries},
                    sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(entries)} verified Central dependency files")
 
@@ -414,13 +540,15 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 6 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 7 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
             and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
             and manifest.get("jar_goal") == JAR_GOAL
             and manifest.get("antrun_goal") == ANTRUN_GOAL
             and manifest.get("surefire_goal") == SUREFIRE_GOAL
+            and manifest.get("enforcer_goal") == ENFORCER_GOAL
+            and manifest.get("shade_goal") == SHADE_GOAL
             and manifest.get("test_dependency") == TEST_DEPENDENCY,
             "Incorrect Maven seed schema or plugin version")
     repo = seed / "repository"

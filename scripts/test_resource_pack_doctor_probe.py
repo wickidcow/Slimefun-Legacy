@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from scripts.resource_pack_doctor_probe import (
     confirmed_retirement_reset,
@@ -12,6 +14,11 @@ from scripts.resource_pack_doctor_probe import (
     require_entity_loot_guard_marker,
     require_adjacent_hopper_guard_marker,
     require_clean_completed_log,
+    require_completed_probe_log,
+    require_phase_proof,
+    require_identity_timing,
+    wait_for_native_probe,
+    execute_probe_phase,
     write_disposable_server_properties,
 )
 
@@ -101,6 +108,402 @@ class CompletedBootLogTest(unittest.TestCase):
                     with self.subTest(label=label, failure=failure, position=position), self.assertRaises(RuntimeError):
                         require_clean_completed_log(''.join(lines[:position]) + failure
                                                     + ''.join(lines[position:]), label)
+
+
+class CompletedProbeLogTest(unittest.TestCase):
+    clean = CompletedBootLogTest.clean.replace("numeric-checkpoint", "identity")
+    deliberate_policy_error = (
+        "[23:26:42 ERROR]: [Slimefun] Unable to load CraftingRestrictions.yml; retaining previous policy\n"
+        "[23:26:42 INFO]: [Slimefun] CraftingRestrictions native lifecycle PASS: "
+        "startup, reload, malformed retention, restore\n"
+    )
+    modes = (
+        ("ordinary", False, False),
+        ("numeric", True, False),
+        ("fresh", False, True),
+    )
+
+    def test_clean_completed_boot_and_unrelated_warning_remain_accepted_in_all_modes(self):
+        for mode, numeric, fresh in self.modes:
+            with self.subTest(mode=mode):
+                require_completed_probe_log(
+                    self.clean + "[14:28:28 WARN]: This is an offline fixture\n",
+                    mode, strict=numeric or fresh)
+
+    def test_watchdog_poi_and_fatal_cannot_be_hidden_by_phase_success_or_shutdown(self):
+        failures = (
+            "[23:26:47 ERROR]: [io.papermc.paper.threadedregions.FoliaWatchdogThread] "
+            "Tick region has not responded in 5.457744527s:\n",
+            "[14:28:28 WARN]: watchdog detected a stalled server\n",
+            "java.lang.IllegalStateException: Accessing poi chunk off-main\n",
+            "[14:28:28 FATAL]: Native storage shutdown failed\n",
+            "[14:28:28] [Region Shutdown Thread/FATAL]: Native shutdown failed\n",
+        )
+        lines = self.clean.splitlines(keepends=True)
+        for mode, numeric, fresh in self.modes:
+            for failure in failures:
+                for position in (0, 2, len(lines)):
+                    with self.subTest(mode=mode, failure=failure, position=position):
+                        with self.assertRaisesRegex(RuntimeError, "completed-log"):
+                            require_completed_probe_log(
+                                "".join(lines[:position]) + failure + "".join(lines[position:]),
+                                mode, strict=numeric or fresh)
+
+    def test_existing_probe_and_owner_failure_checks_apply_in_all_modes(self):
+        failures = ("RESOURCE_PACK_DOCTOR_PROBE_FAIL", "Thread failed main thread check",
+                    "Thread failed region check", "Region task for Slimefun", "Entity task for Slimefun")
+        for mode, numeric, fresh in self.modes:
+            for failure in failures:
+                for output in (failure + "\n" + self.clean, self.clean + failure + "\n"):
+                    with self.subTest(mode=mode, failure=failure, output=output):
+                        with self.assertRaisesRegex(RuntimeError, "task/ownership failure"):
+                            require_completed_probe_log(output, mode, strict=numeric or fresh)
+
+    def test_deliberate_policy_error_stays_ordinary_only_and_cannot_mask_watchdog(self):
+        output = self.deliberate_policy_error + self.clean
+        require_completed_probe_log(output, "ordinary")
+        for mode in ("numeric", "fresh"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                require_completed_probe_log(output, mode, strict=True)
+        watchdog = "[23:26:47 ERROR]: FoliaWatchdogThread: Tick region has not responded\n"
+        for combined in (watchdog + output, output + watchdog):
+            with self.subTest(output=combined), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                require_completed_probe_log(combined, "ordinary")
+
+    def test_numeric_and_fresh_still_reject_other_errors_anywhere_in_completed_log(self):
+        error = "[14:28:28 ERROR]: Unrelated fixture startup or shutdown failure\n"
+        for mode in ("numeric", "fresh"):
+            for output in (error + self.clean, self.clean + error):
+                with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                    require_completed_probe_log(output, mode, strict=True)
+
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0):
+        """Execute the real nested stop body with a controlled, non-JVM process."""
+        import ast
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts import resource_pack_doctor_probe as probe
+
+        module = ast.parse(Path(probe.__file__).read_text())
+        main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        stop = next(node for node in main.body if isinstance(node, ast.FunctionDef) and node.name == "stop")
+        function = ast.fix_missing_locations(ast.Module(body=[stop], type_ignores=[]))
+        command = Mock()
+        namespace = {
+            "Path": Path,
+            "command": command,
+            "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh),
+            "require_completed_probe_log": require_completed_probe_log,
+        }
+        exec(compile(function, probe.__file__, "exec"), namespace)
+        with tempfile.TemporaryDirectory() as temporary:
+            log = (Path(temporary) / "console.log").open("w", encoding="utf-8")
+            log.write(self.clean)
+
+            def finish(*, timeout):
+                self.assertEqual(60, timeout)
+                self.assertFalse(log.closed)
+                # A late diagnostic appears only while the real stop body waits
+                # for shutdown. It must be checked after the stream is closed.
+                log.write(appended_output)
+                return exit_code
+
+            process = SimpleNamespace(returncode=exit_code, wait=Mock(side_effect=finish))
+            try:
+                try:
+                    namespace["stop"](process, log)
+                finally:
+                    self.assertTrue(log.closed)
+                    command.assert_called_once_with(process, "stop")
+                    process.wait.assert_called_once_with(timeout=60)
+            finally:
+                log.close()
+
+    def test_actual_stop_rejects_late_watchdog_and_poi_for_every_mode(self):
+        failures = (
+            "[14:28:28 ERROR]: [FoliaWatchdogThread] Tick region has not responded\n",
+            "java.lang.IllegalStateException: Accessing poi chunk off-main\n",
+        )
+        for mode, numeric, fresh in self.modes:
+            for failure in failures:
+                with self.subTest(mode=mode, failure=failure), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                    self.run_actual_stop(numeric, fresh, failure)
+
+    def test_actual_stop_preserves_ordinary_policy_error_but_numeric_and_fresh_reject_it(self):
+        self.run_actual_stop(False, False, self.deliberate_policy_error)
+        for mode, numeric, fresh in self.modes[1:]:
+            with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                self.run_actual_stop(numeric, fresh, self.deliberate_policy_error)
+
+    def test_actual_stop_keeps_nonzero_exit_refusal(self):
+        with self.assertRaisesRegex(RuntimeError, "Server exited with 137"):
+            self.run_actual_stop(False, False, "", exit_code=137)
+
+
+class NativeProbeCompletionTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.proof = Path(self.temporary.name)
+        self.log = self.proof / "console.log"
+        self.log.write_text("[10:00:00 INFO]: Done (1s)!\n", encoding="utf-8")
+        self.process = SimpleNamespace(poll=Mock(return_value=None))
+        self.submitted = set()
+
+    def publish(self, action="prepare", *, duplicate=False, failure=False):
+        line = "RESOURCE_PACK_DOCTOR_PROBE_PASS " + action + " | Paper 26.3\n"
+        (self.proof / (action + ".pass")).write_text(line, encoding="utf-8")
+        with self.log.open("a", encoding="utf-8") as out:
+            out.write("[10:00:01 INFO]: [ResourcePackDoctorProbe] " + line)
+            if duplicate:
+                out.write("[10:00:02 INFO]: [ResourcePackDoctorProbe] " + line)
+            if failure:
+                out.write("[10:00:02 ERROR]: RESOURCE_PACK_DOCTOR_PROBE_FAIL late\n")
+        return line.rstrip("\n")
+
+    def execute(self, command, number=1, action="prepare"):
+        return execute_probe_phase(self.process, number, action, self.proof, self.log,
+                                   self.submitted, command)
+
+    def test_live_true_predicate_is_checked_before_and_after_completion(self):
+        predicate = Mock(return_value=True)
+        wait_for_native_probe(predicate, self.process, self.log)
+        self.assertEqual(2, self.process.poll.call_count)
+        predicate.assert_called_once_with()
+
+    def test_dead_process_cannot_pass_an_already_true_predicate(self):
+        self.process.poll.return_value = 0
+        predicate = Mock(return_value=True)
+        with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+            wait_for_native_probe(predicate, self.process, self.log)
+        predicate.assert_not_called()
+
+    def test_existing_failure_cannot_pass_an_already_true_predicate(self):
+        self.log.write_text("RESOURCE_PACK_DOCTOR_PROBE_FAIL earlier\n", encoding="utf-8")
+        predicate = Mock(return_value=True)
+        with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+            wait_for_native_probe(predicate, self.process, self.log)
+        predicate.assert_not_called()
+
+    def test_process_exit_during_success_observation_is_rejected(self):
+        self.process.poll.side_effect = (None, 0)
+        with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+            wait_for_native_probe(lambda: True, self.process, self.log)
+
+    def test_failure_written_by_success_observation_is_rejected(self):
+        def predicate():
+            self.log.write_text("RESOURCE_PACK_DOCTOR_PROBE_FAIL concurrent\n", encoding="utf-8")
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+            wait_for_native_probe(predicate, self.process, self.log)
+
+    def test_missing_completion_retains_the_120_second_deadline(self):
+        with patch("scripts.resource_pack_doctor_probe.time.monotonic", side_effect=(1, 121)):
+            with patch("scripts.resource_pack_doctor_probe.time.sleep") as sleep:
+                with self.assertRaises(TimeoutError):
+                    wait_for_native_probe(lambda: False, self.process, self.log)
+                sleep.assert_not_called()
+
+    def test_success_observed_after_deadline_is_not_accepted(self):
+        with patch("scripts.resource_pack_doctor_probe.time.monotonic", side_effect=(1, 121)):
+            with self.assertRaises(TimeoutError):
+                wait_for_native_probe(lambda: True, self.process, self.log)
+
+    def test_fresh_phase_requires_exact_file_and_console_proof(self):
+        command = Mock(side_effect=lambda process, text: self.publish())
+        line = self.execute(command)
+        self.assertEqual("RESOURCE_PACK_DOCTOR_PROBE_PASS prepare | Paper 26.3", line)
+        command.assert_called_once_with(self.process, "rpdoctorprobe prepare")
+        self.assertEqual({(1, "prepare")}, self.submitted)
+
+    def test_existing_proof_is_preserved_and_command_is_not_sent(self):
+        marker = self.proof / "prepare.pass"
+        marker.write_text("stale evidence\n", encoding="utf-8")
+        command = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Existing native phase proof"):
+            self.execute(command)
+        command.assert_not_called()
+        self.assertEqual("stale evidence\n", marker.read_text(encoding="utf-8"))
+        self.assertFalse(self.submitted)
+
+    def test_same_boot_cannot_repeat_phase_even_if_marker_was_removed(self):
+        self.execute(lambda process, text: self.publish())
+        (self.proof / "prepare.pass").unlink()
+        command = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Duplicate native phase invocation"):
+            self.execute(command)
+        command.assert_not_called()
+
+    def test_documented_new_boot_may_repeat_after_explicit_marker_reset(self):
+        self.execute(lambda process, text: self.publish())
+        (self.proof / "prepare.pass").unlink()
+        self.log.write_text("[10:01:00 INFO]: New boot\n", encoding="utf-8")
+        self.process = SimpleNamespace(poll=Mock(return_value=None))
+        self.execute(lambda process, text: self.publish(), number=2)
+        self.assertEqual({(1, "prepare"), (2, "prepare")}, self.submitted)
+
+    def test_submission_failure_does_not_authorize_an_unrecorded_retry(self):
+        with self.assertRaisesRegex(OSError, "closed stdin"):
+            self.execute(Mock(side_effect=OSError("closed stdin")))
+        self.assertEqual({(1, "prepare")}, self.submitted)
+        command = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Duplicate native phase invocation"):
+            self.execute(command)
+        command.assert_not_called()
+
+    def test_duplicate_console_marker_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "Duplicate native phase console proof"):
+            self.execute(lambda process, text: self.publish(duplicate=True))
+
+    def test_phase_marker_cannot_hide_a_concurrent_fail_record(self):
+        with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+            self.execute(lambda process, text: self.publish(failure=True))
+
+    def test_file_before_logger_flush_waits_for_matching_console_line(self):
+        line = "RESOURCE_PACK_DOCTOR_PROBE_PASS prepare | Paper 26.3\n"
+
+        def command(process, text):
+            (self.proof / "prepare.pass").write_text(line, encoding="utf-8")
+
+        def flush_logger(delay):
+            self.assertEqual(0.25, delay)
+            with self.log.open("a", encoding="utf-8") as out:
+                out.write("[10:00:01 INFO]: [ResourcePackDoctorProbe] " + line)
+
+        with patch("scripts.resource_pack_doctor_probe.time.sleep", side_effect=flush_logger) as sleep:
+            self.assertEqual(line.rstrip(), self.execute(command))
+            sleep.assert_called_once_with(0.25)
+
+    def test_phase_proof_changed_while_waiting_for_console_is_rejected(self):
+        def command(process, text):
+            (self.proof / "prepare.pass").write_text(
+                "RESOURCE_PACK_DOCTOR_PROBE_PASS prepare | First runtime\n", encoding="utf-8")
+
+        with patch("scripts.resource_pack_doctor_probe.time.sleep", side_effect=lambda delay: self.publish()):
+            with self.assertRaisesRegex(RuntimeError, "proof changed during acceptance"):
+                self.execute(command)
+
+    def test_unattributed_or_wrong_logger_text_cannot_stand_in_for_console_proof(self):
+        for prefix in ("printed text ", "[10:00:01 INFO]: [OtherPlugin] "):
+            with self.subTest(prefix=prefix):
+                marker = self.proof / "prepare.pass"
+                marker.unlink(missing_ok=True)
+                self.submitted.clear()
+                self.log.write_text("[10:00:00 INFO]: Done\n", encoding="utf-8")
+
+                def command(process, text):
+                    line = "RESOURCE_PACK_DOCTOR_PROBE_PASS prepare | Paper 26.3\n"
+                    marker.write_text(line, encoding="utf-8")
+                    with self.log.open("a", encoding="utf-8") as out:
+                        out.write(prefix + line)
+
+                with patch("scripts.resource_pack_doctor_probe.time.monotonic", side_effect=(1, 121)):
+                    with self.assertRaises(TimeoutError):
+                        self.execute(command)
+
+    def test_wrong_action_empty_runtime_and_multiline_proofs_are_rejected(self):
+        valid = "RESOURCE_PACK_DOCTOR_PROBE_PASS prepare | Paper 26.3\n"
+        for text in ("", valid + "\n", valid + valid, valid.replace("prepare", "prepared"),
+                     valid.replace("Paper 26.3", "   "), "prefix " + valid):
+            with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, "Malformed native phase proof"):
+                require_phase_proof(text, "prepare")
+
+
+class IdentityTimingProofTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.proof = Path(self.temporary.name)
+        self.path = self.proof / "identity-timings.json"
+        self.log = self.proof / "console.log"
+        self.log.write_text("[10:00:00 INFO]: Done\n", encoding="utf-8")
+        self.process = SimpleNamespace(poll=Mock(return_value=None))
+
+    def document(self, action="identity"):
+        row = {"start_nanos": 100, "end_nanos": 105, "elapsed_nanos": 5, "successful": True}
+        return {"schema": 1, "action": action, "run_id": "11111111-2222-3333-4444-555555555555",
+                "status": "COMPLETE", "slice_count": 1, "unit_count": 1, "operation_count": 1,
+                "max_slice_nanos": 5, "max_unit_nanos": 5, "max_operation_nanos": 5,
+                "slices": [dict(row)], "units": [dict(row)], "operations": [dict(row)]}
+
+    def write(self, data):
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+
+    def publish(self, *, timing=True):
+        if timing:
+            self.write(self.document())
+        line = "RESOURCE_PACK_DOCTOR_PROBE_PASS identity | Paper 26.3\n"
+        (self.proof / "identity.pass").write_text(line, encoding="utf-8")
+        with self.log.open("a", encoding="utf-8") as output:
+            output.write("[10:00:01 INFO]: [ResourcePackDoctorProbe] " + line)
+
+    def test_complete_identity_artifact_and_terminal_proof_are_required_together(self):
+        result = execute_probe_phase(self.process, 1, "identity", self.proof, self.log, set(),
+                                     lambda process, text: self.publish())
+        self.assertEqual("RESOURCE_PACK_DOCTOR_PROBE_PASS identity | Paper 26.3", result)
+        self.assertEqual(self.document(), require_identity_timing(self.path, "identity"))
+
+    def test_terminal_marker_without_timing_evidence_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "Missing or unreadable native identity timing"):
+            execute_probe_phase(self.process, 1, "identity", self.proof, self.log, set(),
+                                lambda process, text: self.publish(timing=False))
+
+    def test_stale_timing_cannot_be_reused_with_a_new_marker(self):
+        self.write(self.document())
+        command = Mock()
+        with self.assertRaisesRegex(RuntimeError, "Existing native identity timing"):
+            execute_probe_phase(self.process, 1, "identity", self.proof, self.log, set(), command)
+        command.assert_not_called()
+        self.assertEqual(self.document(), json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_incomplete_wrong_action_and_wrong_run_identity_are_rejected(self):
+        for field, value in (("status", "PENDING"), ("action", "identity-restart"),
+                             ("run_id", ""), ("schema", 2), ("schema", True)):
+            data = self.document()
+            data[field] = value
+            self.write(data)
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, "timing identity"):
+                require_identity_timing(self.path, "identity")
+
+    def test_count_types_missing_work_and_false_maxima_are_rejected(self):
+        for field, value in (("slice_count", True), ("unit_count", 0), ("operation_count", 2),
+                             ("slices", []), ("max_unit_nanos", 4)):
+            data = self.document()
+            data[field] = value
+            self.write(data)
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                require_identity_timing(self.path, "identity")
+
+    def test_failed_or_inconsistent_measured_work_is_rejected(self):
+        for collection in ("slices", "units", "operations"):
+            for field, value in (("successful", 1), ("elapsed_nanos", -1),
+                                 ("end_nanos", 110), ("start_nanos", "100")):
+                data = self.document()
+                data[collection][0][field] = value
+                self.write(data)
+                with self.subTest(collection=collection, field=field), self.assertRaisesRegex(
+                        RuntimeError, "timing row"):
+                    require_identity_timing(self.path, "identity")
+
+    def test_failed_slice_or_assertion_unit_cannot_pass(self):
+        for collection in ("slices", "units"):
+            data = self.document()
+            data[collection][0]["successful"] = False
+            self.write(data)
+            with self.subTest(collection=collection), self.assertRaisesRegex(RuntimeError, "timing row"):
+                require_identity_timing(self.path, "identity")
+
+    def test_expected_native_operation_failure_remains_diagnostic_in_passing_unit(self):
+        data = self.document()
+        data["operations"][0]["successful"] = False
+        self.write(data)
+        self.assertEqual(data, require_identity_timing(self.path, "identity"))
+
+    def test_unreadable_or_partial_timing_never_passes(self):
+        self.path.write_text('{"schema": 1,', encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "Missing or unreadable native identity timing"):
+            require_identity_timing(self.path, "identity")
 
 
 CLIENT = (

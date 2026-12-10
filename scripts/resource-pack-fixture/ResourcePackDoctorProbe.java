@@ -4,19 +4,21 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.UniversalDataTrait;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
-import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
-import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -29,17 +31,17 @@ import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.Rotation;
 import org.bukkit.NamespacedKey;
-import org.bukkit.block.Chest;
+import org.bukkit.Rotation;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.Chest;
 import org.bukkit.block.Container;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
-import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
@@ -61,6 +63,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private static final int FAR_BLOCK = FAR_CHUNK << 4;
     private PlayerBackpack heldBackpack;
     private ResourcePackPlayerProbe playerProbe;
+    private final IdentityProbeRunner.Admission identityRuns = new IdentityProbeRunner.Admission();
 
     @Override
     public void onEnable() {
@@ -74,16 +77,31 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     }
 
     @Override
+    public void onDisable() {
+        // Invalidate immediately; never wait for an owner callback or touch native world/item state here.
+        identityRuns.disable();
+    }
+
+    @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length != 1) return false;
         if (args[0].startsWith("player-")) {
             return playerProbe != null && playerProbe.command(args[0]);
         }
+        if (args[0].equals("identity") || args[0].equals("identity-restart")) {
+            try {
+                beginIdentity(args[0], args[0].equals("identity-restart"));
+            } catch (Throwable failure) {
+                fail(failure);
+            }
+            return true; // The final continuation, never this command callback, publishes terminal PASS.
+        }
         at(0, 0, 20L, () -> {
             try {
                 Files.createDirectories(getDataFolder().toPath());
                 switch (args[0]) {
-                    case "fresh-defaults-first", "fresh-defaults-restart" -> verifyFreshModelDefaults(2200080, 2200001, 2200003, 2300000);
+                    case "fresh-defaults-first", "fresh-defaults-restart" ->
+                        verifyFreshModelDefaults(2200080, 2200001, 2200003, 2300000);
                     case "fresh-defaults-custom" -> verifyFreshModelDefaults(0, 2200001, 73421, 2300000);
                     case "fresh-defaults-missing" -> verifyFreshModelDefaults(0, 0, 0, 0);
                     case "quickshop-api" -> verifyQuickShopPublicRuntime();
@@ -92,12 +110,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         return;
                     }
                     case "quickshop-db-restart" -> verifyQuickShopDisposableSqlFixture();
-                    case "identity" -> {
-                        CraftingRestrictionProbe.verify();
-                        ItemIdentityProbe.verify(getDataFolder().toPath(), false);
-                    }
-                    case "identity-restart" -> ItemIdentityProbe.verify(getDataFolder().toPath(), true);
-                    case "identity-output-restart" -> ItemIdentityProbe.verifyOutputRestart(getDataFolder().toPath());
+                    case "identity-output-restart" ->
+                        ItemIdentityProbe.verifyOutputRestart(getDataFolder().toPath());
                     case "prepare" -> {
                         prepare();
                         at(FAR_CHUNK, FAR_CHUNK, 1L, () -> {
@@ -109,7 +123,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     case "numeric-seed" -> {
                         prepareNumericRefresh();
                         at(FAR_CHUNK, FAR_CHUNK, 1L, () -> {
-                            chest(FAR_BLOCK + 8, FAR_BLOCK + 8).getBlockInventory()
+                            chest(FAR_BLOCK + 8, FAR_BLOCK + 8)
+                                    .getBlockInventory()
                                     .setItem(0, expected("old-0"));
                             seedNumericFrame(FAR_BLOCK + 4, FAR_BLOCK + 4, true, "far");
                             seedNumericFrame(FAR_BLOCK + 6, FAR_BLOCK + 4, false, "far-regular");
@@ -130,8 +145,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         var cold = blocks.getBlockDataFromCache(location);
                         require(cold != null && cold.isDataLoaded(), "Cold fixture was not initially saved");
                         Slimefun.getTickerTask().disableTicker(location);
-                        var setMenu = cold.getClass().getDeclaredMethod("setBlockMenu",
-                                me.mrCookieSlime.Slimefun.api.inventory.BlockMenu.class);
+                        var setMenu = cold.getClass()
+                                .getDeclaredMethod(
+                                        "setBlockMenu", me.mrCookieSlime.Slimefun.api.inventory.BlockMenu.class);
                         setMenu.setAccessible(true);
                         setMenu.invoke(cold, new Object[] {null});
                         var setLoaded = com.xzavier0722.mc.plugin.slimefun4.storage.controller.ADataContainer.class
@@ -139,17 +155,28 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         setLoaded.setAccessible(true);
                         setLoaded.invoke(cold, false);
                         var chunk = blocks.getChunkData(location.getChunk());
-                        Bukkit.getPluginManager().callEvent(
-                                new com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEvent(chunk));
+                        Bukkit.getPluginManager()
+                                .callEvent(
+                                        new com.xzavier0722.mc.plugin.slimefun4.storage.event
+                                                .SlimefunChunkDataLoadEvent(chunk));
                         at(0, 0, 60L, () -> {
                             verifyMachine(13, 8);
-                            require(!cold.isDataLoaded() && cold.getBlockMenu() == null,
+                            require(
+                                    !cold.isDataLoaded() && cold.getBlockMenu() == null,
                                     "Doctor forced a cold cached record to load");
-                            require(expected("old-0").equals(readSlot(blocks, DataScope.BLOCK_INVENTORY,
-                                    FieldKey.LOCATION, machineLocation(12, 8), 24).getItemStack(FieldKey.INVENTORY_ITEM)),
+                            require(
+                                    expected("old-0")
+                                            .equals(readSlot(
+                                                            blocks,
+                                                            DataScope.BLOCK_INVENTORY,
+                                                            FieldKey.LOCATION,
+                                                            machineLocation(12, 8),
+                                                            24)
+                                                    .getItemStack(FieldKey.INVENTORY_ITEM)),
                                     "Cold cached row was rewritten without a live owner");
                             blocks.loadBlockData(cold);
-                            require(cold.isDataLoaded() && cold.getBlockMenu() != null,
+                            require(
+                                    cold.isDataLoaded() && cold.getBlockMenu() != null,
                                     "Normal delayed inventory load failed");
                             at(0, 0, 60L, () -> {
                                 verifyMachine(12, 8);
@@ -183,18 +210,22 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     }
                     case "numeric-idempotent" -> {
                         verifyNumericRefresh();
-                        require(Slimefun.getItemDoctorService().getLastReport().getItemModelRepairs() == 0,
+                        require(
+                                Slimefun.getItemDoctorService().getLastReport().getItemModelRepairs() == 0,
                                 "Repeated numeric sweep changed already current stacks");
                     }
                     case "numeric-deferred" -> {
                         var world = Bukkit.getWorlds().getFirst();
-                        require(!world.isChunkLoaded(FAR_CHUNK, FAR_CHUNK),
-                                "Far numeric fixture must start unloaded");
+                        require(!world.isChunkLoaded(FAR_CHUNK, FAR_CHUNK), "Far numeric fixture must start unloaded");
                         at(FAR_CHUNK, FAR_CHUNK, 1L, () -> {
                             world.getChunkAt(FAR_CHUNK, FAR_CHUNK).addPluginChunkTicket(this);
                             at(FAR_CHUNK, FAR_CHUNK, 60L, () -> {
-                                require(expected("clean-0").equals(chest(FAR_BLOCK + 8, FAR_BLOCK + 8)
-                                        .getBlockInventory().getItem(0)), "Deferred numeric chest was not refreshed");
+                                require(
+                                        expected("clean-0")
+                                                .equals(chest(FAR_BLOCK + 8, FAR_BLOCK + 8)
+                                                        .getBlockInventory()
+                                                        .getItem(0)),
+                                        "Deferred numeric chest was not refreshed");
                                 verifyNumericFrame("far", true);
                                 verifyNumericFrame("far-regular", false);
                                 pass("numeric-deferred");
@@ -295,23 +326,128 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         return true;
     }
 
+    private void beginIdentity(String action, boolean restart) {
+        // Select the world exactly once. Every owner entry validates this same object and UUID.
+        var world = Bukkit.getWorlds().getFirst();
+        UUID worldId = world.getUID();
+        String runId = UUID.randomUUID().toString();
+        Path folder = getDataFolder().toPath();
+        Path marker = folder.resolve(action + ".pass");
+        Path temporary = folder.resolve(action + ".pass.pending-" + runId);
+        Path timingFile = folder.resolve(action + "-timings.json");
+        var timing = new IdentityProbeTiming(
+                action, runId, System::nanoTime, message -> getLogger().info(message));
+        var sequence = ItemIdentityProbe.sequence(folder, restart);
+        var work = new IdentityProbeWork() {
+            private boolean initialize = true;
+            private boolean policy = !restart;
+
+            @Override
+            public boolean hasNext() {
+                return initialize || policy || sequence.hasNext();
+            }
+
+            @Override
+            public String stage() {
+                return initialize ? "fixture-initialize" : policy ? "crafting-restrictions" : sequence.stage();
+            }
+
+            @Override
+            public String itemId() {
+                return initialize || policy ? "" : sequence.itemId();
+            }
+
+            @Override
+            public void next(IdentityProbeTiming measured) throws Exception {
+                if (initialize) {
+                    Files.createDirectories(folder);
+                    require(
+                            !Files.exists(marker) && !Files.exists(timingFile),
+                            "Identity invocation found stale completion evidence: " + action);
+                    initialize = false;
+                } else if (policy) {
+                    // Keep policy mutation and its finally restoration in one indivisible owner unit.
+                    measured.measureVoid("crafting-restriction-lifecycle", CraftingRestrictionProbe::verify);
+                    policy = false;
+                } else {
+                    sequence.next(measured);
+                }
+            }
+        };
+        class PinnedOwner {
+            IdentityProbeRunner run;
+
+            void check() {
+                require(identityRuns.isCurrent(run) && isEnabled(), "Identity invocation is no longer active");
+                require(
+                        Bukkit.getWorld(worldId) == world
+                                && !Bukkit.getWorlds().isEmpty()
+                                && Bukkit.getWorlds().getFirst() == world,
+                        "Identity fixture world changed during staged work");
+                require(Bukkit.isOwnedByCurrentRegion(world, 0, 0), "Probe ran outside its owning region");
+                if (Slimefun.getSchedulerService().isFolia()) {
+                    require(!Bukkit.isGlobalTickThread(), "Folia probe ran on the global thread");
+                    require(
+                            !Bukkit.isOwnedByCurrentRegion(world, FAR_CHUNK, FAR_CHUNK),
+                            "Distant fixtures share an owner");
+                }
+            }
+        }
+        var owner = new PinnedOwner();
+        var completion = new IdentityProbeRunner.Completion() {
+            private String proof;
+
+            @Override
+            public void prepare(IdentityProbeTiming measured) throws Exception {
+                require(!Files.exists(marker), "Identity terminal marker already exists: " + action);
+                proof = "RESOURCE_PACK_DOCTOR_PROBE_PASS " + action + " | " + Bukkit.getVersion();
+                measured.writeCompleted(timingFile);
+                Files.writeString(temporary, proof + '\n', StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            }
+
+            @Override
+            public void publish() throws Exception {
+                // Admission owns this phase exclusively. Unsupported atomic publication fails closed.
+                require(!Files.exists(marker), "Identity terminal marker appeared before publication: " + action);
+                Files.move(temporary, marker, StandardCopyOption.ATOMIC_MOVE);
+                getLogger().info(proof);
+            }
+        };
+        owner.run = new IdentityProbeRunner(
+                work,
+                timing,
+                (delay, callback) -> {
+                    var task =
+                            Bukkit.getRegionScheduler().runDelayed(this, world, 0, 0, ignored -> callback.run(), delay);
+                    return task::cancel;
+                },
+                owner::check,
+                completion,
+                this::fail,
+                8,
+                TimeUnit.MILLISECONDS.toNanos(5));
+        identityRuns.start(owner.run, 20L);
+    }
+
     private void verifyFreshModelDefaults(int steel, int guide, int back, int banana) {
         var service = Slimefun.getItemTextureService();
         var file = Slimefun.instance().getDataFolder().toPath().resolve("item-models.yml");
         require(Files.isRegularFile(file), "Model mapping file not created");
         var saved = YamlConfiguration.loadConfiguration(file.toFile());
-        var expected = Map.of("STEEL_INGOT", steel, "SLIMEFUN_GUIDE", guide,
-                "_UI_BACK", back, "CLT_BANANA", banana);
+        var expected = Map.of("STEEL_INGOT", steel, "SLIMEFUN_GUIDE", guide, "_UI_BACK", back, "CLT_BANANA", banana);
         for (var entry : expected.entrySet()) {
-            require(saved.isInt(entry.getKey()) && saved.getInt(entry.getKey()) == entry.getValue(),
+            require(
+                    saved.isInt(entry.getKey()) && saved.getInt(entry.getKey()) == entry.getValue(),
                     "Saved model mapping mismatch: " + entry.getKey());
-            require(service.getModelData(entry.getKey()) == entry.getValue(),
+            require(
+                    service.getModelData(entry.getKey()) == entry.getValue(),
                     "Runtime model mapping mismatch: " + entry.getKey());
         }
         var definition = SlimefunItem.getById("STEEL_INGOT");
         require(definition != null, "Missing registered steel item");
         var template = definition.getItem();
-        require(Slimefun.getItemDataService().getItemData(template).orElse("").equals("STEEL_INGOT"),
+        require(
+                Slimefun.getItemDataService().getItemData(template).orElse("").equals("STEEL_INGOT"),
                 "Registered steel template lost Slimefun identity");
         requireModel(template, steel, "registered steel");
         for (var mode : SlimefunGuideMode.values()) {
@@ -319,7 +455,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             require(implementation != null, "Missing native guide: " + mode);
             requireModel(implementation.getItem(), guide, mode.name());
         }
-        require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled"),
+        require(
+                !CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled"),
                 "Fresh model defaults unexpectedly enabled resource-pack delivery");
     }
 
@@ -330,7 +467,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         if (expected == 0) {
             require(floats.isEmpty(), "Disabled mapping produced a model float: " + label);
         } else {
-            require(meta.hasCustomModelDataComponent() && !floats.isEmpty()
+            require(
+                    meta.hasCustomModelDataComponent()
+                            && !floats.isEmpty()
                             && Float.compare(floats.getFirst(), (float) expected) == 0,
                     "Native template model mismatch: " + label);
         }
@@ -446,9 +585,11 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
      * removal/identity fixture is unchanged and remains a separate gate.
      */
     private void prepareNumericRefresh() throws Exception {
-        require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == 0,
+        require(
+                Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == 0,
                 "Numeric seed must use the original disabled model mapping");
-        require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
+        require(
+                Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
                 "Numeric seed must retain its unrelated custom mapping");
         ItemStack clean = item("STEEL_INGOT");
         ItemStack updated = modeled(clean, List.of(MODEL), false);
@@ -486,7 +627,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             before[12],
             modeled(before[13], List.of(MODEL), true)
         };
-        require(before.length == NUMERIC_FIXTURE_SLOTS && after.length == before.length,
+        require(
+                before.length == NUMERIC_FIXTURE_SLOTS && after.length == before.length,
                 "Numeric fixture slot coverage drifted");
         var near = chest(8, 8).getBlockInventory();
         near.clear();
@@ -560,7 +702,10 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         itemsAccessor.setAccessible(true);
         var items = (List<?>) itemsAccessor.invoke(snapshot);
         require(!items.isEmpty() && items.getFirst() instanceof ItemStack, "Cargo filter snapshot missing");
-        return ((ItemStack) items.getFirst()).getItemMeta().getCustomModelDataComponent().getFloats();
+        return ((ItemStack) items.getFirst())
+                .getItemMeta()
+                .getCustomModelDataComponent()
+                .getFloats();
     }
 
     @SuppressWarnings("unchecked")
@@ -571,21 +716,29 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(menu != null, "Cargo menu missing");
         require(expected("clean-0").equals(menu.getItemInSlot(19)), "Cargo filter texture not refreshed");
         require(expected("numeric-before-1").equals(menu.getItemInSlot(20)), "Cargo custom model was overwritten");
-        require(expected("clean-0").equals(readSlot(blocks, DataScope.BLOCK_INVENTORY,
-                        FieldKey.LOCATION, data.getKey(), 19).getItemStack(FieldKey.INVENTORY_ITEM)),
+        require(
+                expected("clean-0")
+                        .equals(readSlot(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, data.getKey(), 19)
+                                .getItemStack(FieldKey.INVENTORY_ITEM)),
                 "Cargo refreshed filter not persisted");
-        require(expected("numeric-before-1").equals(readSlot(blocks, DataScope.BLOCK_INVENTORY,
-                        FieldKey.LOCATION, data.getKey(), 20).getItemStack(FieldKey.INVENTORY_ITEM)),
+        require(
+                expected("numeric-before-1")
+                        .equals(readSlot(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, data.getKey(), 20)
+                                .getItemStack(FieldKey.INVENTORY_ITEM)),
                 "Cargo custom filter row changed");
-        require((blacklist ? "blacklist" : "whitelist").equals(data.getData("filter-type"))
+        require(
+                (blacklist ? "blacklist" : "whitelist").equals(data.getData("filter-type"))
                         && "true".equals(data.getData("filter-lore"))
                         && "false".equals(data.getData("filter-durability"))
-                        && "7".equals(data.getData("frequency")), "Cargo configuration changed");
+                        && "7".equals(data.getData("frequency")),
+                "Cargo configuration changed");
         Object snapshot = cargoSnapshot(network, data.getLocation());
-        require(snapshot != oldFilter && cargoModel(snapshot).equals(List.of(MODEL)),
+        require(
+                snapshot != oldFilter && cargoModel(snapshot).equals(List.of(MODEL)),
                 "Cargo retained a stale immutable filter snapshot");
         var predicate = (java.util.function.Predicate<ItemStack>) snapshot;
-        require(predicate.test(expected("clean-0")) == !blacklist
+        require(
+                predicate.test(expected("clean-0")) == !blacklist
                         && predicate.test(new ItemStack(Material.DIRT)) == blacklist,
                 "Cargo whitelist/blacklist behavior changed");
     }
@@ -625,21 +778,24 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             entity.setRotation(Rotation.CLOCKWISE_45);
             entity.setItemDropChance(0.25F);
             entity.setItem(displayed, false);
-            entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING, name);
+            entity.getPersistentDataContainer()
+                    .set(key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING, name);
             // Synthetic lock/protection metadata; not claimed to be the actual
             // InvisibleItemFrames plugin's schema or protection behavior.
-            entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:lock-owner"),
-                    PersistentDataType.STRING, OWNER);
-            entity.getPersistentDataContainer().set(key("resourcepackdoctorprobe:lock-flags"),
-                    PersistentDataType.BYTE_ARRAY, new byte[] {1, 7, -1});
+            entity.getPersistentDataContainer()
+                    .set(key("resourcepackdoctorprobe:lock-owner"), PersistentDataType.STRING, OWNER);
+            entity.getPersistentDataContainer()
+                    .set(key("resourcepackdoctorprobe:lock-flags"), PersistentDataType.BYTE_ARRAY, new byte[] {1, 7, -1
+                    });
             entity.addScoreboardTag("doctor-probe-locked");
         });
         require(frame.isValid(), "Native frame fixture did not spawn");
         save("numeric-frame-" + name + "-before", frame.getItem());
-        Files.writeString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid"),
+        Files.writeString(
+                getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid"),
                 frame.getUniqueId().toString());
-        Files.writeString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".attachment"),
-                frameAttachment(frame));
+        Files.writeString(
+                getDataFolder().toPath().resolve("numeric-frame-" + name + ".attachment"), frameAttachment(frame));
     }
 
     private static String frameAttachment(ItemFrame frame) {
@@ -654,104 +810,149 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     }
 
     private void verifyNumericFrame(String name, boolean glow, boolean refreshed) throws Exception {
-        UUID id = UUID.fromString(Files.readString(
-                getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid")));
+        UUID id =
+                UUID.fromString(Files.readString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".uuid")));
         var entity = Bukkit.getEntity(id);
-        require(entity instanceof ItemFrame && Bukkit.isOwnedByCurrentRegion(entity),
+        require(
+                entity instanceof ItemFrame && Bukkit.isOwnedByCurrentRegion(entity),
                 "Frame must remain present on its owner region");
         ItemFrame frame = (ItemFrame) entity;
         boolean custom = "custom".equals(name);
         boolean ordinary = "near".equals(name);
-        require(frame.isValid() && !frame.isDead() && id.equals(frame.getUniqueId()),
+        require(
+                frame.isValid() && !frame.isDead() && id.equals(frame.getUniqueId()),
                 "Frame no longer has its original live identity: " + name);
-        require(Files.readString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".attachment"))
+        require(
+                Files.readString(getDataFolder().toPath().resolve("numeric-frame-" + name + ".attachment"))
                         .equals(frameAttachment(frame)),
                 "Frame world, exact position or attached face changed: " + name);
         ItemStack original = expected("numeric-frame-" + name + "-before");
         ItemStack expected = refreshed && !custom ? expected("clean-0") : original;
         expected.setAmount(1);
-        require(expected.equals(frame.getItem())
-                        && expected.getItemMeta().getCustomModelDataComponent().getFloats()
-                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getFloats())
-                        && expected.getItemMeta().getCustomModelDataComponent().getFlags()
-                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getFlags())
-                        && expected.getItemMeta().getCustomModelDataComponent().getStrings()
-                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getStrings())
-                        && expected.getItemMeta().getCustomModelDataComponent().getColors()
-                                .equals(frame.getItem().getItemMeta().getCustomModelDataComponent().getColors()),
+        require(
+                expected.equals(frame.getItem())
+                        && expected.getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getFloats()
+                                .equals(frame.getItem()
+                                        .getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getFloats())
+                        && expected.getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getFlags()
+                                .equals(frame.getItem()
+                                        .getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getFlags())
+                        && expected.getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getStrings()
+                                .equals(frame.getItem()
+                                        .getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getStrings())
+                        && expected.getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getColors()
+                                .equals(frame.getItem()
+                                        .getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getColors()),
                 "Frame model refresh did not preserve exact stack " + name);
-        require((frame instanceof GlowItemFrame) == glow && frame.isFixed() == !ordinary
+        require(
+                (frame instanceof GlowItemFrame) == glow
+                        && frame.isFixed() == !ordinary
                         && frame.isVisible() == ordinary
-                        && frame.isGlowing() == glow && frame.getRotation() == Rotation.CLOCKWISE_45
+                        && frame.isGlowing() == glow
+                        && frame.getRotation() == Rotation.CLOCKWISE_45
                         && frame.getFacing() == BlockFace.SOUTH
                         && Float.compare(frame.getItemDropChance(), 0.25F) == 0
-                        && name.equals(frame.getPersistentDataContainer().get(
-                                key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING))
-                        && OWNER.equals(frame.getPersistentDataContainer().get(
-                                key("resourcepackdoctorprobe:lock-owner"), PersistentDataType.STRING))
-                        && Arrays.equals(new byte[] {1, 7, -1}, frame.getPersistentDataContainer().get(
-                                key("resourcepackdoctorprobe:lock-flags"), PersistentDataType.BYTE_ARRAY))
-                        && frame.getPersistentDataContainer().getKeys().equals(Set.of(
-                                key("resourcepackdoctorprobe:frame"),
-                                key("resourcepackdoctorprobe:lock-owner"),
-                                key("resourcepackdoctorprobe:lock-flags")))
+                        && name.equals(frame.getPersistentDataContainer()
+                                .get(key("resourcepackdoctorprobe:frame"), PersistentDataType.STRING))
+                        && OWNER.equals(frame.getPersistentDataContainer()
+                                .get(key("resourcepackdoctorprobe:lock-owner"), PersistentDataType.STRING))
+                        && Arrays.equals(
+                                new byte[] {1, 7, -1},
+                                frame.getPersistentDataContainer()
+                                        .get(key("resourcepackdoctorprobe:lock-flags"), PersistentDataType.BYTE_ARRAY))
+                        && frame.getPersistentDataContainer()
+                                .getKeys()
+                                .equals(Set.of(
+                                        key("resourcepackdoctorprobe:frame"),
+                                        key("resourcepackdoctorprobe:lock-owner"),
+                                        key("resourcepackdoctorprobe:lock-flags")))
                         && frame.getScoreboardTags().equals(Set.of("doctor-probe-locked")),
                 "Frame rotation, attachment, type, flags or protection metadata changed: " + name);
         if (refreshed) {
             var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
             require(backup != null, "Missing frame migration journal");
-            String identity = Base64.getEncoder().encodeToString(
-                    ("frame:" + id).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String identity = Base64.getEncoder()
+                    .encodeToString(("frame:" + id).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             long records = 0;
             for (String line : Files.readAllLines(backup.resolve("items.tsv"))) {
                 String[] fields = line.split("\\t", -1);
                 if (!identity.equals(fields[0])) continue;
                 records++;
                 require(fields.length == 3 && "B".equals(fields[1]), "Invalid frame journal record");
-                ItemStack before = DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2]));
+                ItemStack before =
+                        DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2]));
                 require(original.equals(before), "Frame journal did not preserve original item " + name);
             }
-            require(records == (custom ? 0L : 1L),
+            require(
+                    records == (custom ? 0L : 1L),
                     "Missing or duplicate frame before-image, or custom item unexpectedly journaled: " + name);
         }
     }
 
     private void verifyNumericCheckpoint(boolean confirmed) throws Exception {
         idle();
-        require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (confirmed ? (int) MODEL : 0),
+        require(
+                Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (confirmed ? (int) MODEL : 0),
                 "Numeric scan/confirmation mapping state is incorrect");
-        require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
+        require(
+                Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
                 "Numeric setup overwrote a custom mapping");
         var near = chest(8, 8).getBlockInventory();
         for (int slot = 0; slot < NUMERIC_FIXTURE_SLOTS; slot++) {
-            require(expected("numeric-before-" + slot).equals(near.getItem(slot)),
+            require(
+                    expected("numeric-before-" + slot).equals(near.getItem(slot)),
                     "Numeric scan or pre-restart confirmation changed slot " + slot);
         }
         verifyNumericFrame("near", false, false);
         verifyNumericFrame("glow", true, false);
         verifyNumericFrame("custom", false, false);
-        require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
+        require(
+                !CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
                         && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
                 "Numeric refresh changed external resource-pack delivery");
         if (confirmed) {
-            require(Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("awaiting-restart"),
+            require(
+                    Slimefun.getItemDoctorService()
+                            .getResourcePackDoctor()
+                            .status()
+                            .contains("awaiting-restart"),
                     "Numeric confirm did not save the restart barrier");
             var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
-            require(backup != null && Files.isRegularFile(backup.resolve("item-models-before-refresh.yml")),
+            require(
+                    backup != null && Files.isRegularFile(backup.resolve("item-models-before-refresh.yml")),
                     "Numeric configuration backup is missing");
         } else {
-            require(!Files.exists(Slimefun.instance().getDataFolder().toPath().resolve("resource-pack-doctor.yml")),
+            require(
+                    !Files.exists(Slimefun.instance().getDataFolder().toPath().resolve("resource-pack-doctor.yml")),
                     "Read-only numeric scan saved authorization");
             var report = Slimefun.getItemDoctorService().getLastReport();
-            require(report.getItemModelCandidates() >= 6,
-                    "Numeric scan did not identify the known live candidates");
-            require(report.getItemModelReadinessDeferralCounts()
-                            .getOrDefault("nested storage depth limit reached", 0L) >= 1L,
+            require(report.getItemModelCandidates() >= 6, "Numeric scan did not identify the known live candidates");
+            require(
+                    report.getItemModelReadinessDeferralCounts().getOrDefault("nested storage depth limit reached", 0L)
+                            >= 1L,
                     "Numeric scan silently omitted over-depth nested storage");
             var reasons = report.getItemModelReadinessDeferralCounts();
-            require(reasons.getOrDefault("DankTech2 private pack or filter requires owner migration", 0L) >= 2L
+            require(
+                    reasons.getOrDefault("DankTech2 private pack or filter requires owner migration", 0L) >= 2L
                             && reasons.getOrDefault(
-                                    "BetterChests private portable record or display requires owner migration", 0L)
+                                            "BetterChests private portable record or display requires owner migration",
+                                            0L)
                                     >= 1L,
                     "Numeric scan did not explicitly defer the marked private storage fixtures");
         }
@@ -759,20 +960,30 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
 
     private void verifyNumericRefresh() throws Exception {
         idle();
-        require(Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("refresh: active"),
+        require(
+                Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("refresh: active"),
                 "Numeric migration is not active after restart");
-        require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (int) MODEL
+        require(
+                Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (int) MODEL
                         && Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123,
                 "Numeric configuration or custom mapping did not survive restart");
-        require(SlimefunItem.getById("STEEL_INGOT").getItem().getItemMeta()
-                        .getCustomModelDataComponent().getFloats().getFirst() == MODEL,
+        require(
+                SlimefunItem.getById("STEEL_INGOT")
+                                .getItem()
+                                .getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getFloats()
+                                .getFirst()
+                        == MODEL,
                 "Registered runtime template is not using the paired model");
-        require(!CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
+        require(
+                !CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
                         && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
                 "Numeric migration changed external pack delivery");
         var near = chest(8, 8).getBlockInventory();
         for (int slot = 0; slot < NUMERIC_FIXTURE_SLOTS; slot++) {
-            require(expected("numeric-after-" + slot).equals(near.getItem(slot)),
+            require(
+                    expected("numeric-after-" + slot).equals(near.getItem(slot)),
                     "Numeric refresh failed exact metadata/quantity check at slot " + slot);
         }
         verifyNumericNestedChildren(near.getItem(3), near.getItem(4));
@@ -783,11 +994,17 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         for (int slot : List.of(10, 11, 12, 13)) {
             ItemStack saved = expected("numeric-after-" + slot);
             ItemStack live = near.getItem(slot);
-            require(saved.getAmount() == live.getAmount()
-                            && saved.getItemMeta().getPersistentDataContainer()
+            require(
+                    saved.getAmount() == live.getAmount()
+                            && saved.getItemMeta()
+                                    .getPersistentDataContainer()
                                     .equals(live.getItemMeta().getPersistentDataContainer())
-                            && saved.getItemMeta().getCustomModelDataComponent().getFloats()
-                                    .equals(live.getItemMeta().getCustomModelDataComponent().getFloats()),
+                            && saved.getItemMeta()
+                                    .getCustomModelDataComponent()
+                                    .getFloats()
+                                    .equals(live.getItemMeta()
+                                            .getCustomModelDataComponent()
+                                            .getFloats()),
                     "Private marker or ordinary lookalike changed unexpectedly at slot " + slot);
         }
         verifyNumericFrame("near", false);
@@ -795,18 +1012,24 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         verifyNumericFrame("custom", false);
         verifyMachine(10, 8);
         var blocks = Slimefun.getDatabaseManager().getBlockDataController();
-        require(expected("clean-0").equals(read(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner())),
+        require(
+                expected("clean-0").equals(read(blocks, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, machineOwner())),
                 "Unloaded numeric machine row mismatch");
         verifyVirtualMenu();
-        require(expected("old-0").equals(
-                        read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, LEGACY_UNIVERSAL)),
+        require(
+                expected("old-0")
+                        .equals(read(blocks, DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, LEGACY_UNIVERSAL)),
                 "Ownerless persisted row was modified by generic numeric refresh");
         var backup = Slimefun.getItemDoctorService().getResourcePackDoctor().backupPath();
-        require(backup != null && Files.isRegularFile(backup.resolve("rows.tsv")),
+        require(
+                backup != null && Files.isRegularFile(backup.resolve("rows.tsv")),
                 "Numeric migration omitted persisted before-images");
-        require(Files.readAllLines(backup.resolve("items.tsv")).stream().anyMatch(line ->
-                        new String(Base64.getDecoder().decode(line.split("\\t")[0]),
-                                java.nio.charset.StandardCharsets.UTF_8).startsWith("frame:")),
+        require(
+                Files.readAllLines(backup.resolve("items.tsv")).stream()
+                        .anyMatch(line -> new String(
+                                        Base64.getDecoder().decode(line.split("\\t")[0]),
+                                        java.nio.charset.StandardCharsets.UTF_8)
+                                .startsWith("frame:")),
                 "Native frame before-image was not journaled");
     }
 
@@ -1152,7 +1375,6 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         method.invoke(controller, key, row);
     }
 
-
     /**
      * Optional real QuickShop-Hikari runtime activation test. This is an
      * actual plugin/service lookup on a disposable native Paper server, not
@@ -1171,21 +1393,29 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Object manager = apiClass.getMethod("getShopManager").invoke(api);
         require(manager != null && managerClass.isInstance(manager), "QuickShop manager was not initialized");
         for (String method : List.of("getItem", "itemSerializeString", "getPrice", "getOwner", "bukkitLocation")) {
-            require(Arrays.stream(shopClass.getMethods()).anyMatch(candidate -> candidate.getName().equals(method)),
+            require(
+                    Arrays.stream(shopClass.getMethods())
+                            .anyMatch(candidate -> candidate.getName().equals(method)),
                     "QuickShop shop public inherited method missing: " + method);
         }
         Class<?> storageClass = Class.forName("com.ghostchu.quickshop.api.shop.ShopInfoStorage", true, loader);
-        require(shopClass.getMethod("saveToInfoStorage").getReturnType() == storageClass,
+        require(
+                shopClass.getMethod("saveToInfoStorage").getReturnType() == storageClass,
                 "QuickShop in-memory prospective storage projection missing");
-        require(storageClass.getMethod("getItem").getReturnType() == String.class,
+        require(
+                storageClass.getMethod("getItem").getReturnType() == String.class,
                 "QuickShop prospective encoded item getter missing");
-        require(storageClass.getMethod("getOwner").getReturnType() == String.class,
+        require(
+                storageClass.getMethod("getOwner").getReturnType() == String.class,
                 "QuickShop prospective owner getter missing");
-        require(storageClass.getMethod("getPrice").getReturnType() == double.class,
+        require(
+                storageClass.getMethod("getPrice").getReturnType() == double.class,
                 "QuickShop prospective price getter missing");
-        require(shopClass.getMethod("matches", ItemStack.class).getReturnType() == boolean.class,
+        require(
+                shopClass.getMethod("matches", ItemStack.class).getReturnType() == boolean.class,
                 "QuickShop matcher method is not public boolean");
-        require(userClass.getMethod("serialize").getReturnType() == String.class,
+        require(
+                userClass.getMethod("serialize").getReturnType() == String.class,
                 "QuickShop owner serializer method missing");
         var world = Bukkit.getWorlds().getFirst();
         var block = world.getBlockAt(3, 180, 3);
@@ -1195,10 +1425,10 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Object shop = managerClass.getMethod("getShop", Location.class).invoke(manager, block.getLocation());
         require(shop == null, "Fresh disposable chest unexpectedly has a persisted QuickShop");
         verifyRealQuickShopMatcher(apiClass, api, loader, plugin);
-        verifyRealQuickShopInMemoryProjection(api, loader, manager, managerClass, shopClass, storageClass, userClass, block.getLocation());
+        verifyRealQuickShopInMemoryProjection(
+                api, loader, manager, managerClass, shopClass, storageClass, userClass, block.getLocation());
         Bukkit.getLogger().info("SFL_REAL_QUICKSHOP_API_ACTIVATION_PASS");
     }
-
 
     /**
      * Observes the real, configured QuickShop matcher on detached, synthetic
@@ -1207,37 +1437,35 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
      * The Python runner compares these redacted outcomes across two JVM boots.
      */
     private void verifyRealQuickShopMatcher(
-            Class<?> apiClass, Object api, ClassLoader loader, org.bukkit.plugin.Plugin quickShop)
-            throws Exception {
+            Class<?> apiClass, Object api, ClassLoader loader, org.bukkit.plugin.Plugin quickShop) throws Exception {
         Class<?> matcherClass = Class.forName("com.ghostchu.quickshop.api.shop.ItemMatcher", true, loader);
         Object matcher = apiClass.getMethod("getItemMatcher").invoke(api);
-        require(matcher != null && matcherClass.isInstance(matcher),
-                "Real QuickShop item matcher was not initialized");
+        require(matcher != null && matcherClass.isInstance(matcher), "Real QuickShop item matcher was not initialized");
         var compare = matcherClass.getMethod("matches", ItemStack.class, ItemStack.class);
         var old = new ItemStack(Material.PAPER);
         var originalMeta = old.getItemMeta();
-        originalMeta.displayName(Component.text("Carbonado")
-                .decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
+        originalMeta.displayName(
+                Component.text("Carbonado").decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
         originalMeta.lore(List.of(Component.text("Old paper shop item")));
-        originalMeta.getPersistentDataContainer().set(
-                key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
-        originalMeta.getPersistentDataContainer().set(
-                key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
+        originalMeta
+                .getPersistentDataContainer()
+                .set(key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
+        originalMeta.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
         old.setItemMeta(originalMeta);
         var fresh = old.clone();
         var freshMeta = fresh.getItemMeta();
-        freshMeta.displayName(Component.text("Carbonado")
-                .decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, false));
+        freshMeta.displayName(
+                Component.text("Carbonado").decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, false));
         fresh.setItemMeta(freshMeta);
         var wrongId = old.clone();
         var wrongMeta = wrongId.getItemMeta();
-        wrongMeta.getPersistentDataContainer().set(
-                key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBON_CHUNK");
+        wrongMeta
+                .getPersistentDataContainer()
+                .set(key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBON_CHUNK");
         wrongId.setItemMeta(wrongMeta);
         var typedOwner = old.clone();
         var typedMeta = typedOwner.getItemMeta();
-        typedMeta.getPersistentDataContainer().set(
-                key("addon:stored_owner"), PersistentDataType.INTEGER, 72527);
+        typedMeta.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.INTEGER, 72527);
         typedOwner.setItemMeta(typedMeta);
         byte[][] originals = {
             old.serializeAsBytes(), fresh.serializeAsBytes(),
@@ -1249,7 +1477,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         boolean oldWrongId = (Boolean) compare.invoke(matcher, old.clone(), wrongId.clone());
         boolean oldTypedOwner = (Boolean) compare.invoke(matcher, old.clone(), typedOwner.clone());
         require(same, "Real QuickShop matcher rejected an identical detached stack");
-        require(Arrays.equals(originals[0], old.serializeAsBytes())
+        require(
+                Arrays.equals(originals[0], old.serializeAsBytes())
                         && Arrays.equals(originals[1], fresh.serializeAsBytes())
                         && Arrays.equals(originals[2], wrongId.serializeAsBytes())
                         && Arrays.equals(originals[3], typedOwner.serializeAsBytes()),
@@ -1265,10 +1494,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 + ";different-slimefun-id=" + oldWrongId
                 + ";different-owner-pdc-type=" + oldTypedOwner + "\\n";
         Files.writeString(getDataFolder().toPath().resolve("quickshop-matcher-observed.txt"), outcomes);
-        getLogger().info("SFL_REAL_QUICKSHOP_MATCHER_OBSERVATION_PASS "
-                + outcomes.trim() + ";diagnostic-only=true");
+        getLogger().info("SFL_REAL_QUICKSHOP_MATCHER_OBSERVATION_PASS " + outcomes.trim() + ";diagnostic-only=true");
     }
-
 
     /**
      * Native upstream QuickShop ContainerShop save projection on synthetic
@@ -1276,9 +1503,15 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
      * database APIs or trade; zero production records are involved.
      */
     private void verifyRealQuickShopInMemoryProjection(
-            Object api, ClassLoader loader, Object manager, Class<?> managerClass,
-            Class<?> shopClass, Class<?> storageClass, Class<?> userClass,
-            Location location) throws Exception {
+            Object api,
+            ClassLoader loader,
+            Object manager,
+            Class<?> managerClass,
+            Class<?> shopClass,
+            Class<?> storageClass,
+            Class<?> userClass,
+            Location location)
+            throws Exception {
         Class<?> qsClass = Class.forName("com.ghostchu.quickshop.QuickShop", true, loader);
         Class<?> container = Class.forName("com.ghostchu.quickshop.shop.ContainerShop", true, loader);
         Class<?> userImpl = Class.forName("com.ghostchu.quickshop.obj.QUserImpl", true, loader);
@@ -1287,7 +1520,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Class<?> shopState = Class.forName("com.ghostchu.quickshop.api.shop.state.ShopState", true, loader);
         Class<?> benefit = Class.forName("com.ghostchu.quickshop.api.economy.benefit.BenefitProvider", true, loader);
         Class<?> benefitImpl = Class.forName("com.ghostchu.quickshop.economy.QSBenefitProvider", true, loader);
-        Class<?> cacheImpl = Class.forName("com.ghostchu.quickshop.shop.cache.SimpleShopInventoryCountCache", true, loader);
+        Class<?> cacheImpl =
+                Class.forName("com.ghostchu.quickshop.shop.cache.SimpleShopInventoryCountCache", true, loader);
         // The already-initialized public API singleton is the actual
         // QuickShop implementation. Avoid reflecting QuickShop's full public
         // method table: optional PlaceholderAPI method signatures are absent
@@ -1301,10 +1535,25 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Object sell = managerImpl.getField("SELLING_TYPE").get(null);
         Object active = managerImpl.getField("ACTIVE_STATE").get(null);
         var make = container.getConstructor(
-                qsClass, long.class, Location.class, double.class, ItemStack.class,
-                userClass, boolean.class, shopKind, shopState, Map.class, String.class,
-                boolean.class, userClass, String.class, String.class, String.class,
-                Map.class, benefit, cacheImpl);
+                qsClass,
+                long.class,
+                Location.class,
+                double.class,
+                ItemStack.class,
+                userClass,
+                boolean.class,
+                shopKind,
+                shopState,
+                Map.class,
+                String.class,
+                boolean.class,
+                userClass,
+                String.class,
+                String.class,
+                String.class,
+                Map.class,
+                benefit,
+                cacheImpl);
         var save = shopClass.getMethod("saveToInfoStorage");
         var encodedGetter = storageClass.getMethod("getItem");
         var ownerGetter = storageClass.getMethod("getOwner");
@@ -1312,47 +1561,60 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var cachedGetter = shopClass.getMethod("itemSerializeString");
         var old = new ItemStack(Material.PAPER);
         var oldMeta = old.getItemMeta();
-        oldMeta.displayName(Component.text("Carbonado")
-                .decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
-        oldMeta.getPersistentDataContainer().set(
-                key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
-        oldMeta.getPersistentDataContainer().set(
-                key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
+        oldMeta.displayName(
+                Component.text("Carbonado").decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
+        oldMeta.getPersistentDataContainer().set(key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
+        oldMeta.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
         old.setItemMeta(oldMeta);
         var fresh = old.clone();
         var freshMeta = fresh.getItemMeta();
-        freshMeta.displayName(Component.text("Carbonado")
-                .decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, false));
+        freshMeta.displayName(
+                Component.text("Carbonado").decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, false));
         fresh.setItemMeta(freshMeta);
         var wrongId = old.clone();
         var idMeta = wrongId.getItemMeta();
-        idMeta.getPersistentDataContainer().set(
-                key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBON_CHUNK");
+        idMeta.getPersistentDataContainer()
+                .set(key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBON_CHUNK");
         wrongId.setItemMeta(idMeta);
         var wrongType = old.clone();
         var typedMeta = wrongType.getItemMeta();
-        typedMeta.getPersistentDataContainer().set(
-                key("addon:stored_owner"), PersistentDataType.INTEGER, 72527);
+        typedMeta.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.INTEGER, 72527);
         wrongType.setItemMeta(typedMeta);
         ItemStack[] originals = {old, fresh, wrongId, wrongType};
-        byte[][] source = Arrays.stream(originals).map(ItemStack::serializeAsBytes).toArray(byte[][]::new);
+        byte[][] source =
+                Arrays.stream(originals).map(ItemStack::serializeAsBytes).toArray(byte[][]::new);
         String[] representations = new String[originals.length];
         for (int i = 0; i < originals.length; i++) {
             // The upstream ContainerShop constructor explicitly forbids
             // persistent storage writes. No shop registration follows.
-            Object shop = make.newInstance(qs, -1L, location, 27.25d, originals[i].clone(),
-                    owner, false, sell, active, Map.of(), null, true, null, "QuickShop-Hikari",
-                    "disposable-in-memory-only", null, Map.of(),
+            Object shop = make.newInstance(
+                    qs,
+                    -1L,
+                    location,
+                    27.25d,
+                    originals[i].clone(),
+                    owner,
+                    false,
+                    sell,
+                    active,
+                    Map.of(),
+                    null,
+                    true,
+                    null,
+                    "QuickShop-Hikari",
+                    "disposable-in-memory-only",
+                    null,
+                    Map.of(),
                     benefitImpl.getConstructor().newInstance(),
                     cacheImpl.getConstructor().newInstance());
             String cached = (String) cachedGetter.invoke(shop);
-            require(cached != null && !cached.isBlank(),
-                    "QuickShop synthetic internal cache is absent");
+            require(cached != null && !cached.isBlank(), "QuickShop synthetic internal cache is absent");
             Object first = save.invoke(shop);
             Object second = save.invoke(shop);
             require(first != null && second != null, "QuickShop prospective save DTO absent");
             String serialized = (String) encodedGetter.invoke(first);
-            require(serialized != null && !serialized.isBlank() && serialized.length() <= 1_048_576,
+            require(
+                    serialized != null && !serialized.isBlank() && serialized.length() <= 1_048_576,
                     "QuickShop prospective item encoding is missing or too large");
             // Official SHA-pinned PaperPlatform 6.3.0.4 uses native item
             // bytes inside a Base64 envelope. Prove the prospective DB
@@ -1360,42 +1622,47 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             // types, display components and Slimefun ID. Comparing merely
             // distinct Base64 strings is insufficient to prove preservation.
             byte[] encodedNative = Base64.getDecoder().decode(serialized);
-            require(Arrays.equals(source[i], encodedNative),
+            require(
+                    Arrays.equals(source[i], encodedNative),
                     "Real QuickShop prospective save altered original native item bytes");
             ItemStack reloadedNative = ItemStack.deserializeBytes(encodedNative);
-            require(Arrays.equals(source[i], reloadedNative.serializeAsBytes()),
+            require(
+                    Arrays.equals(source[i], reloadedNative.serializeAsBytes()),
                     "Real QuickShop prospective save failed native item round-trip");
-            require(serialized.equals(encodedGetter.invoke(second)),
+            require(
+                    serialized.equals(encodedGetter.invoke(second)),
                     "QuickShop save projection changed across two reads");
-            require(ownerKey.equals(ownerGetter.invoke(first))
-                            && ownerKey.equals(ownerGetter.invoke(second)),
+            require(
+                    ownerKey.equals(ownerGetter.invoke(first)) && ownerKey.equals(ownerGetter.invoke(second)),
                     "QuickShop prospective shop owner was not preserved");
-            require(Double.doubleToLongBits(27.25d)
-                            == Double.doubleToLongBits(((Number) priceGetter.invoke(first)).doubleValue())
+            require(
+                    Double.doubleToLongBits(27.25d)
+                                    == Double.doubleToLongBits(((Number) priceGetter.invoke(first)).doubleValue())
                             && Double.doubleToLongBits(27.25d)
-                            == Double.doubleToLongBits(((Number) priceGetter.invoke(second)).doubleValue()),
+                                    == Double.doubleToLongBits(((Number) priceGetter.invoke(second)).doubleValue()),
                     "QuickShop prospective shop price was not preserved");
-            require(Arrays.equals(source[i], originals[i].serializeAsBytes()),
+            require(
+                    Arrays.equals(source[i], originals[i].serializeAsBytes()),
                     "QuickShop in-memory projection mutated a source item");
             representations[i] = serialized;
         }
-        require(!representations[0].equals(representations[1]),
+        require(
+                !representations[0].equals(representations[1]),
                 "QuickShop save projection collapsed legacy/current style");
-        require(!representations[0].equals(representations[2]),
-                "QuickShop save projection collapsed Slimefun ID");
-        require(!representations[0].equals(representations[3]),
-                "QuickShop save projection collapsed typed metadata");
-        require(managerClass.getMethod("getShop", Location.class).invoke(manager, location) == null,
+        require(!representations[0].equals(representations[2]), "QuickShop save projection collapsed Slimefun ID");
+        require(!representations[0].equals(representations[3]), "QuickShop save projection collapsed typed metadata");
+        require(
+                managerClass.getMethod("getShop", Location.class).invoke(manager, location) == null,
                 "QuickShop in-memory fixture was unexpectedly registered");
-        Files.writeString(getDataFolder().toPath().resolve("quickshop-prospective-observed.txt"),
+        Files.writeString(
+                getDataFolder().toPath().resolve("quickshop-prospective-observed.txt"),
                 "in-memory-only=true;unregistered=true;encoding-stable=true;"
                         + "owner-price-stable=true;style-distinct=true;slimefun-id-distinct=true;"
                         + "typed-pdc-distinct=true;source-unchanged=true;"
                         + "saved-native-bytes-identical=true\\n");
-        getLogger().info("SFL_QUICKSHOP_IN_MEMORY_PROJECTION_PASS "
-                + "no-sql=true;no-registration=true;no-trades=true");
+        getLogger()
+                .info("SFL_QUICKSHOP_IN_MEMORY_PROJECTION_PASS " + "no-sql=true;no-registration=true;no-trades=true");
     }
-
 
     /**
      * This is a TEST PLUGIN ONLY, loaded exclusively in a brand-new disposable
@@ -1406,7 +1673,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private void prepareQuickShopDisposableSqlFixture() throws Exception {
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
         require(loc.getBlock().getType().isAir(), "QuickShop disposable SQL test site was already used");
-        require(!Files.exists(getDataFolder().toPath().resolve("quickshop-db-prepare.pass")),
+        require(
+                !Files.exists(getDataFolder().toPath().resolve("quickshop-db-prepare.pass")),
                 "Refusing duplicate disposable shop insertion");
         var quickShop = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
         require(quickShop != null && quickShop.isEnabled(), "Official QuickShop is absent");
@@ -1428,7 +1696,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Object api = apiType.getMethod("getInstance").invoke(null);
         require(qsImpl.isInstance(api), "Official QuickShop implementation singleton unavailable");
         Object manager = apiType.getMethod("getShopManager").invoke(api);
-        require(managerType.getMethod("getShop", Location.class).invoke(manager, loc) == null,
+        require(
+                managerType.getMethod("getShop", Location.class).invoke(manager, loc) == null,
                 "Refusing to replace an existing shop");
         var old = quickShopPersistedItem();
         var stock = old.clone();
@@ -1436,36 +1705,66 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         byte[] stockBytes = stock.serializeAsBytes();
         loc.getBlock().setType(Material.CHEST);
         var chest = (Chest) loc.getBlock().getState();
-        require(chest.getBlockInventory().getItem(0) == null,
-                "Disposable QuickShop chest must begin empty");
+        require(chest.getBlockInventory().getItem(0) == null, "Disposable QuickShop chest must begin empty");
         chest.getBlockInventory().setItem(0, stock);
         Object owner = userImpl.getMethod("createFullFilled", UUID.class, String.class, boolean.class)
                 .invoke(null, UUID.fromString(OWNER), "DoctorSynthetic", true);
         Object symbol = blockPos.getConstructor(Location.class).newInstance(loc);
         String link = (String) blockPos.getMethod("serialize").invoke(symbol);
-        Object shop = containerType.getConstructor(
-                        qsImpl, long.class, Location.class, double.class, ItemStack.class,
-                        userType, boolean.class, kind, state, Map.class, String.class,
-                        boolean.class, userType, String.class, String.class, String.class,
-                        Map.class, benefit, countCache)
-                .newInstance(api, -1L, loc, 27.25d, old.clone(), owner, false,
+        Object shop = containerType
+                .getConstructor(
+                        qsImpl,
+                        long.class,
+                        Location.class,
+                        double.class,
+                        ItemStack.class,
+                        userType,
+                        boolean.class,
+                        kind,
+                        state,
+                        Map.class,
+                        String.class,
+                        boolean.class,
+                        userType,
+                        String.class,
+                        String.class,
+                        String.class,
+                        Map.class,
+                        benefit,
+                        countCache)
+                .newInstance(
+                        api,
+                        -1L,
+                        loc,
+                        27.25d,
+                        old.clone(),
+                        owner,
+                        false,
                         managerImpl.getField("SELLING_TYPE").get(null),
                         managerImpl.getField("ACTIVE_STATE").get(null),
-                        Map.of(), null, true, null, quickShop.getName(),
-                        link, null, Map.of(),
+                        Map.of(),
+                        null,
+                        true,
+                        null,
+                        quickShop.getName(),
+                        link,
+                        null,
+                        Map.of(),
                         benefitImpl.getConstructor().newInstance(),
                         countCache.getConstructor().newInstance());
-        require(Arrays.equals(stockBytes, chest.getBlockInventory().getItem(0).serializeAsBytes()),
+        require(
+                Arrays.equals(stockBytes, chest.getBlockInventory().getItem(0).serializeAsBytes()),
                 "Creating in-memory shop changed physical chest stock");
         // registerShop(..., true) is used ONLY in this disposable fixture:
         // unlike prospective saveToInfoStorage, it deliberately writes a
         // synthetic row to a fresh isolated QuickShop test database.
-        var registration = (java.util.concurrent.CompletableFuture<?>) managerType
-                .getMethod("registerShop", shopType, boolean.class).invoke(manager, shop, true);
+        var registration = (java.util.concurrent.CompletableFuture<?>)
+                managerType.getMethod("registerShop", shopType, boolean.class).invoke(manager, shop, true);
         registration.whenComplete((result, failure) -> at(0, 0, 1L, () -> {
             try {
                 require(failure == null, "QuickShop test database registration failed");
-                require(((Number) shopType.getMethod("getShopId").invoke(shop)).longValue() > 0,
+                require(
+                        ((Number) shopType.getMethod("getShopId").invoke(shop)).longValue() > 0,
                         "QuickShop assigned no persisted shop ID");
                 verifyQuickShopDisposableSqlFixture();
                 pass("quickshop-db-prepare");
@@ -1478,13 +1777,11 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private ItemStack quickShopPersistedItem() {
         var old = new ItemStack(Material.PAPER, 1);
         var meta = old.getItemMeta();
-        meta.displayName(Component.text("Carbonado")
-                .decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
+        meta.displayName(
+                Component.text("Carbonado").decoration(net.kyori.adventure.text.format.TextDecoration.BOLD, true));
         meta.lore(List.of(Component.text("Original shop stock")));
-        meta.getPersistentDataContainer().set(
-                key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
-        meta.getPersistentDataContainer().set(
-                key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
+        meta.getPersistentDataContainer().set(key("slimefun:slimefun_item"), PersistentDataType.STRING, "CARBONADO");
+        meta.getPersistentDataContainer().set(key("addon:stored_owner"), PersistentDataType.LONG, 72527L);
         old.setItemMeta(meta);
         return old;
     }
@@ -1496,13 +1793,14 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
      */
     private void verifyQuickShopDisposableSqlFixture() throws Exception {
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
-        require(loc.getBlock().getType() == Material.CHEST,
-                "Persisted QuickShop fixture chest missing after restart");
+        require(loc.getBlock().getType() == Material.CHEST, "Persisted QuickShop fixture chest missing after restart");
         ItemStack sale = quickShopPersistedItem();
         ItemStack expectedStock = sale.clone();
         expectedStock.setAmount(23);
-        ItemStack stock = ((Chest) loc.getBlock().getState()).getBlockInventory().getItem(0);
-        require(stock != null && Arrays.equals(expectedStock.serializeAsBytes(), stock.serializeAsBytes()),
+        ItemStack stock =
+                ((Chest) loc.getBlock().getState()).getBlockInventory().getItem(0);
+        require(
+                stock != null && Arrays.equals(expectedStock.serializeAsBytes(), stock.serializeAsBytes()),
                 "QuickShop test chest stock quantity or metadata changed");
         var quickShop = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
         require(quickShop != null && quickShop.isEnabled(), "Official QuickShop unavailable");
@@ -1521,23 +1819,29 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(records.size() == 1, "QuickShop disposable database must contain exactly one shop row");
         Object record = records.getFirst();
         Object info = recordType.getMethod("getInfoRecord").invoke(record);
-        require(((Number) infoType.getMethod("getShopId").invoke(info)).longValue() > 0,
+        require(
+                ((Number) infoType.getMethod("getShopId").invoke(info)).longValue() > 0,
                 "Persisted QuickShop database record lost its shop ID");
-        require(loc.getWorld().getName().equals(infoType.getMethod("getWorld").invoke(info))
+        require(
+                loc.getWorld().getName().equals(infoType.getMethod("getWorld").invoke(info))
                         && ((Number) infoType.getMethod("getX").invoke(info)).intValue() == loc.getBlockX()
                         && ((Number) infoType.getMethod("getY").invoke(info)).intValue() == loc.getBlockY()
                         && ((Number) infoType.getMethod("getZ").invoke(info)).intValue() == loc.getBlockZ(),
                 "QuickShop persisted the wrong physical shop location");
         Object data = recordType.getMethod("getDataRecord").invoke(record);
         String persistedItem = (String) dataType.getMethod("getEncoded").invoke(data);
-        require(persistedItem != null && !persistedItem.isBlank()
-                        && Arrays.equals(sale.serializeAsBytes(), Base64.getDecoder().decode(persistedItem)),
+        require(
+                persistedItem != null
+                        && !persistedItem.isBlank()
+                        && Arrays.equals(
+                                sale.serializeAsBytes(), Base64.getDecoder().decode(persistedItem)),
                 "QuickShop persisted SQL item bytes differ from the original legacy shop item");
         Object owner = dataType.getMethod("getOwner").invoke(data);
-        require(owner != null && ((String) userType.getMethod("serialize").invoke(owner))
-                        .equals(OWNER),
+        require(
+                owner != null && ((String) userType.getMethod("serialize").invoke(owner)).equals(OWNER),
                 "QuickShop persisted the wrong real-player UUID owner");
-        require(Double.doubleToLongBits(27.25d)
+        require(
+                Double.doubleToLongBits(27.25d)
                         == Double.doubleToLongBits(
                                 ((Number) dataType.getMethod("getPrice").invoke(data)).doubleValue()),
                 "QuickShop persisted the wrong exact shop price");
@@ -1547,17 +1851,22 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         Object loaded = managerType.getMethod("getShop", Location.class).invoke(manager, loc);
         require(loaded != null, "QuickShop persisted row was not restored to runtime shop lookup");
         Object loadedOwner = shopType.getMethod("getOwner").invoke(loaded);
-        require(loadedOwner != null && OWNER.equals(userType.getMethod("serialize").invoke(loadedOwner)),
+        require(
+                loadedOwner != null
+                        && OWNER.equals(userType.getMethod("serialize").invoke(loadedOwner)),
                 "QuickShop loaded shop lost its real-player UUID owner");
         var view = (ItemStack) shopType.getMethod("getItem").invoke(loaded);
-        require(view != null && Arrays.equals(sale.serializeAsBytes(), view.serializeAsBytes()),
+        require(
+                view != null && Arrays.equals(sale.serializeAsBytes(), view.serializeAsBytes()),
                 "QuickShop loaded shop sale item does not equal original native item bytes");
-        Files.writeString(getDataFolder().toPath().resolve("quickshop-db-observed.txt"),
+        Files.writeString(
+                getDataFolder().toPath().resolve("quickshop-db-observed.txt"),
                 "synthetic-only=true;isolated-sql-row=true;shop-loaded=true;"
                         + "native-sale-bytes-identical=true;stock-count-preserved=true;"
                         + "stock-metadata-identical=true;real-owner-uuid-stable=true;price-stable=true\\n");
-        getLogger().info("SFL_QUICKSHOP_DISPOSABLE_SQL_PROOF_PASS "
-                + "synthetic-only=true;no-trades=true;not-production=true");
+        getLogger()
+                .info("SFL_QUICKSHOP_DISPOSABLE_SQL_PROOF_PASS "
+                        + "synthetic-only=true;no-trades=true;not-production=true");
     }
 
     private Chest chest(int x, int z) {
@@ -1632,7 +1941,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private void verifyNestedBundleLeaf(ItemStack root, int layers, List<Float> floats) {
         ItemStack leaf = root;
         for (int index = 0; index < layers; index++) {
-            require(leaf != null && leaf.getItemMeta() instanceof BundleMeta,
+            require(
+                    leaf != null && leaf.getItemMeta() instanceof BundleMeta,
                     "Nested depth fixture lost a bundle at " + index);
             var children = ((BundleMeta) leaf.getItemMeta()).getItems();
             require(children.size() == 1, "Nested depth fixture changed bundle contents");
@@ -1640,7 +1950,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         }
         require(leaf.getAmount() == 32, "Nested depth fixture changed leaf quantity");
         var model = leaf.getItemMeta().getCustomModelDataComponent();
-        require(model.getFloats().equals(floats)
+        require(
+                model.getFloats().equals(floats)
                         && model.getFlags().equals(List.of(true, false))
                         && model.getStrings().equals(List.of("itemsadder:custom"))
                         && model.getColors().equals(List.of(Color.RED)),
@@ -1673,12 +1984,14 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var state = (Container) ((BlockStateMeta) shulker.getItemMeta()).getBlockState();
         var inventory = state.getSnapshotInventory();
         ItemStack preserved = inventory.getItem(7);
-        require(preserved != null && preserved.equals(modeled(item("STEEL_INGOT"), List.of(99123F), true)),
+        require(
+                preserved != null && preserved.equals(modeled(item("STEEL_INGOT"), List.of(99123F), true)),
                 "Numeric nested custom neighbor was altered");
         for (ItemStack child : List.of(bundleItems.getFirst(), inventory.getItem(0))) {
             require(child != null && child.getAmount() == 32, "Numeric nested quantity changed");
             var model = child.getItemMeta().getCustomModelDataComponent();
-            require(model.getFloats().equals(List.of(MODEL))
+            require(
+                    model.getFloats().equals(List.of(MODEL))
                             && model.getFlags().equals(List.of(true, false))
                             && model.getStrings().equals(List.of("itemsadder:custom"))
                             && model.getColors().equals(List.of(Color.RED)),

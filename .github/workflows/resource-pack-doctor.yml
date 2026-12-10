@@ -14,11 +14,14 @@ on:
       - 'compatibility/r160-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/test_identity_probe_runner.py'
+      - 'scripts/identity-probe-tests/**'
       - 'scripts/identity_coverage.py'
       - 'scripts/test_identity_coverage.py'
       - 'scripts/test_ie2_geo_identity_evidence.py'
       - 'scripts/doctor_ie2_geo_probe.py'
       - 'scripts/test_doctor_ie2_geo_probe.py'
+      - 'scripts/ie2-probe-tests/**'
       - 'scripts/r158_official_addons.py'
       - 'compatibility/doctor-ie2-geo-libraries.json'
       - 'scripts/resource_pack_doctor_client.js'
@@ -40,11 +43,14 @@ on:
       - 'compatibility/r160-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/test_identity_probe_runner.py'
+      - 'scripts/identity-probe-tests/**'
       - 'scripts/identity_coverage.py'
       - 'scripts/test_identity_coverage.py'
       - 'scripts/test_ie2_geo_identity_evidence.py'
       - 'scripts/doctor_ie2_geo_probe.py'
       - 'scripts/test_doctor_ie2_geo_probe.py'
+      - 'scripts/ie2-probe-tests/**'
       - 'scripts/r158_official_addons.py'
       - 'compatibility/doctor-ie2-geo-libraries.json'
       - 'scripts/resource_pack_doctor_client.js'
@@ -76,7 +82,7 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Verify Doctor and coverage report rejection controls
-        run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
+        run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_probe_runner scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
       - name: Read pinned runtime matrix
         id: matrix
         run: |
@@ -287,6 +293,7 @@ jobs:
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-clone.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-style-audit-*.json
+            ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity*-timings.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-translation-components/*.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/doctor-batch-*.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/doctor-batch-*.txt

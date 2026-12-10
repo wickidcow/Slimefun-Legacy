@@ -38,6 +38,136 @@ def require_clean_completed_log(output: str, label: str) -> None:
         raise RuntimeError(label + " has a completed-log error")
 
 
+def require_completed_probe_log(output: str, label: str, *, strict: bool = False) -> None:
+    """Reject task failures and fatal runtime diagnostics in every completed boot.
+
+    Ordinary identity probes intentionally exercise malformed crafting-policy
+    retention. Their existing general ERROR policy is unchanged; no record is
+    removed or forgiven before checking watchdog, off-main POI and FATAL output.
+    Numeric and fresh-model probes retain the stricter all-ERROR check.
+    """
+    for failure in ("RESOURCE_PACK_DOCTOR_PROBE_FAIL", "Thread failed main thread check",
+                    "Thread failed region check", "Region task for Slimefun",
+                    "Entity task for Slimefun"):
+        if failure in output:
+            raise RuntimeError("Native probe reported a task/ownership failure; inspect " + label)
+    if re.search(r"Accessing poi chunk off-main|\[[^\r\n]*FATAL\]:|watchdog", output, re.IGNORECASE):
+        raise RuntimeError(label + " has a completed-log watchdog, off-main POI or FATAL failure")
+    if strict:
+        require_clean_completed_log(output, "Native probe " + label)
+
+
+def require_native_probe_running(process, log: Path) -> None:
+    """An observed marker cannot make a stopped or failed process successful."""
+    if process.poll() is not None or "RESOURCE_PACK_DOCTOR_PROBE_FAIL" in log.read_text(encoding="utf-8"):
+        raise RuntimeError("Native probe failed; inspect " + str(log))
+
+
+def wait_for_native_probe(predicate, process, log: Path, timeout: float = 120) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        require_native_probe_running(process, log)
+        if predicate():
+            # The predicate can observe a marker at the same time as a failure
+            # or process exit. Recheck before allowing the driver to advance.
+            require_native_probe_running(process, log)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Native probe timed out; inspect " + str(log))
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Native probe timed out; inspect " + str(log))
+        time.sleep(0.25)
+
+
+def require_phase_proof(proof_text: str, action: str) -> str:
+    lines = proof_text.splitlines()
+    prefix = "RESOURCE_PACK_DOCTOR_PROBE_PASS " + action + " | "
+    if len(lines) != 1 or not lines[0].startswith(prefix) or not lines[0][len(prefix):].strip():
+        raise RuntimeError("Malformed native phase proof: " + action)
+    return lines[0]
+
+
+def require_identity_timing(path: Path, action: str) -> dict:
+    """Require complete measured work in addition to the terminal phase proof."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RuntimeError("Missing or unreadable native identity timing: " + action) from error
+    if (not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1
+            or data.get("action") != action or data.get("status") != "COMPLETE"
+            or not isinstance(data.get("run_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", data["run_id"])):
+        raise RuntimeError("Malformed native identity timing identity: " + action)
+    for singular, plural in (("slice", "slices"), ("unit", "units"), ("operation", "operations")):
+        count = data.get(singular + "_count")
+        maximum = data.get("max_" + singular + "_nanos")
+        rows = data.get(plural)
+        minimum = 0 if singular == "operation" else 1
+        if (type(count) is not int or count < minimum or not isinstance(rows, list) or len(rows) != count
+                or type(maximum) is not int or maximum < 0):
+            raise RuntimeError("Malformed native identity timing counts: " + action)
+        durations = []
+        for row in rows:
+            # A measured native operation can deliberately fail inside a
+            # passing negative control. Only completed slices and assertion
+            # units must be successful; operation outcomes are diagnostics.
+            if (not isinstance(row, dict) or type(row.get("successful")) is not bool
+                    or (singular != "operation" and not row["successful"])
+                    or any(type(row.get(key)) is not int for key in ("start_nanos", "end_nanos", "elapsed_nanos"))
+                    or row["elapsed_nanos"] < 0
+                    or row["end_nanos"] - row["start_nanos"] != row["elapsed_nanos"]):
+                raise RuntimeError("Incomplete or inconsistent native identity timing row: " + action)
+            durations.append(row["elapsed_nanos"])
+        if maximum != max(durations, default=0):
+            raise RuntimeError("Native identity timing maximum disagrees with measured work: " + action)
+    return data
+
+
+def execute_probe_phase(process, number: int, action: str, proof: Path, log: Path,
+                        submitted: set[tuple[int, str]], command) -> str:
+    """Accept one fresh phase per boot, including its exact console proof."""
+    key = (number, action)
+    marker = proof / (action + ".pass")
+    if key in submitted:
+        raise RuntimeError("Duplicate native phase invocation: " + action)
+    if marker.exists() or marker.is_symlink():
+        raise RuntimeError("Existing native phase proof before submission: " + action)
+    timing = proof / (action + "-timings.json") if action in ("identity", "identity-restart") else None
+    if timing is not None and (timing.exists() or timing.is_symlink()):
+        raise RuntimeError("Existing native identity timing before submission: " + action)
+    require_native_probe_running(process, log)
+    # A submission failure cannot authorize silently retrying the same phase.
+    submitted.add(key)
+    command(process, "rpdoctorprobe " + action)
+    accepted = None
+
+    def completed():
+        nonlocal accepted
+        if not marker.is_file():
+            return False
+        line = require_phase_proof(marker.read_text(encoding="utf-8"), action)
+        if accepted is not None and line != accepted:
+            raise RuntimeError("Native phase proof changed during acceptance: " + action)
+        header = r"(?:\[[^\]\r\n]+ INFO\]|\[[^\]\r\n]+\] \[[^\]\r\n]+/INFO\]): "
+        pattern = r"^" + header + r"\[ResourcePackDoctorProbe\] " + re.escape(line) + r"$"
+        matches = len(re.findall(pattern, log.read_text(encoding="utf-8"), re.MULTILINE))
+        if matches > 1:
+            raise RuntimeError("Duplicate native phase console proof: " + action)
+        accepted = line
+        # Existing fixture writers create the file before logging the marker.
+        # Wait for that log write instead of treating its short delay as failure.
+        return matches == 1
+
+    wait_for_native_probe(completed, process, log)
+    final = require_phase_proof(marker.read_text(encoding="utf-8"), action)
+    if final != accepted or not completed():
+        raise RuntimeError("Native phase proof changed after acceptance: " + action)
+    if timing is not None:
+        require_identity_timing(timing, action)
+    require_native_probe_running(process, log)
+    return final
+
+
 def require_container_attempt_marker(output: str, phase: str) -> None:
     """Require native single-use execution proof from the actual server boot log."""
     if phase not in ("SEED", "RESTART"):
@@ -221,19 +351,14 @@ def main() -> None:
                     "-C", str(classes), "."], check=True)
     processes = []
     clients = []
+    submitted_phases = set()
 
     def command(process, text):
         process.stdin.write(text + "\n")
         process.stdin.flush()
 
     def wait(predicate, process, log, timeout=120):
-        deadline = time.monotonic() + timeout
-        while not predicate():
-            if process.poll() is not None or "RESOURCE_PACK_DOCTOR_PROBE_FAIL" in log.read_text():
-                raise RuntimeError("Native probe failed; inspect " + str(log))
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Native probe timed out; inspect " + str(log))
-            time.sleep(0.25)
+        wait_for_native_probe(predicate, process, log, timeout)
 
     def boot(number):
         path = root / f"console-{number}.log"
@@ -248,9 +373,8 @@ def main() -> None:
         return process, log
 
     def probe(process, number, action):
-        command(process, "rpdoctorprobe " + action)
-        wait(lambda: (proof / f"{action}.pass").is_file(), process, root / f"console-{number}.log")
-        print((proof / f"{action}.pass").read_text().strip(), flush=True)
+        print(execute_probe_phase(process, number, action, proof, root / f"console-{number}.log",
+                                  submitted_phases, command), flush=True)
 
     def connect_player(process, number, stage):
         for name in ("player-connected.ready", "player-disconnected.ready"):
@@ -292,13 +416,8 @@ def main() -> None:
         if process.returncode != 0:
             raise RuntimeError(f"Server exited with {process.returncode}")
         output = Path(log.name).read_text()
-        for failure in ("RESOURCE_PACK_DOCTOR_PROBE_FAIL", "Thread failed main thread check",
-                        "Thread failed region check", "Region task for Slimefun",
-                        "Entity task for Slimefun"):
-            if failure in output:
-                raise RuntimeError("Native probe reported a task/ownership failure; inspect " + log.name)
-        if args.numeric_refresh_only:
-            require_clean_completed_log(output, "Numeric probe " + log.name)
+        require_completed_probe_log(
+            output, log.name, strict=args.numeric_refresh_only or args.fresh_model_defaults_only)
 
     try:
         if args.fresh_model_defaults_only:
