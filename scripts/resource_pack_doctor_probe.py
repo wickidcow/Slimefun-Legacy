@@ -108,11 +108,14 @@ def require_phase_proof(proof_text: str, action: str) -> str:
 
 SHOP_NUMERIC_BOOTS = (("prepare", "preview", "checkpoint"), ("active", "resume"), ("restart", "idempotent"))
 SHOP_NUMERIC_PHASES = tuple(phase for boot in SHOP_NUMERIC_BOOTS for phase in boot)
+SHOP_PAIR_BOOTS = (("prepare",), ("before", "veto", "apply"), ("reopen", "rollback"), ("restored",))
+SHOP_PAIR_PHASES = tuple(phase for boot in SHOP_PAIR_BOOTS for phase in boot)
 
 
-def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False) -> dict:
+def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, paired: bool = False) -> dict:
     """Validate every physical slot and the observed database and runtime identities."""
-    if phase not in (SHOP_NUMERIC_PHASES if numeric else ("prepare", "restart")):
+    phases = SHOP_PAIR_PHASES if paired else SHOP_NUMERIC_PHASES if numeric else ("prepare", "restart")
+    if (paired and numeric) or phase not in phases:
         raise ValueError("Invalid QuickShop phase")
 
     def unique_fields(pairs):
@@ -121,7 +124,7 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False) -
             raise ValueError("Duplicate QuickShop field")
         return fields
 
-    prefix = "quickshop-numeric-" if numeric else "quickshop-db-"
+    prefix = "quickshop-pair-" if paired else "quickshop-numeric-" if numeric else "quickshop-db-"
     path = proof / (prefix + phase + ".json")
     if not path.is_file() or path.is_symlink():
         raise RuntimeError("Missing QuickShop snapshot for " + phase)
@@ -135,6 +138,8 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False) -
     fields = ids | {"phase", "slots", "total_items"}
     if numeric:
         fields.add("numeric")
+    if paired:
+        fields.add("pair")
     if (not isinstance(data, dict) or set(data) != fields
             or data["phase"] != phase
             or any(type(data[key]) is not int or not 0 < data[key] < 2**63 for key in ids)
@@ -172,7 +177,40 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False) -
                 or (phase == "preview" and not control["steel_candidates"])
                 or (phase != "active" and control["repairs"])):
             raise RuntimeError("Invalid QuickShop numeric control for " + phase)
+    if paired:
+        pair = data["pair"]
+        digests = {"before_sha256", "sale_sha256", "settings_sha256"}
+        expected_model = 2200080 if phase in ("apply", "reopen") else 0
+        if (not isinstance(pair, dict) or set(pair) != digests | {"matching_slots", "model"}
+                or any(not isinstance(pair[k], str) or not re.fullmatch("[0-9a-f]{64}", pair[k]) for k in digests)
+                or type(pair["model"]) is not int or pair["model"] != expected_model
+                or pair["matching_slots"] != [0, 18] or any(type(i) is not int for i in pair["matching_slots"])):
+            raise RuntimeError("Malformed paired QuickShop evidence for " + phase)
     return data
+
+
+def require_quickshop_pair(proof: Path, captured: dict, *, through: str = "restored") -> None:
+    """Stop before the next mutation if even one checked image has changed."""
+    if through not in SHOP_PAIR_PHASES or tuple(captured) != SHOP_PAIR_PHASES[:SHOP_PAIR_PHASES.index(through) + 1]:
+        raise RuntimeError("Out-of-order paired shop observations")
+    before = proof / "quickshop-pair-before.bin"
+    prepared = captured["prepare"]
+    if (not before.is_file() or before.is_symlink() or not 0 < before.stat().st_size <= 131072
+            or hashlib.sha256(before.read_bytes()).hexdigest() != prepared["pair"]["before_sha256"]):
+        raise RuntimeError("Missing or altered private shop before-image")
+    for phase, original in captured.items():
+        data = read_quickshop_snapshot(proof, phase, paired=True)
+        if (data != original or data["sql_id"] != prepared["registered_id"]
+                or any(data["pair"][k] != prepared["pair"][k] for k in ("settings_sha256", "before_sha256"))):
+            raise RuntimeError("Paired listing identity, settings or evidence changed during " + phase)
+        changed = [i for i, slot in enumerate(data["slots"]) if slot != prepared["slots"][i]]
+        forward = phase in ("apply", "reopen")
+        if (changed != ([0, 18] if forward else [])
+                or (data["pair"]["sale_sha256"] != prepared["pair"]["sale_sha256"]) != forward):
+            raise RuntimeError("Template and exact matched stocks diverged during " + phase)
+        if phase == "reopen" and (data["slots"] != captured["apply"]["slots"]
+                                  or data["pair"] != captured["apply"]["pair"]):
+            raise RuntimeError("Forward state did not survive a clean restart")
 
 
 QUICKSHOP_ECONOMY = {
@@ -422,15 +460,23 @@ def main() -> None:
                         help="Two-boot Hikari API, synthetic shop row and physical stock check")
     parser.add_argument("--quickshop-numeric-only", action="store_true",
                         help="Three-boot Hikari stock deferral and unowned chest numeric refresh")
+    parser.add_argument("--quickshop-transaction-only", action="store_true",
+                        help="Four fresh JVMs for one synthetic Hikari sale and stock round trip")
     parser.add_argument("--quickshop-economy-dir", type=Path,
                         help="Pinned economy dependencies for the disposable numeric shop fixture")
     args = parser.parse_args()
-    if args.quickshop_numeric_only != (args.quickshop_economy_dir is not None):
-        parser.error("--quickshop-numeric-only requires --quickshop-economy-dir exclusively")
-    if args.quickshop_numeric_only and (not args.quickshop_jar or args.quickshop_api_only or args.expect_folia
-                                        or args.protocol_module or args.verify_paxel_player
-                                        or args.fresh_model_defaults_only or args.numeric_refresh_only):
-        parser.error("--quickshop-numeric-only requires --quickshop-jar and its own disposable Paper runtime")
+    shop_mode = args.quickshop_numeric_only or args.quickshop_transaction_only
+    if shop_mode != (args.quickshop_economy_dir is not None):
+        parser.error("QuickShop numeric or paired fixture requires --quickshop-economy-dir exclusively")
+    if shop_mode and (not args.quickshop_jar or args.quickshop_api_only or args.expect_folia
+                      or args.protocol_module or args.verify_paxel_player
+                      or args.fresh_model_defaults_only or args.numeric_refresh_only
+                      or (args.quickshop_numeric_only and args.quickshop_transaction_only)):
+        parser.error("Choose one QuickShop fixture with --quickshop-jar and its own disposable Paper runtime")
+    if args.quickshop_transaction_only and (args.quickshop_jar.is_symlink() or not args.quickshop_jar.is_file()
+            or hashlib.sha256(args.quickshop_jar.read_bytes()).hexdigest()
+            != "ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d"):
+        parser.error("Paired test requires the approved QuickShop-Hikari 6.3.0.4 JAR")
     numeric_mode = args.numeric_refresh_only or args.quickshop_numeric_only
     if args.fresh_model_defaults_only and (args.numeric_refresh_only or args.expect_folia
                                             or args.protocol_module or args.verify_paxel_player
@@ -481,8 +527,11 @@ def main() -> None:
     shutil.copy2(args.core.resolve(), core)
     if args.quickshop_jar:
         shutil.copy2(args.quickshop_jar.resolve(), root / "plugins/QuickShop-Hikari.jar")
-    if args.quickshop_numeric_only:
+    if shop_mode:
         economy_hashes = install_quickshop_economy(args.quickshop_economy_dir, root / "plugins")
+    if args.quickshop_transaction_only:
+        proof.mkdir()
+        (proof / "disposable-pair.enabled").write_text("single-synthetic-shop-v1\n", encoding="utf-8")
     port = 0
     if args.protocol_module:
         with socket.socket() as reservation:
@@ -576,7 +625,7 @@ def main() -> None:
         output = Path(log.name).read_text()
         require_completed_probe_log(
             output, log.name, strict=args.numeric_refresh_only or args.quickshop_numeric_only
-            or args.fresh_model_defaults_only)
+            or args.quickshop_transaction_only or args.fresh_model_defaults_only)
 
     try:
         if args.fresh_model_defaults_only:
@@ -631,6 +680,39 @@ def main() -> None:
             (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
             (root / "PASS.txt").write_text("Native fresh model defaults and restart/upgrade protection PASS\n",
                                           encoding="utf-8")
+            return
+        if args.quickshop_transaction_only:
+            captured = {}
+            for number, phases in enumerate(SHOP_PAIR_BOOTS, start=1):
+                process, log = boot(number)
+                for phase in phases:
+                    action = "quickshop-pair-" + phase
+                    if (proof / (action + ".json")).exists():
+                        raise RuntimeError("Stale paired shop receipt for " + phase)
+                    (proof / "quickshop-db-observed.txt").unlink(missing_ok=True)
+                    probe(process, number, action)
+                    require_quickshop_sql(proof)
+                    captured[phase] = read_quickshop_snapshot(proof, phase, paired=True)
+                    require_quickshop_pair(proof, captured, through=phase)
+                stop(process, log)
+                complete = Path(log.name).read_text(encoding="utf-8")
+                for marker in ("Using economy system: banco", "Selected economy bridge: BuiltIn-VaultUnlocked"):
+                    if "[QuickShop-Hikari] " + marker not in complete:
+                        raise RuntimeError("Missing pinned Hikari economy initialization")
+                require_quickshop_pair(proof, captured, through=phases[-1])
+            require_quickshop_pair(proof, captured)
+            evidence = {
+                "result": "PASS", "mode": "quickshop-paired-round-trip", "boots": len(SHOP_PAIR_BOOTS),
+                "scope": "One synthetic selling shop and two stock stacks. No trades, concurrent writers or crash recovery.",
+                "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
+                "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
+                "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
+                "economy_inputs": economy_hashes, "phases": captured,
+            }
+            (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+            result = "PASS: synthetic sale and matched stock survived forward and rollback restarts."
+            (root / "PASS.txt").write_text(result + "\n", encoding="utf-8")
+            print(result, flush=True)
             return
         if numeric_mode:
             def sweep(process, number, action):

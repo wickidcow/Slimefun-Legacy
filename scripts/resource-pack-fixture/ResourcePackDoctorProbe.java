@@ -108,11 +108,19 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     case "fresh-defaults-custom" -> verifyFreshModelDefaults(0, 2200001, 73421, 2300000);
                     case "fresh-defaults-missing" -> verifyFreshModelDefaults(0, 0, 0, 0);
                     case "quickshop-api" -> verifyQuickShopPublicRuntime();
-                    case "quickshop-db-prepare", "quickshop-numeric-prepare" -> {
+                    case "quickshop-db-prepare", "quickshop-numeric-prepare", "quickshop-pair-prepare" -> {
+                        if (args[0].startsWith("quickshop-pair-")) QuickShopPairProbe.requireIsolation(this);
                         prepareQuickShopDisposableSqlFixture(args[0]);
                         return;
                     }
-                    case "quickshop-db-restart",
+                    case "quickshop-pair-veto", "quickshop-pair-apply", "quickshop-pair-rollback" -> {
+                        changeQuickShopPair(args[0]);
+                        return;
+                    }
+                    case "quickshop-pair-before",
+                            "quickshop-pair-reopen",
+                            "quickshop-pair-restored",
+                            "quickshop-db-restart",
                             "quickshop-numeric-preview",
                             "quickshop-numeric-checkpoint",
                             "quickshop-numeric-active",
@@ -1681,6 +1689,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
      */
     private void prepareQuickShopDisposableSqlFixture(String action) throws Exception {
         boolean numeric = action.equals("quickshop-numeric-prepare");
+        boolean steel = numeric || action.equals("quickshop-pair-prepare");
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
         require(loc.getBlock().getType().isAir(), "QuickShop disposable SQL test site was already used");
         require(
@@ -1709,13 +1718,13 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(
                 managerType.getMethod("getShop", Location.class).invoke(manager, loc) == null,
                 "Refusing to replace an existing shop");
-        var old = quickShopPersistedItem(numeric);
+        var old = quickShopPersistedItem(steel);
         loc.getBlock().setType(Material.CHEST);
         var chest = (Chest) loc.getBlock().getState();
         var inventory = chest.getBlockInventory();
         require(inventory.isEmpty() && inventory.getSize() == 27, "Expected an empty single QuickShop chest");
-        inventory.setContents(quickShopStock(numeric));
-        verifyQuickShopStock(chest, numeric);
+        inventory.setContents(quickShopStock(steel));
+        verifyQuickShopStock(chest, quickShopStock(steel));
         if (numeric) {
             var block = loc.getWorld().getBlockAt(10, 180, 6);
             require(block.getType().isAir(), "Refusing to replace an existing control block");
@@ -1769,7 +1778,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         Map.of(),
                         benefitImpl.getConstructor().newInstance(),
                         countCache.getConstructor().newInstance());
-        verifyQuickShopStock(chest, numeric);
+        verifyQuickShopStock(chest, quickShopStock(steel));
         // registerShop(..., true) is used ONLY in this disposable fixture:
         // unlike prospective saveToInfoStorage, it deliberately writes a
         // synthetic row to a fresh isolated QuickShop test database.
@@ -1831,11 +1840,10 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
 
     private record QuickShopSlot(int amount, String sha256) {}
 
-    private QuickShopSlot[] verifyQuickShopStock(Chest chest, boolean numeric) throws Exception {
+    private QuickShopSlot[] verifyQuickShopStock(Chest chest, ItemStack[] expected) throws Exception {
         var data = (org.bukkit.block.data.type.Chest) chest.getBlockData();
         require(data.getType() == org.bukkit.block.data.type.Chest.Type.SINGLE, "QuickShop chest changed shape");
         var contents = chest.getBlockInventory().getContents();
-        var expected = quickShopStock(numeric);
         require(contents.length == expected.length, "QuickShop inventory size changed");
         var slots = new QuickShopSlot[contents.length];
         var digest = MessageDigest.getInstance("SHA-256");
@@ -1854,17 +1862,51 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         return slots;
     }
 
+    private void changeQuickShopPair(String action) throws Exception {
+        // Check the live SQL row, owner, template, projection and every physical slot immediately before mutation.
+        var pair = checkQuickShopFixture(
+                action.endsWith("-rollback") ? "quickshop-pair-reopen" : "quickshop-pair-before", null, false);
+        var candidate = modeled(quickShopPersistedItem(true), List.of(MODEL), false);
+        if (action.endsWith("-veto")) {
+            pair.verifyVeto(candidate);
+            verifyQuickShopDisposableSqlFixture(action, null);
+            pass(action);
+            return;
+        }
+        var update = pair.change(candidate, action.endsWith("-rollback"));
+        update.whenComplete((result, failure) -> at(0, 0, 2L, () -> {
+            if (failure != null) throw new IllegalStateException("Disposable Hikari update failed", failure);
+            // A completed future can also mean an ignored or cancelled update. Read the database again.
+            verifyQuickShopDisposableSqlFixture(action, null);
+            pass(action);
+        }));
+    }
+
+    private void verifyQuickShopDisposableSqlFixture(String action, Long registeredId) throws Exception {
+        checkQuickShopFixture(action, registeredId, true);
+    }
+
     /**
      * Read the actual Hikari database row, not a projected in-memory DTO,
      * then check a physical-world chest after an independent JVM restart.
      * All item, owner and price data are synthetic and never logged.
      */
-    private void verifyQuickShopDisposableSqlFixture(String action, Long registeredId) throws Exception {
+    private QuickShopPairProbe checkQuickShopFixture(String action, Long registeredId, boolean publish)
+            throws Exception {
         boolean numeric = action.startsWith("quickshop-numeric-");
+        boolean paired = action.startsWith("quickshop-pair-");
+        boolean changed = action.equals("quickshop-pair-apply") || action.equals("quickshop-pair-reopen");
+        if (paired) QuickShopPairProbe.requireIsolation(this);
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
         require(loc.getBlock().getType() == Material.CHEST, "Persisted QuickShop fixture chest missing after restart");
-        ItemStack sale = quickShopPersistedItem(numeric);
-        var slots = verifyQuickShopStock((Chest) loc.getBlock().getState(), numeric);
+        ItemStack sale = quickShopPersistedItem(numeric || paired);
+        var expectedStock = quickShopStock(numeric || paired);
+        if (changed) {
+            sale = modeled(sale, List.of(MODEL), false);
+            for (int index : List.of(0, 18))
+                expectedStock[index] = modeled(expectedStock[index], List.of(MODEL), false);
+        }
+        var slots = verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock);
         var quickShop = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
         require(quickShop != null && quickShop.isEnabled(), "Official QuickShop unavailable");
         var loader = quickShop.getClass().getClassLoader();
@@ -1929,7 +1971,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 view != null && Arrays.equals(sale.serializeAsBytes(), view.serializeAsBytes()),
                 "QuickShop loaded shop sale item does not equal original native item bytes");
         require(
-                Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), numeric)),
+                Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock)),
                 "Reading the QuickShop row changed stock");
         String phase = action.substring(action.lastIndexOf('-') + 1);
         var observation = new java.util.LinkedHashMap<String, Object>();
@@ -1941,6 +1983,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "total_items",
                 Arrays.stream(slots).mapToInt(QuickShopSlot::amount).sum());
         observation.put("slots", slots);
+        QuickShopPairProbe pair = null;
+        if (paired) {
+            pair = new QuickShopPairProbe(this, loader, manager, loaded, loc, sqlId, sale, expectedStock);
+            observation.put("pair", pair.inspect(phase, data, quickShopPersistedItem(true), quickShopStock(true)));
+        }
+        if (!publish) return pair;
         if (numeric) {
             var direct = managerType.getMethod("getShop", Location.class, boolean.class);
             var managed = direct.invoke(manager, loc, true);
@@ -1965,6 +2013,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         getLogger()
                 .info("SFL_QUICKSHOP_DISPOSABLE_SQL_PROOF_PASS "
                         + "synthetic-only=true;no-trades=true;not-production=true");
+        return pair;
     }
 
     /** The production numeric scan must defer the loaded shop and refresh its exact unowned twin. */

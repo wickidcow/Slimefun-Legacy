@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail-closed checks for the disposable Doctor connected-player retirement probe."""
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -17,6 +18,7 @@ from scripts.resource_pack_doctor_probe import (
     require_completed_probe_log,
     require_phase_proof,
     read_quickshop_snapshot,
+    require_quickshop_pair,
     require_quickshop_numeric,
     require_quickshop_sql,
     require_quickshop_restart,
@@ -280,6 +282,108 @@ class QuickShopNumericTest(unittest.TestCase):
                 mkdir.assert_not_called()
 
 
+class QuickShopPairTest(unittest.TestCase):
+    phases = ("prepare", "before", "veto", "apply", "reopen", "rollback", "restored")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.proof = Path(temp.name)
+        self.image = self.proof / "quickshop-pair-before.bin"
+        self.image.write_bytes(b"synthetic-only")
+        self.captured = {}
+        for phase in self.phases:
+            self.write(phase, self.snapshot(phase))
+
+    def snapshot(self, phase):
+        data = QuickShopSnapshotTest.snapshot(phase)
+        changed = phase in ("apply", "reopen")
+        data["pair"] = {
+            "matching_slots": [0, 18], "model": 2200080 if changed else 0,
+            "before_sha256": hashlib.sha256(b"synthetic-only").hexdigest(),
+            "settings_sha256": "a" * 64, "sale_sha256": ("c" if changed else "b") * 64,
+        }
+        if changed:
+            data["slots"][0]["sha256"] = "d" * 64
+            data["slots"][18]["sha256"] = "e" * 64
+        return data
+
+    def write(self, phase, data):
+        (self.proof / f"quickshop-pair-{phase}.json").write_text(json.dumps(data))
+        self.captured[phase] = data
+
+    def test_seven_distinct_observations_and_verified_readback(self):
+        require_quickshop_pair(self.proof, self.captured)
+        partial = {}
+        for phase in self.phases:
+            partial[phase] = self.captured[phase]
+            require_quickshop_pair(self.proof, partial, through=phase)
+            if phase != "restored":
+                with self.assertRaises(RuntimeError):
+                    require_quickshop_pair(self.proof, partial)
+        with self.assertRaises(RuntimeError):
+            require_quickshop_pair(self.proof, dict(reversed(list(partial.items()))))
+        (self.proof / "quickshop-pair-veto.json").unlink()
+        with self.assertRaises(RuntimeError):
+            require_quickshop_pair(self.proof, self.captured)
+
+    def test_missing_or_changed_before_image_stops_transition(self):
+        for contents in (None, b"", b"other", b"x" * 131073):
+            if contents is None:
+                self.image.unlink()
+            else:
+                self.image.write_bytes(contents)
+            with self.subTest(size=len(contents) if contents is not None else None), self.assertRaises(RuntimeError):
+                require_quickshop_pair(self.proof, self.captured)
+
+    def test_stock_only_template_only_incomplete_rollback_and_metadata_loss_rejected(self):
+        for phase in self.phases:
+            for index in (0, 8, 13, 18, 26):
+                changed = self.snapshot(phase)
+                changed["slots"][index]["sha256"] = "f" * 64
+                if phase == "apply" and index in (0, 18):
+                    changed["slots"][index] = self.captured["prepare"]["slots"][index]
+                self.write(phase, changed)
+                with self.subTest(phase=phase, slot=index), self.assertRaises(RuntimeError):
+                    require_quickshop_pair(self.proof, self.captured)
+                self.write(phase, self.snapshot(phase))
+            changed = self.snapshot(phase)
+            changed["pair"]["sale_sha256"] = ("b" if phase in ("apply", "reopen") else "c") * 64
+            self.write(phase, changed)
+            with self.subTest(phase=phase), self.assertRaises(RuntimeError):
+                require_quickshop_pair(self.proof, self.captured)
+            self.write(phase, self.snapshot(phase))
+
+    def test_substitution_stale_proof_changed_terms_or_wrong_matcher_cannot_pass(self):
+        for key, value in (("matching_slots", [False, 18]), ("matching_slots", [0, 13]),
+                           ("model", 0), ("before_sha256", "a" * 64), ("settings_sha256", "e" * 64),
+                           ("sale_sha256", "f" * 64)):
+            changed = self.snapshot("reopen")
+            changed["pair"][key] = value
+            self.write("reopen", changed)
+            with self.subTest(field=key), self.assertRaises(RuntimeError):
+                require_quickshop_pair(self.proof, self.captured)
+        self.write("reopen", self.snapshot("reopen"))
+        self.write("restored", self.snapshot("restored") | {"loaded_id": 81, "sql_id": 81})
+        with self.assertRaises(RuntimeError):
+            require_quickshop_pair(self.proof, self.captured)
+
+    def test_pair_mode_rejects_wrong_inputs_before_creating_a_server(self):
+        import contextlib
+        import io
+        from scripts.resource_pack_doctor_probe import main
+        args = ["probe", "--core", "unused.jar", "--java-home", "unused", "--server-jar", "unused.jar",
+                "--work-dir", "unused-world", "--quickshop-transaction-only", "--quickshop-jar", str(self.image)]
+        for extra in ([], ["--quickshop-economy-dir", "unused"],
+                      ["--quickshop-economy-dir", "unused", "--quickshop-numeric-only"],
+                      ["--quickshop-economy-dir", "unused", "--quickshop-api-only"]):
+            with self.subTest(flags=extra), patch("sys.argv", args + extra), patch("pathlib.Path.mkdir") as mkdir:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    main()
+                self.assertEqual(2, caught.exception.code)
+                mkdir.assert_not_called()
+
+
 class CompletedBootLogTest(unittest.TestCase):
     clean = (
         '[14:28:11 INFO]: Done (12.0s)! For help, type "help"\n'
@@ -380,7 +484,7 @@ class CompletedProbeLogTest(unittest.TestCase):
                 with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
                     require_completed_probe_log(output, mode, strict=True)
 
-    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False):
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False, paired=False):
         """Execute the real nested stop body with a controlled, non-JVM process."""
         import ast
         from types import SimpleNamespace
@@ -396,7 +500,7 @@ class CompletedProbeLogTest(unittest.TestCase):
             "Path": Path,
             "command": command,
             "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh,
-                                    quickshop_numeric_only=shop_numeric),
+                                    quickshop_numeric_only=shop_numeric, quickshop_transaction_only=paired),
             "require_completed_probe_log": require_completed_probe_log,
         }
         exec(compile(function, probe.__file__, "exec"), namespace)
@@ -446,6 +550,8 @@ class CompletedProbeLogTest(unittest.TestCase):
     def test_numeric_shop_rejects_shutdown_errors(self):
         with self.assertRaisesRegex(RuntimeError, "completed-log"):
             self.run_actual_stop(False, False, self.deliberate_policy_error, shop_numeric=True)
+        with self.assertRaisesRegex(RuntimeError, "completed-log"):
+            self.run_actual_stop(False, False, self.deliberate_policy_error, paired=True)
 
 
 class NativeProbeCompletionTest(unittest.TestCase):
