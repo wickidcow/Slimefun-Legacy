@@ -7,6 +7,7 @@ import city.norain.slimefun4.api.menu.UniversalMenuPreset;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteConfig;
+import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
@@ -16,6 +17,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.Univers
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
@@ -26,6 +28,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -33,6 +36,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
 import org.bukkit.Location;
@@ -45,6 +49,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 /** Real controller, tracked writer queue, production SQLite adapter and disk database; not a live Minecraft server. */
@@ -141,6 +147,118 @@ class UniversalMigrationDurabilityTest {
         assertRecovered();
         assertTrue(source.isPendingRemove());
         assertFalse(source.isDataLoaded());
+        assertEquals(1, adapter.attempts.size());
+    }
+
+    @Test
+    void genericAsyncConversionDeliversTheExactCommittedUniversalOwner() throws Exception {
+        var callback = new RecordedCallback<ASlimefunDataContainer>();
+        controller.loadDataAsync(source, callback);
+        assertEquals(1, controller.reads.size());
+        assertSame(source, chunk.getBlockCacheInternal(source.getKey()));
+        assertTrue(callback.results.isEmpty());
+
+        controller.reads.removeFirst().run();
+        assertRecovered();
+        var destination = controller.getAllLoadedUniversalData().iterator().next();
+        assertInstanceOf(SlimefunUniversalBlockData.class, destination);
+        assertTrue(source.isInventoryPersistenceRetired());
+        assertEquals(1, controller.callbacks.size());
+        assertTrue(callback.results.isEmpty(), "Dispatch must not deliver the callback inline");
+
+        controller.callbacks.removeFirst().run();
+        assertEquals(List.of(destination), callback.results);
+        assertSame(destination, callback.results.getFirst());
+        assertEquals(0, callback.notFound);
+        assertEquals(List.of(false), controller.callbackThreadChoices);
+        assertEquals(1, adapter.attempts.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"move", "remove", "replace"})
+    void convertedCallbackRechecksItsExactOwnerAndLocationAtDelivery(String change) throws Exception {
+        var callback = new RecordedCallback<ASlimefunDataContainer>();
+        controller.loadDataAsync(source, callback);
+        controller.reads.removeFirst().run();
+        assertRecovered();
+        var destination = (SlimefunUniversalBlockData)
+                controller.getAllLoadedUniversalData().iterator().next();
+        assertEquals(1, controller.callbacks.size());
+
+        if (change.equals("move")) {
+            Location target = location.clone().add(32, 0, 0);
+            target.getBlock().setType(Material.CHEST);
+            controller.move(destination, target);
+            assertSame(destination, controller.getUniversalDataFromCache(destination.getUUID()));
+            assertEquals(LocationUtils.getLocKey(target), destination.getKnownLocationKey());
+        } else {
+            controller.allowExplicitUniversalDeletion = true;
+            controller.removeUniversalBlockData(destination.getUUID());
+            assertNull(controller.getUniversalDataFromCache(destination.getUUID()));
+            assertTrue(destination.isPendingRemove());
+            if (change.equals("replace")) {
+                var replacement = controller.createUniversalBlock(location, ID);
+                assertNotEquals(destination.getUUID(), replacement.getUUID());
+                assertSame(
+                        replacement,
+                        controller.getUniversalBlockDataFromCache(location).orElseThrow());
+            }
+        }
+        controller.writeExecutor.submit(() -> {}).get(10, java.util.concurrent.TimeUnit.SECONDS);
+
+        controller.callbacks.removeFirst().run();
+        assertTrue(
+                callback.results.isEmpty(), "A delayed result must not follow a moved owner or a location replacement");
+        assertEquals(1, callback.notFound);
+        assertEquals(1, adapter.attempts.size(), "Callback delivery must not run another migration");
+    }
+
+    @Test
+    void typedOrdinaryCallbackDoesNotDeliverTheRetiredSourceAfterConversion() throws Exception {
+        var callback = new RecordedCallback<SlimefunBlockData>();
+        controller.loadBlockDataAsync(source, callback);
+        controller.reads.removeFirst().run();
+        assertRecovered();
+        assertEquals(1, controller.callbacks.size());
+
+        controller.callbacks.removeFirst().run();
+        assertTrue(callback.results.isEmpty());
+        assertEquals(1, callback.notFound);
+        assertTrue(source.isInventoryPersistenceRetired());
+    }
+
+    @Test
+    void anObsoleteQueuedSourceCannotResolveToAUniversalOwnerAtItsOldLocation() throws Exception {
+        var callback = new RecordedCallback<ASlimefunDataContainer>();
+        controller.loadDataAsync(source, callback);
+        // A distinct admitted load completes the real conversion before this queued request starts.
+        controller.loadBlockData(source);
+        assertRecovered();
+        var destination = controller.getAllLoadedUniversalData().iterator().next();
+        int readsAfterConversion = adapter.reads;
+
+        controller.reads.removeFirst().run();
+        assertEquals(readsAfterConversion, adapter.reads, "Obsolete entry admission must not read storage again");
+        assertEquals(1, controller.callbacks.size());
+        controller.callbacks.removeFirst().run();
+        assertTrue(callback.results.isEmpty(), "A stale request must not fall back to an unrelated location lookup");
+        assertEquals(1, callback.notFound);
+        assertSame(destination, controller.getUniversalDataFromCache(destination.getUUID()));
+        assertEquals(1, adapter.attempts.size());
+    }
+
+    @Test
+    void executeAfterLoadContinuesAfterSuccessfulOrdinaryToUniversalConversion() throws Exception {
+        var completed = new AtomicInteger();
+        StorageCacheUtils.executeAfterLoad(source, completed::incrementAndGet, true);
+        assertEquals(0, completed.get());
+        controller.reads.removeFirst().run();
+        assertRecovered();
+        assertEquals(0, completed.get(), "The continuation must wait for actual callback delivery");
+        assertEquals(List.of(true), controller.callbackThreadChoices);
+
+        controller.callbacks.removeFirst().run();
+        assertEquals(1, completed.get());
         assertEquals(1, adapter.attempts.size());
     }
 
@@ -432,19 +550,65 @@ class UniversalMigrationDurabilityTest {
     }
 
     private static final class TestController extends BlockDataController {
+        private final ArrayDeque<Runnable> reads = new ArrayDeque<>();
+        private final ArrayDeque<Runnable> callbacks = new ArrayDeque<>();
+        private final List<Boolean> callbackThreadChoices = new ArrayList<>();
+        private boolean allowExplicitUniversalDeletion;
+
         private TestController() {
             writeExecutor = Executors.newSingleThreadExecutor();
         }
 
         @Override
+        protected void scheduleReadTask(Runnable read) {
+            checkDestroy();
+            reads.addLast(read);
+        }
+
+        @Override
+        protected <T> void invokeCallback(IAsyncReadCallback<T> callback, T result) {
+            if (callback != null) {
+                // Control only dispatch timing; production wraps the callback and resolves its owner.
+                callbackThreadChoices.add(callback.runOnMainThread());
+                callbacks.addLast(result == null ? callback::onResultNotFound : () -> callback.onResult(result));
+            }
+        }
+
+        @Override
         protected void deleteData(RecordKey key) {
+            if (allowExplicitUniversalDeletion && key.getScope() == DataScope.UNIVERSAL_RECORD) {
+                super.deleteData(key);
+                return;
+            }
             fail("Migration must not schedule an extra source deletion after commit");
+        }
+    }
+
+    private static final class RecordedCallback<T> implements IAsyncReadCallback<T> {
+        private final List<T> results = new ArrayList<>();
+        private int notFound;
+
+        @Override
+        public void onResult(T result) {
+            results.add(result);
+        }
+
+        @Override
+        public void onResultNotFound() {
+            notFound++;
         }
     }
 
     private static final class TestAdapter extends SqliteAdapter {
         private final List<BlockStorageMigration> attempts = new ArrayList<>();
         private Consumer<BlockStorageMigration> before, after;
+        private int reads;
+
+        @Override
+        public List<RecordSet> getData(RecordKey key, boolean distinct) {
+            reads++;
+            return super.getData(key, distinct);
+        }
 
         @Override
         public void migrateBlockToUniversal(BlockStorageMigration plan) {

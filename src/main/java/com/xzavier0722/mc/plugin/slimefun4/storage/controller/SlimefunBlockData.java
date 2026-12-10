@@ -51,8 +51,16 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
 
     @ParametersAreNonnullByDefault
     SlimefunBlockData(Location location, SlimefunBlockData other) {
-        super(LocationUtils.getLocKey(location), other, other.getSfId());
+        // The caller holds the source monitor through this copy and cache ownership transfer.
+        // A retained source handle must never share the destination's mutable metadata map.
+        super(LocationUtils.getLocKey(location), other, other.getSfId(), true);
         this.location = location;
+    }
+
+    @Override
+    protected boolean canMutateData() {
+        return !inventoryPersistenceRetired
+                && Slimefun.getDatabaseManager().getBlockDataController().isCurrentBlockData(this);
     }
 
     @Nonnull
