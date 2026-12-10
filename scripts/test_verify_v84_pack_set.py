@@ -163,6 +163,7 @@ class PackSetTests(unittest.TestCase):
         receipt = self.verify()
         self.assertEqual(15, receipt["model_ids"])
         self.assertEqual(3, len(receipt["unresolved_companion_metadata"]))
+        self.assertTrue(receipt["unresolved_operator_directions"])
         with self.assertRaisesRegex(ValueError, "not qualified"):
             self.verify(self.root)
 
@@ -388,6 +389,21 @@ class PackSetTests(unittest.TestCase):
         self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
         self.stage("geyser", archive(self.geyser_entries))
         self.assertEqual([], self.verify()["unresolved_companion_metadata"])
+        with self.assertRaisesRegex(ValueError, "Unresolved operator directions"):
+            self.verify(self.root)
+        if __package__:
+            from .test_verify_v84_operator_guide import GUIDE
+        else:
+            from test_verify_v84_operator_guide import GUIDE
+        with zipfile.ZipFile(io.BytesIO(self.models)) as current:
+            entries = {name: current.read(name) for name in current.namelist()}
+        entries["README.txt"] = GUIDE
+        self.models = archive(entries)
+        self.stage("models", self.models)
+        provenance["input_models_zip_sha256"] = gate.sha(self.models)
+        self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
+        self.stage("geyser", archive(self.geyser_entries))
+        self.assertEqual([], self.verify()["unresolved_operator_directions"])
         core = self.root / "Slimefun-Legacy4.1.84.jar"
         bundle = self.root / "SF_Addons_1.21.11-26.3.zip"
         core.write_bytes(archive({gate.MAP_NAME: self.mapping}))

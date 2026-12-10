@@ -20,6 +20,7 @@ if __package__:
     from .verify_v84_archive_paths import verify_archive_paths
     from .verify_v84_mapping_collisions import verify_mapping_collisions
     from . import verify_v84_companion_metadata as metadata
+    from .verify_v84_operator_guide import operator_guide_problems
 else:
     import verify_v84_hotbar_pets as hotbar
     import verify_v84_infernal_expansion as infernal
@@ -28,6 +29,7 @@ else:
     from verify_v84_archive_paths import verify_archive_paths
     from verify_v84_mapping_collisions import verify_mapping_collisions
     import verify_v84_companion_metadata as metadata
+    from verify_v84_operator_guide import operator_guide_problems
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
          "geyser": "SlimefunLegacyRP_Geyser.zip"}
@@ -151,6 +153,7 @@ def verify(manifest, source, paths, release_dir=None):
     raws = {key: check_file(paths[key], pins[key]) for key in NAMES}
     with zipfile.ZipFile(io.BytesIO(raws["models"])) as archive:
         require(read_archive(archive) == {MAP_NAME, "README.txt", "SHA256SUMS.txt"}, "Unexpected model ZIP layout")
+        guide_issues = operator_guide_problems(archive.read("README.txt"))
         mapping = archive.read(MAP_NAME)
         require(mapping == source and sha(mapping) == manifest["model_map_sha256"], "Core/model ZIP mismatch")
         checks = archive.read("SHA256SUMS.txt").decode().splitlines()
@@ -214,6 +217,7 @@ def verify(manifest, source, paths, release_dir=None):
     if release_dir is not None:
         metadata.approved_source(manifest, NAMES, REVIEW, LEGACY_GEYSER)
         require(not companion_issues, "Unresolved companion metadata: " + "; ".join(companion_issues))
+        require(not guide_issues, "Unresolved operator directions: " + "; ".join(guide_issues))
         core = "Slimefun-Legacy4.1.84.jar"
         bundle = "SF_Addons_1.21.11-26.3.zip"
         expected = set(NAMES.values()) | {core, bundle}
@@ -234,6 +238,7 @@ def verify(manifest, source, paths, release_dir=None):
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
             "unresolved_companion_metadata": companion_issues,
+            "unresolved_operator_directions": guide_issues,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
             "scope": "static pack synchronization only; not client qualification"}
 
