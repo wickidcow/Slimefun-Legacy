@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Prepare a review-only successor to the pinned v84 companion archives.
+
+Never changes the Java pack, numeric mappings, or Geyser payloads. The returned
+YAML requires separate core integration (including any embedded digest pins).
+No release or installation is authorized by this transformation.
+"""
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import zipfile
+
+JAVA = '63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18'
+MODELS = '90b94f1fbe85ff7d0ec2bd7dc64dfa96de36d7898da7e41961f3fe8eeabee1db'
+GEYSER = '394f68cabcfa29fbb69696876f8d7af318509f4ec46baf51134896125aeeb63c'
+MAP = 'ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757'
+OLD_JAVA = 'bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee'
+MCPACK = '4e5c4fe09b6965386a63d25020b993751f29d5e48d4fc29911089f886c482b2f'
+MODEL_NAME = 'SlimefunRP-item-models-yml.zip'
+GEYSER_NAME = 'SlimefunLegacyRP_Geyser.zip'
+PROVENANCE = 'AUDIT/provenance.json'
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def blob(raw):
+    return hashlib.sha1(b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
+
+
+def replace_once(raw, old, new):
+    require(raw.count(old) == 1, 'Expected exactly one metadata occurrence: ' + repr(old))
+    return raw.replace(old, new, 1)
+
+
+def members(raw):
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        names = archive.namelist()
+        require(len(names) == len(set(names)) and archive.testzip() is None, 'Invalid archive')
+        return {name: archive.read(name) for name in names}
+
+
+def rewrite(raw, changes):
+    original = members(raw)
+    require(set(changes) <= set(original), 'Unknown archive member')
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as source, zipfile.ZipFile(output, 'w') as target:
+        target.comment = source.comment
+        for entry in source.infolist():
+            target.writestr(entry, changes.get(entry.filename, original[entry.filename]))
+    result = output.getvalue()
+    expected = original | changes
+    require(members(result) == expected, 'Unexpected archive payload change')
+    return result
+
+
+def numeric_rows(raw):
+    rows = {}
+    for line in raw.decode().splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        match = re.fullmatch(r'([^:#]+):\s*(\d+)\s*', line)
+        require(match is not None, 'Unrecognized numeric row')
+        key, value = match.groups()
+        require(key not in rows and int(value) > 0, 'Invalid numeric row')
+        rows[key] = int(value)
+    return rows
+
+
+def reconcile(java, models, geyser, core_map):
+    for name, raw, pin in (('Java', java, JAVA), ('models', models, MODELS),
+                           ('Geyser', geyser, GEYSER), ('core map', core_map, MAP)):
+        require(digest(raw) == pin, 'Unexpected input bytes: ' + name)
+    m, g = members(models), members(geyser)
+    require(set(m) == {'item-models.yml', 'README.txt', 'SHA256SUMS.txt'}, 'Unexpected model members')
+    require(m['item-models.yml'] == core_map, 'Core and model ZIP mismatch')
+    mcpack = 'Geyser-Spigot/packs/SlimefunBedrockRP_1.0.9.mcpack'
+    require(digest(g[mcpack]) == MCPACK, 'Unexpected mcpack')
+    before = json.loads(g[PROVENANCE])
+    for key, pin in (('input_java_sha256', JAVA), ('input_models_yaml_sha256', MAP),
+                     ('input_models_zip_sha256', MODELS), ('slimefun_mcpack_sha256', MCPACK)):
+        require(before[key] == pin, 'Incorrect incoming provenance: ' + key)
+    require(before['legacy_pack_version'] == [1, 0, 9], 'Incorrect pack version')
+    updated_map = replace_once(core_map, ('# Java pack SHA-256: ' + OLD_JAVA).encode(),
+                               ('# Java pack SHA-256: ' + JAVA).encode())
+    rows = numeric_rows(core_map)
+    require(len(rows) == 2596 and numeric_rows(updated_map) == rows, 'Numeric assignments changed')
+    guide = replace_once(m['README.txt'], b'Bedrock pack version is 1.0.8.', b'Bedrock pack version is 1.0.9.')
+    checks = replace_once(m['SHA256SUMS.txt'], MAP.encode(), digest(updated_map).encode())
+    updated_models = rewrite(models, {'item-models.yml': updated_map, 'README.txt': guide,
+                                      'SHA256SUMS.txt': checks})
+    readme = replace_once(g['README.txt'], b'Install only the 1.0.8 Slimefun pack; keep older version backed up outside active packs.',
+                          b'Historical 1.0.8 change; for this candidate install only 1.0.9, as directed above.')
+    provenance = dict(before)
+    provenance['input_models_yaml_sha256'] = digest(updated_map)
+    provenance['input_models_zip_sha256'] = digest(updated_models)
+    provenance['v84_companion_metadata_proposal'] = {
+        'prior_geyser_sha256': GEYSER,
+        'prior_models_zip_sha256': MODELS,
+        'prior_models_yaml_sha256': MAP,
+        'proposed_core_map_git_blob': blob(updated_map),
+        'note': 'Documentation and checksum reconciliation only; core integration and all release gates pending.',
+    }
+    updated_geyser = rewrite(geyser, {'README.txt': readme, PROVENANCE: (json.dumps(provenance, indent=2) + '\n').encode()})
+    return updated_map, updated_models, updated_geyser
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('java', 'models', 'geyser', 'core-map', 'output'):
+        parser.add_argument('--' + name, required=True, type=Path)
+    args = parser.parse_args()
+    outputs = reconcile(*(p.read_bytes() for p in (args.java, args.models, args.geyser, args.core_map)))
+    args.output.mkdir(parents=True, exist_ok=True)
+    names = ('item-models.yml', MODEL_NAME, GEYSER_NAME)
+    require(not any((args.output / name).exists() for name in names), 'Refusing to overwrite existing output')
+    for name, raw in zip(names, outputs):
+        with (args.output / name).open('xb') as target:
+            target.write(raw)
+        print(name, len(raw), digest(raw))
+    print('Proposed core YAML blob:', blob(outputs[0]))
+    print('REVIEW ONLY: not a qualified pack set or an approved core map.')
+
+
+if __name__ == '__main__':
+    main()

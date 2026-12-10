@@ -118,8 +118,14 @@ class PackSetTests(unittest.TestCase):
         self.mcpack_entries = {"textures/items/inf.png": b"synthetic", "textures/items/sup.png": b"synthetic",
                               **pet_textures, **inf_textures,
                               "textures/item_texture.json": json.dumps({"texture_data": self.atlas})}
+        self.mcpack_entries["manifest.json"] = json.dumps({
+            "format_version": 2,
+            "header": {"uuid": "00000000-0000-0000-0000-000000000001", "version": [1, 0, 9]},
+            "modules": [{"uuid": "00000000-0000-0000-0000-000000000002",
+                         "type": "resources", "version": [1, 0, 9]}],
+        })
         mcpack = archive(self.mcpack_entries)
-        self.mcpack_path = "Geyser-Spigot/packs/fixture.mcpack"
+        self.mcpack_path = "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.9.mcpack"
         self.geyser_entries = {
             "AUDIT/provenance.json": json.dumps({"input_java_sha256": gate.sha(self.java),
                                                   "input_models_yaml_sha256": gate.sha(self.mapping),
@@ -150,6 +156,20 @@ class PackSetTests(unittest.TestCase):
         self.assertEqual(15, self.verify()["model_ids"])
         with self.assertRaisesRegex(ValueError, "not qualified"):
             self.verify(self.root)
+
+    def test_duplicate_bedrock_uuid_refused_even_with_updated_pins(self):
+        self.geyser_entries["Geyser-Spigot/packs/duplicate.mcpack"] = archive(self.mcpack_entries)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "Duplicate Bedrock UUID"):
+            self.verify()
+
+    def test_portable_archive_collision_rejected_even_with_updated_pins(self):
+        entries = dict(self.geyser_entries)
+        entries["AUDIT/Collision.txt"] = "first"
+        entries["AUDIT/collision.txt"] = "second"
+        self.stage("geyser", archive(entries))
+        with self.assertRaisesRegex(ValueError, "Ambiguous portable ZIP path"):
+            self.verify()
 
     def test_historical_geyser_rejected(self):
         self.manifest["assets"]["geyser"]["sha256"] = gate.LEGACY_GEYSER
@@ -200,6 +220,58 @@ class PackSetTests(unittest.TestCase):
             "input_models_yaml_sha256": gate.sha(self.mapping),
             "input_models_zip_sha256": gate.sha(self.models)})
         self.stage("geyser", archive(self.geyser_entries))
+
+    def test_sword_inherits_most_recent_overlay(self):
+        entries = dict(self.java_entries)
+        path = "assets/minecraft/items/netherite_sword.json"
+        node = json.loads(entries[path])
+        for row in node["model"]["entries"]:
+            row["model"]["model"] += "_overlay"
+        entries["sfl_26_1_plus/" + path] = json.dumps(node)
+        self.restage_java(entries)
+        with zipfile.ZipFile(io.BytesIO(self.java)) as zipped:
+            # Verify the effective inherited selector is actually inspected
+            # for the third layer, not the root a second time.
+            from unittest.mock import patch
+            with patch.object(gate, "model_routes", wraps=gate.model_routes) as routes:
+                gate.verify_sword_layers(zipped, set(zipped.namelist()))
+                root_nodes = [call.args[0] for call in routes.call_args_list
+                              if isinstance(call.args[0], dict) and "model" in call.args[0]
+                              and isinstance(call.args[0]["model"], dict)
+                              and call.args[0]["model"].get("type") == "minecraft:range_dispatch"]
+                self.assertEqual(3, root_nodes.count(json.loads(entries[path])))
+                self.assertEqual(6, root_nodes.count(node))
+        self.verify()
+
+    def test_sword_modern_overlay_collision_rejected(self):
+        entries = dict(self.java_entries)
+        path = "assets/minecraft/items/netherite_sword.json"
+        node = json.loads(entries[path])
+        for row in node["model"]["entries"]:
+            if row["threshold"] == 2201900:
+                row["model"]["model"] = "test:infinity"
+        entries["sfl_26_2_plus/" + path] = json.dumps(node)
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "not correctly separated: sfl_26_2_plus/"):
+            self.verify()
+
+    def test_sword_modern_overlay_alias_missing_rejected(self):
+        entries = dict(self.java_entries)
+        path = "assets/minecraft/items/netherite_sword.json"
+        node = json.loads(entries[path])
+        node["model"]["entries"] = [row for row in node["model"]["entries"]
+                                    if row["threshold"] != 2305143]
+        entries["sfl_26_2_plus/" + path] = json.dumps(node)
+        self.restage_java(entries)
+        with self.assertRaisesRegex(ValueError, "Missing or ambiguous sword model route: sfl_26_2_plus/"):
+            self.verify()
+
+    def test_sword_modern_overlay_valid(self):
+        entries = dict(self.java_entries)
+        path = "assets/minecraft/items/netherite_sword.json"
+        entries["sfl_26_2_plus/" + path] = entries[path]
+        self.restage_java(entries)
+        self.verify()
 
     def test_bed_renderer_regression_refused_even_with_updated_pins(self):
         entries = dict(self.java_entries)
