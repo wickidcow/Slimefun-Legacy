@@ -1,0 +1,84 @@
+name: POI 695 ticket lifetime with only the matched helper
+
+on:
+  push:
+    branches: ['exp/v84-poi695-version-check-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  control:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [paper-26.3-273, paper-26.4-58, purpur-26.4-2663]
+    name: Three fresh shutdown controls on ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+      PYTHONPATH: fixture/scripts/diagnostics/poi695
+      PROBES: scripts/diagnostics/poi695
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the exact combined source plus three diagnostic files
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 360c4b083e3312b84c07a08c0ddb1298245d294d
+          test "$(git show -s --format=%T HEAD^)" = 784a30d11ac0a9d042a75c68c4a9d846515582da
+          printf 'A\t%s\n' .github/workflows/poi695-version-lifetime.yml \
+            "$PROBES/test_version_lifetime.py" "$PROBES/version_lifetime.py" \
+            | diff -u - <(git diff --no-renames --name-status HEAD^ HEAD)
+      - name: Retrieve the reviewed launch protocol and stopped-world readers
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d337630b263cdc770f2922fb5af04b816cf04a45
+          path: fixture
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Verify both the fixture checkout and offline rejection tests
+        run: |
+          set -euo pipefail
+          test "$(git -C fixture rev-parse HEAD)" = d337630b263cdc770f2922fb5af04b816cf04a45
+          test "$(git -C fixture rev-parse HEAD^{tree})" = 2cd67081d9281310428b4b5cf54b70554f1b1d07
+          for flags in -B -BO; do
+            python3 "$flags" -m unittest discover -s "$PYTHONPATH" -p test_matched_ticket_ab.py -v
+            python3 "$flags" -m unittest discover -s "$PROBES" -p test_version_lifetime.py -v
+          done
+      - name: Obtain the original helper and the failed control log from the same exact job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: poi695-lifetime-candidate-48539219104-1
+          run-id: '48539219104'
+          github-token: ${{ github.token }}
+          path: prior
+      - name: Replay the negative log and compare three one-shot helper lifetimes
+        run: |
+          set -euo pipefail
+          python3 -B "$PROBES/version_lifetime.py" "$RUNTIME"
+      - name: Retain both positive and negative receipts and all stopped arm worlds
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: poi695-version-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/poi695-version/*.json
+            build/poi695-version/*.txt
+            build/poi695-version/*.zip
+            build/poi695-version/template/bootstrap_*.console.log
+            build/poi695-version/lookup/lookup.console.log
+            build/poi695-version/release/release.console.log
+            build/poi695-version/ticket/ticket.console.log
+            build/poi695-version/compiled/POI695MatchedTicket.jar
+            build/poi695-version/compiled/javac.log
