@@ -12,6 +12,7 @@ import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
 import java.io.IOException;
@@ -340,6 +341,57 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void physicalBackupDispatchBalancesDelayedCancelledAndRejectedDelivery() {
+        var pending = new AtomicInteger();
+        var calls = new AtomicInteger();
+        var failures = new java.util.ArrayList<Throwable>();
+        var active = new AtomicBoolean(true);
+        var queue = new ArrayDeque<Runnable>();
+        var accepted = Mockito.mock(TaskHandle.class);
+        var cancelled = Mockito.mock(TaskHandle.class);
+        Mockito.when(cancelled.isCancelled()).thenReturn(true);
+        java.util.function.Function<Runnable, TaskHandle> submit = task -> {
+            queue.add(task);
+            return accepted;
+        };
+        NumericPhysicalJournal.dispatch(pending, active::get, submit, () -> {
+            Assertions.assertEquals(1, pending.get());
+            NumericPhysicalJournal.dispatch(pending, active::get, submit, calls::incrementAndGet, failures::add);
+            Assertions.assertEquals(2, pending.get());
+        }, failures::add);
+        Assertions.assertEquals(1, pending.get());
+        queue.remove().run();
+        Assertions.assertEquals(1, pending.get());
+        Assertions.assertEquals(0, calls.get());
+        Runnable publish = queue.remove();
+        publish.run();
+        publish.run();
+        Assertions.assertEquals(1, calls.get());
+        Assertions.assertEquals(0, pending.get());
+        NumericPhysicalJournal.dispatch(pending, active::get, task -> {
+            queue.add(task);
+            return cancelled;
+        }, calls::incrementAndGet, failures::add);
+        queue.remove().run();
+        NumericPhysicalJournal.dispatch(pending, active::get, task -> {
+            throw new java.util.concurrent.RejectedExecutionException();
+        }, calls::incrementAndGet, failures::add);
+        NumericPhysicalJournal.dispatch(pending, active::get, submit, () -> {
+            throw new java.io.UncheckedIOException(new IOException("simulated force failure"));
+        }, failures::add);
+        queue.remove().run();
+        NumericPhysicalJournal.dispatch(pending, active::get, submit, calls::incrementAndGet, failures::add);
+        active.set(false);
+        queue.remove().run();
+        Assertions.assertEquals(0, pending.get());
+        Assertions.assertEquals(1, calls.get());
+        Assertions.assertEquals(3, failures.size());
+        Assertions.assertInstanceOf(java.util.concurrent.CancellationException.class, failures.get(0));
+        Assertions.assertInstanceOf(java.util.concurrent.RejectedExecutionException.class, failures.get(1));
+        Assertions.assertInstanceOf(java.io.UncheckedIOException.class, failures.get(2));
+    }
+
+    @Test
     void asynchronousJournalIsDurableBeforeOwnerPublicationAndCountsEachSlotOnce() throws Exception {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
@@ -385,8 +437,8 @@ class TestResourcePackModelExecutor {
             for (int i : new int[] {5, 8}) Assertions.assertEquals(modeled(this.item(), 2200080.0f), inventory.getItem(i));
             Assertions.assertEquals(2, report.getItemModelRepairs());
             Assertions.assertEquals(4, report.getScannedStacks());
-            Assertions.assertEquals(1, report.getFailures());
-            Assertions.assertEquals(1, report.getItemModelReadinessDeferrals());
+            Assertions.assertEquals(0, report.getFailures());
+            Assertions.assertEquals(2, report.getItemModelReadinessDeferrals());
             Assertions.assertEquals(lines, Files.readAllLines(path));
             Assertions.assertThrows(IllegalStateException.class,
                     () -> executor.publishPhysical(inventory, location, report, () -> true, receipt));

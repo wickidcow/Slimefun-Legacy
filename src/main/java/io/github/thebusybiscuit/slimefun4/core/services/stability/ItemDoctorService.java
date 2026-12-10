@@ -1052,33 +1052,10 @@ public final class ItemDoctorService implements Listener {
         }
 
         private void dispatchJournalWork(java.util.function.Function<Runnable, TaskHandle> submit, Runnable work) {
-            if (aborted || shuttingDown) return;
-            pendingOwnedWork.incrementAndGet();
-            AtomicBoolean claimed = new AtomicBoolean();
-            Runnable tracked = () -> {
-                if (!claimed.compareAndSet(false, true)) return;
-                try {
-                    if (!aborted && !shuttingDown) work.run();
-                } catch (RuntimeException | LinkageError failure) {
-                    report.failure();
-                    plugin.getLogger().log(Level.WARNING, "Physical upgrade paused for this container.", failure);
-                } finally {
-                    pendingOwnedWork.decrementAndGet();
-                }
-            };
-            try {
-                TaskHandle scheduled = submit.apply(tracked);
-                if (scheduled.isCancelled() && claimed.compareAndSet(false, true)) {
-                    report.failure();
-                    pendingOwnedWork.decrementAndGet();
-                }
-            } catch (RuntimeException | LinkageError failure) {
-                if (claimed.compareAndSet(false, true)) {
-                    report.failure();
-                    pendingOwnedWork.decrementAndGet();
-                }
-                plugin.getLogger().log(Level.WARNING, "Physical upgrade dispatch failed.", failure);
-            }
+            NumericPhysicalJournal.dispatch(pendingOwnedWork, () -> !aborted && !shuttingDown, submit, work, failure -> {
+                report.failure();
+                plugin.getLogger().log(Level.WARNING, "Physical upgrade paused for this container.", failure);
+            });
         }
 
         private void inspectDroppedItem(Item itemEntity) {

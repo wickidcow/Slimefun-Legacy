@@ -1,9 +1,14 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import org.bukkit.inventory.ItemStack;
 
 /**
@@ -82,11 +87,53 @@ final class NumericPhysicalJournal {
         }
     }
 
+    /**
+     * Transfer a pending reservation before returning to the previous owner. Canceled, rejected
+     * and duplicate delivery paths must neither strand the pass nor publish twice.
+     */
+    static void dispatch(
+            AtomicInteger pending,
+            BooleanSupplier active,
+            Function<Runnable, TaskHandle> submit,
+            Runnable work,
+            Consumer<Throwable> failed) {
+        if (!active.getAsBoolean()) return;
+        pending.incrementAndGet();
+        AtomicBoolean claimed = new AtomicBoolean();
+        Runnable tracked = () -> {
+            if (!claimed.compareAndSet(false, true)) return;
+            try {
+                if (active.getAsBoolean()) work.run();
+            } catch (RuntimeException | LinkageError failure) {
+                failed.accept(failure);
+            } finally {
+                pending.decrementAndGet();
+            }
+        };
+        try {
+            if (submit.apply(tracked).isCancelled()) {
+                throw new java.util.concurrent.CancellationException("Physical upgrade dispatch cancelled");
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            if (claimed.compareAndSet(false, true)) {
+                try {
+                    failed.accept(failure);
+                } finally {
+                    pending.decrementAndGet();
+                }
+            }
+        }
+    }
+
+    /** A normal hopper or player edit invalidated a previously staged slot. */
+    static final class SlotChanged extends IOException {
+        private static final long serialVersionUID = 1L;
+    }
+
     record Entry(int slot, String identity, String line) {
         void verify(String key, ItemStack original) throws IOException {
-            if (!identity.equals(key) || !line.equals(ResourcePackDoctorBackup.itemLine(key, original))) {
-                throw new IOException("Physical item changed after its before-image was prepared");
-            }
+            if (!identity.equals(key)) throw new IOException("Physical backup identity mismatch");
+            if (!line.equals(ResourcePackDoctorBackup.itemLine(key, original))) throw new SlotChanged();
         }
     }
 }

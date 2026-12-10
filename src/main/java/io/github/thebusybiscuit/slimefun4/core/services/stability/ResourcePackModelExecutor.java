@@ -399,6 +399,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 }
                 applied = true;
             }
+        } catch (NumericPhysicalJournal.SlotChanged changedDuringBackup) {
+            // No write was attempted. publishPhysical counts one deferral without logging each moving stack.
+            return false;
         } catch (IOException | LinkageError | RuntimeException failure) {
             item.setItemMeta(original.getItemMeta());
             report.failure();
