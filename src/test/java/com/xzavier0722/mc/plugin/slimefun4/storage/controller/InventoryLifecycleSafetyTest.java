@@ -730,6 +730,79 @@ class InventoryLifecycleSafetyTest {
         assertSame(replacement, controller.getBlockDataFromCache(location));
     }
 
+    @Test
+    void exactQueueReceiptDistinguishesSkippedAndRetiredOwners() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var database = new CompletableFuture<Void>();
+        controller.inventoryCompletion = database;
+        var first = controller.saveBlockInventoryQueueReceiptAsync(data);
+        assertFalse(first.isDone());
+        int oldSubmissions = controller.inventorySubmissions.size();
+        assertTrue(oldSubmissions > 0);
+        menu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var deferred = controller.saveBlockInventoryQueueReceiptAsync(data);
+        assertFalse(deferred.isDone());
+
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var skipped = BlockDataController.BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER;
+        assertEquals(
+                skipped, controller.saveBlockInventoryQueueReceiptAsync(data).join());
+        assertEquals(
+                skipped,
+                controller
+                        .saveBlockInventoryQueueReceiptAsync(new SlimefunBlockData(location, "LIFECYCLE_BLOCK"))
+                        .join());
+
+        database.complete(null);
+        assertEquals(BlockDataController.BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION, first.join());
+        assertEquals(skipped, deferred.join());
+        assertEquals(oldSubmissions, controller.inventorySubmissions.size());
+
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        var current = BlockDataController.BlockInventoryQueueReceipt.QUEUE_COMPLETED;
+        assertEquals(
+                current,
+                controller.saveBlockInventoryQueueReceiptAsync(replacement).join());
+        int submitted = controller.inventorySubmissions.size();
+        assertEquals(
+                current,
+                controller.saveBlockInventoryQueueReceiptAsync(replacement).join());
+        assertNull(controller.saveBlockInventoryAsync(data).join());
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+    }
+
+    @Test
+    void exactQueueReceiptRetainsFailureAndCannotReleaseInternalBarrier() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var database = new CompletableFuture<Void>();
+        controller.inventoryCompletion = database;
+        var caller = controller.saveBlockInventoryQueueReceiptAsync(data);
+        var second = controller.saveBlockInventoryQueueReceiptAsync(data);
+        assertFalse(second.isDone());
+        int submitted = controller.inventorySubmissions.size();
+        assertTrue(caller.cancel(false));
+        assertFalse(second.isDone());
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        database.completeExceptionally(new IllegalStateException("controlled database failure"));
+        assertThrows(java.util.concurrent.CompletionException.class, second::join);
+        assertTrue(menu.isDirty());
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        assertEquals(
+                BlockDataController.BlockInventoryQueueReceipt.QUEUE_COMPLETED,
+                controller.saveBlockInventoryQueueReceiptAsync(data).join());
+        assertFalse(menu.isDirty());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"chunk", "partial-chunk", "world"})
     void bulkRemovalRetiresCachedOwnerBeforeDeferredInventorySave(String scope) throws Exception {

@@ -34,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -41,6 +42,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
 import org.bukkit.Location;
@@ -54,6 +56,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
@@ -451,11 +454,48 @@ class UniversalMigrationDurabilityTest {
         assertEquals(0, controller.getPendingWriteTaskCount());
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void sameCoordinateReplacementKeepsOnlyNewMetadataAndInventory(boolean delayed) throws Exception {
+    @Test
+    void queueReceiptAcknowledgesOnlyTheStagedInventoryWhenTheMenuChangesAgain() throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var staged = menu.getItemInSlot(8).clone();
+        staged.setAmount(36);
+        var latest = staged.clone();
+        latest.setAmount(35);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        var completed = BlockDataController.BlockInventoryQueueReceipt.QUEUE_COMPLETED;
+        try {
+            menu.replaceExistingItem(8, staged);
+            var first = controller.saveBlockInventoryQueueReceiptAsync(source);
+            assertFalse(first.isDone());
+            menu.replaceExistingItem(8, latest);
+            assertOrdinaryRows(location);
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            assertEquals(completed, first.get(5, TimeUnit.SECONDS));
+            assertEquals(staged, ItemStackDataCodec.deserialize(storedBytes("block_inventory")));
+            assertEquals(latest, menu.getItemInSlot(8));
+            assertTrue(menu.isDirty());
+        } finally {
+            release.countDown();
+        }
+        assertEquals(
+                completed,
+                controller.saveBlockInventoryQueueReceiptAsync(source).get(5, TimeUnit.SECONDS));
+        assertFalse(menu.isDirty());
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(controller.hasObservedWriteFailure());
+    }
+
+    @ParameterizedTest(name = "delayed={0}, exact receipt={1}")
+    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void sameCoordinateReplacementKeepsOnlyNewMetadataAndInventory(boolean delayed, boolean exact) throws Exception {
         loadOrdinarySource();
         controller.setDelayedSavingEnable(delayed);
+        Function<SlimefunBlockData, CompletableFuture<?>> save =
+                exact ? controller::saveBlockInventoryQueueReceiptAsync : controller::saveBlockInventoryAsync;
         var oldMenu = source.getBlockMenu();
         var replacementItem = oldMenu.getItemInSlot(8).clone();
         replacementItem.setAmount(23);
@@ -464,9 +504,9 @@ class UniversalMigrationDurabilityTest {
         try {
             // Keep the first write queued and the second one behind its inventory barrier.
             oldMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
-            var submitted = controller.saveBlockInventoryAsync(source);
+            var submitted = save.apply(source);
             oldMenu.replaceExistingItem(8, new ItemStack(Material.EMERALD, 17));
-            var deferred = controller.saveBlockInventoryAsync(source);
+            var deferred = save.apply(source);
             source.setData("retired-only", "old");
             assertFalse(submitted.isDone());
             assertFalse(deferred.isDone());
@@ -475,15 +515,21 @@ class UniversalMigrationDurabilityTest {
             var replacement = controller.createBlock(location, ID);
             replacement.setData("mode", "replacement-mode");
             replacement.getBlockMenu().replaceExistingItem(8, replacementItem);
-            var current = controller.saveBlockInventoryAsync(replacement);
+            var current = save.apply(replacement);
             assertFalse(current.isDone());
             controller.createDelayedSavingLooper(0).run();
             assertOrdinaryRows(location);
             release.countDown();
             assertTrue(held.get(5, TimeUnit.SECONDS));
-            submitted.get(5, TimeUnit.SECONDS);
-            deferred.get(5, TimeUnit.SECONDS);
-            current.get(5, TimeUnit.SECONDS);
+            assertEquals(
+                    exact ? BlockDataController.BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION : null,
+                    submitted.get(5, TimeUnit.SECONDS));
+            assertEquals(
+                    exact ? BlockDataController.BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER : null,
+                    deferred.get(5, TimeUnit.SECONDS));
+            assertEquals(
+                    exact ? BlockDataController.BlockInventoryQueueReceipt.QUEUE_COMPLETED : null,
+                    current.get(5, TimeUnit.SECONDS));
 
             // A stale public save can complete normally, but must leave the new inventory alone.
             controller.saveBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);

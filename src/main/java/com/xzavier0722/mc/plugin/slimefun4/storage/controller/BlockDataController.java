@@ -37,6 +37,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
@@ -1732,10 +1733,44 @@ public class BlockDataController extends ADataController {
 
     /**
      * Stages an immutable block-inventory state and completes only after its exact
-     * changed-slot write batch has reached the database queue completion boundary.
+     * changed-slot write batch has reached the database queue completion boundary,
+     * or the retired generation was skipped. This legacy Void receipt is not
+     * evidence of an exact persisted inventory.
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
-        if (blockData.isInventoryPersistenceRetired()) {
+        return saveBlockInventoryAsync(blockData, null);
+    }
+
+    enum BlockInventoryQueueReceipt {
+        SKIPPED_INACTIVE_OWNER,
+        OWNER_LOST_AT_QUEUE_COMPLETION,
+        QUEUE_COMPLETED
+    }
+
+    /**
+     * Internal receipt for an exact current ordinary owner. QUEUE_COMPLETED
+     * includes a no-op and only describes the queue completion boundary, not
+     * an independent database readback or an owner reservation. The owner can
+     * retire immediately afterward. Do not use this as a transfer commit.
+     */
+    CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
+            @Nonnull SlimefunBlockData blockData) {
+        var receipt = new AtomicReference<BlockInventoryQueueReceipt>();
+        return saveBlockInventoryAsync(blockData, receipt)
+                .thenApply(ignored -> java.util.Objects.requireNonNull(receipt.get()));
+    }
+
+    private boolean isInactiveInventoryOwner(SlimefunBlockData blockData, boolean requireCurrentOwner) {
+        return blockData.isInventoryPersistenceRetired() || (requireCurrentOwner && !isCurrentBlockData(blockData));
+    }
+
+    private CompletableFuture<Void> saveBlockInventoryAsync(
+            @Nonnull SlimefunBlockData blockData, @Nullable AtomicReference<BlockInventoryQueueReceipt> receipt) {
+        boolean requireCurrentOwner = receipt != null;
+        if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+            if (receipt != null) {
+                receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
+            }
             return CompletableFuture.completedFuture(null);
         }
         try {
@@ -1751,10 +1786,13 @@ public class BlockDataController extends ADataController {
 
             return chainInventorySave(chainKey, () -> {
                 synchronized (blockData.inventoryPersistenceLock()) {
-                    if (blockData.isInventoryPersistenceRetired()) {
+                    if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+                        if (receipt != null) {
+                            receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
+                        }
                         return CompletableFuture.completedFuture(null);
                     }
-                    return persistInventoryStage(
+                    var persisted = persistInventoryStage(
                             snapshotKey,
                             new LocationKey(DataScope.NONE, blockData.getLocation()),
                             contents,
@@ -1763,6 +1801,17 @@ public class BlockDataController extends ADataController {
                             menu,
                             changeSequence,
                             blockData);
+                    if (receipt == null) {
+                        return persisted;
+                    }
+                    return persisted.thenRun(() -> {
+                        synchronized (blockData.inventoryPersistenceLock()) {
+                            receipt.set(
+                                    isInactiveInventoryOwner(blockData, true)
+                                            ? BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION
+                                            : BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                        }
+                    });
                 }
             });
         } catch (RuntimeException | LinkageError failure) {
