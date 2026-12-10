@@ -273,7 +273,7 @@ def pregeneration_commands() -> list[str]:
 
 
 def run_server(work: Path, java: Path, commands: list[str],
-               label: str, timeout: int = 480) -> dict:
+               label: str, timeout: int = 480, *, ready_wait: int = 0) -> dict:
     log = work / (label + ".console.log")
     command = [str(java), "-Dterminal.jline=false",
                "-Dterminal.ansi=false", "-Xms512M", "-Xmx3G",
@@ -297,6 +297,13 @@ def run_server(work: Path, java: Path, commands: list[str],
                 time.sleep(1)
             else:
                 raise RuntimeError("pinned Paper server did not start")
+            if ready_wait:
+                # This diagnostic delays only the first command, never the stop after its sentinel.
+                require(ready_wait == 15, "unexpected command wait")
+                ready_at = time.monotonic()
+                time.sleep(ready_wait)
+                result["ready_wait_seconds"] = time.monotonic() - ready_at
+                require(proc.poll() is None and time.monotonic() < deadline, "bootstrap ended before first command")
             if commands:
                 require(proc.stdin is not None, "missing Paper stdin")
                 for item in commands:
