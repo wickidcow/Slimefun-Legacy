@@ -14,8 +14,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
-import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -75,16 +75,19 @@ final class BeaconPlusLifecycleListener implements Listener {
 
         if (!manager.isRegistryHealthy()) {
             event.setCancelled(true);
-            message(player, "&c" + "Resonance Beacon saved owners could not be loaded. "
-                    + "&7" + "Placement is blocked until the original registry is recovered.");
+            message(
+                    player,
+                    "&c" + "Resonance Beacon saved owners could not be loaded. " + "&7"
+                            + "Placement is blocked until the original registry is recovered.");
             return;
         }
 
-        if (manager.isBeaconWithinChunkRadius(
-                event.getBlockPlaced().getLocation(), MINIMUM_BEACON_CHUNK_SPACING)) {
+        if (manager.isBeaconWithinChunkRadius(event.getBlockPlaced().getLocation(), MINIMUM_BEACON_CHUNK_SPACING)) {
             event.setCancelled(true);
-            message(player, "&c" + "Cannot place Resonance Beacon: " + "&7"
-                    + "it is too close to another Resonance Beacon. Beacons must be more than 3 chunks apart.");
+            message(
+                    player,
+                    "&c" + "Cannot place Resonance Beacon: " + "&7"
+                            + "it is too close to another Resonance Beacon. Beacons must be more than 3 chunks apart.");
         }
     }
 
@@ -96,13 +99,16 @@ final class BeaconPlusLifecycleListener implements Listener {
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onBeaconBreak(BlockBreakEvent event) {
         BeaconPlusManager manager = BeaconPlusManager.getInstance();
-        if (manager == null || manager.isRegistryHealthy()
+        if (manager == null
+                || manager.isRegistryHealthy()
                 || !StorageCacheUtils.isBlock(event.getBlock().getLocation(), BeaconPlusManager.ITEM_ID)) {
             return;
         }
         event.setCancelled(true);
-        message(event.getPlayer(), "&c" + "Resonance Beacon owner registry is unreadable. "
-                + "&7" + "Removal is blocked to preserve saved data; check the console.");
+        message(
+                event.getPlayer(),
+                "&c" + "Resonance Beacon owner registry is unreadable. " + "&7"
+                        + "Removal is blocked to preserve saved data; check the console.");
     }
 
     /**
@@ -135,8 +141,7 @@ final class BeaconPlusLifecycleListener implements Listener {
         UUID owner = manager == null ? null : manager.getOwner(block.getLocation());
         if (!canConfigure(player, owner)) {
             denyInteraction(event);
-            message(player, 
-                    "&c" + "Only this Resonance Beacon owner or a server operator can change beam visuals.");
+            message(player, "&c" + "Only this Resonance Beacon owner or a server operator can change beam visuals.");
             return;
         }
 
@@ -149,9 +154,11 @@ final class BeaconPlusLifecycleListener implements Listener {
                 enabled ? Sound.BLOCK_BEACON_POWER_SELECT : Sound.BLOCK_BEACON_DEACTIVATE,
                 0.65F,
                 enabled ? 1.45F : 0.9F);
-        message(player, "&6" + "Resonance Beacon yellow beam visuals: "
-                + (enabled ? "&a" + "ENABLED" : "&c" + "DISABLED")
-                + "&7" + ". Sneak-right-click the Resonance Beacon to toggle them.");
+        message(
+                player,
+                "&6" + "Resonance Beacon yellow beam visuals: "
+                        + (enabled ? "&a" + "ENABLED" : "&c" + "DISABLED")
+                        + "&7" + ". Sneak-right-click the Resonance Beacon to toggle them.");
     }
 
     private static void denyInteraction(PlayerInteractEvent event) {
@@ -187,12 +194,15 @@ final class BeaconPlusLifecycleListener implements Listener {
                 || !BeaconPlusChunkLoadingControl.isEnabled()) {
             return;
         }
-        Slimefun.getSchedulerService().runLater(() -> {
-            BeaconPlusManager manager = BeaconPlusManager.getInstance();
-            if (manager != null) {
-                manager.applyGlobalChunkLoadingState();
-            }
-        }, 1L);
+        Slimefun.getSchedulerService()
+                .runLater(
+                        () -> {
+                            BeaconPlusManager manager = BeaconPlusManager.getInstance();
+                            if (manager != null) {
+                                manager.applyGlobalChunkLoadingState();
+                            }
+                        },
+                        1L);
     }
 
     @EventHandler
@@ -222,8 +232,8 @@ final class BeaconPlusLifecycleListener implements Listener {
             registered = false;
         }
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

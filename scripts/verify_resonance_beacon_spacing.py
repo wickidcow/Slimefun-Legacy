@@ -63,8 +63,9 @@ def main() -> int:
     require(placement, "SlimefunItem.getByItem(event.getItemInHand())", "Resonance Beacon item resolution")
     require(placement, "BeaconPlusManager.ITEM_ID.equals(item.getId())", "Resonance Beacon placement filter")
     require(
-        placement,
-        "manager.isBeaconWithinChunkRadius( event.getBlockPlaced().getLocation(), MINIMUM_BEACON_CHUNK_SPACING)",
+        # Spotless may wrap directly after the opening parenthesis.
+        placement.replace("isBeaconWithinChunkRadius( ", "isBeaconWithinChunkRadius("),
+        "manager.isBeaconWithinChunkRadius(event.getBlockPlaced().getLocation(), MINIMUM_BEACON_CHUNK_SPACING)",
         "manager spacing lookup",
     )
     require(placement, "event.setCancelled(true)", "placement cancellation")
