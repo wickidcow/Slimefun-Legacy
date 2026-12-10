@@ -52,6 +52,8 @@ on:
       - 'scripts/verify_v84_hotbar_pets.py'
       - 'scripts/verify_v84_infernal_expansion.py'
       - 'scripts/test_verify_v84_pack_set.py'
+      - 'scripts/verify_v84_companion_metadata.py'
+      - 'scripts/test_verify_v84_companion_metadata.py'
       - 'scripts/stage_v84_pack_set.py'
       - 'scripts/test_stage_v84_pack_set.py'
       - 'src/main/resources/item-models.yml'
@@ -445,8 +447,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set -v
-          python3 -O -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set -v
+          python3 -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set scripts.test_verify_v84_companion_metadata scripts.test_verify_v84_archive_paths scripts.test_verify_v84_geyser_pack_identity scripts.test_verify_v84_ie2_routes scripts.test_verify_v84_ie2_ambiguity scripts.test_verify_v84_mapping_collisions scripts.test_reconcile_v84_companion_metadata -v
+          python3 -O -m unittest scripts.test_verify_v84_texture_bundle scripts.test_verify_v84_pack_set scripts.test_stage_v84_pack_set scripts.test_verify_v84_companion_metadata scripts.test_verify_v84_archive_paths scripts.test_verify_v84_geyser_pack_identity scripts.test_verify_v84_ie2_routes scripts.test_verify_v84_ie2_ambiguity scripts.test_verify_v84_mapping_collisions scripts.test_reconcile_v84_companion_metadata -v
           python3 scripts/stage_v84_pack_set.py --root . --dist dist > build/release-verification/v84-pack-set.json
 
       - name: Retain reproducible Java 21 and byte-identity verification

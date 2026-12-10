@@ -160,7 +160,9 @@ class PackSetTests(unittest.TestCase):
         return gate.verify(self.manifest, self.mapping, self.paths, release_dir)
 
     def test_structural_pass_is_not_publication_approval(self):
-        self.assertEqual(15, self.verify()["model_ids"])
+        receipt = self.verify()
+        self.assertEqual(15, receipt["model_ids"])
+        self.assertEqual(3, len(receipt["unresolved_companion_metadata"]))
         with self.assertRaisesRegex(ValueError, "not qualified"):
             self.verify(self.root)
 
@@ -366,6 +368,26 @@ class PackSetTests(unittest.TestCase):
     def test_qualified_synthetic_layout_requires_exact_five_files_and_embedded_map(self):
         self.manifest["status"] = "VERIFIED"
         self.manifest["review_evidence"] = dict.fromkeys(gate.REVIEW, "synthetic control only")
+        self.manifest["official_source"] = {"repository": gate.metadata.REPOSITORY,
+                                            "release_tag": "v4.0.4", "release_id": 17,
+                                            "source_commit": "a" * 40,
+                                            "asset_ids": {"java": 11, "models": 12, "geyser": 13}}
+        with self.assertRaisesRegex(ValueError, "Unresolved companion metadata"):
+            self.verify(self.root)
+        self.mapping = ("# Java pack SHA-256: " + gate.sha(self.java) + "\n").encode() + self.mapping
+        self.models = archive({gate.MAP_NAME: self.mapping, "README.txt": "synthetic",
+                               "SHA256SUMS.txt": gate.sha(self.mapping) + "  " + gate.MAP_NAME + "\n"
+                               + gate.sha(self.java) + "  " + gate.NAMES["java"] + "\n"})
+        self.stage("models", self.models)
+        self.manifest["model_map_sha256"] = gate.sha(self.mapping)
+        provenance = json.loads(self.geyser_entries["AUDIT/provenance.json"])
+        provenance.update(input_models_yaml_sha256=gate.sha(self.mapping),
+                          input_models_zip_sha256=gate.sha(self.models),
+                          slimefun_mcpack_sha256=self.manifest["slimefun_mcpack"]["sha256"],
+                          legacy_pack_version=[1, 0, 9])
+        self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
+        self.stage("geyser", archive(self.geyser_entries))
+        self.assertEqual([], self.verify()["unresolved_companion_metadata"])
         core = self.root / "Slimefun-Legacy4.1.84.jar"
         bundle = self.root / "SF_Addons_1.21.11-26.3.zip"
         core.write_bytes(archive({gate.MAP_NAME: self.mapping}))
@@ -377,6 +399,10 @@ class PackSetTests(unittest.TestCase):
         with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as ie2:
             self.assertEqual(458, self.verify(self.root)["ie2_exact_pairs_per_layer"])
             ie2.assert_called_once()
+        source = self.manifest.pop("official_source")
+        with self.assertRaisesRegex(ValueError, "Missing exact official"):
+            self.verify(self.root)
+        self.manifest["official_source"] = source
         core.write_bytes(archive({gate.MAP_NAME: b"wrong"}))
         with self.assertRaisesRegex(ValueError, "Final JAR embedded map mismatch"):
             self.verify(self.root)
