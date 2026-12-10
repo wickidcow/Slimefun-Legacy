@@ -79,6 +79,25 @@ def wait_for_native_probe(predicate, process, log: Path, timeout: float = 120) -
         time.sleep(0.25)
 
 
+def wait_for_player_probe(predicate, server, client, log: Path, *, retirement: bool = False,
+                          timeout: float = 120) -> None:
+    """Keep the server alive while allowing an intentionally retired client to exit.
+
+    The server writes connection readiness before kicking the retirement client,
+    then publishes retirement proof from a later server callback. Both observations
+    can therefore occur after that client exits. Its exit status is still checked
+    by disconnect_player, including the exact server-confirmed reset rule.
+    """
+    observed_process = server if retirement else client
+
+    def completed():
+        require_native_probe_running(server, log)
+        return predicate()
+
+    wait_for_native_probe(completed, observed_process, log, timeout)
+    require_native_probe_running(server, log)
+
+
 def require_phase_proof(proof_text: str, action: str) -> str:
     lines = proof_text.splitlines()
     prefix = "RESOURCE_PACK_DOCTOR_PROBE_PASS " + action + " | "
@@ -386,11 +405,11 @@ def main() -> None:
             str(args.protocol_module.resolve()), str(port), "retire" if stage == "retire" else "client"], stdin=subprocess.PIPE,
             stdout=client_log, stderr=subprocess.STDOUT, text=True)
         clients.append(client)
-        wait(lambda: (proof / "player-connected.ready").is_file(), client, path)
+        wait_for_player_probe(lambda: (proof / "player-connected.ready").is_file(),
+                              process, client, path, retirement=stage == "retire")
         if stage != "seed":
-            # The retirement phase completes after the client has disconnected.
-            observed_process = process if stage == "retire" else client
-            wait(lambda: (proof / f"player-{stage}.pass").is_file(), observed_process, path)
+            wait_for_player_probe(lambda: (proof / f"player-{stage}.pass").is_file(),
+                                  process, client, path, retirement=stage == "retire")
             print((proof / f"player-{stage}.pass").read_text().strip(), flush=True)
         return client, client_log
 

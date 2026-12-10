@@ -18,6 +18,7 @@ from scripts.resource_pack_doctor_probe import (
     require_phase_proof,
     require_identity_timing,
     wait_for_native_probe,
+    wait_for_player_probe,
     execute_probe_phase,
     write_disposable_server_properties,
 )
@@ -408,6 +409,123 @@ class NativeProbeCompletionTest(unittest.TestCase):
                      valid.replace("Paper 26.3", "   "), "prefix " + valid):
             with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, "Malformed native phase proof"):
                 require_phase_proof(text, "prepare")
+
+
+class PlayerProbeLifecycleTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.log = self.root / "console-2.log"
+        self.log.write_text("[10:00:00 INFO]: Done\n", encoding="utf-8")
+        self.server = SimpleNamespace(poll=Mock(return_value=None))
+        self.client = SimpleNamespace(poll=Mock(return_value=None))
+
+    def wait(self, predicate, retirement=False):
+        wait_for_player_probe(predicate, self.server, self.client, self.log, retirement=retirement)
+
+    def test_live_client_and_server_can_complete_both_lifecycles(self):
+        for retirement in (False, True):
+            with self.subTest(retirement=retirement):
+                self.wait(lambda: True, retirement)
+
+    def test_retirement_can_observe_server_proof_after_clean_client_exit(self):
+        self.client.poll.return_value = 0
+        self.wait(lambda: True, retirement=True)
+
+    def test_retirement_wait_does_not_treat_an_exit_code_as_completion(self):
+        self.client.poll.return_value = 1
+        with patch("scripts.resource_pack_doctor_probe.time.monotonic", side_effect=(1, 121)):
+            with self.assertRaises(TimeoutError):
+                self.wait(lambda: False, retirement=True)
+
+    def test_normal_player_cannot_complete_after_client_exit(self):
+        for exit_code in (0, 1, 137):
+            with self.subTest(exit_code=exit_code):
+                self.client.poll.return_value = exit_code
+                with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+                    self.wait(lambda: True)
+
+    def test_neither_lifecycle_accepts_a_stopped_server(self):
+        self.server.poll.return_value = 0
+        for retirement in (False, True):
+            with self.subTest(retirement=retirement), self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+                self.wait(lambda: True, retirement)
+
+    def test_server_exit_during_completion_is_rejected_for_both_lifecycles(self):
+        def completed():
+            self.server.poll.return_value = 0
+            return True
+
+        for retirement in (False, True):
+            self.server.poll.return_value = None
+            with self.subTest(retirement=retirement), self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+                self.wait(completed, retirement)
+
+    def test_client_exit_during_completion_is_only_allowed_while_retiring(self):
+        def completed():
+            self.client.poll.return_value = 0
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+            self.wait(completed)
+        self.client.poll.return_value = None
+        self.wait(completed, retirement=True)
+
+    def test_probe_failure_before_or_during_completion_is_never_accepted(self):
+        for retirement in (False, True):
+            for concurrent in (False, True):
+                self.log.write_text("" if concurrent else "RESOURCE_PACK_DOCTOR_PROBE_FAIL earlier\n")
+
+                def completed():
+                    self.log.write_text("RESOURCE_PACK_DOCTOR_PROBE_FAIL concurrent\n")
+                    return True
+
+                with self.subTest(retirement=retirement, concurrent=concurrent):
+                    with self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+                        self.wait(completed, retirement)
+
+    def test_retirement_proof_after_original_deadline_is_rejected(self):
+        self.client.poll.return_value = 0
+        with patch("scripts.resource_pack_doctor_probe.time.monotonic", side_effect=(1, 121)):
+            with self.assertRaises(TimeoutError):
+                self.wait(lambda: True, retirement=True)
+
+    def run_actual_connect(self, stage):
+        """Exercise the actual driver wiring when the client exits before polling."""
+        import ast
+        from scripts import resource_pack_doctor_probe as probe
+
+        module = ast.parse(Path(probe.__file__).read_text())
+        main = next(node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+        connect = next(node for node in main.body if isinstance(node, ast.FunctionDef) and node.name == "connect_player")
+        function = ast.fix_missing_locations(ast.Module(body=[connect], type_ignores=[]))
+        self.client.poll.return_value = 0
+
+        def launch(*args, **kwargs):
+            (self.root / "player-connected.ready").touch()
+            (self.root / f"player-{stage}.pass").write_text("server phase proof\n", encoding="utf-8")
+            self.addCleanup(kwargs["stdout"].close)
+            return self.client
+
+        namespace = {
+            "proof": self.root, "root": self.root, "repo": self.root, "port": 12345, "clients": [],
+            "args": SimpleNamespace(protocol_module=self.root), "print": Mock(),
+            "subprocess": SimpleNamespace(Popen=launch, PIPE=-1, STDOUT=-2),
+            "wait_for_player_probe": wait_for_player_probe,
+        }
+        exec(compile(function, probe.__file__, "exec"), namespace)
+        return namespace["connect_player"](self.server, 2, stage)
+
+    def test_actual_retirement_connection_accepts_already_exited_clean_client(self):
+        client, stream = self.run_actual_connect("retire")
+        self.assertIs(self.client, client)
+        self.assertFalse(stream.closed)
+
+    def test_actual_normal_connections_still_reject_already_exited_client(self):
+        for stage in ("seed", "join"):
+            with self.subTest(stage=stage), self.assertRaisesRegex(RuntimeError, "Native probe failed"):
+                self.run_actual_connect(stage)
 
 
 class IdentityTimingProofTest(unittest.TestCase):
