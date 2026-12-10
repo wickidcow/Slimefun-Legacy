@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.EnumSet;
 import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 class BeaconPlusEffectTest {
 
@@ -36,11 +37,17 @@ class BeaconPlusEffectTest {
 
     @Test
     void everyConfigurableEffectHasRenderableMenuMetadata() {
-        for (BeaconPlusEffect effect : BeaconPlusEffect.configurableValues()) {
-            assertFalse(effect.getId().isBlank(), effect.name());
-            assertFalse(effect.getDisplayName().isBlank(), effect.name());
-            assertFalse(effect.getDescription().isBlank(), effect.name());
-            assertTrue(effect.getIcon().isItem(), effect.name());
+        // Material.isItem() initializes Paper's tag registry on the first lookup.
+        MockBukkit.mock();
+        try {
+            for (BeaconPlusEffect effect : BeaconPlusEffect.configurableValues()) {
+                assertFalse(effect.getId().isBlank(), effect.name());
+                assertFalse(effect.getDisplayName().isBlank(), effect.name());
+                assertFalse(effect.getDescription().isBlank(), effect.name());
+                assertTrue(effect.getIcon().isItem(), effect.name());
+            }
+        } finally {
+            MockBukkit.unmock();
         }
     }
 }
