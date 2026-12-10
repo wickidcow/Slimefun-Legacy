@@ -1,0 +1,253 @@
+name: Curios ownership and experimental 26.4 integration
+on:
+  push:
+    branches: ['exp/v84-264-curios-qualify-20261210']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: bc3aea54e805f0fc8719a08cd07ed95e658e8eca
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Confirm exact source and core guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = bc3aea54e805f0fc8719a08cd07ed95e658e8eca
+          test "$(git rev-parse HEAD^{tree})" = ca6cd6d46846f9944d9a4967b40d0a9f0cfe30f2
+          python3 -B scripts/verify_resonance_beacon_spacing.py .
+          python3 -B scripts/verify_resonance_beacon_functionality.py .
+          python3 -B scripts/verify_folia_phase1.py .
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+          python3 -O -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun.jar > candidate/core.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: curios-core-input
+          if-no-files-found: error
+          path: |
+            candidate/Slimefun.jar
+            candidate/core.sha256
+            candidate/source.txt
+            candidate/baseline-build.log
+  rc2:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: bc3aea54e805f0fc8719a08cd07ed95e658e8eca
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: curios-core-input
+          path: candidate
+      - name: Check exact raw core and tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(cat candidate/source.txt)"
+          test "$(git rev-parse HEAD^{tree})" = ca6cd6d46846f9944d9a4967b40d0a9f0cfe30f2
+          sha256sum --check --strict candidate/core.sha256
+          chmod +x gradlew
+      - name: Compile against the published RC2 API and verify version recognition
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download 'https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml' candidate/maven-metadata.xml
+          API="$(python3 scripts/paper_candidate_versions.py --target 26.4-rc-2 < candidate/maven-metadata.xml)"
+          test -n "$API"
+          [[ "$API" =~ ^26\.4-rc-2\.build\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf '%s\n' "$API" > candidate/api-coordinate.txt
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/rc2-api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
+          sha256sum --check --strict candidate/core.sha256
+      - name: Fetch exact reviewed experimental launcher and run two native boots
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-integrated-rc2.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -r '.url' "$PIN")" candidate/paper.jar
+          test "$(stat -c %s candidate/paper.jar)" -eq "$(jq -r '.launcher_bytes' "$PIN")"
+          printf '%s  candidate/paper.jar\n' "$(jq -r '.sha256' "$PIN")" | sha256sum --check --strict
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin "$PIN" --launcher candidate/paper.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper264-integrated-rc2"
+          sha256sum --check --strict candidate/core.sha256
+      - name: Verify exact final Minecraft 26.4 build 58 inputs
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-final-build58.json
+          mkdir -p candidate/final
+          source scripts/runtime_download.sh
+          runtime_download 'https://fill.papermc.io/v3/projects/paper/versions/26.4/builds' candidate/final/builds.json
+          runtime_download "$(jq -er '.url' "$PIN")" candidate/final/paper.jar
+          python3 scripts/verify_paper_26_4_final_pin.py \
+            --pin "$PIN" --builds candidate/final/builds.json \
+            --maven candidate/maven-metadata.xml --launcher candidate/final/paper.jar \
+            > candidate/final/inputs.json
+          cat candidate/final/inputs.json
+      - name: Compile and test the exact final-version API against the same core source
+        run: |
+          set -euo pipefail
+          API="$(jq -er '.api_coordinate' compatibility/paper-26.4-final-build58.json)"
+          test "$API" = '26.4.build.58-alpha'
+          printf '%s\n' "$API" > candidate/final/api-coordinate.txt
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/final/api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
+          sha256sum --check --strict candidate/core.sha256
+      - name: Reuse the identical baseline core for two final-version alpha boots
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-final-build58.json
+          printf '%s  candidate/final/paper.jar\n' "$(jq -er '.sha256' "$PIN")" | sha256sum --check --strict
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin "$PIN" --launcher candidate/final/paper.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper264-final-build58"
+          sha256sum --check --strict candidate/core.sha256
+      - name: Retain exact experimental scope and source evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: paper264-integrated-rc2-evidence
+          path: |
+            candidate/*.log
+            candidate/*.txt
+            candidate/*.xml
+            candidate/core.sha256
+            compatibility/paper-26.4-integrated-rc2.json
+            ${{ runner.temp }}/paper264-integrated-rc2/*.log
+            ${{ runner.temp }}/paper264-integrated-rc2/evidence.json
+          if-no-files-found: warn
+      - name: Retain separate final Minecraft 26.4 alpha evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: paper264-final-build58-evidence
+          path: |
+            candidate/final/*.json
+            candidate/final/*.log
+            candidate/final/*.txt
+            candidate/maven-metadata.xml
+            candidate/source.txt
+            candidate/core.sha256
+            compatibility/paper-26.4-final-build58.json
+            ${{ runner.temp }}/paper264-final-build58/*.log
+            ${{ runner.temp }}/paper264-final-build58/evidence.json
+          if-no-files-found: warn
+
+  native:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: paper-26.3-273
+            sha: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - server: paper-26.4-58
+            sha: 395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26
+          - server: purpur-26.4-2663
+            sha: f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+          - server: folia-26.3-30
+            sha: a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SERVER: ${{ matrix.server }}
+      DIGEST: ${{ matrix.sha }}
+      PROBES: probe/scripts/diagnostics/curios-ticket
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: bc3aea54e805f0fc8719a08cd07ed95e658e8eca
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: curios-core-input
+          path: candidate
+      - name: Check exact raw core and tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$(cat candidate/source.txt)"
+          test "$(git rev-parse HEAD^{tree})" = ca6cd6d46846f9944d9a4967b40d0a9f0cfe30f2
+          sha256sum --check --strict candidate/core.sha256
+          chmod +x gradlew
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: probe
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check probe parent, offline controls and pinned launcher
+        id: inputs
+        run: |
+          set -euo pipefail
+          test "$(git -C probe show -s --format=%P HEAD)" = "$(cat candidate/source.txt)"
+          for flags in -B -BO; do python3 "$flags" -m unittest discover -s "$PROBES" -p test_run.py; done
+          source scripts/runtime_download.sh
+          url="https://fill-data.papermc.io/v1/objects/$DIGEST/$SERVER.jar"
+          if [[ "$SERVER" == purpur-* ]]; then url="https://api.purpurmc.org/v2/purpur/26.4/2663/download"; fi
+          runtime_download "$url" candidate/server.jar
+          echo "$DIGEST  candidate/server.jar" >> candidate/core.sha256
+          sha256sum --check --strict candidate/core.sha256
+      - name: Check both release orders using native tickets on supported builds
+        if: matrix.server != 'folia-26.3-30'
+        run: |
+          set -euo pipefail
+          core="$(sha256sum candidate/Slimefun.jar | cut -d' ' -f1)"
+          python3 -B "$PROBES/run.py" --core candidate/Slimefun.jar --core-sha256 "$core" --launcher candidate/server.jar --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/ticket"
+          jq -e --arg server "$SERVER" --arg core "$core" '.status == "PASS" and .runtime == $server and .core_sha256 == $core and (.events|length) == 12' "$RUNNER_TEMP/ticket/evidence.json"
+      - name: Check numeric refresh and deferred data across three boots
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict candidate/core.sha256
+          flags=()
+          if [[ "$SERVER" == folia-* ]]; then flags+=(--expect-folia); fi
+          python3 -B scripts/resource_pack_doctor_probe.py --server-jar candidate/server.jar --core candidate/Slimefun.jar --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/numeric" --numeric-refresh-only "${flags[@]}"
+          sha256sum --check --strict candidate/core.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: curios-${{ matrix.server }}
+          if-no-files-found: error
+          path: |
+            candidate/core.sha256
+            candidate/source.txt
+            ${{ runner.temp }}/ticket/*.log
+            ${{ runner.temp }}/ticket/evidence.json
+            ${{ runner.temp }}/numeric/*.log
+            ${{ runner.temp }}/numeric/evidence.json
+            ${{ runner.temp }}/numeric/plugins/ResourcePackDoctorProbe/*.pass
