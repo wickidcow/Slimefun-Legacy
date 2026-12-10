@@ -1,0 +1,100 @@
+name: Native same-coordinate replacement 725 on the combined core
+
+on:
+  push:
+    branches: ['exp/v84-native-replacement-725-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  replacement:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require only the diagnostic additions on the combined source
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 360c4b083e3312b84c07a08c0ddb1298245d294d
+          test "$(git show -s --format=%T HEAD^)" = 784a30d11ac0a9d042a75c68c4a9d846515582da
+          printf 'A\t%s\n' .github/workflows/native-replacement-725.yml scripts/diagnostics/replacement725.py \
+            | diff -u - <(git diff --no-renames --name-status HEAD^ HEAD)
+      - name: Check out the original public addon and internal probe sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: wickidcow/SF_UltimateGen
+          ref: 4d29d5587efb0c1171caef256f27e7b9fe5c0411
+          path: addon
+          persist-credentials: false
+      - name: Check out the reviewed public smoke runner and SQLite verifier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: wickidcow/SF_UltimateGen
+          ref: af75bc2cd40068fa263e3e3e510095722ebed09f
+          path: fixture
+          persist-credentials: false
+      - name: Check fixture identity and retrieve same-repository build metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C addon rev-parse HEAD)" = 4d29d5587efb0c1171caef256f27e7b9fe5c0411
+          test "$(git -C fixture rev-parse HEAD)" = af75bc2cd40068fa263e3e3e510095722ebed09f
+          echo '4e982b182cebe91442796635fcfef1519b97a9cb08f68b6836400f0354d12383  fixture/compatibility/candidate-core-lock.json' | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48534880038" > core-run.json
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/f94ebccc47165e6a344efba522656fcdbd7122a3" > core-checkout.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16400896930" > core-artifact.json
+      - name: Retrieve the exact combined doctor test input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: combined-doctor-test-input
+          run-id: '48534880038'
+          github-token: ${{ github.token }}
+          path: inputs
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Rebuild one universal addon and internal probe using the historical compile classpath
+        id: build
+        run: |
+          set -euo pipefail
+          echo '752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7  inputs/Slimefun-Legacy-doctor.jar' | sha256sum -c -
+          mkdir -p addon/.deps
+          curl --fail --location --retry 3 --proto '=https' -o addon/.deps/Slimefun-Legacy.jar \
+            https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/Slimefun-Legacy4.1.83.jar
+          echo '1be90c31dd69f42c3508e81b5575d38c57cdc12a9aa03923cf4d6774d1dc5f73  addon/.deps/Slimefun-Legacy.jar' | sha256sum -c -
+          ./gradlew -p addon clean build runtimeProbeJar --no-daemon --no-build-cache -PpaperApiVersion=1.21.11-R0.1-SNAPSHOT
+          PYTHONPATH=fixture/scripts:scripts/diagnostics python3 -B -c 'import replacement725 as test; test.verify_inputs()'
+          sha256sum inputs/Slimefun-Legacy-doctor.jar addon/build/libs/SF_UltimateGenerator3.0.0.jar \
+            addon/build/runtime-probe/UltimateGeneratorsRuntimeProbe.jar | tee input-digests.txt
+      - name: Paper 26.3 build 273 with a fresh loopback world
+        run: PYTHONPATH=fixture/scripts python3 -B scripts/diagnostics/replacement725.py paper-26.3
+      - name: Folia 26.3 build 3 with a fresh loopback world and a test-only descriptor
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: PYTHONPATH=fixture/scripts python3 -B scripts/diagnostics/replacement725.py folia-26.3
+      - name: Keep logs and stopped-server evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-725-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            core-run.json
+            core-checkout.json
+            core-artifact.json
+            input-digests.txt
+            fixture/compatibility/candidate-core-lock.json
+            evidence/*/*.console.log
+            evidence/*/storage-*.json
+            evidence/*/runtime-receipt.json
+            evidence/*/candidate-verification.json
+            evidence/*/smoke-result.txt
+            evidence/*/data-storage/Slimefun/block-storage.db*
