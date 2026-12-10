@@ -1,0 +1,222 @@
+name: Verify asynchronous Doctor before-images and measure three server workloads
+on:
+  push:
+    branches: ['exp/v84-io-timing-e2a1f699']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    outputs:
+      numeric_matrix: ${{ steps.selector.outputs.value }}
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: e2a1f699cc2153ff4a6ff1fb02c624d55e3cc4ce
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Choose the same numeric matrix as the draft
+        id: selector
+        run: |
+          echo "value=$(jq -c '{include:([.runtimes[] | select(.label == "paper-26.3-145" or .label == "folia-26.3-30")] + .additional_numeric_runtimes)}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
+      - name: Confirm exact source and core guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e2a1f699cc2153ff4a6ff1fb02c624d55e3cc4ce
+          test "$(git rev-parse HEAD^{tree})" = d7c2391dc1aa2c18557bc60cc5d6bd5394df3867
+          python3 -B scripts/verify_doctor_migrations.py .
+          python3 -B scripts/verify_item_doctor_translation_recovery.py .
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar test --tests '*TestNumeric*' --tests '*TestResourcePackModelExecutor*' --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun-Legacy-doctor.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun-Legacy-doctor.jar > candidate/core.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: resource-pack-doctor-core
+          if-no-files-found: error
+          path: |
+            candidate/Slimefun-Legacy-doctor.jar
+            candidate/core.sha256
+            candidate/source.txt
+            candidate/baseline-build.log
+  test:
+    needs: build
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [paper263, paper, purpur]
+    env:
+      SERVER: ${{ matrix.server }}
+      BUNDLE: bundle/SF_Addons_1.21.11-26.3.zip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Verify unchanged source and smoke harness
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = e2a1f699cc2153ff4a6ff1fb02c624d55e3cc4ce
+          printf 'A\t%s\n' .github/workflows/numeric-workload.yml scripts/diagnostics/upgrade-load/{UpgradeLoad.java,cohort.py,plugin.yml,run.py} \
+             | diff -u - <(git diff --no-renames --name-status HEAD^ HEAD)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resource-pack-doctor-core
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: SF_Addons_1.21.11-26.3
+          github-token: ${{ github.token }}
+          run-id: '48564099050'
+          path: bundle
+      - name: Check pinned inputs and measure preview, one upgrade and idle restart
+        run: |
+          set -euo pipefail
+          test "$(cat candidate/source.txt)" = "e2a1f699cc2153ff4a6ff1fb02c624d55e3cc4ce"
+          sha256sum --check --strict candidate/core.sha256
+          export CORE="$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)"
+          source scripts/runtime_download.sh
+          case "$SERVER" in
+            paper263)
+              export SERVER_SHA=2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+              url="https://fill-data.papermc.io/v1/objects/$SERVER_SHA/paper-26.3-273.jar"
+              python3 -B scripts/prepare_worldedit_runtime.py --minecraft 26.3 --output we263 --allow-prerelease ;;
+            paper) export SERVER_SHA=395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26
+              url=https://fill-data.papermc.io/v1/objects/395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26/paper-26.4-58.jar ;;
+            purpur) export SERVER_SHA=f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+              url=https://api.purpurmc.org/v2/purpur/26.4/2663/download ;;
+            *) exit 1 ;;
+          esac
+          runtime_download "$url" candidate/server.jar
+          if [[ "$SERVER" != paper263 ]]; then
+            runtime_download 'https://ci.enginehub.org/repository/download/bt10/30836%3Aid/worldedit-bukkit-7.4.7-SNAPSHOT-dist.jar?branch=version%2F7.4.x&guest=1' candidate/WorldEdit.jar
+          fi
+          PYTHONPATH=scripts python3 -B scripts/diagnostics/upgrade-load/run.py "$RUNNER_TEMP/workload"
+          cat "$RUNNER_TEMP/workload/metrics.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain complete stopped logs for either outcome
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: numeric-45-${{ matrix.server }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/workload/*.log
+            ${{ runner.temp }}/workload/*.json
+
+  numeric-refresh:
+    name: Numeric refresh and frames on ${{ matrix.label }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.numeric_matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: resource-pack-doctor-core
+          path: candidate
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Download the same pinned server and reuse the compiled core
+        env:
+          DOCTOR_SERVER_SIZE: ${{ matrix.size }}
+          DOCTOR_SERVER_URL: ${{ matrix.url }}
+          DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$DOCTOR_SERVER_URL" candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$DOCTOR_SERVER_SHA256" | sha256sum --check --strict
+          if [[ -n "$DOCTOR_SERVER_SIZE" ]]; then
+            test "$(stat -c %s candidate/server.jar)" = "$DOCTOR_SERVER_SIZE"
+          fi
+          sha256sum candidate/Slimefun-Legacy-doctor.jar candidate/server.jar > candidate/runtime.sha256
+      - name: Exercise numeric scan, confirmation, restart and deferred frame repair
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/numeric-refresh" \
+            --numeric-refresh-only ${{ matrix.folia && '--expect-folia' || '' }}
+          sha256sum -c --strict candidate/runtime.sha256
+      - name: Exercise fresh defaults separately on experimental 26.4 servers
+        if: matrix.experimental
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/fresh-defaults" --fresh-model-defaults-only
+          sha256sum -c --strict candidate/runtime.sha256
+      - name: Bind stopped evidence to the exact launcher and core
+        env:
+          DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
+          EXPERIMENTAL: ${{ matrix.experimental }}
+        run: |
+          set -euo pipefail
+          verify_doctor_run() {
+            local dir="$RUNNER_TEMP/$1" boots="$2" phases="$3"
+            cmp candidate/server.jar "$dir/server.jar"
+            cmp candidate/Slimefun-Legacy-doctor.jar "$dir/plugins/Slimefun.jar"
+            jq -e --arg server "$DOCTOR_SERVER_SHA256" \
+              --arg core "$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)" \
+              --argjson boots "$boots" --argjson phases "$phases" \
+              '.result == "PASS" and .boots == $boots and (.phases|length) == $phases
+               and .server_sha256 == $server and .core_sha256 == $core
+               and (if $boots == 3 then .mode == "numeric-refresh"
+                    and (.upgrade_window | keys) == ["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]
+                    else .initial_slimefun_state == "absent_or_empty" end)' \
+              "$dir/evidence.json"
+          }
+          verify_doctor_run numeric-refresh 3 10
+          if [[ "$EXPERIMENTAL" == true ]]; then
+            verify_doctor_run fresh-defaults 4 4
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: numeric-refresh-${{ matrix.label }}
+          path: |
+            candidate/runtime.sha256
+            ${{ runner.temp }}/fresh-defaults/*.log
+            ${{ runner.temp }}/fresh-defaults/evidence.json
+            ${{ runner.temp }}/fresh-defaults/plugins/ResourcePackDoctorProbe/fresh-*.pass
+            ${{ runner.temp }}/numeric-refresh/*.log
+            ${{ runner.temp }}/numeric-refresh/PASS.txt
+            ${{ runner.temp }}/numeric-refresh/evidence.json
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/upgrade-*.pass
+          if-no-files-found: warn
