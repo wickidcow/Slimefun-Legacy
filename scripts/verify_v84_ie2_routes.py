@@ -5,7 +5,10 @@ import json
 import re
 
 LAYERS = ('', 'sfl_26_1_plus/', 'sfl_26_2_plus/')
-ROUTE_DIGEST = '795b54036e2e1bd5f5329dbc3e1947be0ab93958fcb030165479c12d9bdec154'
+# Sorted (carrier, CMD, Slimefun ID) triples from the reviewed v2 pack and
+# 2,596-entry core map, including the historical Infinity Sword alias. A
+# carrier/number digest alone also accepts swapped mob-card identities.
+ROUTE_DIGEST = '15c8e361a942678863428ddac037994bb1419aa8c24e823465902af45193fa9a'
 SELECTOR = re.compile(r'assets/minecraft/items/([^/]+)\.json')
 
 
@@ -69,8 +72,9 @@ def layer_pairs(java, ids):
 
 def route_inventory(java, ids):
     for layer, pairs in layer_pairs(java, ids):
-        digest = hashlib.sha256(json.dumps(sorted(pairs), separators=(',', ':')).encode()).hexdigest()
-        require(len(pairs) == 458 and digest == ROUTE_DIGEST,
+        routes = sorted((carrier, number, ids[number]) for carrier, number in pairs)
+        digest = hashlib.sha256(json.dumps(routes, separators=(',', ':')).encode()).hexdigest()
+        require(len(pairs) == 458 and {number for _, number in pairs} == set(ids) and digest == ROUTE_DIGEST,
                 'IE2 exact carrier inventory changed in ' + (layer or 'base'))
     return pairs
 

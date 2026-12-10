@@ -39,10 +39,26 @@ class RoutesTest(unittest.TestCase):
         entries['sfl_26_2_plus/assets/minecraft/items/extra.json'] = selector(1)
         with archive(entries) as java:
             base = next(gate.layer_pairs(java, {1}))[1]
-            digest = gate.hashlib.sha256(json.dumps(sorted(base), separators=(',', ':')).encode()).hexdigest()
+            rows = sorted((carrier, number, 'IE_TEST') for carrier, number in base)
+            digest = gate.hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
             with patch.object(gate, 'ROUTE_DIGEST', digest):
                 with self.assertRaisesRegex(ValueError, 'changed in sfl_26_2_plus/'):
-                    gate.route_inventory(java, {1})
+                    gate.route_inventory(java, {1: 'IE_TEST'})
+
+    def test_identity_swap_or_unrepresented_id_refused_with_unchanged_pairs(self):
+        fox, horse = 'IE_MOB_DATA_CARD_FOX', 'IE_MOB_DATA_CARD_SKELETON_HORSE'
+        ids = {2303076: fox, 2303110: horse}
+        rows = [('minecraft:c' + str(i), number, name)
+                for number, name in ids.items() for i in range(229)]
+        digest = gate.hashlib.sha256(json.dumps(sorted(rows), separators=(',', ':')).encode()).hexdigest()
+        pairs = {(carrier, number) for carrier, number, _ in rows}
+        with patch.object(gate, 'layer_pairs', return_value=[('', pairs)]), \
+                patch.object(gate, 'ROUTE_DIGEST', digest):
+            self.assertEqual(pairs, gate.route_inventory(None, ids))
+            self.assertEqual(pairs, gate.route_inventory(None, dict(reversed(list(ids.items())))))
+            for changed in ({2303076: horse, 2303110: fox}, {**ids, 2303112: 'IE_UNUSED'}):
+                with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'changed in base'):
+                    gate.route_inventory(None, changed)
 
     def test_duplicate_json_rejected(self):
         with archive({'assets/minecraft/items/a.json': '{"model": {}, "model": {}}'}) as java:
