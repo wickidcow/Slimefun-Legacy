@@ -18,12 +18,14 @@ if __package__:
     from . import verify_v84_geyser_pack_identity as identity
     from . import verify_v84_ie2_routes as ie2_routes
     from .verify_v84_archive_paths import verify_archive_paths
+    from .verify_v84_mapping_collisions import verify_mapping_collisions
 else:
     import verify_v84_hotbar_pets as hotbar
     import verify_v84_infernal_expansion as infernal
     import verify_v84_geyser_pack_identity as identity
     import verify_v84_ie2_routes as ie2_routes
     from verify_v84_archive_paths import verify_archive_paths
+    from verify_v84_mapping_collisions import verify_mapping_collisions
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
          "geyser": "SlimefunLegacyRP_Geyser.zip"}
@@ -184,6 +186,8 @@ def verify(manifest, source, paths, release_dir=None):
                     pairs[key] = row["bedrock_options"]["icon"]
                     identifiers.add(identifier)
         require(len(pairs) == manifest["geyser_mapping_count"], "Unexpected Slimefun Bedrock mapping count")
+        mapping_identities = verify_mapping_collisions(archive)
+        require(mapping_identities["legacy_pairs"] == len(pairs), "Legacy mapping census differs")
         carrier = "minecraft:netherite_sword"
         require(pairs[(carrier, 2302210)] == pairs[(carrier, HISTORICAL)]
                 and pairs[(carrier, 2302210)] != pairs[(carrier, 2201900)], "Bedrock sword icon mismatch")
@@ -224,6 +228,7 @@ def verify(manifest, source, paths, release_dir=None):
             ie2_pair_count = ie2_routes.verify_current_pairs(archive, models, pairs)
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
             "bedrock_pack_identities": pack_identities,
+            "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
             "scope": "static pack synchronization only; not client qualification"}

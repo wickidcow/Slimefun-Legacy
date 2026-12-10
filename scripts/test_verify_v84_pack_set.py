@@ -136,6 +136,13 @@ class PackSetTests(unittest.TestCase):
                 for value, icon in ((2302210, "inf"), (2305143, "inf"), (2201900, "sup"))]}}),
             self.mcpack_path: mcpack,
         }
+        fixture_path = "Geyser-Spigot/custom_mappings/fixture.json"
+        mapping = json.loads(self.geyser_entries[fixture_path])
+        mapping["format_version"] = 2
+        for rows in mapping["items"].values():
+            for row in rows:
+                row["type"] = "legacy"
+        self.geyser_entries[fixture_path] = json.dumps(mapping)
         self.paths = {key: self.root / name for key, name in gate.NAMES.items()}
         self.manifest = {"schema": 1, "release": "4.1.84", "status": "STAGING", "assets": {},
                          "model_map_sha256": gate.sha(self.mapping), "mapping_count": 15,
@@ -197,6 +204,16 @@ class PackSetTests(unittest.TestCase):
         self.geyser_entries["Geyser-Spigot/custom_mappings/duplicate.json"] = self.geyser_entries[name]
         self.stage("geyser", archive(self.geyser_entries))
         with self.assertRaisesRegex(ValueError, "Duplicate Slimefun mapping"):
+            self.verify()
+
+    def test_external_exact_selector_rejected_even_with_updated_pins(self):
+        from_path = "Geyser-Spigot/custom_mappings/albion_valhallammo_mappings.json"
+        self.geyser_entries[from_path] = json.dumps({"format_version": 2, "items": {
+            "minecraft:netherite_sword": [{"type": "definition", "bedrock_identifier": "other:collision",
+                "predicate": [{"type": "range_dispatch", "property": "custom_model_data",
+                               "index": 0, "scale": 1.0, "threshold": 2302210.0}]}]}})
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "External definition competes"):
             self.verify()
 
     def test_missing_atlas_icon_rejected(self):
