@@ -358,8 +358,12 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
      * GlowItemFrame extends ItemFrame. Do not touch the frame's rotation, flags,
      * attachment, PDC or drop chance. The same journal guards the contained stack.
      */
-    void inspectFrame(ItemFrame frame, ItemDoctorReport report) {
-        if (!frame.isValid()) {
+    void inspectFrame(ItemFrame frame, ItemDoctorReport report, BooleanSupplier authorized) {
+        if (isNumericRefresh()) {
+            inspectNumericFrame(frame, report, authorized);
+            return;
+        }
+        if (!authorized.getAsBoolean() || !frame.isValid()) {
             return;
         }
         ItemStack original = frame.getItem();
@@ -402,6 +406,24 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an item frame.", failure);
         }
         report.mergeItemModels(staged, applied);
+    }
+
+    private void inspectNumericFrame(ItemFrame frame, ItemDoctorReport report, BooleanSupplier authorized) {
+        BooleanSupplier owner = new BooleanSupplier() {
+            private boolean lost;
+
+            @Override
+            public boolean getAsBoolean() {
+                if (!lost && (!authorized.getAsBoolean() || !frame.isValid())) {
+                    lost = true;
+                    report.itemModelOwnerDeferred(false);
+                }
+                return !lost;
+            }
+        };
+        if (!owner.getAsBoolean()) return;
+        inspectOwnedNumericStack(
+                owner, frame::getItem, item -> frame.setItem(item, false), report, "frame:" + frame.getUniqueId());
     }
 
     private static boolean matchesLiveFrame(ItemFrame frame, ItemStack expected) {

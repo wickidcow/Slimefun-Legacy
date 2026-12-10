@@ -11,6 +11,7 @@ import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
 import java.io.IOException;
@@ -19,6 +20,7 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -27,13 +29,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Chunk;
 import org.bukkit.Color;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.entity.ItemFrame;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -48,8 +57,11 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockito.Mockito;
 
 class TestResourcePackModelExecutor {
     private static final String ID = "STEEL_INGOT";
@@ -1071,7 +1083,7 @@ class TestResourcePackModelExecutor {
                     (identity, before) -> Assertions.fail("Frame scan wrote backup"),
                     new ItemModelEnableExecutor(false, plan));
             ItemDoctorReport preview = new ItemDoctorReport(false);
-            scan.inspectFrame(frame, preview);
+            scan.inspectFrame(frame, preview, () -> true);
             Assertions.assertEquals(1L, preview.getItemModelCandidates());
             Assertions.assertEquals(0, writes.get());
             ResourcePackModelExecutor repair = new ResourcePackModelExecutor(
@@ -1088,7 +1100,7 @@ class TestResourcePackModelExecutor {
                     },
                     new ItemModelEnableExecutor(true, plan));
             ItemDoctorReport report = new ItemDoctorReport(true);
-            repair.inspectFrame(frame, report);
+            repair.inspectFrame(frame, report, () -> true);
             Assertions.assertEquals(
                     List.of(2200080.0f),
                     live.get().getItemMeta().getCustomModelDataComponent().getFloats());
@@ -1097,7 +1109,7 @@ class TestResourcePackModelExecutor {
                     old.getItemMeta().getPersistentDataContainer(),
                     live.get().getItemMeta().getPersistentDataContainer());
             Assertions.assertEquals(1L, report.getItemModelRepairs());
-            repair.inspectFrame(frame, report);
+            repair.inspectFrame(frame, report, () -> true);
             Assertions.assertEquals(1, backups.get());
             Assertions.assertEquals(1, writes.get());
         }
@@ -1168,7 +1180,7 @@ class TestResourcePackModelExecutor {
                         },
                         new ItemModelEnableExecutor(true, plan));
                 ItemDoctorReport report = new ItemDoctorReport(true);
-                executor.inspectFrame(frame, report);
+                executor.inspectFrame(frame, report, () -> true);
                 Assertions.assertEquals(1, backups.get(), mode);
                 int expectedWrites =
                         switch (mode) {
@@ -1195,6 +1207,153 @@ class TestResourcePackModelExecutor {
                         live.get().getItemMeta().getPersistentDataContainer(),
                         mode);
                 Assertions.assertEquals(1, live.get().getAmount(), mode);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deferredFrameLoadCannotSwitchToAnotherDoctorJob(boolean chunkEvent) {
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var first = Mockito.mock(ResourcePackModelExecutor.class);
+        var second = Mockito.mock(ResourcePackModelExecutor.class);
+        var active = new AtomicReference<>(first);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var frame = Mockito.mock(GlowItemFrame.class);
+        Mockito.when(frame.isValid()).thenReturn(true);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(frame)).thenReturn(true);
+        var tasks = new ArrayDeque<Runnable>();
+        var chunk = Mockito.mock(Chunk.class);
+        var block = Mockito.mock(Block.class);
+        var anchor = new Location(null, 0, 0, 0);
+        Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
+        Mockito.when(block.getLocation()).thenReturn(anchor);
+        Mockito.when(chunk.isLoaded()).thenReturn(true);
+        Mockito.when(chunk.getTileEntities()).thenReturn(new BlockState[0]);
+        Mockito.when(chunk.getEntities()).thenReturn(new Entity[] {frame});
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runAt(Mockito.eq(anchor), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runFor(Mockito.same(frame), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runForLater(Mockito.same(frame), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(queue);
+        var chunks = Mockito.mock(ChunkLoadEvent.class);
+        Mockito.when(chunks.getChunk()).thenReturn(chunk);
+        var entities = Mockito.mock(EntitiesLoadEvent.class);
+        Mockito.when(entities.getEntities()).thenReturn(List.of(frame));
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            Runnable load = () -> {
+                if (chunkEvent) {
+                    listener.onChunkLoad(chunks);
+                    tasks.remove().run();
+                } else {
+                    listener.onEntitiesLoad(entities);
+                }
+                Assertions.assertEquals(1, tasks.size());
+            };
+            load.run();
+            active.set(second);
+            tasks.remove().run();
+            Mockito.verifyNoInteractions(first, second, frame);
+
+            // Work scheduled by the replacement job itself must still be delivered.
+            load.run();
+            tasks.remove().run();
+            Mockito.verify(second).inspectFrame(Mockito.same(frame), Mockito.any(), Mockito.any());
+            Mockito.verifyNoInteractions(first);
+            Assertions.assertTrue(tasks.isEmpty());
+            if (chunkEvent) {
+                listener.onChunkLoad(chunks);
+                active.set(first);
+                tasks.remove().run();
+                Assertions.assertTrue(tasks.isEmpty());
+                Mockito.verify(chunk, Mockito.times(2)).getEntities();
+            }
+        }
+    }
+
+    @Test
+    void numericFrameAuthorizationLossStopsReadsWritesAndCompensation() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
+            for (String mode : List.of("initial", "read", "backup", "after-write")) {
+                ItemStack original = modeled(this.item(), 2305060.0f);
+                original.setAmount(1);
+                AtomicReference<ItemStack> live = new AtomicReference<>(original);
+                AtomicBoolean loseOnce = new AtomicBoolean(mode.equals("initial"));
+                AtomicInteger reads = new AtomicInteger();
+                AtomicInteger writes = new AtomicInteger();
+                AtomicInteger backups = new AtomicInteger();
+                AtomicInteger validityChecks = new AtomicInteger();
+                UUID id = UUID.randomUUID();
+                ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(
+                        type.getClassLoader(),
+                        new Class<?>[] {type},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "isValid" -> {
+                                validityChecks.incrementAndGet();
+                                yield true;
+                            }
+                            case "getUniqueId" -> id;
+                            case "getItem" -> {
+                                if (reads.incrementAndGet() == 1 && mode.equals("read")) {
+                                    loseOnce.set(true);
+                                }
+                                yield live.get().clone();
+                            }
+                            case "setItem" -> {
+                                Assertions.assertEquals(2, args.length);
+                                Assertions.assertEquals(false, args[1]);
+                                writes.incrementAndGet();
+                                live.set(((ItemStack) args[0]).clone());
+                                if (mode.equals("after-write")) loseOnce.set(true);
+                                yield null;
+                            }
+                            default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
+                        });
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                        true,
+                        (identity, before) -> {
+                            Assertions.assertEquals("frame:" + id, identity);
+                            Assertions.assertEquals(original, before);
+                            backups.incrementAndGet();
+                            if (mode.equals("backup")) loseOnce.set(true);
+                        },
+                        new ItemModelEnableExecutor(true, plan));
+                ItemDoctorReport report = new ItemDoctorReport(true);
+                // One negative authorization is terminal for this visit even if
+                // the caller would immediately report positive ownership again.
+                executor.inspectFrame(frame, report, () -> !loseOnce.getAndSet(false));
+                int expectedReads =
+                        switch (mode) {
+                            case "initial" -> 0;
+                            case "after-write" -> 2;
+                            default -> 1;
+                        };
+                Assertions.assertEquals(expectedReads, reads.get(), mode);
+                Assertions.assertEquals(mode.equals("after-write") ? 1 : 0, writes.get(), mode);
+                Assertions.assertEquals(
+                        mode.equals("backup") || mode.equals("after-write") ? 1 : 0, backups.get(), mode);
+                Assertions.assertEquals(
+                        mode.equals("backup") || mode.equals("after-write") ? 1L : 0L, report.getFailures(), mode);
+                Assertions.assertEquals(
+                        mode.equals("backup") || mode.equals("after-write") ? 1L : 0L,
+                        report.getItemModelCandidates(),
+                        mode);
+                Assertions.assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals(), mode);
+                Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
+                if (mode.equals("initial")) Assertions.assertEquals(0, validityChecks.get(), mode);
+                Assertions.assertEquals(
+                        mode.equals("after-write") ? modeled(original, 2200080.0f) : original, live.get(), mode);
             }
         }
     }
