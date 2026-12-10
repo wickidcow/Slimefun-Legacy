@@ -19,6 +19,7 @@ if __package__:
     from . import verify_v84_ie2_routes as ie2_routes
     from .verify_v84_archive_paths import verify_archive_paths
     from .verify_v84_mapping_collisions import verify_mapping_collisions
+    from . import verify_v84_companion_metadata as metadata
 else:
     import verify_v84_hotbar_pets as hotbar
     import verify_v84_infernal_expansion as infernal
@@ -26,6 +27,7 @@ else:
     import verify_v84_ie2_routes as ie2_routes
     from verify_v84_archive_paths import verify_archive_paths
     from verify_v84_mapping_collisions import verify_mapping_collisions
+    import verify_v84_companion_metadata as metadata
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
          "geyser": "SlimefunLegacyRP_Geyser.zip"}
@@ -206,11 +208,12 @@ def verify(manifest, source, paths, release_dir=None):
                     verify_atlas_files(atlas, nested_names)
         require(mcpack["path"] in names, "Missing Slimefun mcpack")
         pack_identities = identity.verify_pack_identities(archive, mcpack["path"])
+    companion_issues = metadata.companion_problems(mapping, sha(raws["java"]), provenance,
+                                                   mcpack["sha256"], pack_identities[mcpack["path"]]["version"])
     ie2_pair_count = None
     if release_dir is not None:
-        require(manifest.get("status") == "VERIFIED" and set(manifest.get("review_evidence", {})) == REVIEW
-                and all(isinstance(x, str) and x.strip() for x in manifest["review_evidence"].values()),
-                "Pack set is not qualified for publication")
+        metadata.approved_source(manifest, NAMES, REVIEW, LEGACY_GEYSER)
+        require(not companion_issues, "Unresolved companion metadata: " + "; ".join(companion_issues))
         core = "Slimefun-Legacy4.1.84.jar"
         bundle = "SF_Addons_1.21.11-26.3.zip"
         expected = set(NAMES.values()) | {core, bundle}
@@ -230,6 +233,7 @@ def verify(manifest, source, paths, release_dir=None):
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
+            "unresolved_companion_metadata": companion_issues,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
             "scope": "static pack synchronization only; not client qualification"}
 
