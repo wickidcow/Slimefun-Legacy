@@ -45,6 +45,8 @@ public final class BeaconPlusManager {
     private final Path registryPath;
     private final Map<LocationKey, BeaconRecord> records = new HashMap<>();
     private final Map<ChunkKey, BeaconTicket> ticketReferences = new HashMap<>();
+    // An inactive pulse releases native tickets, never the saved Activator choice.
+    private final Set<LocationKey> dormant = new HashSet<>();
     // A malformed or unreadable saved registry must never be replaced by a
     // partial in-memory copy on restart, shutdown or later admin changes.
     private boolean registryHealthy = true;
@@ -85,6 +87,7 @@ public final class BeaconPlusManager {
             return;
         }
         LocationKey key = LocationKey.from(location);
+        dormant.remove(key);
         BeaconRecord previous = records.get(key);
         if (previous != null) {
             releaseCoverage(previous);
@@ -100,7 +103,9 @@ public final class BeaconPlusManager {
         if (!registryHealthy) {
             return;
         }
-        BeaconRecord record = records.remove(LocationKey.from(location));
+        LocationKey key = LocationKey.from(location);
+        dormant.remove(key);
+        BeaconRecord record = records.remove(key);
         if (record != null) {
             releaseCoverage(record);
             saveRegistry();
@@ -187,7 +192,7 @@ public final class BeaconPlusManager {
             return false;
         }
 
-        boolean coverageChanged = previous.chunkMode() != replacement.chunkMode();
+        boolean coverageChanged = previous.chunkMode() != replacement.chunkMode() || dormant.contains(key);
         if (coverageChanged) {
             // All modes are nested squares. Retain the old coverage until any
             // expansion succeeds, and never release a shared inner chunk.
@@ -199,10 +204,32 @@ public final class BeaconPlusManager {
             releaseCoverage(previous.location(), coverage(previous), retained);
         }
 
+        dormant.remove(key);
         records.put(key, replacement);
 
         persistBlockData(location, replacement);
         saveRegistry();
+        return true;
+    }
+
+    synchronized void suspendActivator(Location location) {
+        LocationKey key = LocationKey.from(location);
+        BeaconRecord record = records.get(key);
+        if (record != null && record.chunkMode().isActive() && dormant.add(key)) {
+            releaseCoverage(record);
+        }
+    }
+
+    synchronized boolean resumeActivator(Location location) {
+        LocationKey key = LocationKey.from(location);
+        if (!dormant.contains(key)) {
+            return true;
+        }
+        BeaconRecord record = records.get(key);
+        if (record == null || !canActivate(record, record) || !acquireCoverage(record)) {
+            return false;
+        }
+        dormant.remove(key);
         return true;
     }
 
@@ -315,6 +342,7 @@ public final class BeaconPlusManager {
         for (Map.Entry<LocationKey, BeaconRecord> entry : new HashMap<>(records).entrySet()) {
             BeaconRecord record = entry.getValue();
             if (!record.chunkMode().isActive()
+                    || dormant.contains(record.location())
                     || active.contains(record.location())
                     || (onlyWorld != null && !record.location().worldId().equals(onlyWorld))) {
                 continue;

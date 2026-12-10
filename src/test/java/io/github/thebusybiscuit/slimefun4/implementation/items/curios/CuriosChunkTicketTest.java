@@ -111,6 +111,57 @@ class CuriosChunkTicketTest {
     }
 
     @Test
+    void zeroTierPulseSuspendsOnlyCoverageAndPreservesTheLegacyChoiceAtRestart() {
+        assertTrue(mode(center, BeaconPlusChunkMode.SINGLE));
+        var block = center.getBlock();
+        for (int i = 0; i < 10; i++) {
+            assertTrue(BeaconPlusRuntime.reconcilePulseActivator(block, 0));
+            manager.applyGlobalChunkLoadingState();
+        }
+        assertTrue(world.tickets.isEmpty());
+        assertEquals(1, world.adds);
+        assertEquals(1, world.removes);
+        assertEquals(BeaconPlusChunkMode.SINGLE, manager.getChunkMode(center));
+        BeaconPlusManager.shutdownCurrent();
+        BeaconPlusManager.start(plugin);
+        manager = BeaconPlusManager.getInstance();
+        assertEquals(player.getUniqueId(), manager.getOwner(center));
+        assertEquals(BeaconPlusChunkMode.SINGLE, manager.getChunkMode(center));
+    }
+
+    @Test
+    void poweredPulseResumesOnceAndAnExplicitOffDuringSuspensionRemainsPermanent() {
+        assertTrue(mode(center, BeaconPlusChunkMode.SINGLE));
+        var block = center.getBlock();
+        assertTrue(BeaconPlusRuntime.reconcilePulseActivator(block, 0));
+        assertTrue(BeaconPlusRuntime.reconcilePulseActivator(block, 1));
+        assertTrue(BeaconPlusRuntime.reconcilePulseActivator(block, 1));
+        assertEquals(2, world.adds);
+        assertEquals(1, world.tickets.size());
+        assertTrue(BeaconPlusRuntime.reconcilePulseActivator(block, 0));
+        assertTrue(BeaconPlusRuntime.reconcileActivator(block, 0));
+        manager.applyGlobalChunkLoadingState();
+        BeaconPlusManager.shutdownCurrent();
+        BeaconPlusManager.start(plugin);
+        manager = BeaconPlusManager.getInstance();
+        assertEquals(BeaconPlusChunkMode.OFF, manager.getChunkMode(center));
+        assertTrue(world.tickets.isEmpty());
+        assertEquals(2, world.removes);
+    }
+
+    @Test
+    void suspendingABeaconDoesNotReleaseAnotherOwnersTicket() {
+        use(false);
+        assertTrue(mode(center, BeaconPlusChunkMode.SINGLE));
+        assertTrue(BeaconPlusRuntime.reconcilePulseActivator(center.getBlock(), 0));
+        assertEquals(0, manager.getLoadedChunkCount());
+        assertEquals(1, world.tickets.size());
+        expiries.remove().run();
+        assertTrue(world.tickets.isEmpty());
+        assertEquals(1, world.removes);
+    }
+
+    @Test
     void queuedStabilizerReleaseCannotRevokeNewBeaconOrDoubleReleaseOnExpiry() {
         use(false);
         use(true);

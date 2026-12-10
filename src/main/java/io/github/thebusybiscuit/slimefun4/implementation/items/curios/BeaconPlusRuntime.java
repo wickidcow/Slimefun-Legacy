@@ -230,11 +230,11 @@ final class BeaconPlusRuntime {
         BeaconPlusPerformance.record(BeaconPlusPerformance.Section.ENERGY, System.nanoTime() - energyStart);
         if (!powered) {
             markUnpoweredAndReconcile(block);
-            reconcileActivator(block, 0);
+            reconcilePulseActivator(block, 0);
             return;
         }
 
-        reconcileActivator(block, tiers.getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
+        reconcilePulseActivator(block, tiers.getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
         if (state.range() <= 0.0D) {
             markUnpoweredAndReconcile(block);
             return;
@@ -442,6 +442,20 @@ final class BeaconPlusRuntime {
         return extraRangeTier > 0 ? range + EXTRA_RANGE_PER_TIER * extraRangeTier : range;
     }
 
+    // A freshly loaded vanilla beacon can report tier zero before its first
+    // pyramid refresh. Zero effective power is not a request to erase the
+    // selection, which can be the only record of a pre-progression Activator.
+    static boolean reconcilePulseActivator(Block block, int tier) {
+        if (tier > 0) {
+            return reconcileActivator(block, tier);
+        }
+        BeaconPlusManager manager = BeaconPlusManager.getInstance();
+        if (manager != null && BeaconPlusChunkLoadingControl.isEnabled()) {
+            manager.suspendActivator(block.getLocation());
+        }
+        return true;
+    }
+
     static boolean reconcileActivator(Block block, int tier) {
         // OFF is a global runtime gate, not a migration of saved beacon powers.
         // Do not rewrite stored chunk-mode selections while the operator has
@@ -461,7 +475,7 @@ final class BeaconPlusRuntime {
                     default -> BeaconPlusChunkMode.OFF;
                 };
         if (manager.getChunkMode(block.getLocation()) == desired) {
-            return true;
+            return !desired.isActive() || manager.resumeActivator(block.getLocation());
         }
         UUID owner = getOwner(block.getLocation());
         return owner != null
@@ -470,7 +484,7 @@ final class BeaconPlusRuntime {
     }
 
     static boolean reconcileActivator(Block block) {
-        return reconcileActivator(block, getActiveTiers(block).getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
+        return reconcilePulseActivator(block, getActiveTiers(block).getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
     }
 
     private static void purgeStaleObservedBeacons() {
