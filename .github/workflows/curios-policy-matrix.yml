@@ -1,0 +1,121 @@
+name: Check saved Beacon modes after temporarily inactive pulses
+on:
+  push:
+    branches: ['exp/v84-beacon-suspend-264-20261210']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 0dadce21ed42d070f216104f4102c5e9412ef8e5
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Confirm exact source and core guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0dadce21ed42d070f216104f4102c5e9412ef8e5
+          test "$(git rev-parse HEAD^{tree})" = 257932a29503fb70c0156cd438692c3433be3927
+          python3 -B scripts/verify_resonance_beacon_spacing.py .
+          python3 -B scripts/verify_resonance_beacon_functionality.py .
+          python3 -B scripts/verify_resonance_beacon_effect_recovery.py .
+          python3 -B scripts/verify_folia_phase1.py .
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+          python3 -O -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/tickets.log -- ./gradlew test --tests '*CuriosChunkTicketTest' --tests '*Beacon*' --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun.jar > candidate/core.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: curios-core-input
+          if-no-files-found: error
+          path: |
+            candidate/Slimefun.jar
+            candidate/core.sha256
+            candidate/source.txt
+            candidate/baseline-build.log
+            candidate/tickets.log
+  native:
+    needs: build
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: paper-26.3-273
+            sha: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - server: paper-26.4-58
+            sha: 395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26
+          - server: purpur-26.4-2663
+            sha: f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+          - server: folia-26.3-30
+            sha: a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SERVER: ${{ matrix.server }}
+      DIGEST: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: curios-core-input
+          path: candidate
+      - name: Verify core and replay unchanged Beacon policy over four boots
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 0dadce21ed42d070f216104f4102c5e9412ef8e5
+          test "$(cat candidate/source.txt)" = "$(git rev-parse HEAD^)"
+          sha256sum --check --strict candidate/core.sha256
+          test "$(git rev-parse HEAD~1^{tree})" = 257932a29503fb70c0156cd438692c3433be3927
+          export CORE="$(sha256sum candidate/Slimefun.jar | cut -d' ' -f1)"
+          source scripts/runtime_download.sh
+          url="https://fill-data.papermc.io/v1/objects/$DIGEST/$SERVER.jar"
+          if [[ "$SERVER" == purpur-* ]]; then url="https://api.purpurmc.org/v2/purpur/26.4/2663/download"; fi
+          runtime_download "$url" candidate/server.jar
+          echo "$DIGEST  candidate/server.jar" >> candidate/core.sha256
+          sha256sum --check --strict candidate/core.sha256
+          PYTHONPATH=scripts/runtime/beacon_policy python3 -B scripts/diagnostics/beacon_matrix.py "$SERVER" "$RUNNER_TEMP/native-policy"
+          sha256sum --check --strict candidate/core.sha256
+          test "$(jq '.phases|length' "$RUNNER_TEMP/native-policy/evidence.json")" = 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: policy-${{ matrix.server }}
+          if-no-files-found: error
+          path: |
+            candidate/core.sha256
+            candidate/source.txt
+            ${{ runner.temp }}/native-policy/*.log
+            ${{ runner.temp }}/native-policy/evidence.json
