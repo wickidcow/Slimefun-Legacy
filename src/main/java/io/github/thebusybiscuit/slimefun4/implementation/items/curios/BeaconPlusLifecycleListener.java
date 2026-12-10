@@ -20,6 +20,8 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.server.PluginDisableEvent;
+import org.bukkit.event.world.WorldLoadEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
 /**
@@ -191,6 +193,22 @@ final class BeaconPlusLifecycleListener implements Listener {
                 manager.applyGlobalChunkLoadingState();
             }
         }, 1L);
+    }
+
+    @EventHandler
+    public void onWorldLoad(WorldLoadEvent event) {
+        BeaconPlusManager manager = BeaconPlusManager.getInstance();
+        if (manager != null) {
+            manager.restoreWorld(event.getWorld());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWorldUnload(WorldUnloadEvent event) {
+        BeaconPlusManager manager = BeaconPlusManager.getInstance();
+        if (manager != null) {
+            manager.forgetWorld(event.getWorld());
+        }
     }
 
     @EventHandler

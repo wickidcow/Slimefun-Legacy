@@ -5,13 +5,14 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -43,7 +44,7 @@ public final class BeaconPlusManager {
     private final Slimefun plugin;
     private final Path registryPath;
     private final Map<LocationKey, BeaconRecord> records = new HashMap<>();
-    private final Map<ChunkKey, Integer> ticketReferences = new HashMap<>();
+    private final Map<ChunkKey, BeaconTicket> ticketReferences = new HashMap<>();
     // A malformed or unreadable saved registry must never be replaced by a
     // partial in-memory copy on restart, shutdown or later admin changes.
     private boolean registryHealthy = true;
@@ -187,13 +188,17 @@ public final class BeaconPlusManager {
 
         boolean coverageChanged = previous.chunkMode() != replacement.chunkMode();
         if (coverageChanged) {
-            releaseCoverage(previous);
+            // All modes are nested squares. Retain the old coverage until any
+            // expansion succeeds, and never release a shared inner chunk.
+            if (!acquireCoverage(replacement)) {
+                return false;
+            }
+            Set<ChunkKey> retained =
+                    BeaconPlusChunkLoadingControl.shouldHoldTickets() ? coverage(replacement) : Set.of();
+            releaseCoverage(previous.location(), coverage(previous), retained);
         }
 
         records.put(key, replacement);
-        if (coverageChanged) {
-            acquireCoverage(replacement);
-        }
 
         persistBlockData(location, replacement);
         saveRegistry();
@@ -207,7 +212,8 @@ public final class BeaconPlusManager {
             return;
         }
 
-        if (ticketReferences.isEmpty()) {
+        if (ticketReferences.values().stream()
+                .allMatch(ticket -> ticket.owners().isEmpty())) {
             restoreTickets();
             // Startup validation deliberately skips intentionally unloaded
             // ONLINE chunks. When the first player returns and we restore
@@ -224,7 +230,14 @@ public final class BeaconPlusManager {
     }
 
     public synchronized int getLoadedChunkCount() {
-        return ticketReferences.size();
+        return (int) ticketReferences.values().stream()
+                .filter(ticket -> !ticket.owners().isEmpty())
+                .count();
+    }
+
+    synchronized boolean hasClaim(Slimefun owner, World world, int x, int z) {
+        BeaconTicket ticket = ticketReferences.get(new ChunkKey(world.getUID(), x, z));
+        return ticket != null && ticket.nativeTicket().matches(owner, world, x, z);
     }
 
     public synchronized boolean isRegistryHealthy() {
@@ -257,12 +270,16 @@ public final class BeaconPlusManager {
         int projected = ticketReferences.size();
 
         for (ChunkKey key : previousCoverage) {
-            if (ticketReferences.getOrDefault(key, 0) == 1 && !replacementCoverage.contains(key)) {
+            BeaconTicket ticket = ticketReferences.get(key);
+            if (ticket != null
+                    && ticket.owners().size() == 1
+                    && ticket.owners().contains(previous.location())
+                    && !replacementCoverage.contains(key)) {
                 projected--;
             }
         }
         for (ChunkKey key : replacementCoverage) {
-            if (!ticketReferences.containsKey(key) && !previousCoverage.contains(key)) {
+            if (!ticketReferences.containsKey(key)) {
                 projected++;
             }
         }
@@ -270,15 +287,35 @@ public final class BeaconPlusManager {
     }
 
     private void restoreTickets() {
+        restoreTickets(null);
+    }
+
+    synchronized void forgetWorld(World world) {
+        // Unload retires the native world. Its saved modes survive, but its
+        // ticket receipts must never be reused against a new World of the same UUID.
+        ticketReferences.values().removeIf(ticket -> ticket.nativeTicket().world == world);
+    }
+
+    synchronized void restoreWorld(World world) {
+        if (instance == this && Bukkit.getWorld(world.getUID()) == world) {
+            restoreTickets(world.getUID());
+        }
+    }
+
+    private void restoreTickets(@Nullable UUID onlyWorld) {
         if (!BeaconPlusChunkLoadingControl.shouldHoldTickets()) {
             return;
         }
 
-        int restoredActive = 0;
+        Set<LocationKey> active = new HashSet<>();
+        ticketReferences.values().forEach(ticket -> active.addAll(ticket.owners()));
+        int restoredActive = active.size();
 
         for (Map.Entry<LocationKey, BeaconRecord> entry : new HashMap<>(records).entrySet()) {
             BeaconRecord record = entry.getValue();
-            if (!record.chunkMode().isActive()) {
+            if (!record.chunkMode().isActive()
+                    || active.contains(record.location())
+                    || (onlyWorld != null && !record.location().worldId().equals(onlyWorld))) {
                 continue;
             }
 
@@ -299,10 +336,10 @@ public final class BeaconPlusManager {
                 continue;
             }
 
-            acquireCoverage(record);
-            restoredActive++;
+            if (acquireCoverage(record)) {
+                restoredActive++;
+            }
         }
-
     }
 
     private void scheduleValidation() {
@@ -312,14 +349,15 @@ public final class BeaconPlusManager {
                 continue;
             }
             Location location = record.location().toLocation(world);
+            var original = new WeakReference<>(world);
             Slimefun.getSchedulerService()
-                    .runAtLater(location, () -> validateRecord(record.location(), 1), VALIDATION_DELAY_TICKS);
+                    .runAtLater(location, () -> validateRecord(record.location(), original, 1), VALIDATION_DELAY_TICKS);
         }
     }
 
-    private void validateRecord(LocationKey key, int attempt) {
+    private void validateRecord(LocationKey key, WeakReference<World> original, int attempt) {
         World world = Bukkit.getWorld(key.worldId());
-        if (world == null) {
+        if (instance != this || world == null || original.get() != world) {
             return;
         }
 
@@ -335,7 +373,7 @@ public final class BeaconPlusManager {
         if (data == null) {
             if (attempt < VALIDATION_ATTEMPTS) {
                 Slimefun.getSchedulerService()
-                        .runAtLater(location, () -> validateRecord(key, attempt + 1), VALIDATION_DELAY_TICKS);
+                        .runAtLater(location, () -> validateRecord(key, original, attempt + 1), VALIDATION_DELAY_TICKS);
             } else {
                 unregister(location);
                 plugin.getLogger().info("Removed stale Beacon Plus registry entry at " + key.describe());
@@ -368,74 +406,103 @@ public final class BeaconPlusManager {
         }
     }
 
-    private void acquireCoverage(BeaconRecord record) {
-        if (!BeaconPlusChunkLoadingControl.shouldHoldTickets() || !record.chunkMode().isActive()) {
-            return;
+    private boolean acquireCoverage(BeaconRecord record) {
+        if (!BeaconPlusChunkLoadingControl.shouldHoldTickets()
+                || !record.chunkMode().isActive()) {
+            return true;
         }
 
-        for (ChunkKey key : coverage(record)) {
-            int references = ticketReferences.getOrDefault(key, 0);
-            if (references == 0) {
-                World world = Bukkit.getWorld(key.worldId());
-                if (world == null) {
-                    continue;
-                }
-                try {
-                    world.addPluginChunkTicket(key.x(), key.z(), plugin);
-                } catch (RuntimeException exception) {
-                    plugin.getLogger()
-                            .log(Level.WARNING, "Could not load Resonance Beacon chunk " + key.describe(), exception);
-                    continue;
-                }
-            }
-            ticketReferences.put(key, references + 1);
+        World world = Bukkit.getWorld(record.location().worldId());
+        if (world == null) {
+            return false;
         }
+        Set<ChunkKey> added = new HashSet<>();
+        for (ChunkKey key : coverage(record)) {
+            BeaconTicket ticket = acquireTicket(world, key);
+            if (ticket == null) {
+                plugin.getLogger().warning("Could not acquire Resonance Beacon coverage at " + key.describe());
+                releaseCoverage(record.location(), added, Set.of());
+                return false;
+            }
+            if (ticket.owners().add(record.location())) {
+                added.add(key);
+            }
+        }
+        return true;
+    }
+
+    private @Nullable BeaconTicket acquireTicket(World world, ChunkKey key) {
+        BeaconTicket current = ticketReferences.get(key);
+        if (current != null) {
+            if (!current.owners().isEmpty()) {
+                return current.nativeTicket().world == world ? current : null;
+            }
+            // A previously failed final removal is not a valid admission.
+            releaseUnclaimed(key, current);
+            if (ticketReferences.containsKey(key)) {
+                return null;
+            }
+        }
+
+        CuriosChunkTicket ticket = ChunkStabilizer.findTicket(plugin, world, key.x(), key.z());
+        if (ticket != null) {
+            if (!ticket.shareWithBeacons()) {
+                return null;
+            }
+        } else {
+            ticket = new CuriosChunkTicket(plugin, world, key.x(), key.z());
+            try {
+                if (!ticket.addPluginChunkTicket()) {
+                    return null;
+                }
+            } catch (RuntimeException failure) {
+                plugin.getLogger()
+                        .log(Level.WARNING, "Could not load Resonance Beacon chunk " + key.describe(), failure);
+                return null;
+            }
+        }
+        BeaconTicket admitted = new BeaconTicket(ticket, new HashSet<>());
+        ticketReferences.put(key, admitted);
+        return admitted;
     }
 
     private void releaseCoverage(BeaconRecord record) {
-        for (ChunkKey key : coverage(record)) {
-            Integer references = ticketReferences.get(key);
-            if (references == null) {
-                continue;
-            }
+        releaseCoverage(record.location(), coverage(record), Set.of());
+    }
 
-            if (references <= 1) {
-                ticketReferences.remove(key);
-                World world = Bukkit.getWorld(key.worldId());
-                if (world != null) {
-                    try {
-                        world.removePluginChunkTicket(key.x(), key.z(), plugin);
-                    } catch (RuntimeException exception) {
-                        plugin.getLogger()
-                                .log(
-                                        Level.WARNING,
-                                        "Could not release Resonance Beacon chunk " + key.describe(),
-                                        exception);
-                    }
+    private void releaseCoverage(LocationKey owner, Set<ChunkKey> keys, Set<ChunkKey> retained) {
+        for (ChunkKey key : keys) {
+            BeaconTicket ticket = ticketReferences.get(key);
+            if (!retained.contains(key) && ticket != null && ticket.owners().remove(owner)) {
+                if (ticket.owners().isEmpty()) {
+                    releaseUnclaimed(key, ticket);
                 }
-            } else {
-                ticketReferences.put(key, references - 1);
             }
+        }
+    }
+
+    private void releaseUnclaimed(ChunkKey key, BeaconTicket ticket) {
+        try {
+            if (Bukkit.getWorld(key.worldId()) == ticket.nativeTicket().world) {
+                ticket.nativeTicket().removePluginChunkTicket();
+            }
+            ticketReferences.remove(key, ticket);
+        } catch (RuntimeException failure) {
+            // Keep the unclaimed receipt within the safety cap for a later retry.
+            plugin.getLogger()
+                    .log(Level.WARNING, "Could not release Resonance Beacon chunk " + key.describe(), failure);
         }
     }
 
     private void releaseAllChunkTickets() {
         for (ChunkKey key : new HashSet<>(ticketReferences.keySet())) {
-            World world = Bukkit.getWorld(key.worldId());
-            if (world != null) {
-                try {
-                    world.removePluginChunkTicket(key.x(), key.z(), plugin);
-                } catch (RuntimeException exception) {
-                    plugin.getLogger()
-                            .log(
-                                    Level.WARNING,
-                                    "Could not release Resonance Beacon chunk " + key.describe(),
-                                    exception);
-                }
-            }
+            BeaconTicket ticket = ticketReferences.get(key);
+            ticket.owners().clear();
+            releaseUnclaimed(key, ticket);
         }
-        ticketReferences.clear();
     }
+
+    private record BeaconTicket(CuriosChunkTicket nativeTicket, Set<LocationKey> owners) {}
 
     private Set<ChunkKey> coverage(BeaconRecord record) {
         Set<ChunkKey> chunks = new HashSet<>();
