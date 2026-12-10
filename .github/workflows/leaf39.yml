@@ -1,0 +1,110 @@
+name: Probe Leaf 26.3 build 39 with the pinned upgrade candidate
+on:
+  push:
+    branches: ['exp/v84-leaf39-5017b19c']
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  leaf:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SOURCE: 5017b19cbe007c8df6bf06612504254e245b131d
+      CORE: 4fd7e51bbf3d8cc8444f0f06ad373efc5f078a6ae5a78bc2f99f71c7261ec0d8
+      LEAF: 97e9325e3e0ce0c81d476db4020d52ce7490a4bb1a8280940fa0ac0c1ce0bbe2
+      CONFIG: afe37cbb121ddfc050c9c2f8eeba67e0740fd65e2404f4f726d980d5b077a56d
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resource-pack-doctor-core
+          github-token: ${{ github.token }}
+          run-id: '48653867642'
+          path: candidate
+      - name: Verify core, Leaf launcher and unmodified test harness
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = "$SOURCE"
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = $'A\t.github/workflows/leaf39.yml'
+          test "$(cat candidate/source.txt)" = "$SOURCE"
+          source scripts/runtime_download.sh
+          mkdir template
+          runtime_download https://dl-data.leafmc.one/leaf/26.3/39/leaf-26.3-39.jar template/server.jar
+          test "$(stat -c %s template/server.jar)" = 27144915
+          printf '%s  %s\n' "$CORE" candidate/Slimefun-Legacy-doctor.jar "$LEAF" template/server.jar > candidate/runtime.sha256
+          sha256sum --check --strict candidate/runtime.sha256
+          sha256sum --check --strict candidate/core.sha256
+      - name: Verify QuantumLeaper first-run setup and materialize the isolated runtime
+        working-directory: template
+        run: |
+          set -euo pipefail
+          # QuantumLeaper generates a config and exits before patching on first use.
+          java -jar server.jar --version 2>&1 | tee config-start.log
+          grep -Fq 'leaf-loader.yml with the default settings.' config-start.log
+          test ! -e libraries && test ! -e versions || exit 1
+          echo "$CONFIG  config/leaf-loader.yml" | sha256sum --check --strict
+          java -jar server.jar --version 2>&1 | tee bootstrap.log
+          grep -Fxq '26.3-39-dde98e9' bootstrap.log
+          echo '1a28f6d174e10b2bb1c6d022792863c9de355ba5ed071c76a724874502e84e36  versions/26.3/leaf-26.3.jar' | sha256sum --check --strict
+          echo '2e08479f36653615fc900c6a3eca54128ef548c9d4a3a098b3d6d7bfacb459fc  libraries/cn/dreeam/leaf/leaf-api/26.3.build.39-alpha/leaf-api-26.3.build.39-alpha.jar' | sha256sum --check --strict
+          # The existing template mode copies server.jar, libraries, cache and versions,
+          # but not Leaf's required loader config. Supply only those checked default bytes.
+          mkdir -p "$RUNNER_TEMP/leaf-runtime/bin"
+          cat > "$RUNNER_TEMP/leaf-runtime/bin/java" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          mkdir -p config
+          if [[ ! -e config/leaf-loader.yml ]]; then
+            cp "$GITHUB_WORKSPACE/template/config/leaf-loader.yml" config/
+          fi
+          echo "$CONFIG  config/leaf-loader.yml" | sha256sum --check --strict
+          exec "$JAVA_HOME/bin/java" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/leaf-runtime/bin/java"
+      - name: Test the one-time upgrade, live toggle and fresh defaults in separate worlds
+        run: |
+          set -euo pipefail
+          verify() {
+            local dir="$RUNNER_TEMP/$1" boots="$2" phases="$3"
+            python3 -B scripts/resource_pack_doctor_probe.py --server-template template \
+              --core candidate/Slimefun-Legacy-doctor.jar --java-home "$JAVA_HOME" \
+              --runtime-java-home "$RUNNER_TEMP/leaf-runtime" --work-dir "$dir" "$4"
+            sha256sum --check --strict candidate/runtime.sha256
+            cmp template/server.jar "$dir/server.jar"
+            cmp candidate/Slimefun-Legacy-doctor.jar "$dir/plugins/Slimefun.jar"
+            echo "$CONFIG  $dir/config/leaf-loader.yml" | sha256sum --check --strict
+            jq -e --arg server "$LEAF" --arg core "$CORE" --argjson boots "$boots" --argjson phases "$phases" \
+              '.result == "PASS" and .boots == $boots and (.phases|length) == $phases
+              and .server_sha256 == $server and .core_sha256 == $core
+              and (if $boots == 3 then .mode == "numeric-refresh"
+                   and (.upgrade_window | keys) == ["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]
+                   else .initial_slimefun_state == "absent_or_empty" end)' "$dir/evidence.json"
+          }
+          verify numeric-refresh 3 10 --numeric-refresh-only
+          verify fresh-defaults 4 4 --fresh-model-defaults-only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: leaf-26.3-39-doctor
+          if-no-files-found: error
+          path: |
+            candidate/runtime.sha256
+            candidate/source.txt
+            template/*.log
+            template/config/leaf-loader.yml
+            ${{ runner.temp }}/numeric-refresh/*.log
+            ${{ runner.temp }}/numeric-refresh/evidence.json
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/*.pass
+            ${{ runner.temp }}/fresh-defaults/*.log
+            ${{ runner.temp }}/fresh-defaults/evidence.json
+            ${{ runner.temp }}/fresh-defaults/plugins/ResourcePackDoctorProbe/*.pass
