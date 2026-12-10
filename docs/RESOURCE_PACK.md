@@ -265,7 +265,10 @@ work. A normal restart also turns it off. Existing changes and backups remain. A
 can finish independently. Disabling live repair cannot undo a migration.
 
 Numeric sweeps dispatch up to four top-level targets per tick, counting outstanding callbacks and saves
-against the limit. Lower `stability.item-doctor.inventories-per-tick` values still apply. Live chunk callbacks
+against the limit. If two scheduled runs are at least 75 ms apart, the sweep reduces its limit to one.
+It adds one slot back after each 20 consecutive shorter intervals until it reaches four. Lower
+`stability.item-doctor.inventories-per-tick` values still apply. This uses the sweep scheduler's
+timing and cannot measure every region or guarantee a particular TPS. Live chunk callbacks
 process up to four tile or entity entries per chunk slice. Large inventories, nested items, database work
 and backup writes have variable costs. Monitor tick times during upgrades and keep a large sweep in maintenance.
 The separate English repair settings under `stability.item-doctor` retain operator choices on upgrade.

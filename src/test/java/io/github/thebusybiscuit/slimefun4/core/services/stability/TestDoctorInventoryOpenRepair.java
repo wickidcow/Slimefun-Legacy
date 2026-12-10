@@ -280,6 +280,34 @@ class TestDoctorInventoryOpenRepair {
         assertEquals(1, ItemDoctorService.inventoryDispatchBudget(0, true, 0));
     }
 
+    @Test
+    void numericPacerBacksOffAtTheBoundaryAndRecoversGradually() {
+        var pacer = new ItemDoctorService.NumericSweepPacer();
+        long now = 0;
+        assertEquals(4, pacer.nextBudget(12, 0, now));
+        assertEquals(4, pacer.nextBudget(12, 0, now += 74_999_999L));
+        assertEquals(1, pacer.nextBudget(12, 0, now += 75_000_000L));
+        for (int tick = 1; tick <= 60; tick++) {
+            now += 50_000_000L;
+            assertEquals(1 + tick / 20, pacer.nextBudget(12, 0, now));
+        }
+        assertEquals(2, pacer.nextBudget(2, 0, now += 50_000_000L));
+        assertEquals(0, pacer.nextBudget(12, 1, now += 100_000_000L));
+        assertEquals(1, pacer.nextBudget(12, 0, now + 50_000_000L));
+    }
+
+    @Test
+    void slowTicksNeverBuildACatchUpBurstOrStarveAnIdleSweep() {
+        var pacer = new ItemDoctorService.NumericSweepPacer();
+        long now = Long.MAX_VALUE - 10;
+        assertEquals(4, pacer.nextBudget(12, 0, now));
+        for (int tick = 0; tick < 10_000; tick++) {
+            now += 125_000_000L;
+            int pending = tick % 5;
+            assertEquals(pending == 0 ? 1 : 0, pacer.nextBudget(12, pending, now));
+        }
+    }
+
     private void queue() {
         service.onInventoryOpen(event);
         assertEquals(1, callbacks.size());

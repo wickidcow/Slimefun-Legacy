@@ -212,7 +212,8 @@ class SlimefunTabCompleter implements TabCompleter {
                 && args[0].equalsIgnoreCase("doctor")
                 && isResourcePackDoctor(args[1])
                 && args[2].equalsIgnoreCase("live")) {
-            return createReturnList(List.of("confirm"), args[3]);
+            // Require the operator to type the live upgrade confirmation explicitly.
+            return Collections.emptyList();
         } else if (args.length == 4
                 && args[0].equalsIgnoreCase("doctor")
                 && isResourcePackDoctor(args[1])

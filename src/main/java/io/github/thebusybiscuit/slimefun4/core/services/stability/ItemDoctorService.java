@@ -527,6 +527,31 @@ public final class ItemDoctorService implements Listener {
         return numeric ? Math.max(0, Math.min(limit, NUMERIC_DISPATCH_LIMIT) - pending) : limit;
     }
 
+    // Only the running sweep's fixed-rate task touches this state. A delayed scheduler is
+    // itself a reason to back off, including on Folia where regions have different loads.
+    static final class NumericSweepPacer {
+        private static final long LATE_INTERVAL_NANOS = 75_000_000L;
+        private static final int RECOVERY_TICKS = 20;
+
+        private boolean started;
+        private long previous;
+        private int recovery;
+        private int limit = NUMERIC_DISPATCH_LIMIT;
+
+        int nextBudget(int configured, int pending, long now) {
+            if (started && now - previous >= LATE_INTERVAL_NANOS) {
+                limit = 1;
+                recovery = 0;
+            } else if (limit < NUMERIC_DISPATCH_LIMIT && ++recovery >= RECOVERY_TICKS) {
+                limit++;
+                recovery = 0;
+            }
+            started = true;
+            previous = now;
+            return inventoryDispatchBudget(Math.min(configured, limit), true, pending);
+        }
+    }
+
     private final class ServerRun {
         private final ItemDoctorReport report;
         private final Consumer<ItemDoctorReport> completion;
@@ -707,10 +732,13 @@ public final class ItemDoctorService implements Listener {
             int configured = Slimefun.getCfg().getInt("stability.item-doctor.inventories-per-tick");
             boolean numeric =
                     traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh();
+            var pacer = numeric ? new NumericSweepPacer() : null;
             inventoryTask = Slimefun.getSchedulerService()
                     .runAtFixedRate(
                             () -> processInventoryBatch(
-                                    inventoryDispatchBudget(configured, numeric, pendingOwnedWork.get())),
+                                    pacer == null
+                                            ? inventoryDispatchBudget(configured, false, 0)
+                                            : pacer.nextBudget(configured, pendingOwnedWork.get(), System.nanoTime())),
                             1L,
                             1L);
         }
