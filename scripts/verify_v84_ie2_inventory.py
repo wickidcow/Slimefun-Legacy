@@ -14,8 +14,10 @@ import zipfile
 
 from PIL import Image
 
-LAYERS = ('', 'sfl_26_1_plus/', 'sfl_26_2_plus/')
-ROUTE_DIGEST = '795b54036e2e1bd5f5329dbc3e1947be0ab93958fcb030165479c12d9bdec154'
+if __package__:
+    from .verify_v84_ie2_routes import route_inventory
+else:
+    from verify_v84_ie2_routes import route_inventory
 
 
 def require(condition, message):
@@ -41,38 +43,6 @@ def check_zip(archive):
     names = archive.namelist()
     require(len(names) == len(set(names)) and archive.testzip() is None, 'Invalid archive')
     return set(names)
-
-
-def exact_routes(node, ids):
-    if isinstance(node, dict):
-        if (node.get('type', '').removeprefix('minecraft:') == 'range_dispatch'
-                and node.get('property', '').removeprefix('minecraft:') == 'custom_model_data'
-                and node.get('index', 0) == 0 and node.get('scale', 1) == 1):
-            for row in node['entries']:
-                number = row['threshold']
-                if number in ids and re.search(r'"infinityexpansion2?:', json.dumps(row['model'])):
-                    yield number
-        for child in node.values():
-            yield from exact_routes(child, ids)
-    elif isinstance(node, list):
-        for child in node:
-            yield from exact_routes(child, ids)
-
-
-def route_inventory(java, ids):
-    names = check_zip(java)
-    selectors = sorted(n for n in names if re.fullmatch(r'assets/minecraft/items/[^/]+\.json', n))
-    effective = {}
-    for layer in LAYERS:
-        for path in selectors:
-            if layer + path in names:
-                effective[path] = layer + path
-        pairs = {('minecraft:' + Path(path).stem, number)
-                 for path, chosen in effective.items()
-                 for number in exact_routes(read_json(java, chosen), ids)}
-        require(len(pairs) == 458 and digest(json.dumps(sorted(pairs), separators=(',', ':')).encode())
-                == ROUTE_DIGEST, 'IE2 exact carrier inventory changed in ' + (layer or 'base'))
-    return pairs
 
 
 def mappings(archive):

@@ -353,7 +353,13 @@ class PackSetTests(unittest.TestCase):
         bundle = self.root / "SF_Addons_1.21.11-26.3.zip"
         core.write_bytes(archive({gate.MAP_NAME: self.mapping}))
         bundle.write_bytes(archive({"fixture.jar": b"synthetic"}))
-        self.verify(self.root)
+        # This intentionally tiny synthetic map cannot pass the actual IE2 roster gate.
+        with self.assertRaisesRegex(ValueError, "IE2 canonical ID roster changed"):
+            self.verify(self.root)
+        from unittest.mock import patch
+        with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as ie2:
+            self.assertEqual(458, self.verify(self.root)["ie2_exact_pairs_per_layer"])
+            ie2.assert_called_once()
         core.write_bytes(archive({gate.MAP_NAME: b"wrong"}))
         with self.assertRaisesRegex(ValueError, "Final JAR embedded map mismatch"):
             self.verify(self.root)

@@ -16,11 +16,13 @@ if __package__:
     from . import verify_v84_hotbar_pets as hotbar
     from . import verify_v84_infernal_expansion as infernal
     from . import verify_v84_geyser_pack_identity as identity
+    from . import verify_v84_ie2_routes as ie2_routes
     from .verify_v84_archive_paths import verify_archive_paths
 else:
     import verify_v84_hotbar_pets as hotbar
     import verify_v84_infernal_expansion as infernal
     import verify_v84_geyser_pack_identity as identity
+    import verify_v84_ie2_routes as ie2_routes
     from verify_v84_archive_paths import verify_archive_paths
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
@@ -200,6 +202,7 @@ def verify(manifest, source, paths, release_dir=None):
                     verify_atlas_files(atlas, nested_names)
         require(mcpack["path"] in names, "Missing Slimefun mcpack")
         pack_identities = identity.verify_pack_identities(archive, mcpack["path"])
+    ie2_pair_count = None
     if release_dir is not None:
         require(manifest.get("status") == "VERIFIED" and set(manifest.get("review_evidence", {})) == REVIEW
                 and all(isinstance(x, str) and x.strip() for x in manifest["review_evidence"].values()),
@@ -217,8 +220,11 @@ def verify(manifest, source, paths, release_dir=None):
                 read_archive(archive, portable=False)
                 if name == core:
                     require(archive.read(MAP_NAME) == mapping, "Final JAR embedded map mismatch")
+        with zipfile.ZipFile(io.BytesIO(raws["java"])) as archive:
+            ie2_pair_count = ie2_routes.verify_current_pairs(archive, models, pairs)
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
             "bedrock_pack_identities": pack_identities,
+            "ie2_exact_pairs_per_layer": ie2_pair_count,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
             "scope": "static pack synchronization only; not client qualification"}
 
