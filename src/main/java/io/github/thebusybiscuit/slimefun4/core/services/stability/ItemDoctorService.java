@@ -585,9 +585,11 @@ public final class ItemDoctorService implements Listener {
                         && (!blockData.isDataLoaded()
                                 || blockData.isPendingRemove()
                                 || controller.isInventoryMutationBlocked(blockData.getLocation()))) {
-                    String reason = blockData.isPendingRemove() ? "block pending removal"
-                            : controller.isInventoryMutationBlocked(blockData.getLocation()) ? "inventory recovery guard"
-                            : "block data not loaded";
+                    String reason = blockData.isPendingRemove()
+                            ? "block pending removal"
+                            : controller.isInventoryMutationBlocked(blockData.getLocation())
+                                    ? "inventory recovery guard"
+                                    : "block data not loaded";
                     deferModelInventory("block " + blockData.getKey(), reason);
                     continue;
                 }
@@ -614,9 +616,9 @@ public final class ItemDoctorService implements Listener {
                     && (!data.isDataLoaded()
                             || data.isPendingRemove()
                             || Slimefun.getSchedulerService().isFolia())) {
-                String reason = data.isPendingRemove() ? "universal pending removal"
-                        : !data.isDataLoaded() ? "universal data not loaded"
-                        : "universal owner region unavailable";
+                String reason = data.isPendingRemove()
+                        ? "universal pending removal"
+                        : !data.isDataLoaded() ? "universal data not loaded" : "universal owner region unavailable";
                 this.deferModelInventory("universal " + data.getKey(), reason);
                 return;
             }
@@ -717,7 +719,8 @@ public final class ItemDoctorService implements Listener {
                                     models.inspectNumericCursor(player, report, () -> !aborted && !shuttingDown);
                                 } else {
                                     ItemStack cursor = player.getItemOnCursor();
-                                    if (models.inspectItem(cursor, report, "player:" + player.getUniqueId() + ":cursor")) {
+                                    if (models.inspectItem(
+                                            cursor, report, "player:" + player.getUniqueId() + ":cursor")) {
                                         player.setItemOnCursor(cursor);
                                     }
                                 }
@@ -865,8 +868,14 @@ public final class ItemDoctorService implements Listener {
                         entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
                     return;
                 }
-                if (entity instanceof ItemFrame frame && traversalExecutor instanceof ResourcePackModelExecutor models) {
-                    models.inspectFrame(frame, report);
+                if (entity instanceof ItemFrame frame
+                        && traversalExecutor instanceof ResourcePackModelExecutor models) {
+                    models.inspectFrame(
+                            frame,
+                            report,
+                            () -> !aborted
+                                    && !shuttingDown
+                                    && Slimefun.getSchedulerService().isOwnedByCurrentRegion(frame));
                     return;
                 }
                 Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
@@ -1135,10 +1144,11 @@ public final class ItemDoctorService implements Listener {
                         + report.getFailures() + " failures.");
 
         if (report.getItemModelReadinessDeferrals() != 0L) {
-            plugin.getLogger().info("Numeric texture refresh deferred "
-                    + report.getItemModelReadinessDeferrals() + " inventory targets: "
-                    + report.getItemModelReadinessDeferralCounts()
-                    + ". These are not item failures. Unready cached data remains protected.");
+            plugin.getLogger()
+                    .info("Numeric texture refresh deferred "
+                            + report.getItemModelReadinessDeferrals() + " inventory targets: "
+                            + report.getItemModelReadinessDeferralCounts()
+                            + ". These are not item failures. Unready cached data remains protected.");
         }
 
         if (!report.getUnknownIdSamples().isEmpty()) {

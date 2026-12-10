@@ -8,9 +8,9 @@ import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Iterator;
 import java.util.logging.Level;
-import org.bukkit.Location;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Chunk;
+import org.bukkit.Location;
 import org.bukkit.block.BlockState;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
@@ -84,7 +84,8 @@ final class ResourcePackDoctorListener implements Listener {
         };
         if (executor.isNumericRefresh() && holder instanceof BlockMenu menu && menu.getLocation() != null) {
             Slimefun.getSchedulerService().runAt(menu.getLocation(), () -> {
-                var data = Slimefun.getDatabaseManager().getBlockDataController()
+                var data = Slimefun.getDatabaseManager()
+                        .getBlockDataController()
                         .getBlockDataFromCache(menu.getLocation());
                 if (data != null && data.getBlockMenu() == menu && menu.toInventory() == opened) {
                     this.service.repairReadyNumericMenu(data, executor, this.report);
@@ -146,12 +147,13 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onChunkLoad(ChunkLoadEvent event) {
-        if (this.service.deferredExecutor() == null) {
+        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        if (expected == null) {
             return;
         }
         Chunk chunk = event.getChunk();
         Slimefun.getSchedulerService().runAt(chunk.getBlock(0, 0, 0).getLocation(), () -> {
-            if (!chunk.isLoaded() || this.service.deferredExecutor() == null) {
+            if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) {
                 return;
             }
             for (BlockState blockState : chunk.getTileEntities()) {
@@ -164,7 +166,7 @@ final class ResourcePackDoctorListener implements Listener {
             }
             for (Entity entity : chunk.getEntities()) {
                 if (entity instanceof ItemFrame || DoctorPhysicalInventoryAccess.isEntityTraversalTarget(entity)) {
-                    Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity));
+                    Slimefun.getSchedulerService().runFor(entity, () -> inspectEntity(entity, expected));
                 }
             }
         });
@@ -175,12 +177,13 @@ final class ResourcePackDoctorListener implements Listener {
     // never force-load a chunk or mutate it on the event's foreign thread.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onEntitiesLoad(EntitiesLoadEvent event) {
-        if (this.service.deferredExecutor() == null) {
+        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        if (expected == null) {
             return;
         }
         for (Entity entity : event.getEntities()) {
             if (entity instanceof ItemFrame) {
-                Slimefun.getSchedulerService().runForLater(entity, () -> inspectEntity(entity), 1L);
+                Slimefun.getSchedulerService().runForLater(entity, () -> inspectEntity(entity, expected), 1L);
             }
         }
     }
@@ -205,8 +208,10 @@ final class ResourcePackDoctorListener implements Listener {
                                 // A lazy record must not postpone every ready
                                 // inventory in this chunk. The completed-load
                                 // notification handles later successful reads.
-                                repairNumericMenus(chunk.getChunk().getBlock(0, 0, 0).getLocation(),
-                                        chunk.getAllBlockData().iterator(), active);
+                                repairNumericMenus(
+                                        chunk.getChunk().getBlock(0, 0, 0).getLocation(),
+                                        chunk.getAllBlockData().iterator(),
+                                        active);
                                 return;
                             }
                             for (SlimefunBlockData data : chunk.getAllBlockData()) {
@@ -230,7 +235,8 @@ final class ResourcePackDoctorListener implements Listener {
                                         || controller.isInventoryMutationBlocked(data.getLocation())) continue;
                                 ResourcePackModelExecutor current = this.service.deferredExecutor();
                                 if (current == null) return;
-                                boolean changed = this.inventory(menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
+                                boolean changed =
+                                        this.inventory(menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
                                 // An owner-managed or unchanged numeric menu must not be saved by
                                 // this generic sweep. Its owning adapter controls its persistence.
                                 if (current.isNumericRefresh() && !changed) continue;
@@ -251,7 +257,8 @@ final class ResourcePackDoctorListener implements Listener {
 
     private void repairNumericMenus(
             Location anchor, Iterator<SlimefunBlockData> records, ResourcePackModelExecutor expected) {
-        if (this.service.deferredExecutor() != expected || anchor.getWorld() == null
+        if (this.service.deferredExecutor() != expected
+                || anchor.getWorld() == null
                 || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(anchor)
                 || !anchor.getWorld().isChunkLoaded(anchor.getBlockX() >> 4, anchor.getBlockZ() >> 4)) return;
         // Bound the continuation work per owner tick. No chunk tickets,
@@ -260,8 +267,7 @@ final class ResourcePackDoctorListener implements Listener {
             this.service.repairReadyNumericMenu(records.next(), expected, this.report);
         }
         if (records.hasNext()) {
-            Slimefun.getSchedulerService().runAtLater(anchor,
-                    () -> repairNumericMenus(anchor, records, expected), 1L);
+            Slimefun.getSchedulerService().runAtLater(anchor, () -> repairNumericMenus(anchor, records, expected), 1L);
         }
     }
 
@@ -286,16 +292,21 @@ final class ResourcePackDoctorListener implements Listener {
         return changed;
     }
 
-    private void inspectEntity(Entity entity) {
-        if (!DoctorPhysicalInventoryAccess.canInspectEntity(
-                entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+    private void inspectEntity(Entity entity, ResourcePackModelExecutor expected) {
+        // A load event can outlive its Doctor job. Never borrow the next job's plan or backup.
+        if (this.service.deferredExecutor() != expected) {
             return;
         }
         if (entity instanceof ItemFrame frame) {
-            ResourcePackModelExecutor executor = this.service.deferredExecutor();
-            if (executor != null) {
-                executor.inspectFrame(frame, this.report);
-            }
+            expected.inspectFrame(
+                    frame,
+                    this.report,
+                    () -> this.service.deferredExecutor() == expected
+                            && Slimefun.getSchedulerService().isOwnedByCurrentRegion(frame));
+            return;
+        }
+        if (!DoctorPhysicalInventoryAccess.canInspectEntity(
+                entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
             return;
         }
         Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);
@@ -305,8 +316,7 @@ final class ResourcePackDoctorListener implements Listener {
             Item dropped = (Item) entity;
             ResourcePackModelExecutor executor = this.service.deferredExecutor();
             if (executor != null && executor.isNumericRefresh()) {
-                executor.inspectNumericDropped(
-                        dropped, this.report, () -> this.service.deferredExecutor() == executor);
+                executor.inspectNumericDropped(dropped, this.report, () -> this.service.deferredExecutor() == executor);
                 return;
             }
             ItemStack item = dropped.getItemStack();
