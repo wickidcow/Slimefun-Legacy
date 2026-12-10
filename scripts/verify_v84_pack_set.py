@@ -20,6 +20,7 @@ if __package__:
     from .verify_v84_archive_paths import verify_archive_paths
     from .verify_v84_mapping_collisions import verify_mapping_collisions
     from . import verify_v84_companion_metadata as metadata
+    from . import verify_v84_geyser_coverage as coverage_gate
     from .verify_v84_operator_guide import operator_guide_problems
 else:
     import verify_v84_hotbar_pets as hotbar
@@ -29,6 +30,7 @@ else:
     from verify_v84_archive_paths import verify_archive_paths
     from verify_v84_mapping_collisions import verify_mapping_collisions
     import verify_v84_companion_metadata as metadata
+    import verify_v84_geyser_coverage as coverage_gate
     from verify_v84_operator_guide import operator_guide_problems
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
@@ -213,6 +215,9 @@ def verify(manifest, source, paths, release_dir=None):
         pack_identities = identity.verify_pack_identities(archive, mcpack["path"])
     companion_issues = metadata.companion_problems(mapping, sha(raws["java"]), provenance,
                                                    mcpack["sha256"], pack_identities[mcpack["path"]]["version"])
+    coverage = coverage_gate.measure(models, pairs, len(atlas))
+    if release_dir is not None or len(models) == 2596:
+        companion_issues.extend(coverage_gate.problems(provenance, coverage))
     ie2_pair_count = None
     if release_dir is not None:
         metadata.approved_source(manifest, NAMES, REVIEW, LEGACY_GEYSER)
@@ -241,6 +246,7 @@ def verify(manifest, source, paths, release_dir=None):
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
+            "bedrock_numeric_coverage": coverage,
             "unresolved_companion_metadata": companion_issues,
             "unresolved_operator_directions": guide_issues,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},

@@ -13,6 +13,13 @@ from pathlib import Path
 import re
 import zipfile
 
+if __package__:
+    from . import verify_v84_geyser_coverage as coverage_gate
+    from .verify_v84_mapping_collisions import EXTERNAL, MAPPING_DIR
+else:
+    import verify_v84_geyser_coverage as coverage_gate
+    from verify_v84_mapping_collisions import EXTERNAL, MAPPING_DIR
+
 JAVA = '63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18'
 MODELS = '90b94f1fbe85ff7d0ec2bd7dc64dfa96de36d7898da7e41961f3fe8eeabee1db'
 GEYSER = '394f68cabcfa29fbb69696876f8d7af318509f4ec46baf51134896125aeeb63c'
@@ -152,7 +159,30 @@ def reconcile(java, models, geyser, core_map):
                                       'SHA256SUMS.txt': checks})
     readme = replace_once(g['README.txt'], b'Install only the 1.0.8 Slimefun pack; keep older version backed up outside active packs.',
                           b'Historical 1.0.8 change; for this candidate install only 1.0.9, as directed above.')
+    readme = replace_once(
+        readme,
+        b'Only documentation and provenance changed from the 1.0.8 candidate; all\n'
+        b'mcpack and mapping bytes are unchanged. Qualification still outstanding.',
+        b'Version 1.0.9 adds 49 IE2 mappings and matching inventory icons to 1.0.8.\n'
+        b'Replace both the Slimefun pack and its mappings. Keep only one Slimefun pack active.\n'
+        b'Of 2,596 assigned IDs, 2,247 have a numeric mapping. The remaining 349 need\n'
+        b'separate visual checks. Client testing and release review are pending.')
+    # The pinned 1.0.9 provenance retained the pre-IE2 coverage count.
+    # Count assigned IDs with at least one mapping, independent of carrier multiplicity.
+    pairs = {(carrier, entry['custom_model_data'])
+             for name, raw in g.items()
+             if name.startswith(MAPPING_DIR) and name.endswith('.json') and name != EXTERNAL
+             for carrier, entries in json.loads(raw).get('items', {}).items()
+             for entry in entries}
+    with zipfile.ZipFile(io.BytesIO(g[mcpack])) as pack:
+        atlas = json.loads(pack.read('textures/item_texture.json'))['texture_data']
+    measured = coverage_gate.measure(rows, pairs, len(atlas))
+    field = 'assigned_slimefun_ids_with_mapped_number'
+    require(coverage_gate.problems(before, measured) == ['Geyser provenance coverage differs: ' + field]
+            and before['counts'][field] == 2198 and measured[field] == 2247,
+            'Unexpected pinned numeric coverage')
     provenance = dict(before)
+    provenance['counts'] = {**before['counts'], field: measured[field]}
     provenance['input_models_yaml_sha256'] = digest(updated_map)
     provenance['input_models_zip_sha256'] = digest(updated_models)
     provenance['v84_companion_metadata_proposal'] = {
@@ -160,7 +190,7 @@ def reconcile(java, models, geyser, core_map):
         'prior_models_zip_sha256': MODELS,
         'prior_models_yaml_sha256': MAP,
         'proposed_core_map_git_blob': blob(updated_map),
-        'note': 'Documentation and checksum reconciliation only; core integration and all release gates pending.',
+        'note': 'Guide, checksums and numeric coverage metadata updated. All release gates remain pending.',
     }
     updated_geyser = rewrite(geyser, {'README.txt': readme, PROVENANCE: (json.dumps(provenance, indent=2) + '\n').encode()})
     return updated_map, updated_models, updated_geyser

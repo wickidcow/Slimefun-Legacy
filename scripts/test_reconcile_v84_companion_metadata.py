@@ -107,11 +107,17 @@ class PinnedCompanionControls(unittest.TestCase):
         self.assertEqual({n for n in before if before[n] != after[n]}, {'README.txt', reconcile.PROVENANCE})
         self.assertEqual(reconcile.digest(after['Geyser-Spigot/packs/SlimefunBedrockRP_1.0.9.mcpack']),
                          reconcile.MCPACK)
+        self.assertNotIn(b'Only documentation and provenance changed from the 1.0.8', after['README.txt'])
+        self.assertIn(b'Version 1.0.9 adds 49 IE2 mappings', after['README.txt'])
+        self.assertIn(b'2,247 have a numeric mapping', after['README.txt'])
         old_prov, new_prov = (json.loads(m[reconcile.PROVENANCE]) for m in (before, after))
         self.assertEqual(new_prov['input_models_yaml_sha256'], reconcile.digest(source))
         self.assertEqual(new_prov['input_models_zip_sha256'], reconcile.digest(models))
         self.assertEqual(new_prov['input_java_sha256'], reconcile.JAVA)
-        for key in ('counts', 'ie2_inventory_reconciliation', 'hotbar_pets_parity_1_0_8',
+        field = 'assigned_slimefun_ids_with_mapped_number'
+        self.assertEqual(old_prov['counts'][field], 2198)
+        self.assertEqual(new_prov['counts'], {**old_prov['counts'], field: 2247})
+        for key in ('ie2_inventory_reconciliation', 'hotbar_pets_parity_1_0_8',
                     'infernalexpansion_update'):
             self.assertEqual(new_prov[key], old_prov[key])
 

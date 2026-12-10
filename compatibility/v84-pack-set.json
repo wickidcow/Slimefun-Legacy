@@ -15,8 +15,8 @@
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 2462318,
-      "sha256": "295c42281daf746abfbcf6255814143fe7468c0185fdd94551d25c495d701cc3"
+      "size": 2462376,
+      "sha256": "9e976270c6b609c55c826f8fb70f18670e9334a0edcc92b4d8764f65a364f72c"
     }
   },
   "model_map_sha256": "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf",
@@ -28,5 +28,5 @@
   },
   "official_source": null,
   "review_evidence": {},
-  "notes": "Staging only. Reconciled the Java checksum comment, Geyser 1.0.9 installation directions and companion provenance. The guide separates a one-time upgrade pass from optional session-only live repair. All 2596 numeric assignments, the Java archive and all mcpack payloads are unchanged. Static checks include 458 exact IE2 pairs in each of three Java layers, 49 additional mappings and preservation of 2531 prior mappings. Official source pins, third-party rights, target builds, client rendering, server testing and owner acceptance remain pending."
+  "notes": "Staging only. Reconciled the Java checksum comment, Geyser 1.0.9 installation directions and companion provenance. Of 2596 assigned IDs, 2247 have at least one Slimefun Geyser numeric mapping. The remaining 349 need separate review of visual coverage. The guide separates a one-time upgrade pass from optional session-only live repair. All 2596 numeric assignments, the Java archive and all mcpack payloads are unchanged. Static checks include 458 exact IE2 pairs in each of three Java layers, 49 additional mappings and preservation of 2531 prior mappings. Official source pins, third-party rights, target builds, client rendering, server testing and owner acceptance remain pending."
 }

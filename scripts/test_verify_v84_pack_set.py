@@ -178,7 +178,11 @@ class PackSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "IE2 canonical ID roster changed"):
             self.verify()
         with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as routes:
-            self.assertEqual(458, self.verify()["ie2_exact_pairs_per_layer"])
+            receipt = self.verify()
+            self.assertEqual(458, receipt["ie2_exact_pairs_per_layer"])
+            self.assertEqual(2596, receipt["bedrock_numeric_coverage"]["assigned_slimefun_ids"])
+            self.assertIn("Geyser provenance coverage counts missing",
+                          receipt["unresolved_companion_metadata"])
             routes.assert_called_once()
 
     def test_small_synthetic_fixture_is_not_full_ie2_evidence(self):
@@ -403,6 +407,17 @@ class PackSetTests(unittest.TestCase):
                           input_models_zip_sha256=gate.sha(self.models),
                           slimefun_mcpack_sha256=self.manifest["slimefun_mcpack"]["sha256"],
                           legacy_pack_version=[1, 0, 9])
+        self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "Geyser provenance coverage counts missing"):
+            self.verify(self.root)
+        provenance["counts"] = {"assigned_slimefun_ids": 15, "assigned_slimefun_ids_with_mapped_number": 13,
+                                "total_slimefun_mappings": 15, "atlas_entries": 14}
+        self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
+        self.stage("geyser", archive(self.geyser_entries))
+        with self.assertRaisesRegex(ValueError, "coverage differs: assigned_slimefun_ids_with_mapped_number"):
+            self.verify(self.root)
+        provenance["counts"]["assigned_slimefun_ids_with_mapped_number"] = 14
         self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
         self.stage("geyser", archive(self.geyser_entries))
         self.assertEqual([], self.verify()["unresolved_companion_metadata"])
