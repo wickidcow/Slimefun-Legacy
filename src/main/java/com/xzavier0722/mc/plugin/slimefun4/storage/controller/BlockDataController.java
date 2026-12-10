@@ -881,14 +881,18 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private void move(SlimefunBlockData blockData, Location target) {
+    private void move(SlimefunBlockData blockData, Location requestedTarget) {
         checkDestroy();
-        requireMutableBlockLocation(blockData.getLocation());
+        // Callers can retain and mutate either Location, including during menu-close callbacks.
+        var target = requestedTarget.clone();
+        var source = blockData.getLocation().clone();
+        var targetKey = LocationUtils.getLocKey(target);
+        requireMutableBlockLocation(source);
         requireMutableBlockLocation(target);
-        if (LocationUtils.isSameLoc(blockData.getLocation(), target)) {
+        if (LocationUtils.isSameLoc(source, target)) {
             return;
         }
-        if (!isCurrentBlockData(blockData)) {
+        if (!blockData.getKey().equals(LocationUtils.getLocKey(source)) || !isCurrentBlockData(blockData)) {
             throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
         }
         // A parent primary-key update cannot replace an existing machine record.
@@ -902,36 +906,32 @@ public class BlockDataController extends ADataController {
         // Refuse known unsettled endpoints before changing tickers, menus or cache ownership.
         // This admission check is not a cross-owner write barrier.
         requireSettledMoveInventory(blockData.getKey());
-        requireSettledMoveInventory(LocationUtils.getLocKey(target));
-        var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
+        requireSettledMoveInventory(targetKey);
+        var scopeKey = new LocationKey(DataScope.NONE, blockData.getKey());
         // A failed delayed submission must remain retryable at the original
         // owner. Do not detach the source cache before this preflight.
         flushMoveSourceDelayedData(scopeKey);
 
-        var hasTicker = false;
-
-        if (blockData.isDataLoaded() && Slimefun.getRegistry().getTickerBlocks().contains(blockData.getSfId())) {
-            Slimefun.getTickerTask().disableTicker(blockData.getLocation());
-            hasTicker = true;
-        }
-
-        BlockMenu menu = null;
-
-        if (blockData.isDataLoaded() && blockData.getBlockMenu() != null) {
-            menu = blockData.getBlockMenu();
-            menu.lock();
+        boolean loaded = blockData.isDataLoaded();
+        var menu = blockData.getBlockMenu();
+        if (menu != null && (!loaded || menu.locked())) {
+            throw new IllegalStateException("Cannot move a busy Slimefun block menu: " + blockData.getKey());
         }
 
         try {
-            var chunk = blockData.getLocation().getChunk();
-            var chunkData = getChunkDataCache(chunk, false);
+            if (menu != null) {
+                menu.lock();
+            }
+            var chunkData = getChunkDataCache(source.getChunk(), false);
             var targetChunkData = getChunkDataCache(target.getChunk(), true);
+            boolean hasTicker =
+                    loaded && Slimefun.getRegistry().getTickerBlocks().contains(blockData.getSfId());
             SlimefunBlockData newBlockData;
             synchronized (blockData) {
                 if (!isCurrentBlockData(blockData)) {
                     throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
                 }
-                requireMutableBlockLocation(blockData.getLocation());
+                requireMutableBlockLocation(source);
                 requireMutableBlockLocation(target);
                 if (getBlockDataFromCache(target) != null) {
                     throw new IllegalStateException("Cannot move Slimefun block data onto an occupied location: "
@@ -944,38 +944,52 @@ public class BlockDataController extends ADataController {
                 synchronized (blockData.inventoryPersistenceLock()) {
                     // A loader publishes metadata under this lock. Recheck its hold before taking
                     // the detached copy, so a cold move cannot copy a partial map with a loaded flag.
-                    requireMutableBlockLocation(blockData.getLocation());
-                    if (!isCurrentBlockData(blockData)) {
+                    requireMutableBlockLocation(source);
+                    requireMutableBlockLocation(target);
+                    if (chunkData == null
+                            || !isCurrentBlockData(blockData)
+                            || !blockData.getKey().equals(LocationUtils.getLocKey(blockData.getLocation()))) {
                         throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
                     }
+                    requireCurrentChunkOwner(chunkData);
+                    if (loaded != blockData.isDataLoaded() || menu != blockData.getBlockMenu()) {
+                        throw new IllegalStateException(
+                                "Source changed while preparing Slimefun block move: " + blockData.getKey());
+                    }
+                    // Closing a menu can stage inventory writes after the initial preflight.
+                    requireSettledMoveInventory(blockData.getKey());
+                    requireSettledMoveInventory(targetKey);
                     newBlockData = new SlimefunBlockData(target, blockData);
-                    // The destination has a new persistence owner. Retained source inventory handles
-                    // must not submit or acknowledge a save against a later machine at the old position.
-                    retireBlockInventoryPersistence(blockData);
-                    chunkData.removeBlockDataCacheInternal(blockData.getKey());
-                    targetChunkData.addBlockCacheInternal(newBlockData, true);
+                    // A fast writer may commit before submit returns. A loader that sees that row
+                    // must not install a second, cold owner between submission and publication.
+                    synchronized (targetChunkData.blockPublicationLock()) {
+                        requireCurrentChunkOwner(targetChunkData);
+                        if (targetChunkData.getBlockCacheInternal(targetKey) != null) {
+                            throw new IllegalStateException(
+                                    "Cannot move Slimefun block data onto an occupied location: " + targetKey);
+                        }
+                        // Submit before detaching the original owner. A synchronous refusal must
+                        // leave its inventory, snapshot and ticker available for retry.
+                        submitOrdinaryMove(scopeKey, blockData, targetKey, targetChunkData.getKey());
+                        retireBlockInventoryPersistence(blockData);
+                        chunkData.removeBlockDataCacheInternal(blockData.getKey());
+                        targetChunkData.addBlockCacheInternal(newBlockData, true);
+                    }
                 }
             }
 
-            var key = new RecordKey(DataScope.BLOCK_RECORD);
-            // The chunk index and location must describe the same persisted owner.
-            // In particular, a cross-chunk primary-key update must not retain the old chunk.
-            key.addField(FieldKey.CHUNK);
-
+            // Disabling clears pause and circuit state. Do it only after acceptance, before any
+            // destination preset runs, and keep ticker/menu work outside the storage monitors.
+            if (hasTicker
+                    && loadedChunk.get(chunkData.getKey()) == chunkData
+                    && chunkData.getBlockCacheInternal(blockData.getKey()) == null) {
+                Slimefun.getTickerTask().disableTicker(source);
+            }
             if (menu != null) {
-                newBlockData.setBlockMenu(new BlockMenu(menu.getPreset(), target, menu.getInventory()));
+                newBlockData.setBlockMenu(new BlockMenu(menu.getPreset(), target.clone(), menu.getInventory()));
             }
 
-            key.addField(FieldKey.LOCATION);
-            key.addCondition(FieldKey.LOCATION, blockData.getKey());
-
-            var data = new RecordSet();
-            data.put(FieldKey.LOCATION, newBlockData.getKey());
-            data.put(FieldKey.CHUNK, targetChunkData.getKey());
-            data.put(FieldKey.SLIMEFUN_ID, blockData.getSfId());
-            scheduleWriteTask(scopeKey, key, data, true);
-
-            if (hasTicker) {
+            if (hasTicker && isCurrentBlockData(newBlockData)) {
                 Slimefun.getTickerTask().enableTicker(target);
             }
         } finally {
@@ -983,6 +997,19 @@ public class BlockDataController extends ADataController {
                 menu.unlock();
             }
         }
+    }
+
+    private void submitOrdinaryMove(ScopeKey scopeKey, SlimefunBlockData source, String targetKey, String targetChunk) {
+        var key = new RecordKey(DataScope.BLOCK_RECORD);
+        // A cross-chunk primary-key update must also change the persisted chunk index.
+        key.addField(FieldKey.CHUNK);
+        key.addField(FieldKey.LOCATION);
+        key.addCondition(FieldKey.LOCATION, source.getKey());
+        var data = new RecordSet();
+        data.put(FieldKey.LOCATION, targetKey);
+        data.put(FieldKey.CHUNK, targetChunk);
+        data.put(FieldKey.SLIMEFUN_ID, source.getSfId());
+        scheduleWriteTask(scopeKey, key, data, true);
     }
 
     private void flushMoveSourceDelayedData(ScopeKey scopeKey) {

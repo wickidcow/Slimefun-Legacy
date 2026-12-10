@@ -30,6 +30,8 @@ public class SlimefunChunkData extends ADataContainer {
     private final int chunkZ;
     private final WeakReference<Chunk> chunkRef;
     private final Map<String, SlimefunBlockData> sfBlocks;
+    // Keep SQL loader insertion out of a move's target handoff. Never hold this for a query or menu code.
+    private final Object blockPublicationLock = new Object();
     // A removed owner may still be retained by a caller or a delayed-task snapshot.
     private final Object persistenceLock = new Object();
     private volatile boolean persistenceRetired;
@@ -119,11 +121,20 @@ public class SlimefunChunkData extends ADataContainer {
         return Slimefun.getDatabaseManager().getBlockDataController().removeChunkBlockData(this, l);
     }
 
+    Object blockPublicationLock() {
+        return blockPublicationLock;
+    }
+
     void addBlockCacheInternal(SlimefunBlockData data, boolean override) {
         if (override) {
             sfBlocks.put(data.getKey(), data);
         } else {
-            sfBlocks.putIfAbsent(data.getKey(), data);
+            synchronized (blockPublicationLock) {
+                // A chunk loader may have captured a cache hit before that owner moved away.
+                if (!data.isInventoryPersistenceRetired()) {
+                    sfBlocks.putIfAbsent(data.getKey(), data);
+                }
+            }
         }
     }
 

@@ -34,10 +34,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -403,6 +407,142 @@ class UniversalMigrationDurabilityTest {
     }
 
     @Test
+    void rejectedOrdinaryMoveOnSharedWriterPreservesSourceForSqliteRetry() throws Exception {
+        assertOrdinaryMoveRetry(false);
+    }
+
+    @Test
+    void rejectedOrdinaryMoveOnSerialWriterPreservesSourceForSqliteRetry() throws Exception {
+        assertOrdinaryMoveRetry(true);
+    }
+
+    private void assertOrdinaryMoveRetry(boolean serial) throws Exception {
+        // Keep the seeded parent in ordinary storage for this test. No conversion or simulated write adapter.
+        var ordinary = new SlimefunItem(
+                new ItemGroup(new NamespacedKey("slimefun", "ordinary_move_test"), new ItemStack(Material.CHEST)),
+                new SlimefunItemStack(ID, Material.CHEST, "Existing machine"),
+                RecipeType.ENHANCED_CRAFTING_TABLE,
+                new ItemStack[9]);
+        Slimefun.getRegistry().getSlimefunItemIds().put(ID, ordinary);
+        new BlockMenuPreset(ID, "Existing machine") {
+            @Override
+            public void init() {
+                setSize(54);
+            }
+
+            @Override
+            public boolean canOpen(Block block, Player player) {
+                return true;
+            }
+
+            @Override
+            public int[] getSlotsAccessedByItemTransport(ItemTransportFlow flow) {
+                return new int[] {8};
+            }
+        };
+        controller.loadBlockData(source);
+        assertTrue(source.isDataLoaded());
+        assertTrue(adapter.attempts.isEmpty());
+        var menu = source.getBlockMenu();
+        assertNotNull(menu);
+        var inventory = menu.getInventory();
+        assertEquals(37, menu.getItemInSlot(8).getAmount());
+        assertEquals("existing-mode", source.getData("mode"));
+        assertFalse(controller.hasObservedWriteFailure());
+        assertEquals(0, controller.getPendingWriteTaskCount());
+
+        // The controller remains live. Its actual scoped submit must encounter a terminated JDK executor.
+        var closed = serial ? Executors.newSingleThreadExecutor() : controller.writeExecutor;
+        if (serial) controller.serialWriteExecutor = closed;
+        closed.shutdownNow();
+        assertTrue(closed.awaitTermination(5, TimeUnit.SECONDS));
+        var target = location.clone().add(32, 0, 0);
+        var scope = new LocationKey(DataScope.NONE, location);
+        assertThrows(RejectedExecutionException.class, () -> controller.move(source, target));
+        assertTrue(controller.hasObservedWriteFailure());
+        assertFalse(controller.wasLastShutdownClean());
+        assertEquals(0, controller.getPendingWriteTaskCount());
+        controller.getCurrentWriteCompletion(scope).get(5, TimeUnit.SECONDS);
+        assertEquals(0, adapter.relocations.get());
+        assertOrdinaryRows(location);
+        assertSame(source, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(source.isInventoryPersistenceRetired());
+        assertSame(menu, source.getBlockMenu());
+        assertFalse(menu.locked());
+        assertEquals(37, menu.getItemInSlot(8).getAmount());
+
+        // Replace only the failed executor. A rejected queue left in the registry would strand this retry.
+        var writer = Executors.newSingleThreadExecutor();
+        var releaseWriter = new CountDownLatch(1);
+        try {
+            if (serial) controller.serialWriteExecutor = writer;
+            else controller.writeExecutor = writer;
+            // Hold the only writer so the cache boundary and the SQL commit can be observed separately.
+            var held = writer.submit(() -> releaseWriter.await(10, TimeUnit.SECONDS));
+            controller.move(source, target);
+            assertFalse(held.isDone());
+            assertNull(controller.getBlockDataFromCache(location));
+            assertSame(
+                    inventory,
+                    controller.getBlockDataFromCache(target).getBlockMenu().getInventory());
+            assertEquals(0, adapter.relocations.get());
+            assertOrdinaryRows(location);
+            releaseWriter.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            writer.submit(() -> {}).get(10, TimeUnit.SECONDS);
+        } finally {
+            releaseWriter.countDown();
+            writer.shutdownNow();
+            assertTrue(writer.awaitTermination(5, TimeUnit.SECONDS));
+        }
+
+        assertEquals(0, controller.getPendingWriteTaskCount());
+        assertEquals(1, adapter.relocations.get());
+        assertNull(controller.getBlockDataFromCache(location));
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertSame(inventory, moved.getBlockMenu().getInventory());
+        assertEquals(37, moved.getBlockMenu().getItemInSlot(8).getAmount());
+        assertEquals(
+                StoredInventoryReaderTest.item().getItemMeta(),
+                moved.getBlockMenu().getItemInSlot(8).getItemMeta());
+        assertEquals("existing-mode", moved.getData("mode"));
+        assertTrue(source.isInventoryPersistenceRetired());
+        assertFalse(moved.isInventoryPersistenceRetired());
+        String jdbc = observer.getMetaData().getURL();
+        observer.close();
+        observer = DriverManager.getConnection(jdbc);
+        assertOrdinaryRows(target);
+    }
+
+    private void assertOrdinaryRows(Location owner) throws SQLException {
+        assertEquals(1, count("block_record"));
+        assertEquals(1, count("block_data"));
+        assertEquals(1, count("block_inventory"));
+        assertEquals(0, count("universal_record"));
+        try (var statement = observer.createStatement();
+                var rows =
+                        statement.executeQuery("SELECT b.loc,b.chunk,b.sf_id,d.data_key,d.data_val,i.i_slot,i.i_item "
+                                + "FROM block_record b JOIN block_data d ON d.loc=b.loc "
+                                + "JOIN block_inventory i ON i.loc=b.loc")) {
+            assertTrue(rows.next());
+            assertEquals(LocationUtils.getLocKey(owner), rows.getString(1));
+            assertEquals(LocationUtils.getChunkKey(owner), rows.getString(2));
+            assertEquals(ID, rows.getString(3));
+            assertEquals("mode", rows.getString(4));
+            assertEquals(DataUtils.blockDataBase64("existing-mode"), rows.getString(5));
+            assertEquals(8, rows.getInt(6));
+            assertArrayEquals(savedItem, rows.getBytes(7));
+            assertFalse(rows.next());
+        }
+        try (var statement = observer.createStatement();
+                var rows = statement.executeQuery("PRAGMA foreign_key_check")) {
+            assertFalse(rows.next());
+        }
+    }
+
+    @Test
     void ordinarySourceRecordWritesCannotCompactAwayTheQueuedMigration() throws Exception {
         var writerPaused = new java.util.concurrent.CountDownLatch(1);
         var releaseWriter = new java.util.concurrent.CountDownLatch(1);
@@ -601,6 +741,7 @@ class UniversalMigrationDurabilityTest {
 
     private static final class TestAdapter extends SqliteAdapter {
         private final List<BlockStorageMigration> attempts = new ArrayList<>();
+        private final AtomicInteger relocations = new AtomicInteger();
         private Consumer<BlockStorageMigration> before, after;
         private int reads;
 
@@ -608,6 +749,12 @@ class UniversalMigrationDurabilityTest {
         public List<RecordSet> getData(RecordKey key, boolean distinct) {
             reads++;
             return super.getData(key, distinct);
+        }
+
+        @Override
+        protected void relocateBlockRecord(String table, RecordKey key, RecordSet item) {
+            relocations.incrementAndGet();
+            super.relocateBlockRecord(table, key, item);
         }
 
         @Override

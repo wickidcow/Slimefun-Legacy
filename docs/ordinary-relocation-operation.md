@@ -1,6 +1,6 @@
 # Ordinary block relocation operation
 
-**Status: design proposal.** The legacy ordinary move path remains synchronous and does not provide a database commit receipt. Stale-handle isolation and obsolete loader/callback rejection are narrower corrections; they do not qualify complete hydration or acknowledged relocation.
+**Design proposal.** The legacy synchronous move now preserves the ordinary source on a synchronous refusal to queue the parent write. An accepted write still has no commit receipt. The operation proposed here would also coordinate physical movement, persistence and recovery.
 
 ## Compatibility boundary
 
@@ -60,7 +60,7 @@ An unrelated aggregate queue failure must not overwrite the exact parent result.
 
 ## Menu ownership and positive hydration
 
-Ticker-state recovery remains part of the future operation. The legacy move disables registration before its parent write and clears pause/circuit state through that path. Re-enabling a source merely because its item type ticks would not restore its prior state and could resume an operator-paused machine after a refusal. This prerequisite batch does not add that unqualified recovery step.
+The legacy move leaves the original ticker registration, pause and circuit state in place until the queue accepts the parent write. It then removes the source registration if the source slot remains empty in the same chunk owner. It enables the target only if the moved owner is still current after menu construction. These checks cannot revoke queued callbacks or restore runtime state after a later SQL failure.
 
 BlockMenu construction invokes preset logic. The default location initializer schedules its per-block callback later and catches its failures. Constructor return, a menu reference and isDataLoaded therefore cannot establish successful initialization. Unit-test runSyncAt executes inline, whereas production normally queues the callback. [Menus][menus]
 
@@ -76,15 +76,19 @@ Crash recovery requires a durable operation identity and intent bound to the tra
 
 A bounded first implementation may preserve uncertain holds for explicit repair instead of resolving every case automatically. It must retain enough durable state to prevent unsafe activation after restart.
 
-## Current prerequisite correction
+## Current synchronous behavior
 
 The current batch isolates stale ordinary metadata handles and rejects obsolete loader results and read callbacks. It does not implement the proposed operation. Metadata admission runs before the first cache mutation under the existing container monitor (`C`). Once a current owner has changed its cache, its admitted write retains responsibility for persistence even if a later non-destructive cache eviction removes that owner. The existing retirement guards remain distinct from cache identity: a late cache-current check must not discard an already-admitted write. [Container mutation][container]
 
-During ordinary move, `C` spans the final delayed-metadata flush and the copy/cache handoff. The detached copy and handoff also hold the inventory-persistence monitor (`P`), acquired in the order `C` then `P`, so loader publication cannot produce a partially copied map paired with a loaded flag. This section rechecks the source load hold and exact owner, copies metadata into a separate map, retires the source inventory-persistence generation, and transfers cache ownership. The historical default copy constructor keeps its prior sharing behavior for other callers. Menu construction and callbacks stay outside these monitors. These steps do not make the later parent SQL write transactional or acknowledged. [Ordinary owner][ordinary-owner] [Controller][controller]
+The move captures both locations and refuses a busy menu. Locking the menu can close viewers and run addon code. A refusal does not reopen viewers or undo writes those callbacks already queued. After closing the menu the controller flushes delayed metadata again under the source container monitor (`C`). It then takes the inventory-persistence monitor (`P`), rechecks the owner, menu, load state and both inventory save chains, and copies the source into a detached destination. [Ordinary owner][ordinary-owner]
+
+The final destination check, parent submission, source retirement and cache transfer share a short target chunk monitor, acquired after `C` and `P`. A synchronous submission refusal exits before retirement. The source keeps its existing inventory, snapshot and ticker. The caller sees the refusal and can retry after correcting the cause. SQL loader insertions take the same target monitor only for cache publication, so a reader that sees an early commit cannot install a second cold owner during this handoff. An insertion also rejects a retained owner that has already retired. Queries, menu construction and ticker changes occur outside this monitor. [Controller][controller] [Chunk cache][chunk]
+
+On acceptance, the destination becomes visible immediately, even while the writer is busy. There is no wait for SQL. This narrow ordering does not reserve both endpoints against creation, removal, eviction or stale database reads. It cannot prove that a cache miss means the stored target is empty, order writes in independent queues, or recover an accepted write that fails later. The proposed operation above is still required for those guarantees.
 
 Ordinary load recovery holds use an exact attempt map alongside the existing universal/migration holds. Pure cache installation and failure cleanup use `P`; menu code remains outside it. An obsolete attempt cannot remove a successor's attempt hold or install its snapshot. Read callbacks recheck owner identity at actual delivery. List requests capture immutable request membership at submission but deliver a separate mutable result list. Obsolete request-load results clear their loading bookkeeping through the not-found callback. [Controller][controller] [Compatibility helpers][helpers]
 
-Successful ordinary-to-universal conversion has a separate compatibility result: the generic load callback captures the exact converted universal owner and verifies that same cached UUID owner and source location at delivery. It does not resolve a replacement by location. A typed ordinary callback receives not-found after conversion retires its requested ordinary owner. The legacy execute-after-load helper uses the generic route so a successful conversion still executes its callback. These checks establish neither complete menu initialization readiness nor endpoint reservations. The rejected-parent publication witness remains unresolved. [Controller][controller] [Compatibility helpers][helpers]
+Successful ordinary-to-universal conversion has a separate compatibility result: the generic load callback captures the exact converted universal owner and verifies that same cached UUID owner and source location at delivery. It does not resolve a replacement by location. A typed ordinary callback receives not-found after conversion retires its requested ordinary owner. The legacy execute-after-load helper uses the generic route so a successful conversion still executes its callback. These checks establish neither complete menu initialization readiness nor endpoint reservations. [Controller][controller] [Compatibility helpers][helpers]
 
 ## Delivery and caller migration
 
@@ -97,6 +101,7 @@ Acceptance requires deterministic predecessor/admission races, persisted occupie
 [sql]: ../src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlCommonAdapter.java
 [receipt]: ../src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/task/BlockRecordWriteReceipt.java
 [container]: ../src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ASlimefunDataContainer.java
+[chunk]: ../src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/SlimefunChunkData.java
 [ordinary-owner]: ../src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/SlimefunBlockData.java
 [helpers]: ../src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/util/StorageCacheUtils.java
 [menus]: ../src/main/java/me/mrCookieSlime/Slimefun/api/inventory/BlockMenuPreset.java
