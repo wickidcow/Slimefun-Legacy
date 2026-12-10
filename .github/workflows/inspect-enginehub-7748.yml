@@ -1,0 +1,33 @@
+name: Inspect EngineHub 7748 for the isolated 26.4 runtime probe
+on:
+  push:
+    branches: ['exp/v84-inspect-7748-16c7820a']
+permissions:
+  contents: read
+jobs:
+  provider:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Inspect the official build without executing or redistributing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --proto '=https' --proto-redir '=https' --max-time 75 --retry 2 -o provider.jar 'https://ci.enginehub.org/repository/download/bt10/30836%3Aid/worldedit-bukkit-7.4.7-SNAPSHOT-dist.jar?branch=version%2F7.4.x&guest=1'
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile, re
+          p = pathlib.Path('provider.jar')
+          print(p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
+          with zipfile.ZipFile(p) as jar:
+              if not (7_000_000 < p.stat().st_size < 9_000_000) or jar.testzip() or jar.namelist().count('plugin.yml') != 1:
+                  raise SystemExit('Invalid provider archive')
+              d = jar.read('plugin.yml').decode()
+              fields = [x for x in d.splitlines() if x.startswith(('name:', 'main:', 'version:', 'api-version:'))]
+              for item in fields:
+                  print('descriptor', repr(item)[:180])
+              for line in jar.read('META-INF/MANIFEST.MF').decode().splitlines()[:15]:
+                  print('manifest', repr(line)[:150])
+              if 'com/sk89q/worldedit/bukkit/WorldEditPlugin.class' not in jar.namelist() or 'WorldEdit' not in d or '1eb4453' not in d:
+                  raise SystemExit('Build identity requires inspection')
+          PY
