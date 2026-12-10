@@ -1,0 +1,96 @@
+name: Check current Paper, Purpur and Folia 26.4 releases
+on:
+  push:
+    branches: ['exp/v84-check-264-trio-20261210']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    timeout-minutes: 12
+    steps:
+      - name: Check official server indexes, metadata and download digests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir results
+          cd results
+          python3 - <<'PY'
+          from pathlib import Path
+          from datetime import datetime, timezone
+          import hashlib, json, concurrent.futures, zipfile, subprocess
+          fill = "https://fill.papermc.io/v3/projects/"
+          purpur = "https://api.purpurmc.org/v2/purpur"
+          def fetch(label, url, absent=False):
+              body = Path(label + ".json")
+              args = ["curl", "--silent", "--show-error", "--connect-timeout", "15", "--max-time", "75",
+                      "--retry", "3", "--retry-delay", "3", "--location", "--proto", "=https",
+                      "-H", "User-Agent: Slimefun-Legacy-Validation/1.0 (https://github.com/wickidcow/Slimefun-Legacy)",
+                      "-o", str(body), "-w", "%{http_code}", url]
+              status = subprocess.check_output(args, text=True)
+              print(label, status, url, flush=True)
+              if status == "404" and absent:
+                  return None
+              if status != "200":
+                  raise ValueError(f"{label} status {status}")
+              return json.loads(body.read_bytes())
+          def check(name):
+              project = fetch(name + "-project", purpur if name=="purpur" else fill+name)
+              listing = fetch(name+"-264", purpur+"/26.4" if name=="purpur" else fill+name+"/versions/26.4/builds", True)
+              if listing is None:
+                  if "26.4" in str(project['versions']):
+                      raise ValueError("Missing builds for a listed version")
+                  return {"project":name,"version":"26.4","available":False,"reason":"absent in both indexes"}
+              if name=="purpur":
+                  assert listing["version"]=="26.4" and listing['project']=="purpur"
+                  n=int(listing["builds"]["latest"])
+                  assert n==max(map(int,listing["builds"]["all"]))
+                  meta=fetch("purpur-264-latest",purpur+"/26.4/"+str(n))
+                  assert int(meta["build"])==n and meta["version"]=="26.4" and meta["result"]=="SUCCESS"
+                  url=purpur+f"/26.4/{n}/download"
+                  channel='unclassified'
+                  stable=None
+              else:
+                  assert isinstance(listing,list) and listing
+                  meta=max(listing,key=lambda d:d["id"])
+                  n=meta["id"]
+                  channel=meta["channel"]
+                  stable=max((x["id"] for x in listing if x["channel"]=="STABLE"), default=None)
+                  f=meta["downloads"]["server:default"]
+                  url=f["url"]
+                  assert url=="https://fill-data.papermc.io/v1/objects/"+f["checksums"]["sha256"]+f"/{name}-26.4-{n}.jar"
+              path=Path(name+".jar")
+              subprocess.run(["curl","--fail","--location","--silent","--show-error","--retry","3","--proto","=https",
+                              "--connect-timeout","15","--max-time","180","--max-filesize","200000000","-o",str(path),
+                              "-H","User-Agent: Slimefun-Legacy-Validation/1.0 (https://github.com/wickidcow/Slimefun-Legacy)",url],check=True)
+              assert zipfile.is_zipfile(path)
+              raw=path.read_bytes()
+              digest=hashlib.sha256(raw).hexdigest()
+              if name=="purpur":
+                  assert hashlib.md5(raw).hexdigest()==meta['md5'].lower()
+                  if meta.get('sha256'):
+                      assert digest==meta['sha256'].lower()
+              else:
+                  assert len(raw)==f["size"] and digest==f["checksums"]["sha256"]
+              return dict(project=name,version="26.4",available=True,latest=n,channel=channel,stable=stable,
+                          url=url,bytes=len(raw),sha256=digest)
+          records=[]
+          with concurrent.futures.ThreadPoolExecutor(3) as executor:
+              jobs={p:executor.submit(check,p) for p in ("paper","purpur","folia")}
+              for p,job in jobs.items():
+                  try: row=job.result()
+                  except Exception as ex:
+                      row={"project":p,"error":str(ex)}
+                  records.append(row)
+                  print(json.dumps(row),flush=True)
+          Path("summary.json").write_text(json.dumps({"checked":datetime.now(timezone.utc).isoformat(),"results":records},indent=2))
+          if any("error" in item for item in records):
+              raise SystemExit("One or more inputs remain unverified")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: official-264-servers
+          path: results/*.json
+          if-no-files-found: error
