@@ -1,0 +1,98 @@
+name: Compare operator force-loading during native shutdown for 695
+on:
+  push:
+    branches: ['exp/v84-poi695-force-pairs-20261210']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: paper-26.3-273
+            sha: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - server: purpur-26.4-2663
+            sha: f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      SERVER: ${{ matrix.server }}
+      DIGEST: ${{ matrix.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Verify diagnostic-only changes, then build directly from the pinned parent
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 0dadce21ed42d070f216104f4102c5e9412ef8e5
+          diff -u <(printf '%s\n' .github/workflows/poi695-external-force.yml scripts/diagnostics/poi695/{OperatorControl.java,compare.py,test_compare.py}) <(git diff --name-only HEAD^ HEAD)
+          git archive HEAD scripts/diagnostics/poi695 | tar -x -C "$RUNNER_TEMP"
+          git switch --detach HEAD^
+          export PYTHONPATH=scripts/runtime/beacon_policy
+          for option in '' '-O'; do
+            python3 -B $option -m unittest discover -s "$RUNNER_TEMP/scripts/diagnostics/poi695" -p 'test_*.py' -v
+          done
+      - name: Confirm exact source and core guards
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0dadce21ed42d070f216104f4102c5e9412ef8e5
+          test "$(git rev-parse HEAD^{tree})" = 257932a29503fb70c0156cd438692c3433be3927
+          python3 -B scripts/verify_resonance_beacon_spacing.py .
+          python3 -B scripts/verify_resonance_beacon_functionality.py .
+          python3 -B scripts/verify_resonance_beacon_effect_recovery.py .
+          python3 -B scripts/verify_folia_phase1.py .
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+          python3 -O -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/tickets.log -- ./gradlew test --tests '*CuriosChunkTicketTest' --tests '*Beacon*' --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun.jar > candidate/core.sha256
+
+      - name: Run paired copies of a single stopped world, with and without Slimefun
+        run: |
+          set -euo pipefail
+          export CORE="$(sha256sum candidate/Slimefun.jar | cut -d' ' -f1)"
+          source scripts/runtime_download.sh
+          url="https://fill-data.papermc.io/v1/objects/$DIGEST/$SERVER.jar"
+          if [[ "$SERVER" == purpur-* ]]; then url="https://api.purpurmc.org/v2/purpur/26.4/2663/download"; fi
+          runtime_download "$url" candidate/server.jar
+          echo "$DIGEST  candidate/server.jar" >> candidate/core.sha256
+          sha256sum --check --strict candidate/core.sha256
+          export PYTHONPATH=scripts/runtime/beacon_policy
+          python3 -B "$RUNNER_TEMP/scripts/diagnostics/poi695/compare.py" "$SERVER" "$RUNNER_TEMP/poi-control"
+          sha256sum --check --strict candidate/core.sha256
+          jq -e '.passed and (.arms|length == 4) and all(.arms[]; .passed and (.phases|length == 4) and all(.phases[]; .passed))' "$RUNNER_TEMP/poi-control/evidence/result.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: poi695-${{ matrix.server }}
+          if-no-files-found: error
+          retention-days: 5
+          path: |
+            candidate/core.sha256
+            candidate/source.txt
+            ${{ runner.temp }}/poi-control/evidence/*.log
+            ${{ runner.temp }}/poi-control/evidence/result.json
