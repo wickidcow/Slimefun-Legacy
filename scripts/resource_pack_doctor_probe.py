@@ -106,9 +106,13 @@ def require_phase_proof(proof_text: str, action: str) -> str:
     return lines[0]
 
 
-def read_quickshop_snapshot(proof: Path, phase: str) -> dict:
+SHOP_NUMERIC_BOOTS = (("prepare", "preview", "checkpoint"), ("active", "resume"), ("restart", "idempotent"))
+SHOP_NUMERIC_PHASES = tuple(phase for boot in SHOP_NUMERIC_BOOTS for phase in boot)
+
+
+def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False) -> dict:
     """Validate every physical slot and the observed database and runtime identities."""
-    if phase not in ("prepare", "restart"):
+    if phase not in (SHOP_NUMERIC_PHASES if numeric else ("prepare", "restart")):
         raise ValueError("Invalid QuickShop phase")
 
     def unique_fields(pairs):
@@ -117,7 +121,8 @@ def read_quickshop_snapshot(proof: Path, phase: str) -> dict:
             raise ValueError("Duplicate QuickShop field")
         return fields
 
-    path = proof / f"quickshop-db-{phase}.json"
+    prefix = "quickshop-numeric-" if numeric else "quickshop-db-"
+    path = proof / (prefix + phase + ".json")
     if not path.is_file() or path.is_symlink():
         raise RuntimeError("Missing QuickShop snapshot for " + phase)
     try:
@@ -127,7 +132,10 @@ def read_quickshop_snapshot(proof: Path, phase: str) -> dict:
     ids = {"loaded_id", "sql_id"}
     if phase == "prepare":
         ids.add("registered_id")
-    if (not isinstance(data, dict) or set(data) != ids | {"phase", "slots", "total_items"}
+    fields = ids | {"phase", "slots", "total_items"}
+    if numeric:
+        fields.add("numeric")
+    if (not isinstance(data, dict) or set(data) != fields
             or data["phase"] != phase
             or any(type(data[key]) is not int or not 0 < data[key] < 2**63 for key in ids)
             or any(data[key] != data["sql_id"] for key in ids)):
@@ -150,7 +158,45 @@ def read_quickshop_snapshot(proof: Path, phase: str) -> dict:
             hashes.add(digest)
         elif digest:
             raise RuntimeError(f"Unexpected QuickShop stack at {index} for {phase}")
+    if numeric:
+        control = data["numeric"]
+        counts = {"control_before_images", "managed_deferrals", "steel_candidates", "repairs"}
+        active = phase not in SHOP_NUMERIC_BOOTS[0]
+        if (not isinstance(control, dict) or set(control) != counts | {"control_sha256"}
+                or any(type(control[k]) is not int or control[k] < 0 for k in counts)
+                or not isinstance(control["control_sha256"], str)
+                or not re.fullmatch("[0-9a-f]{64}", control["control_sha256"])
+                or (control["control_sha256"] != slots[0]["sha256"]) != active
+                or control["control_before_images"] != int(active)
+                or (control["managed_deferrals"] > 0) != (phase != "prepare")
+                or (phase == "preview" and not control["steel_candidates"])
+                or (phase != "active" and control["repairs"])):
+            raise RuntimeError("Invalid QuickShop numeric control for " + phase)
     return data
+
+
+def require_quickshop_numeric(proof: Path, captured: dict) -> None:
+    """Re-open the seven distinct, immutable snapshots after the final clean stop."""
+    if tuple(captured) != SHOP_NUMERIC_PHASES:
+        raise RuntimeError("Missing or out-of-order QuickShop numeric observations")
+    prepared = captured["prepare"]
+    for phase, original in captured.items():
+        data = read_quickshop_snapshot(proof, phase, numeric=True)
+        if (data != original or data["sql_id"] != prepared["registered_id"]
+                or data["slots"] != prepared["slots"]):
+            raise RuntimeError("Changed QuickShop stock, identity or observation for " + phase)
+        if (phase not in SHOP_NUMERIC_BOOTS[0] and
+                data["numeric"]["control_sha256"] != captured["active"]["numeric"]["control_sha256"]):
+            raise RuntimeError("QuickShop control changed after its first refresh")
+
+
+def require_quickshop_sql(proof: Path) -> None:
+    observation = proof / "quickshop-db-observed.txt"
+    if not observation.is_file() or observation.is_symlink() or observation.read_text(encoding="utf-8") != (
+            "synthetic-only=true;isolated-sql-row=true;shop-loaded=true;"
+            "native-sale-bytes-identical=true;stock-count-preserved=true;"
+            "stock-metadata-identical=true;real-owner-uuid-stable=true;price-stable=true\\n"):
+        raise RuntimeError("Disposable persisted QuickShop SQL observation is malformed")
 
 
 def require_quickshop_restart(proof: Path, prepared: dict) -> None:
@@ -349,7 +395,14 @@ def main() -> None:
                         help="Verified official QuickShop-Hikari binary in disposable server")
     parser.add_argument("--quickshop-api-only", action="store_true",
                         help="Two-boot Hikari API, synthetic shop row and physical stock check")
+    parser.add_argument("--quickshop-numeric-only", action="store_true",
+                        help="Three-boot Hikari stock deferral and unowned chest numeric refresh")
     args = parser.parse_args()
+    if args.quickshop_numeric_only and (not args.quickshop_jar or args.quickshop_api_only or args.expect_folia
+                                        or args.protocol_module or args.verify_paxel_player
+                                        or args.fresh_model_defaults_only or args.numeric_refresh_only):
+        parser.error("--quickshop-numeric-only requires --quickshop-jar and its own disposable Paper runtime")
+    numeric_mode = args.numeric_refresh_only or args.quickshop_numeric_only
     if args.fresh_model_defaults_only and (args.numeric_refresh_only or args.expect_folia
                                             or args.protocol_module or args.verify_paxel_player
                                             or args.quickshop_jar or args.quickshop_api_only):
@@ -409,11 +462,11 @@ def main() -> None:
     if not args.fresh_model_defaults_only:
         (root / "plugins/Slimefun/config.yml").write_text(
             "options:\n  auto-update: false\nstability:\n  item-doctor:\n    enabled: false\n", encoding="utf-8")
-        if args.numeric_refresh_only:
+        if numeric_mode:
             (root / "plugins/Slimefun/configSFLAddons.yml").write_text(
                 "resource-pack:\n  enabled: false\n  ownership-mode: external\n", encoding="utf-8")
         (root / "plugins/Slimefun/item-models.yml").write_text(
-            "STEEL_INGOT: 0\nSLIMEFUN_GUIDE: 0\nBRONZE_INGOT: 99123\n" if args.numeric_refresh_only
+            "STEEL_INGOT: 0\nSLIMEFUN_GUIDE: 0\nBRONZE_INGOT: 99123\n" if numeric_mode
             else "STEEL_INGOT: 2200080\nSLIMEFUN_GUIDE: 2200001\n", encoding="utf-8")
     classes = root / "probe-classes"
     classes.mkdir()
@@ -491,7 +544,8 @@ def main() -> None:
             raise RuntimeError(f"Server exited with {process.returncode}")
         output = Path(log.name).read_text()
         require_completed_probe_log(
-            output, log.name, strict=args.numeric_refresh_only or args.fresh_model_defaults_only)
+            output, log.name, strict=args.numeric_refresh_only or args.quickshop_numeric_only
+            or args.fresh_model_defaults_only)
 
     try:
         if args.fresh_model_defaults_only:
@@ -547,7 +601,7 @@ def main() -> None:
             (root / "PASS.txt").write_text("Native fresh model defaults and restart/upgrade protection PASS\n",
                                           encoding="utf-8")
             return
-        if args.numeric_refresh_only:
+        if numeric_mode:
             def sweep(process, number, action):
                 path = root / f"console-{number}.log"
                 prior = path.read_text().count("Resource-pack Doctor pass:")
@@ -562,6 +616,44 @@ def main() -> None:
                      process, path, timeout=180)
                 if "Resource-pack Doctor pass:" not in path.read_text():
                     sweep(process, number, "resume")
+
+            if args.quickshop_numeric_only:
+                captured = {}
+                for number, phases in enumerate(SHOP_NUMERIC_BOOTS, start=1):
+                    process, log = boot(number)
+                    if number > 1:
+                        await_refresh(process, number)
+                    for phase in phases:
+                        if phase == "preview":
+                            sweep(process, number, "refresh scan")
+                        elif phase == "checkpoint":
+                            command(process, "sf doctor resource-pack refresh confirm")
+                            path = root / "console-1.log"
+                            wait(lambda: "numeric model mappings." in path.read_text(), process, path)
+                        elif phase in ("resume", "idempotent"):
+                            sweep(process, number, "resume")
+                        action = "quickshop-numeric-" + phase
+                        if (proof / (action + ".json")).exists():
+                            raise RuntimeError("Unexpected prior QuickShop numeric snapshot for " + phase)
+                        (proof / "quickshop-db-observed.txt").unlink(missing_ok=True)
+                        probe(process, number, action)
+                        require_quickshop_sql(proof)
+                        captured[phase] = read_quickshop_snapshot(proof, phase, numeric=True)
+                    stop(process, log)
+                require_quickshop_numeric(proof, captured)
+                evidence = {
+                    "result": "PASS", "mode": "quickshop-numeric-deferral", "boots": len(SHOP_NUMERIC_BOOTS),
+                    "scope": "Synthetic single selling shop, stock deferral and plain control only. No trades.",
+                    "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
+                    "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
+                    "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
+                    "phases": captured,
+                }
+                (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+                result = "PASS: managed Hikari stock deferred, unowned control refreshed once across three boots."
+                (root / "PASS.txt").write_text(result + "\n", encoding="utf-8")
+                print(result, flush=True)
+                return
 
             process, log = boot(1)
             probe(process, 1, "numeric-seed")
@@ -648,12 +740,7 @@ def main() -> None:
                     raise RuntimeError("Unexpected prior QuickShop snapshot for " + phase)
                 (proof / "quickshop-db-observed.txt").unlink(missing_ok=True)
                 probe(process, boot_number, stage)
-                sql_observation = proof / "quickshop-db-observed.txt"
-                if sql_observation.read_text(encoding="utf-8") != (
-                        "synthetic-only=true;isolated-sql-row=true;shop-loaded=true;"
-                        "native-sale-bytes-identical=true;stock-count-preserved=true;"
-                        "stock-metadata-identical=true;real-owner-uuid-stable=true;price-stable=true\\n"):
-                    raise RuntimeError("Disposable persisted QuickShop SQL observation is malformed")
+                require_quickshop_sql(proof)
                 stop(process, log)
                 if boot_number == 1:
                     prepared = read_quickshop_snapshot(proof, "prepare")

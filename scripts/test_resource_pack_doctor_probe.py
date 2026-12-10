@@ -17,6 +17,8 @@ from scripts.resource_pack_doctor_probe import (
     require_completed_probe_log,
     require_phase_proof,
     read_quickshop_snapshot,
+    require_quickshop_numeric,
+    require_quickshop_sql,
     require_quickshop_restart,
     require_identity_timing,
     wait_for_native_probe,
@@ -163,6 +165,91 @@ class QuickShopSnapshotTest(unittest.TestCase):
                 require_quickshop_restart(self.proof, self.prepared)
 
 
+class QuickShopNumericTest(unittest.TestCase):
+    phases = ("prepare", "preview", "checkpoint", "active", "resume", "restart", "idempotent")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.proof = Path(temporary.name)
+        self.captured = {}
+        for phase in self.phases:
+            self.write(phase, self.snapshot(phase))
+
+    def snapshot(self, phase):
+        data = QuickShopSnapshotTest.snapshot(phase)
+        active = phase in ("active", "resume", "restart", "idempotent")
+        data["numeric"] = {
+            "control_sha256": "b" * 64 if active else data["slots"][0]["sha256"],
+            "control_before_images": int(active),
+            "managed_deferrals": int(phase != "prepare"),
+            "steel_candidates": int(phase in ("preview", "checkpoint", "active")),
+            "repairs": int(phase == "active"),
+        }
+        return data
+
+    def write(self, phase, data):
+        (self.proof / f"quickshop-numeric-{phase}.json").write_text(json.dumps(data))
+        self.captured[phase] = data
+
+    def test_requires_all_seven_fresh_sql_snapshots_across_three_boots(self):
+        require_quickshop_numeric(self.proof, self.captured)
+        for phase in self.phases:
+            (self.proof / f"quickshop-numeric-{phase}.json").unlink()
+            with self.subTest(phase=phase), self.assertRaises(RuntimeError):
+                require_quickshop_numeric(self.proof, self.captured)
+            self.write(phase, self.snapshot(phase))
+        with self.assertRaises(RuntimeError):
+            require_quickshop_numeric(self.proof, dict(reversed(list(self.captured.items()))))
+        with self.assertRaises(RuntimeError):
+            require_quickshop_sql(self.proof)
+
+    def test_unvisited_owner_missing_control_duplicate_journal_or_repeat_repair_fail(self):
+        for phase, field, value in (
+            ("preview", "managed_deferrals", 0), ("preview", "steel_candidates", 0),
+            ("checkpoint", "control_before_images", 1), ("checkpoint", "control_sha256", "b" * 64),
+            ("active", "control_sha256", self.captured["prepare"]["slots"][0]["sha256"]),
+            ("active", "managed_deferrals", 0), ("active", "control_before_images", 0),
+            ("resume", "managed_deferrals", True), ("resume", "repairs", 1),
+            ("restart", "control_before_images", 2), ("restart", "control_sha256", "c" * 64),
+            ("idempotent", "repairs", 1), ("idempotent", "managed_deferrals", 0),
+        ):
+            changed = self.snapshot(phase)
+            changed["numeric"][field] = value
+            self.write(phase, changed)
+            with self.subTest(phase=phase, field=field, value=value), self.assertRaises(RuntimeError):
+                require_quickshop_numeric(self.proof, self.captured)
+            self.write(phase, self.snapshot(phase))
+
+    def test_each_sweep_must_keep_original_identity_and_every_item_byte(self):
+        for phase in self.phases[1:]:
+            for mode in ("sql", "stock"):
+                changed = self.snapshot(phase)
+                if mode == "sql":
+                    changed.update(sql_id=82, loaded_id=82)
+                else:
+                    changed["slots"][26]["sha256"] = "c" * 64
+                self.write(phase, changed)
+                with self.subTest(phase=phase, mode=mode), self.assertRaises(RuntimeError):
+                    require_quickshop_numeric(self.proof, self.captured)
+                self.write(phase, self.snapshot(phase))
+
+    def test_quickshop_numeric_requires_its_own_paper_fixture_before_setup(self):
+        import contextlib
+        import io
+        from scripts.resource_pack_doctor_probe import main
+        args = ["probe", "--core", "unused.jar", "--java-home", "unused", "--server-jar", "unused.jar",
+                "--work-dir", "unused-world", "--quickshop-numeric-only"]
+        for conflict in (None, "--numeric-refresh-only", "--quickshop-api-only", "--fresh-model-defaults-only",
+                         "--expect-folia", "--verify-paxel-player"):
+            flags = [] if conflict is None else ["--quickshop-jar", "unused.jar", conflict]
+            with self.subTest(flag=conflict), patch("sys.argv", args + flags), patch("pathlib.Path.mkdir") as mkdir:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                    main()
+                self.assertEqual(2, caught.exception.code)
+                mkdir.assert_not_called()
+
+
 class CompletedBootLogTest(unittest.TestCase):
     clean = (
         '[14:28:11 INFO]: Done (12.0s)! For help, type "help"\n'
@@ -263,7 +350,7 @@ class CompletedProbeLogTest(unittest.TestCase):
                 with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
                     require_completed_probe_log(output, mode, strict=True)
 
-    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0):
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False):
         """Execute the real nested stop body with a controlled, non-JVM process."""
         import ast
         from types import SimpleNamespace
@@ -278,7 +365,8 @@ class CompletedProbeLogTest(unittest.TestCase):
         namespace = {
             "Path": Path,
             "command": command,
-            "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh),
+            "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh,
+                                    quickshop_numeric_only=shop_numeric),
             "require_completed_probe_log": require_completed_probe_log,
         }
         exec(compile(function, probe.__file__, "exec"), namespace)
@@ -324,6 +412,10 @@ class CompletedProbeLogTest(unittest.TestCase):
     def test_actual_stop_keeps_nonzero_exit_refusal(self):
         with self.assertRaisesRegex(RuntimeError, "Server exited with 137"):
             self.run_actual_stop(False, False, "", exit_code=137)
+
+    def test_numeric_shop_rejects_shutdown_errors(self):
+        with self.assertRaisesRegex(RuntimeError, "completed-log"):
+            self.run_actual_stop(False, False, self.deliberate_policy_error, shop_numeric=True)
 
 
 class NativeProbeCompletionTest(unittest.TestCase):
