@@ -16,6 +16,8 @@ from scripts.resource_pack_doctor_probe import (
     require_clean_completed_log,
     require_completed_probe_log,
     require_phase_proof,
+    read_quickshop_snapshot,
+    require_quickshop_restart,
     require_identity_timing,
     wait_for_native_probe,
     wait_for_player_probe,
@@ -76,6 +78,89 @@ class DisposableFlatWorldTest(unittest.TestCase):
                         self.assertIn("STEEL_INGOT: 0\n", (work / "plugins/Slimefun/item-models.yml").read_text())
                     if "--fresh-model-defaults-only" in flags:
                         self.assertEqual([], list((work / "plugins/Slimefun").iterdir()))
+
+
+class QuickShopSnapshotTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.proof = Path(temporary.name)
+        self.prepare = self.proof / "quickshop-db-prepare.json"
+        self.restart = self.proof / "quickshop-db-restart.json"
+        self.prepare.write_text(json.dumps(self.snapshot("prepare")))
+        self.restart.write_text(json.dumps(self.snapshot("restart")))
+        self.prepared = read_quickshop_snapshot(self.proof, "prepare")
+
+    @staticmethod
+    def snapshot(phase):
+        slots = [{"amount": 0, "sha256": ""} for _ in range(27)]
+        for index, amount in ((0, 23), (8, 7), (13, 11), (18, 5), (26, 13)):
+            slots[index] = {"amount": amount, "sha256": f"{index + 1:064x}"}
+        result = {"phase": phase, "sql_id": 53, "loaded_id": 53, "total_items": 59, "slots": slots}
+        if phase == "prepare":
+            result["registered_id"] = 53
+        return result
+
+    def test_all_slots_and_original_registration_survive_two_distinct_boots(self):
+        require_quickshop_restart(self.proof, self.prepared)
+        for path in (self.prepare, self.restart):
+            original = path.read_bytes()
+            path.unlink()
+            with self.subTest(missing=path.name), self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+            path.write_bytes(original)
+
+    def test_changed_database_and_runtime_ids_cannot_agree_on_a_different_row(self):
+        for changed in ({"loaded_id": 54}, {"sql_id": 54}, {"loaded_id": 54, "sql_id": 54},
+                        {"sql_id": True, "loaded_id": 1}, {"sql_id": 0, "loaded_id": 0},
+                        {"phase": "prepare"}, {"registered_id": 53}):
+            self.restart.write_text(json.dumps(self.snapshot("restart") | changed))
+            with self.subTest(changed=changed), self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+        self.prepare.write_text(json.dumps(self.snapshot("prepare") | {"registered_id": 99}))
+        with self.assertRaises(RuntimeError):
+            read_quickshop_snapshot(self.proof, "prepare")
+
+    def test_duplicates_missing_slots_and_incorrect_totals_rejected_on_each_boot(self):
+        for phase, path in (("prepare", self.prepare), ("restart", self.restart)):
+            for change in (
+                lambda s: s["slots"].pop(1),
+                lambda s: s["slots"].__setitem__(1, s["slots"][0]),
+                lambda s: s["slots"][13].update(sha256=s["slots"][8]["sha256"]),
+                lambda s: s["slots"][26].update(amount=12),
+                lambda s: s["slots"][9].update(sha256="a" * 64),
+                lambda s: s["slots"][7].update(amount=False),
+                lambda s: s["slots"][18].update(sha256="bad"),
+                lambda s: s.update(total_items=58),
+            ):
+                changed = self.snapshot(phase)
+                change(changed)
+                path.write_text(json.dumps(changed))
+                with self.subTest(phase=phase, line=change.__code__.co_firstlineno), self.assertRaises(RuntimeError):
+                    read_quickshop_snapshot(self.proof, phase)
+
+    def test_metadata_swap_and_unrelated_item_change_preserve_counts_but_must_fail(self):
+        swapped = self.snapshot("restart")
+        a, b = swapped["slots"][8], swapped["slots"][13]
+        a["sha256"], b["sha256"] = b["sha256"], a["sha256"]
+        unrelated = self.snapshot("restart")
+        unrelated["slots"][26]["sha256"] = "b" * 64
+        for changed in (swapped, unrelated):
+            self.restart.write_text(json.dumps(changed))
+            with self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
+
+    def test_preparation_receipt_cannot_be_replaced_or_replayed(self):
+        altered = self.snapshot("prepare")
+        altered["slots"][0]["sha256"] = "c" * 64
+        self.prepare.write_text(json.dumps(altered))
+        with self.assertRaises(RuntimeError):
+            require_quickshop_restart(self.proof, self.prepared)
+        self.prepare.write_text(json.dumps(self.prepared))
+        for value in ("{", json.dumps(self.prepared), '{"sql_id": 9,' + json.dumps(self.snapshot("restart"))[1:]):
+            self.restart.write_text(value)
+            with self.assertRaises(RuntimeError):
+                require_quickshop_restart(self.proof, self.prepared)
 
 
 class CompletedBootLogTest(unittest.TestCase):

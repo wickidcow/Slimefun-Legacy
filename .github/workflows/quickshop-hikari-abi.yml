@@ -148,4 +148,6 @@ jobs:
             ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/*.pass
             ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-matcher-observed.txt
             ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-prospective-observed.txt
+            ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-db-observed.txt
+            ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-db-*.json
           if-no-files-found: warn

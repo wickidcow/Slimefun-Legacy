@@ -106,6 +106,61 @@ def require_phase_proof(proof_text: str, action: str) -> str:
     return lines[0]
 
 
+def read_quickshop_snapshot(proof: Path, phase: str) -> dict:
+    """Validate every physical slot and the observed database and runtime identities."""
+    if phase not in ("prepare", "restart"):
+        raise ValueError("Invalid QuickShop phase")
+
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError("Duplicate QuickShop field")
+        return fields
+
+    path = proof / f"quickshop-db-{phase}.json"
+    if not path.is_file() or path.is_symlink():
+        raise RuntimeError("Missing QuickShop snapshot for " + phase)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    except (OSError, ValueError) as error:
+        raise RuntimeError("Unreadable QuickShop snapshot for " + phase) from error
+    ids = {"loaded_id", "sql_id"}
+    if phase == "prepare":
+        ids.add("registered_id")
+    if (not isinstance(data, dict) or set(data) != ids | {"phase", "slots", "total_items"}
+            or data["phase"] != phase
+            or any(type(data[key]) is not int or not 0 < data[key] < 2**63 for key in ids)
+            or any(data[key] != data["sql_id"] for key in ids)):
+        raise RuntimeError("Inconsistent QuickShop identity for " + phase)
+    expected = {0: 23, 8: 7, 13: 11, 18: 5, 26: 13}
+    slots = data["slots"]
+    if (not isinstance(slots, list) or len(slots) != 27 or type(data["total_items"]) is not int
+            or data["total_items"] != sum(expected.values())):
+        raise RuntimeError("Incorrect QuickShop inventory size or count for " + phase)
+    hashes = set()
+    for index, slot in enumerate(slots):
+        if (not isinstance(slot, dict) or set(slot) != {"amount", "sha256"}
+                or type(slot["amount"]) is not int or slot["amount"] != expected.get(index, 0)
+                or not isinstance(slot["sha256"], str)):
+            raise RuntimeError(f"Incorrect QuickShop slot {index} for {phase}")
+        digest = slot["sha256"]
+        if index in expected:
+            if not re.fullmatch("[0-9a-f]{64}", digest) or digest in hashes:
+                raise RuntimeError(f"Invalid or duplicate QuickShop stack at {index} for {phase}")
+            hashes.add(digest)
+        elif digest:
+            raise RuntimeError(f"Unexpected QuickShop stack at {index} for {phase}")
+    return data
+
+
+def require_quickshop_restart(proof: Path, prepared: dict) -> None:
+    if read_quickshop_snapshot(proof, "prepare") != prepared:
+        raise RuntimeError("First QuickShop snapshot changed during restart")
+    restarted = read_quickshop_snapshot(proof, "restart")
+    if restarted["sql_id"] != prepared["registered_id"] or restarted["slots"] != prepared["slots"]:
+        raise RuntimeError("QuickShop identity or stock changed across JVMs")
+
+
 def require_identity_timing(path: Path, action: str) -> dict:
     """Require complete measured work in addition to the terminal phase proof."""
     try:
@@ -293,7 +348,7 @@ def main() -> None:
     parser.add_argument("--quickshop-jar", type=Path,
                         help="Verified official QuickShop-Hikari binary in disposable server")
     parser.add_argument("--quickshop-api-only", action="store_true",
-                        help="Two-boot read-only real QuickShop-Hikari public API activation check")
+                        help="Two-boot Hikari API, synthetic shop row and physical stock check")
     args = parser.parse_args()
     if args.fresh_model_defaults_only and (args.numeric_refresh_only or args.expect_folia
                                             or args.protocol_module or args.verify_paxel_player
@@ -551,7 +606,7 @@ def main() -> None:
             print(json.dumps(evidence, indent=2), flush=True)
             return
         if args.quickshop_api_only:
-            # This entire server and its QuickShop local H2 store were created in
+            # This entire server and its QuickShop local store were created in
             # a new disposable work directory. Native in-memory projection
             # is read-only; a separate synthetic persisted row test writes
             # ONLY to this throwaway database, never a production server.
@@ -587,7 +642,10 @@ def main() -> None:
                 # First boot persists a synthetic shop in this disposable
                 # database; second boot must reopen it and conserve the
                 # exact legacy item, stock, owner and price from actual SQL.
-                stage = "quickshop-db-prepare" if boot_number == 1 else "quickshop-db-restart"
+                phase = "prepare" if boot_number == 1 else "restart"
+                stage = "quickshop-db-" + phase
+                if (proof / (stage + ".json")).exists():
+                    raise RuntimeError("Unexpected prior QuickShop snapshot for " + phase)
                 (proof / "quickshop-db-observed.txt").unlink(missing_ok=True)
                 probe(process, boot_number, stage)
                 sql_observation = proof / "quickshop-db-observed.txt"
@@ -597,6 +655,10 @@ def main() -> None:
                         "stock-metadata-identical=true;real-owner-uuid-stable=true;price-stable=true\\n"):
                     raise RuntimeError("Disposable persisted QuickShop SQL observation is malformed")
                 stop(process, log)
+                if boot_number == 1:
+                    prepared = read_quickshop_snapshot(proof, "prepare")
+                else:
+                    require_quickshop_restart(proof, prepared)
             if projection_receipts[0] != projection_receipts[1]:
                 raise RuntimeError("QuickShop in-memory save projection changed across JVM boots")
             if matcher_receipts[0] != matcher_receipts[1]:
@@ -604,8 +666,9 @@ def main() -> None:
             result = ("Native QuickShop-Hikari public API and matcher activation PASS\\n"
                       "synthetic matcher observation (NOT repair authorization): "
                       + matcher_receipts[0]
+                      + f"stable synthetic shop ID {prepared['registered_id']}, "
+                      + f"{prepared['total_items']} items in {len(prepared['slots'])} checked slots after restart\n"
                       + "quickshop SHA-256: "
-                      "quickshop SHA-256: "
                       + hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest()
                       + "\\ncore SHA-256: " + hashlib.sha256(core.read_bytes()).hexdigest()
                       + "\\nserver SHA-256: " + hashlib.sha256((root / "server.jar").read_bytes()).hexdigest()
