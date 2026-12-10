@@ -12,7 +12,7 @@ import java.util.function.Function;
 import org.bukkit.inventory.ItemStack;
 
 /**
- * A bounded batch for one ordinary physical container. Only the owner thread encodes items.
+ * A bounded batch for one physical inventory or player slot group. Only the owner thread encodes items.
  * The worker forces immutable text to disk, then returns a single-use receipt to the owner.
  */
 final class NumericPhysicalJournal {

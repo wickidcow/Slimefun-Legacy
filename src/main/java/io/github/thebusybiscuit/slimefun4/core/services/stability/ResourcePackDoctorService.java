@@ -40,6 +40,7 @@ public final class ResourcePackDoctorService {
     private final AtomicBoolean sweepActive = new AtomicBoolean();
     private final ItemDoctorReport numericPostLoadReport = new ItemDoctorReport(true);
     private final ItemDoctorReport numericOpens = new ItemDoctorReport(true);
+    private final ItemDoctorReport numericPlayers = new ItemDoctorReport(true);
     private final ItemDoctorReport numericTiles = new ItemDoctorReport(true);
     private volatile ResourcePackModelExecutor deferredExecutor;
     private volatile Job job;
@@ -1069,6 +1070,10 @@ public final class ResourcePackDoctorService {
         return numericOpens;
     }
 
+    ItemDoctorReport numericPlayerReport() {
+        return numericPlayers;
+    }
+
     ItemDoctorReport numericTileReport() {
         return numericTiles;
     }
@@ -1078,6 +1083,9 @@ public final class ResourcePackDoctorService {
                 + numericOpens.getItemModelManagedOwnerDeferrals() + ", unresolved "
                 + numericOpens.getItemModelUnresolvedOwnerDeferrals() + ", not ready "
                 + numericOpens.getItemModelReadinessDeferrals() + ", failures " + numericOpens.getFailures() + "."
+                + " Live player slots since startup (events): repaired " + numericPlayers.getItemModelRepairs()
+                + ", not ready " + numericPlayers.getItemModelReadinessDeferrals()
+                + ", failures " + numericPlayers.getFailures() + "."
                 + " Live physical chunks since startup (events): repaired " + numericTiles.getItemModelRepairs()
                 + ", not ready " + numericTiles.getItemModelReadinessDeferrals()
                 + ", failures " + numericTiles.getFailures() + ".";

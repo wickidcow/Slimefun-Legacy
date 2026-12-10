@@ -29,11 +29,13 @@ import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 
 /** Deferred model cleanup requires an authorized, active operation, including opt-in numeric live repair. */
 final class ResourcePackDoctorListener implements Listener {
     private final NumericLiveJournal liveJournal = new NumericLiveJournal();
+    private final NumericPlayerVisits players;
     private final Slimefun plugin;
     private final ResourcePackDoctorService service;
     private final ItemDoctorReport report = new ItemDoctorReport(true);
@@ -41,6 +43,7 @@ final class ResourcePackDoctorListener implements Listener {
     ResourcePackDoctorListener(Slimefun plugin, ResourcePackDoctorService service) {
         this.plugin = plugin;
         this.service = service;
+        this.players = new NumericPlayerVisits(service, liveJournal);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -54,7 +57,10 @@ final class ResourcePackDoctorListener implements Listener {
                 .runForLater(
                         (Entity) player,
                         () -> {
-                            if (this.service.deferredExecutor() == expected && player.isOnline()) {
+                            if (this.service.deferredExecutor() != expected) return;
+                            if (expected.isNumericRefresh()) {
+                                players.inspect(Slimefun.getSchedulerService(), expected, player, true, null);
+                            } else if (player.isOnline()) {
                                 this.inventory(
                                         expected,
                                         (Inventory) player.getInventory(),
@@ -75,7 +81,14 @@ final class ResourcePackDoctorListener implements Listener {
             return;
         }
         if (executor.isNumericRefresh()) {
-            scheduleNumericOpen(event.getPlayer(), event.getInventory(), executor);
+            HumanEntity viewer = event.getPlayer();
+            InventoryView view = event.getView();
+            scheduleNumericOpen(viewer, view, event.getInventory(), executor);
+            if (viewer instanceof Player player) {
+                var scheduler = Slimefun.getSchedulerService();
+                scheduler.runFor(player, () -> players.inspect(scheduler, executor, player, false, view));
+            }
+            return;
         } else {
             scheduleLegacyOpen(event, executor);
         }
@@ -86,13 +99,6 @@ final class ResourcePackDoctorListener implements Listener {
                     (Inventory) event.getPlayer().getInventory(),
                     "player:" + String.valueOf(event.getPlayer().getUniqueId()) + ":inventory");
             if (this.service.deferredExecutor() != executor) {
-                return;
-            }
-            if (executor.isNumericRefresh()) {
-                if (event.getPlayer() instanceof Player player) {
-                    executor.inspectNumericCursor(
-                            player, this.report, () -> this.service.deferredExecutor() == executor);
-                }
                 return;
             }
             ItemStack cursor = event.getPlayer().getItemOnCursor();
@@ -126,7 +132,8 @@ final class ResourcePackDoctorListener implements Listener {
         }
     }
 
-    private void scheduleNumericOpen(HumanEntity viewer, Inventory opened, ResourcePackModelExecutor executor) {
+    private void scheduleNumericOpen(
+            HumanEntity viewer, InventoryView view, Inventory opened, ResourcePackModelExecutor executor) {
         var scheduler = Slimefun.getSchedulerService();
         var live = service.numericOpenReport();
         try {
@@ -143,11 +150,13 @@ final class ResourcePackDoctorListener implements Listener {
                     viewer,
                     scheduler,
                     () -> Slimefun.getDatabaseManager().getBlockDataController(),
-                    () -> service.deferredExecutor() == executor,
+                    () -> service.deferredExecutor() == executor
+                            && DoctorOpenedInventoryAccess.isPlayerAvailable(viewer, scheduler)
+                            && viewer.getOpenInventory() == view,
                     live);
             scheduler.runFor(
                     viewer,
-                    () -> inspectNumericOpen(viewer, target, executor, authorized, live, 0),
+                    () -> inspectNumericOpen(viewer, view, target, executor, authorized, live, 0),
                     () -> live.itemModelOwnerDeferred(false));
         } catch (RuntimeException | LinkageError failure) {
             live.failure();
@@ -157,6 +166,7 @@ final class ResourcePackDoctorListener implements Listener {
 
     private void inspectNumericOpen(
             HumanEntity viewer,
+            InventoryView view,
             DoctorOpenedInventoryAccess.Target target,
             ResourcePackModelExecutor executor,
             BooleanSupplier authorized,
@@ -174,7 +184,7 @@ final class ResourcePackDoctorListener implements Listener {
                     if (next > 0 && service.deferredExecutor() == executor) {
                         scheduler.runForLater(
                                 viewer,
-                                () -> inspectNumericOpen(viewer, target, executor, authorized, live, next),
+                                () -> inspectNumericOpen(viewer, view, target, executor, authorized, live, next),
                                 () -> live.itemModelOwnerDeferred(false),
                                 1L);
                     }
@@ -220,6 +230,12 @@ final class ResourcePackDoctorListener implements Listener {
                         }
                     });
                 }
+            } else if (target.holder() instanceof Player player) {
+                if (player != viewer) {
+                    live.itemModelOwnerDeferred(false);
+                    return;
+                }
+                players.opened(Slimefun.getSchedulerService(), executor, player, opened, view, live, authorized);
             } else if (target.holder() instanceof Entity) {
                 executor.inspectInventory(opened, live, executor.inventoryIdentity(opened), authorized);
             }
@@ -515,6 +531,10 @@ final class ResourcePackDoctorListener implements Listener {
         }
         if (!DoctorPhysicalInventoryAccess.canInspectEntity(
                 entity, Slimefun.getSchedulerService()::isOwnedByCurrentRegion)) {
+            return;
+        }
+        if (entity instanceof Player player && expected.isNumericRefresh()) {
+            players.inspect(Slimefun.getSchedulerService(), expected, player, false, null);
             return;
         }
         Inventory inventory = DoctorPhysicalInventoryAccess.getEntityInventory(entity);

@@ -271,11 +271,18 @@ It adds one slot back after each 20 consecutive shorter intervals until it reach
 timing and cannot measure every region or guarantee a particular TPS. Live chunk callbacks
 process up to four tile or entity entries per chunk slice.
 
-For ordinary physical containers, numeric refresh yields after four occupied slots or about 2 ms of
-inspection, whichever comes first. Doctor writes the backup on a worker, then checks the owner and
-the exact slot again before applying an update. Live repair allows up to four of these batches in
-flight across the server. It defers excess work for a later visit or a manual pass. Closing the view,
-turning live repair off or starting a new live session prevents stale callbacks from writing items.
+During live repair, physical containers, player inventories (including armor and offhand), Ender
+Chests and cursor items share a limit of four pending backup batches across the server. Each visit
+yields after four occupied slots or about 2 ms of inspection. One complex item can take longer.
+Doctor writes the backup on a worker and checks the owner, inventory and exact original slot on
+the owner's thread before applying each change. The one-time sweep uses this batch size for
+ordinary physical containers. Other storage and pickup paths can still perform synchronous work.
+
+Repeated opens share pending player work. Closing a view cancels changes tied to that view.
+Disconnecting, turning live repair off or opening a new live session prevents stale player writes.
+If the server is busy, a slot changes or a player leaves, eligible items may need another visit.
+See the live player slot counts in `/sf doctor rp status` for repairs, deferrals and failures
+since startup. These counters describe events, so the same item can appear more than once.
 A backup entry alone does not mean the item changed. Check `/sf doctor rp status` for deferrals and
 failures, then scan again during maintenance if needed.
 

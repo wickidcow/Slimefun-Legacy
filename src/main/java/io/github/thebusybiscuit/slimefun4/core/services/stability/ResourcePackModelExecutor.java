@@ -126,7 +126,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         return changed;
     }
 
-    // Only ordinary physical containers are split. A menu or backpack requiring
+    // Only ordinary physical containers and player slots are split. A menu or backpack requiring
     // a grouped save must never use this path. No ItemStack survives a yield.
     int inspectPhysicalSlice(
             Inventory inventory,
@@ -172,35 +172,54 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         long started = clock.getAsLong();
         BooleanSupplier owner = physicalOwner(inventory, location, report, authorized);
         if (!owner.getAsBoolean()) return -1;
-        if (first == 0) report.inventoryScanned();
-        String prefix = physicalPrefix(location);
-        int size = inventory.getSize();
+        return inspectSlotSlice(
+                new NumericSlots.Storage(inventory, physicalPrefix(location)),
+                report,
+                first,
+                owner,
+                clock,
+                started,
+                journal);
+    }
+
+    int inspectSlotSlice(
+            NumericSlots slots,
+            ItemDoctorReport report,
+            int first,
+            BooleanSupplier owner,
+            java.util.function.LongSupplier clock,
+            long started,
+            @Nullable NumericPhysicalJournal journal) {
+        if (!isNumericRefresh() || !owner.getAsBoolean()) return -1;
+        if (first == 0 && slots instanceof NumericSlots.Storage) report.inventoryScanned();
+        int size = slots.size();
         int occupied = 0;
         for (int index = first; index < size; index++) {
             if (!owner.getAsBoolean()) {
                 if (journal != null) journal.discard();
                 return -1;
             }
-            ItemStack live = inventory.getItem(index);
+            ItemStack live = slots.read(index);
             if (!isEmptyNumericSlot(live)) {
                 int slot = index;
                 if (journal == null) {
                     inspectOwnedNumericStack(
                             owner,
-                            () -> inventory.getItem(slot),
-                            item -> inventory.setItem(slot, item),
+                            () -> slots.read(slot),
+                            item -> slots.write(slot, item),
                             report,
-                            prefix + slot);
+                            slots.identity(slot));
                 } else {
                     // Keep all Bukkit cloning, model decisions and lossless serialization on this owner.
                     ItemDoctorReport staged = new ItemDoctorReport(true);
                     ItemStack original = live.clone();
                     if (models.inspectItem(original.clone(), staged) && staged.getFailures() == 0) {
                         try {
-                            journal.stage(slot, prefix + slot, original);
+                            journal.stage(slot, slots.identity(slot), original);
                         } catch (IOException | RuntimeException | LinkageError failure) {
                             report.failure();
-                            Slimefun.logger().log(Level.WARNING, "Could not prepare a physical item backup.", failure);
+                            Slimefun.logger()
+                                    .log(Level.WARNING, "Could not prepare an inventory item backup.", failure);
                         }
                     }
                     // Count traversal once. Only a verified owner callback can credit a repair.
@@ -232,7 +251,23 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         if (physicalBackup == null || !isNumericRefresh() || !authorized.getAsBoolean()) return false;
         BooleanSupplier owner = physicalOwner(inventory, location, report, authorized);
         if (!owner.getAsBoolean()) return false;
-        String prefix = physicalPrefix(location);
+        return publishSlots(new NumericSlots.Storage(inventory, physicalPrefix(location)), report, owner, entries);
+    }
+
+    boolean publishSlots(
+            NumericSlots slots,
+            ItemDoctorReport report,
+            BooleanSupplier owner,
+            NumericPhysicalJournal.Receipt receipt) {
+        return publishSlots(slots, report, owner, receipt.claim());
+    }
+
+    private boolean publishSlots(
+            NumericSlots slots,
+            ItemDoctorReport report,
+            BooleanSupplier owner,
+            List<NumericPhysicalJournal.Entry> entries) {
+        if (physicalBackup == null || !isNumericRefresh() || !owner.getAsBoolean()) return false;
         for (var entry : entries) {
             if (!owner.getAsBoolean()) return false;
             int slot = entry.slot();
@@ -241,16 +276,12 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             // before the existing publication path rechecks the slot, writes and verifies readback.
             var verified = new ResourcePackModelExecutor(true, entry::verify, models);
             if (verified.inspectOwnedNumericStack(
-                    owner,
-                    () -> inventory.getItem(slot),
-                    item -> inventory.setItem(slot, item),
-                    checked,
-                    prefix + slot)) {
+                    owner, () -> slots.read(slot), item -> slots.write(slot, item), checked, slots.identity(slot))) {
                 report.recordVerifiedItemModelRepairs(checked.getItemModelRepairs(), checked.getRepairedStacks());
             } else if (checked.getFailures() != 0) {
                 report.failure();
             } else {
-                report.itemModelReadinessDeferred("physical item changed while its backup was pending");
+                report.itemModelReadinessDeferred("inventory item changed while its backup was pending");
             }
         }
         return owner.getAsBoolean();

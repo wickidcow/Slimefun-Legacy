@@ -1781,6 +1781,285 @@ class TestResourcePackModelExecutor {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"normal", "logout", "changed", "off-on", "swap", "retired", "disk-failure", "moved-region"})
+    void numericJoinBatchesMainAndEnderWritesAndRevokesStaleWork(String action) throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var log = backup.directory().resolve("items.tsv");
+        var active =
+                new AtomicReference<>(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var report = new ItemDoctorReport(true);
+        Mockito.when(service.numericPlayerReport()).thenReturn(report);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var key = UUID.randomUUID();
+        Mockito.when(player.getUniqueId()).thenReturn(key);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.isValid()).thenReturn(true);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        var inventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        var ender = Mockito.mock(Inventory.class);
+        Mockito.when(player.getInventory()).thenReturn(inventory);
+        Mockito.when(player.getEnderChest()).thenReturn(ender);
+        var original = modeled(this.item(), 2305060.0f);
+        var slots = new ItemStack[2][9];
+        var owner = Thread.currentThread();
+        for (int group = 0; group < 2; group++) {
+            var items = slots[group];
+            java.util.Arrays.setAll(items, ignored -> original.clone());
+            var store = group == 0 ? inventory : ender;
+            Mockito.when(store.getHolder()).thenReturn(player);
+            Mockito.when(store.getSize()).thenReturn(items.length);
+            Mockito.when(store.getItem(Mockito.anyInt())).thenAnswer(call -> {
+                Assertions.assertSame(owner, Thread.currentThread());
+                return items[(int) call.getArgument(0)].clone();
+            });
+            Mockito.doAnswer(call -> {
+                        Assertions.assertSame(owner, Thread.currentThread());
+                        items[(int) call.getArgument(0)] = call.getArgument(1);
+                        return null;
+                    })
+                    .when(store)
+                    .setItem(Mockito.anyInt(), Mockito.any());
+        }
+        var scheduled = new ArrayDeque<Runnable>();
+        var workers = new ArrayDeque<Runnable>();
+        var handle = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runForLater(Mockito.same(player), Mockito.any(Runnable.class), Mockito.eq(20L)))
+                .thenAnswer(call -> {
+                    scheduled.add(call.getArgument(1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runForLater(
+                        Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(call -> {
+                    scheduled.add(call.getArgument(action.equals("retired") ? 2 : 1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return handle;
+        });
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var join = Mockito.mock(org.bukkit.event.player.PlayerJoinEvent.class);
+        Mockito.when(join.getPlayer()).thenReturn(player);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class, Mockito.CALLS_REAL_METHODS);
+                var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            listener.onJoin(join);
+            listener.onJoin(join);
+            scheduled.remove().run();
+            scheduled.remove().run();
+            Assertions.assertEquals(2, workers.size());
+            Assertions.assertEquals(2, report.getInventories());
+            Assertions.assertTrue(report.getScannedStacks() > 0 && report.getScannedStacks() <= 8);
+            Assertions.assertFalse(Files.exists(log));
+            if (action.equals("disk-failure")) Files.createDirectory(log);
+            while (!workers.isEmpty()) pool.submit(workers.remove()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            Mockito.verify(ender, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            if (!action.equals("disk-failure")) {
+                var first = Files.readAllLines(log);
+                Assertions.assertEquals(report.getScannedStacks(), first.size());
+                Assertions.assertTrue(
+                        first.contains(ResourcePackDoctorBackup.itemLine("player:" + key + ":inventory:0", original)
+                                .strip()));
+                Assertions.assertTrue(
+                        first.contains(ResourcePackDoctorBackup.itemLine("player:" + key + ":ender-chest:0", original)
+                                .strip()));
+            }
+            switch (action) {
+                case "logout" -> Mockito.when(player.isOnline()).thenReturn(false);
+                case "changed" -> slots[0][0].setAmount(original.getAmount() + 1);
+                case "off-on" ->
+                    active.set(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+                case "moved-region" ->
+                    Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(false);
+                case "swap" -> {
+                    Mockito.when(player.getInventory())
+                            .thenReturn(Mockito.mock(org.bukkit.inventory.PlayerInventory.class));
+                    Mockito.when(player.getEnderChest()).thenReturn(Mockito.mock(Inventory.class));
+                }
+            }
+            int steps = 0;
+            while (!scheduled.isEmpty() || !workers.isEmpty()) {
+                Assertions.assertTrue(++steps < 100, "Unbounded player repair");
+                if (!scheduled.isEmpty()) scheduled.remove().run();
+                if (!workers.isEmpty()) pool.submit(workers.remove()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        }
+        boolean success = action.equals("normal") || action.equals("changed");
+        Assertions.assertEquals(action.equals("disk-failure") ? 2 : 0, report.getFailures());
+        Assertions.assertEquals(success ? (action.equals("normal") ? 18 : 17) : 0, report.getItemModelRepairs());
+        if (success) {
+            Assertions.assertEquals(
+                    18, Files.readAllLines(log).stream().distinct().count());
+            Assertions.assertEquals(18, report.getScannedStacks());
+        }
+        var updated = modeled(this.item(), MODEL);
+        for (int group = 0; group < 2; group++) {
+            for (int index = 0; index < 9; index++) {
+                if (action.equals("changed") && group == 0 && index == 0) {
+                    var changed = original.clone();
+                    changed.setAmount(original.getAmount() + 1);
+                    Assertions.assertEquals(changed, slots[group][index]);
+                } else Assertions.assertEquals(success ? updated : original, slots[group][index]);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"offline", "invalid", "foreign"})
+    void numericOpenCannotReadDepartedPlayerOrCursor(String action) {
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var expected = Mockito.mock(ResourcePackModelExecutor.class);
+        Mockito.when(service.deferredExecutor()).thenReturn(expected);
+        Mockito.when(expected.isNumericRefresh()).thenReturn(true);
+        Mockito.when(service.numericOpenReport()).thenReturn(new ItemDoctorReport(true));
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.isValid()).thenReturn(true);
+        var event = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(event.getPlayer()).thenReturn(player);
+        var top = Mockito.mock(Inventory.class);
+        Mockito.when(event.getInventory()).thenReturn(top);
+        Mockito.when(top.getHolder(false)).thenReturn(player);
+        var tasks = new ArrayDeque<Runnable>();
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            new ResourcePackDoctorListener(plugin, service).onOpen(event);
+            Assertions.assertEquals(2, tasks.size());
+            if (action.equals("invalid")) Mockito.when(player.isValid()).thenReturn(false);
+            if (action.equals("offline")) Mockito.when(player.isOnline()).thenReturn(false);
+            if (action.equals("foreign"))
+                Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(false);
+            while (!tasks.isEmpty()) tasks.remove().run();
+        }
+        Mockito.verify(player, Mockito.never()).getInventory();
+        Mockito.verify(player, Mockito.never()).getEnderChest();
+        Mockito.verify(player, Mockito.never()).getItemOnCursor();
+        Mockito.verify(player, Mockito.never()).getOpenInventory();
+        Mockito.verify(top, Mockito.never()).getItem(Mockito.anyInt());
+        Mockito.verify(scheduler, Mockito.never()).runAsync(Mockito.any(Runnable.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"before-read", "before-write", "reopen", "same", "moved-item"})
+    void liveCursorIsBoundToTheOpeningViewAndExactItem(String action) throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var log = backup.directory().resolve("items.tsv");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        Mockito.when(service.deferredExecutor()).thenReturn(executor);
+        var report = new ItemDoctorReport(true);
+        Mockito.when(service.numericPlayerReport()).thenReturn(report);
+        Mockito.when(service.numericOpenReport()).thenReturn(new ItemDoctorReport(true));
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var playerInventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        Mockito.when(playerInventory.getHolder()).thenReturn(player);
+        Mockito.when(player.getInventory()).thenReturn(playerInventory);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.isValid()).thenReturn(true);
+        var uuid = UUID.randomUUID();
+        Mockito.when(player.getUniqueId()).thenReturn(uuid);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        var viewA = Mockito.mock(org.bukkit.inventory.InventoryView.class);
+        var viewB = Mockito.mock(org.bukkit.inventory.InventoryView.class);
+        var current = new AtomicReference<>(viewA);
+        Mockito.when(player.getOpenInventory()).thenAnswer(call -> current.get());
+        var event = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(event.getPlayer()).thenReturn(player);
+        Mockito.when(event.getView()).thenAnswer(call -> current.get());
+        // The top never authorizes a stock repair. Only the player's own cursor is eligible.
+        Mockito.when(event.getInventory()).thenReturn(Mockito.mock(org.bukkit.inventory.DoubleChestInventory.class));
+        var item = modeled(this.item(), 2305060.0f);
+        var cursor = new AtomicReference<>(item.clone());
+        Mockito.when(player.getItemOnCursor()).thenAnswer(call -> cursor.get().clone());
+        Mockito.doAnswer(call -> {
+                    cursor.set(call.getArgument(0));
+                    return null;
+                })
+                .when(player)
+                .setItemOnCursor(Mockito.any());
+        var workers = new ArrayDeque<Runnable>();
+        var owners = new ArrayDeque<Runnable>();
+        var handle = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(call -> {
+                    owners.add(call.getArgument(1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runForLater(
+                        Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(call -> {
+                    owners.add(call.getArgument(1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return handle;
+        });
+        try (var slimefun = Mockito.mockStatic(Slimefun.class, Mockito.CALLS_REAL_METHODS)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            var listener = new ResourcePackDoctorListener(plugin, service);
+            listener.onOpen(event);
+            if (action.equals("before-read")) current.set(viewB);
+            owners.remove().run();
+            if (action.equals("before-read")) {
+                Mockito.verify(player, Mockito.never()).getItemOnCursor();
+                Assertions.assertTrue(workers.isEmpty());
+                Assertions.assertFalse(Files.exists(log));
+                return;
+            }
+            Assertions.assertFalse(Files.exists(log));
+            workers.remove().run();
+            Assertions.assertEquals(
+                    List.of(ResourcePackDoctorBackup.itemLine("player:" + uuid + ":cursor", item)
+                            .strip()),
+                    Files.readAllLines(log));
+            if (action.equals("before-write") || action.equals("reopen")) current.set(viewB);
+            if (action.equals("moved-item") || action.equals("reopen"))
+                cursor.get().setAmount(17);
+            if (action.equals("reopen")) {
+                listener.onOpen(event);
+                owners.removeLast().run();
+                Assertions.assertEquals(1, workers.size());
+                workers.remove().run();
+                owners.remove().run();
+                Mockito.verify(player, Mockito.never()).setItemOnCursor(Mockito.any());
+            }
+            owners.remove().run();
+        }
+        boolean repaired = action.equals("same") || action.equals("reopen");
+        Assertions.assertEquals(repaired ? 1 : 0, report.getItemModelRepairs());
+        Assertions.assertEquals(0, report.getFailures());
+        var expected = repaired ? modeled(this.item(), MODEL) : item.clone();
+        if (action.equals("moved-item") || action.equals("reopen")) expected.setAmount(17);
+        Assertions.assertEquals(expected, cursor.get());
+        Mockito.verify(player, Mockito.times(repaired ? 1 : 0)).setItemOnCursor(Mockito.any());
+        Assertions.assertTrue(owners.isEmpty() && workers.isEmpty());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"closed", "fake", "late-close", "accepted", "retired", "disabled"})
     void numericListenerProvesOpenBackingAndRevokesDuringJournalWrite(String mode) {
         this.mappings.setValue(ID, (Object) 2200080);
@@ -1790,6 +2069,7 @@ class TestResourcePackModelExecutor {
         var listener = new ResourcePackDoctorListener(plugin, service);
         var live = new ItemDoctorReport(true);
         Mockito.when(service.numericOpenReport()).thenReturn(live);
+        Mockito.when(service.numericPlayerReport()).thenReturn(new ItemDoctorReport(true));
         var player = Mockito.mock(org.bukkit.entity.Player.class);
         var playerInventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
         var top = Mockito.mock(Inventory.class);
@@ -1800,6 +2080,7 @@ class TestResourcePackModelExecutor {
         Mockito.when(event.getInventory()).thenReturn(top);
         Mockito.when(player.getInventory()).thenReturn(playerInventory);
         Mockito.when(player.getEnderChest()).thenReturn(mode.equals("fake") ? other : top);
+        Mockito.when(event.getView()).thenReturn(view);
         Mockito.when(player.getOpenInventory()).thenReturn(view);
         Mockito.when(player.isValid()).thenReturn(true);
         Mockito.when(player.isOnline()).thenReturn(true);
@@ -1821,6 +2102,13 @@ class TestResourcePackModelExecutor {
                 .thenAnswer(queue);
         Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class)))
                 .thenAnswer(queue);
+        var acceptedHandle = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runForLater(
+                        Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(call -> {
+                    tasks.add(call.getArgument(1));
+                    return acceptedHandle;
+                });
         var original = modeled(this.item(), 2305060.0f);
         var slot = new AtomicReference<>(original.clone());
         Mockito.when(top.getItem(0)).thenAnswer(call -> slot.get().clone());
@@ -1850,8 +2138,7 @@ class TestResourcePackModelExecutor {
             Assertions.assertEquals(2, tasks.size());
             if (mode.equals("closed")) visible.set(other);
             if (mode.equals("retired")) active.set(false);
-            tasks.remove().run();
-            tasks.remove().run();
+            while (!tasks.isEmpty()) tasks.remove().run();
         }
         boolean accepted = mode.equals("accepted");
         boolean journaled = accepted || mode.equals("late-close") || mode.equals("disabled");
