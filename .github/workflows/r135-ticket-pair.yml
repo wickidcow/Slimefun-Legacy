@@ -1,0 +1,131 @@
+name: Actual barrel command with two ticket lifetimes on Paper 273
+
+on:
+  push:
+    branches: ['exp/v84-r135-ticket-pair-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  receipts:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BUNDLE: bundle/SF_Addons_1.21.11-26.3.zip
+      CORE: candidate/Slimefun-Legacy-doctor.jar
+      SERVER: build/full-stack-26.3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 'f09b441ba89a6e903dcb8b98925874e8d09d48bd'
+          fetch-depth: 2
+          persist-credentials: false
+          path: control
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '38ba8d59f61d3b35e26bae7a10f1f9bfb158d64c'
+          fetch-depth: 2
+          persist-credentials: false
+          path: release
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Check probe revision and retention tests
+        run: |
+          set -euo pipefail
+          test "$(git -C control rev-parse HEAD^{tree})" = '576756ac5e313b2b838fdf990324972088986d6b'
+          test "$(git -C release rev-parse HEAD^{tree})" = 'dadadc710b2679c5291300ad17937e2403711e45'
+          test "$(git -C release show -s --format=%P HEAD)" = "$(git -C control rev-parse HEAD)"
+          for variant in control release; do
+            for s in test_native_storage_probe_contracts.py test_failed_runtime_retention.py; do
+              (cd "$variant" && python3 -B -m unittest discover -s scripts -p "$s")
+              (cd "$variant" && python3 -O -B -m unittest discover -s scripts -p "$s")
+            done
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-doctor-test-input
+          run-id: '48534880038'
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: full-stack-addon-bundle
+          run-id: '47517682994'
+          github-token: ${{ github.token }}
+          path: bundle
+      - name: Prepare one seeded template from two genuine full-stack boots
+        id: prepared
+        env:
+          WORLDEDIT_RUNTIME_VERSION_ID: J1eeOh6C
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' \
+            752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7 "$CORE" \
+            9c62f4b6817fcb995253b21490201ea9e152155f1f05fe6cc272d4ee16eae9d9 "$BUNDLE" | sha256sum --check --strict
+          sed '/^online-mode=false$/a server-ip=127.0.0.1\nserver-port=0\nlevel-seed=-5989838413632257055' \
+            control/scripts/full_stack_runtime_smoke.sh > control/scripts/seeded_stack.sh
+          grep -Fxq 'server-ip=127.0.0.1' control/scripts/seeded_stack.sh
+          bash control/scripts/seeded_stack.sh "$CORE" "$BUNDLE" template
+          grep -Fxq 'Paper build: 273' template/smoke-result.txt
+          grep -Fxq 'Required-enable addon JARs: 45' template/smoke-result.txt
+          grep -Fxq 'level-seed=-5989838413632257055' template/server.properties
+          printf '%s  %s\n' \
+            2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364 template/server.jar \
+            166365c44bad4cd916200b288cf391d3770e3197d1eca84ff74f3914d933e289 template/plugins/WorldEdit-runtime.jar | sha256sum --check --strict
+          cmp "$CORE" template/plugins/Slimefun-Legacy-full-stack.jar
+          test -z "$(find template -type l -print -quit)"
+          (cd template && find . -type f -print0 | sort -z | xargs -0 sha256sum) > baseline.sha256
+          (cd template && sha256sum plugins/*.jar) > roster.sha256
+          test "$(wc -l < roster.sha256)" -eq 47
+          for variant in control release; do
+            mkdir -p "$variant/build" "$variant/bundle"
+            cp "$BUNDLE" "$variant/$BUNDLE"
+            cmp "$BUNDLE" "$variant/$BUNDLE"
+            cp -a template "$variant/$SERVER"
+            (cd "$variant/$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/baseline.sha256")
+          done
+      - name: Release immediately after native operations
+        working-directory: release
+        run: |
+          set -euo pipefail
+          (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/baseline.sha256")
+          python3 -B scripts/runtime/r135_fluffy_networks/run_probe.py --verify-paxel-recipes \
+            --retain-failure-evidence --runtime-dir "$SERVER" --bundle "$BUNDLE"
+          (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/roster.sha256")
+      - name: Original disable-time release on the independent clone
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+        working-directory: control
+        run: |
+          set -euo pipefail
+          (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/baseline.sha256")
+          python3 -B scripts/runtime/r135_fluffy_networks/run_probe.py --verify-paxel-recipes \
+            --retain-failure-evidence --runtime-dir "$SERVER" --bundle "$BUNDLE"
+          (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/roster.sha256")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: r135-compare-${{ github.run_id }}
+          path: |
+            baseline.sha256
+            roster.sha256
+            template/*.console.log
+            template/smoke-result.txt
+            template/plugins/worldedit-runtime.json
+            */build/full-stack-26.3/native-r135-compile.log
+            */build/full-stack-26.3/native-r135-result.json
+            */build/full-stack-26.3/native-r135.console.log
+            */build/full-stack-26.3/plugins/R135FluffyNetworksProbe/result.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: r135-compare-failures-${{ github.run_id }}
+          path: |
+            control/build/full-stack-26.3-failure-evidence/
+            release/build/full-stack-26.3-failure-evidence/
+          if-no-files-found: ignore
