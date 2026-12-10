@@ -1,0 +1,76 @@
+name: Populated Hikari shop and full chest across Paper 273 restart
+
+on:
+  push:
+    branches: ['exp/v84-player-shop-stock-273-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stock:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    env:
+      PAPER_SHA: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+      CORE_SHA: 752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7
+      SHOP_SHA: ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 'b73ce6bd2a3bfc4d9d5d5e25d364e2a531d1a6c3'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Verify test changes and run offline positive and negative cases
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = '390e62014153133ec096cd1bbd664f40ccc68930'
+          test "$(git show -s --format=%P HEAD)" = '360c4b083e3312b84c07a08c0ddb1298245d294d'
+          python3 -B -m unittest scripts.test_resource_pack_doctor_probe
+          python3 -O -B -m unittest scripts.test_resource_pack_doctor_probe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-doctor-test-input
+          run-id: '48534880038'
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify the combined JAR and published test dependencies
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "https://fill-data.papermc.io/v1/objects/$PAPER_SHA/paper-26.3-273.jar" candidate/server.jar
+          runtime_download https://github.com/QuickShop-Community/QuickShop-Hikari/releases/download/6.3.0.4/QuickShop-Hikari-6.3.0.4.jar candidate/QuickShop-Hikari-6.3.0.4.jar
+          printf '%s  %s\n' "$CORE_SHA" candidate/Slimefun-Legacy-doctor.jar \
+            "$PAPER_SHA" candidate/server.jar "$SHOP_SHA" candidate/QuickShop-Hikari-6.3.0.4.jar > candidate/inputs.sha256
+          sha256sum --check --strict candidate/inputs.sha256
+          python3 scripts/verify_quickshop_hikari_api.py --jar candidate/QuickShop-Hikari-6.3.0.4.jar
+      - name: Create and reopen the synthetic shop, then verify the entire inventory
+        run: |
+          set -euo pipefail
+          python3 -B scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --quickshop-jar candidate/QuickShop-Hikari-6.3.0.4.jar \
+            --quickshop-api-only \
+            --java-home "$JAVA_HOME" --work-dir "$RUNNER_TEMP/shop-rows"
+          sha256sum --check --strict candidate/inputs.sha256
+          cat "$RUNNER_TEMP/shop-rows/PASS.txt"
+      - name: Retain the two stock observations and stopped logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: quickshop-populated-273-${{ github.run_id }}
+          if-no-files-found: error
+          path: |
+            candidate/inputs.sha256
+            ${{ runner.temp }}/shop-rows/*.log
+            ${{ runner.temp }}/shop-rows/PASS.txt
+            ${{ runner.temp }}/shop-rows/plugins/ResourcePackDoctorProbe/quickshop-*.pass
+            ${{ runner.temp }}/shop-rows/plugins/ResourcePackDoctorProbe/quickshop-*.json
+            ${{ runner.temp }}/shop-rows/plugins/ResourcePackDoctorProbe/quickshop-*.txt
