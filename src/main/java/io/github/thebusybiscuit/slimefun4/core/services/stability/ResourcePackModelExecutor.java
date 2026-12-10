@@ -101,6 +101,58 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         return changed;
     }
 
+    // Only ordinary physical containers are split. A menu or backpack requiring
+    // a grouped save must never use this path. No ItemStack survives a yield.
+    int inspectPhysicalSlice(
+            Inventory inventory,
+            Location location,
+            ItemDoctorReport report,
+            int first,
+            BooleanSupplier authorized,
+            java.util.function.LongSupplier clock) {
+        if (!isNumericRefresh() || !authorized.getAsBoolean()) return -1;
+        long started = clock.getAsLong();
+        BooleanSupplier owner = new BooleanSupplier() {
+            private boolean lost;
+
+            @Override
+            public boolean getAsBoolean() {
+                if (!lost
+                        && (!authorized.getAsBoolean()
+                                || !NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))) {
+                    lost = true;
+                }
+                return !lost;
+            }
+        };
+        if (!owner.getAsBoolean()) return -1;
+        if (first == 0) report.inventoryScanned();
+        String prefix = "block:" + location.getWorld().getUID() + ":" + location.getBlockX() + ":"
+                + location.getBlockY() + ":" + location.getBlockZ() + ":";
+        int size = inventory.getSize();
+        int occupied = 0;
+        for (int index = first; index < size; index++) {
+            if (!owner.getAsBoolean()) return -1;
+            if (!isEmptyNumericSlot(inventory.getItem(index))) {
+                int slot = index;
+                inspectOwnedNumericStack(
+                        owner,
+                        () -> inventory.getItem(slot),
+                        item -> inventory.setItem(slot, item),
+                        report,
+                        prefix + slot);
+                if (!owner.getAsBoolean()) return -1;
+                occupied++;
+            }
+            // Check between atomic backup/write/readback sequences. One slow I/O
+            // operation cannot be preempted. The queue bounds concurrent slices.
+            if (index + 1 < size && (occupied >= 4 || clock.getAsLong() - started >= 2_000_000L)) {
+                return index + 1;
+            }
+        }
+        return -1;
+    }
+
     // Keep the native equality check and explicitly compare all model lanes;
     // a legacy or incomplete ItemMeta implementation must not report a false success.
     static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual) {

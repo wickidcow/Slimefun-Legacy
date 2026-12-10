@@ -954,6 +954,33 @@ public final class ItemDoctorService implements Listener {
                     return;
                 }
                 Location owner = target.ownerLocation();
+                if (owner != null
+                        && target.saveAction() == null
+                        && target.identity == null
+                        && traversalExecutor instanceof ResourcePackModelExecutor numeric
+                        && numeric.isNumericRefresh()) {
+                    if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(owner)
+                            || !owner.getWorld().isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4)) {
+                        report.itemModelReadinessDeferred("physical container unloaded or unowned");
+                        return;
+                    }
+                    if (target.nextSlot > 0
+                            || target.inventory().getHolder(false) instanceof org.bukkit.block.Container) {
+                        target.nextSlot = numeric.inspectPhysicalSlice(
+                                target.inventory(),
+                                owner,
+                                report,
+                                target.nextSlot,
+                                () -> !aborted && !shuttingDown,
+                                System::nanoTime);
+                        if (target.nextSlot > 0 && !aborted && !shuttingDown) {
+                            // Re-enter the same bounded dispatcher before releasing this
+                            // callback's pending count. Completion cannot race the handoff.
+                            inventories.add(target);
+                        }
+                        return;
+                    }
+                }
                 // Physical tile inventories can wait in the bounded queue.
                 // Recheck loot metadata on the owning region before reading
                 // slots; do not load a chunk to complete an old scan target.
@@ -1259,6 +1286,7 @@ public final class ItemDoctorService implements Listener {
         private volatile Entity ownerEntity;
         private volatile Location ownerLocation;
         private volatile String identity;
+        private int nextSlot;
 
         private InventoryTarget(
                 Inventory inventory,

@@ -1,0 +1,187 @@
+package io.github.thebusybiscuit.slimefun4.core.services.stability;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import io.github.thebusybiscuit.slimefun4.core.config.SlimefunDatabaseManager;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.Chest;
+import org.bukkit.inventory.DoubleChestInventory;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.loot.LootTable;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockito.MockedStatic;
+
+class TestNumericPhysicalSlice {
+    private MockedStatic<Slimefun> slimefun;
+    private SlimefunScheduler scheduler;
+    private BlockDataController blocks;
+    private World world;
+    private Location location;
+    private Block block;
+    private Chest chest;
+    private Inventory inventory;
+    private PersistentDataContainer markers;
+    private final ItemDoctorReport report = new ItemDoctorReport(true);
+
+    @BeforeEach
+    void setup() {
+        MockBukkit.mock().addSimpleWorld("slice");
+        scheduler = mock(SlimefunScheduler.class);
+        blocks = mock(BlockDataController.class);
+        var database = mock(SlimefunDatabaseManager.class);
+        when(database.getBlockDataController()).thenReturn(blocks);
+        slimefun = mockStatic(Slimefun.class);
+        slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+        slimefun.when(Slimefun::getDatabaseManager).thenReturn(database);
+        world = mock(World.class);
+        location = new Location(world, -1, 60, 16);
+        block = mock(Block.class);
+        chest = mock(Chest.class);
+        inventory = mock(Inventory.class);
+        markers = mock(PersistentDataContainer.class);
+        when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(true);
+        when(world.isChunkLoaded(-1, 1)).thenReturn(true);
+        when(world.getBlockAt(location)).thenReturn(block);
+        when(block.getState(false)).thenReturn(chest);
+        when(chest.getType()).thenReturn(Material.CHEST);
+        when(chest.getLocation()).thenReturn(location);
+        when(chest.isPlaced()).thenReturn(true);
+        when(chest.getBlockInventory()).thenReturn(inventory);
+        when(chest.getPersistentDataContainer()).thenReturn(markers);
+        when(inventory.getHolder(false)).thenReturn(chest);
+        when(inventory.getLocation()).thenReturn(location);
+    }
+
+    @AfterEach
+    void close() {
+        try {
+            if (slimefun != null) slimefun.close();
+        } finally {
+            MockBukkit.unmock();
+        }
+    }
+
+    private boolean allowed() {
+        return NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report);
+    }
+
+    @Test
+    void liveBackingIsRecheckedWithoutSnapshotsOrJoiningChestHalves() {
+        var half = mock(org.bukkit.block.data.type.Chest.class);
+        when(half.getType()).thenReturn(org.bukkit.block.data.type.Chest.Type.LEFT);
+        when(chest.getBlockData()).thenReturn(half);
+        assertTrue(allowed());
+        verify(block).getState(false);
+        verify(inventory).getHolder(false);
+        verify(block, never()).getState();
+        verify(inventory, never()).getHolder();
+        verify(chest, never()).getInventory();
+        verify(chest, never()).getSnapshotInventory();
+        when(chest.getBlockInventory()).thenReturn(mock(Inventory.class));
+        assertFalse(allowed());
+        assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals());
+        verify(inventory, never()).getItem(anyInt());
+    }
+
+    @Test
+    void regionUnloadAndMovedInventoryAreRejectedBeforeHolderLookup() {
+        when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(false);
+        assertFalse(allowed());
+        verify(world, never()).isChunkLoaded(anyInt(), anyInt());
+        when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(true);
+        when(world.isChunkLoaded(-1, 1)).thenReturn(false);
+        assertFalse(allowed());
+        verifyNoInteractions(inventory);
+        when(world.isChunkLoaded(-1, 1)).thenReturn(true);
+        when(inventory.getLocation()).thenReturn(new Location(world, -1, 64, 16));
+        assertFalse(allowed());
+        verify(inventory, never()).getHolder(anyBoolean());
+        verifyNoInteractions(block, chest, blocks);
+        var combined = mock(DoubleChestInventory.class);
+        assertFalse(NumericRefreshInventoryOwners.allowsPhysicalSlice(combined, location, report));
+        verifyNoInteractions(combined);
+    }
+
+    @Test
+    void missingOwnerDetachedStateAndNewLootNeverExposeContents() {
+        when(inventory.getHolder(false)).thenReturn(null);
+        assertFalse(allowed());
+        when(inventory.getHolder(false)).thenReturn(chest);
+        when(chest.isPlaced()).thenReturn(false);
+        assertFalse(allowed());
+        when(chest.isPlaced()).thenReturn(true);
+        var replacement = mock(Chest.class);
+        when(block.getState(false)).thenReturn(replacement);
+        when(replacement.getLocation()).thenReturn(location);
+        when(replacement.isPlaced()).thenReturn(true);
+        when(replacement.getType()).thenReturn(Material.CHEST);
+        when(replacement.getLootTable()).thenReturn(mock(LootTable.class));
+        assertFalse(allowed());
+        verify(chest, never()).getBlockInventory();
+        verify(replacement, never()).getBlockInventory();
+        verify(replacement, never()).getInventory();
+        verifyNoInteractions(blocks);
+    }
+
+    @Test
+    void persistentShopMarkerAndUnavailableProviderStillDeferStock() {
+        var key = new NamespacedKey("quickshop-hikari", "chest_shop_owner");
+        when(markers.has(key)).thenReturn(true);
+        assertFalse(allowed());
+        when(markers.has(key)).thenReturn(false);
+        var provider = MockBukkit.createMockPlugin("QuickShop-Hikari");
+        Bukkit.getPluginManager().disablePlugin(provider);
+        assertFalse(allowed());
+        assertEquals(
+                1L,
+                report.getItemModelReadinessDeferralCounts()
+                        .get("QuickShop managed stock: coordinated sale-template migration required"));
+        assertEquals(1L, report.getItemModelReadinessDeferralCounts().get("QuickShop stock ownership unresolved"));
+        verifyNoInteractions(blocks);
+    }
+
+    @Test
+    void changedStorageGuardsAndUnreadyOrUnknownMachineOwnersCannotBeBypassed() {
+        assertTrue(allowed());
+        clearInvocations(blocks);
+        when(blocks.isInventoryMutationBlocked(location)).thenReturn(true);
+        assertFalse(allowed());
+        verify(blocks, never()).getBlockDataFromCache(location);
+        when(blocks.isInventoryMutationBlocked(location)).thenReturn(false);
+        var data = mock(SlimefunBlockData.class);
+        when(blocks.getBlockDataFromCache(location)).thenReturn(data);
+        assertFalse(allowed());
+        when(data.isDataLoaded()).thenReturn(true);
+        when(data.isPendingRemove()).thenReturn(true);
+        assertFalse(allowed());
+        when(data.isPendingRemove()).thenReturn(false);
+        when(data.getSfId()).thenReturn("");
+        assertFalse(allowed());
+        assertEquals(4L, report.getItemModelUnresolvedOwnerDeferrals());
+        verify(inventory, never()).getItem(anyInt());
+    }
+}

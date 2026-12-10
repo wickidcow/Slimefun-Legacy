@@ -159,7 +159,7 @@ final class ResourcePackDoctorListener implements Listener {
                 // Only live upgrade work uses the continuation. Capture positions, then
                 // read current block states on the owning region in each later slice.
                 var anchor = chunk.getBlock(0, 0, 0).getLocation();
-                visitChunkSlice(chunk, anchor, expected, chunk.getTileEntities(), 0, chunk.getEntities(), 0);
+                visitChunkSlice(chunk, anchor, expected, chunk.getTileEntities(), 0, chunk.getEntities(), 0, null, 0);
                 return;
             }
             for (BlockState blockState : chunk.getTileEntities()) {
@@ -186,7 +186,9 @@ final class ResourcePackDoctorListener implements Listener {
             BlockState[] tiles,
             int tileIndex,
             Entity[] entities,
-            int entityIndex) {
+            int entityIndex,
+            Inventory pendingTile,
+            int firstSlot) {
         var scheduler = Slimefun.getSchedulerService();
         if (this.service.deferredExecutor() != expected
                 || !scheduler.isOwnedByCurrentRegion(anchor)
@@ -195,7 +197,38 @@ final class ResourcePackDoctorListener implements Listener {
             if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) return;
             if (tileIndex < tiles.length) {
                 BlockState state = tiles[tileIndex++].getBlock().getState();
-                Inventory inventory = DoctorPhysicalInventoryAccess.getInventory(state);
+                Inventory inventory =
+                        pendingTile == null ? DoctorPhysicalInventoryAccess.getInventory(state) : pendingTile;
+                if (inventory != null && (pendingTile != null || state instanceof org.bukkit.block.Container)) {
+                    int nextSlot = expected.inspectPhysicalSlice(
+                            inventory,
+                            state.getLocation(),
+                            this.report,
+                            firstSlot,
+                            () -> this.service.deferredExecutor() == expected,
+                            System::nanoTime);
+                    if (nextSlot > 0) {
+                        int sameTile = tileIndex - 1;
+                        int sameEntity = entityIndex;
+                        scheduler.runAtLater(
+                                anchor,
+                                () -> visitChunkSlice(
+                                        chunk,
+                                        anchor,
+                                        expected,
+                                        tiles,
+                                        sameTile,
+                                        entities,
+                                        sameEntity,
+                                        inventory,
+                                        nextSlot),
+                                1L);
+                        return;
+                    }
+                    pendingTile = null;
+                    firstSlot = 0;
+                    break;
+                }
                 if (inventory != null) {
                     this.inventory(
                             expected,
@@ -216,7 +249,9 @@ final class ResourcePackDoctorListener implements Listener {
             int nextTile = tileIndex;
             int nextEntity = entityIndex;
             scheduler.runAtLater(
-                    anchor, () -> visitChunkSlice(chunk, anchor, expected, tiles, nextTile, entities, nextEntity), 1L);
+                    anchor,
+                    () -> visitChunkSlice(chunk, anchor, expected, tiles, nextTile, entities, nextEntity, null, 0),
+                    1L);
         }
     }
 

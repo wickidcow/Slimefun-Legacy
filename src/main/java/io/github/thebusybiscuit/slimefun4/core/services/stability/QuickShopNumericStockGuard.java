@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
+import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.block.TileState;
 import org.bukkit.inventory.Inventory;
@@ -36,6 +37,16 @@ final class QuickShopNumericStockGuard {
             return true;
         }
 
+        return allowsTile(plugin, shared, tile, location, report);
+    }
+
+    /** Only for a verified live physical inventory, never a combined chest or arbitrary inventory wrapper. */
+    static boolean allowsPhysical(Container current, Location location, ItemDoctorReport report) {
+        return allowsTile(Bukkit.getPluginManager().getPlugin("QuickShop-Hikari"), false, current, location, report);
+    }
+
+    private static boolean allowsTile(
+            Plugin plugin, boolean shared, TileState tile, Location location, ItemDoctorReport report) {
         boolean marked = false;
         for (NamespacedKey marker : MARKERS) {
             if (tile.getPersistentDataContainer().has(marker)) {
@@ -43,16 +54,21 @@ final class QuickShopNumericStockGuard {
                 break;
             }
         }
-        if (state.getBlockData() instanceof org.bukkit.block.data.type.Chest chest
+        if (tile.getBlockData() instanceof org.bukkit.block.data.type.Chest chest
                 && chest.getType() != org.bukkit.block.data.type.Chest.Type.SINGLE) {
             shared = true;
         }
         // Do not consult an unreviewed runtime or cross a region boundary to
         // determine the adjacent half of a double chest.
-        boolean qualified = plugin != null && plugin.isEnabled() && Bukkit.isPrimaryThread()
-                && QuickShopStockAdmission.reviewedVersion(plugin.getPluginMeta().getVersion());
-        return record(QuickShopStockAdmission.decide(marked, plugin != null, shared, qualified,
-                () -> hasDirectShop(plugin, location)), report);
+        boolean qualified = plugin != null
+                && plugin.isEnabled()
+                && Bukkit.isPrimaryThread()
+                && QuickShopStockAdmission.reviewedVersion(
+                        plugin.getPluginMeta().getVersion());
+        return record(
+                QuickShopStockAdmission.decide(
+                        marked, plugin != null, shared, qualified, () -> hasDirectShop(plugin, location)),
+                report);
     }
 
     private static boolean hasDirectShop(Plugin plugin, Location location) {
@@ -69,8 +85,8 @@ final class QuickShopNumericStockGuard {
             // shoppable check and performs a direct in-memory location lookup.
             // Never use getShopIncludeAttached or getInventory; those may
             // access other chunks or wrapper-owned state.
-            Object shop = manager.getMethod("getShop", Location.class, boolean.class)
-                    .invoke(owner, location.clone(), true);
+            Object shop =
+                    manager.getMethod("getShop", Location.class, boolean.class).invoke(owner, location.clone(), true);
             if (!plugin.isEnabled() || Bukkit.getPluginManager().getPlugin("QuickShop-Hikari") != plugin) {
                 throw new IllegalStateException("QuickShop changed during owner lookup");
             }
@@ -84,9 +100,10 @@ final class QuickShopNumericStockGuard {
         if (decision == QuickShopStockAdmission.Decision.DIRECT) {
             return true;
         }
-        report.itemModelReadinessDeferred(decision == QuickShopStockAdmission.Decision.MANAGED
-                ? "QuickShop managed stock: coordinated sale-template migration required"
-                : "QuickShop stock ownership unresolved");
+        report.itemModelReadinessDeferred(
+                decision == QuickShopStockAdmission.Decision.MANAGED
+                        ? "QuickShop managed stock: coordinated sale-template migration required"
+                        : "QuickShop stock ownership unresolved");
         return false;
     }
 }

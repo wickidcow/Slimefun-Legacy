@@ -15,7 +15,9 @@ import java.util.UUID;
 import javax.annotation.Nullable;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Location;
+import org.bukkit.block.Container;
 import org.bukkit.entity.Entity;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 
 /**
@@ -84,8 +86,9 @@ final class NumericRefreshInventoryOwners {
             if (holder instanceof BlockMenu menu) {
                 location = menu.getLocation();
                 if (identity.startsWith(UNIVERSAL)
-                        || (identity.startsWith(BLOCK) && (location == null
-                                || !identity.equals(BLOCK + LocationUtils.getLocKey(location))))) return null;
+                        || (identity.startsWith(BLOCK)
+                                && (location == null || !identity.equals(BLOCK + LocationUtils.getLocKey(location)))))
+                    return null;
             } else if (identity.startsWith(BLOCK)) {
                 location = LocationUtils.toLocation(identity.substring(BLOCK.length()));
             } else {
@@ -100,10 +103,10 @@ final class NumericRefreshInventoryOwners {
             if (menu == null || menu.toInventory() != inventory || inventory.getSize() <= 39) return null;
             if (holder instanceof BlockMenu held && held != menu) return null;
             SlimefunItem owner = SlimefunItem.getById(data.getSfId());
-            if (owner == null || owner.getState() != ItemState.ENABLED
+            if (owner == null
+                    || owner.getState() != ItemState.ENABLED
                     || !owner.getId().equals(data.getSfId())) return null;
-            boolean builtIn = ("CARGO_NODE_INPUT".equals(data.getSfId())
-                    && owner.getClass() == CargoInputNode.class)
+            boolean builtIn = ("CARGO_NODE_INPUT".equals(data.getSfId()) && owner.getClass() == CargoInputNode.class)
                     || ("CARGO_NODE_OUTPUT_ADVANCED".equals(data.getSfId())
                             && owner.getClass() == AdvancedCargoOutputNode.class);
             if (!builtIn) return null;
@@ -128,8 +131,7 @@ final class NumericRefreshInventoryOwners {
             if (holder instanceof BlockMenu menu) {
                 Location location = menu.getLocation();
                 if (!ownsLoadedLocation(location)
-                        || (identity.startsWith(BLOCK)
-                                && !identity.equals(BLOCK + LocationUtils.getLocKey(location)))
+                        || (identity.startsWith(BLOCK) && !identity.equals(BLOCK + LocationUtils.getLocKey(location)))
                         || identity.startsWith(UNIVERSAL)) {
                     return report(Decision.UNRESOLVED, report);
                 }
@@ -146,7 +148,8 @@ final class NumericRefreshInventoryOwners {
             // A stored menu may adopt an externally supplied Bukkit inventory
             // rather than being that inventory's holder. Do not bypass its owner.
             if (identity.startsWith(BLOCK)) {
-                return checkBlock(inventory, LocationUtils.toLocation(identity.substring(BLOCK.length())), true, report);
+                return checkBlock(
+                        inventory, LocationUtils.toLocation(identity.substring(BLOCK.length())), true, report);
             }
             if (identity.startsWith(UNIVERSAL)) {
                 return checkUniversal(inventory, identity.substring(UNIVERSAL.length()), report);
@@ -175,6 +178,54 @@ final class NumericRefreshInventoryOwners {
         }
     }
 
+    /**
+     * Revalidate a physical slot slice on its owning region. Native inventory wrappers
+     * are recreated on access, so compare their backing inventory against the current
+     * placed tile. A cached holder or matching coordinates alone cannot prove identity.
+     */
+    static boolean allowsPhysicalSlice(Inventory inventory, Location physical, ItemDoctorReport report) {
+        try {
+            if (!ownsLoadedLocation(physical)
+                    || inventory instanceof DoubleChestInventory
+                    || !sameBlock(physical, inventory.getLocation())) {
+                return report(Decision.UNRESOLVED, report);
+            }
+            var holder = inventory.getHolder(false);
+            if (!(holder instanceof Container placed)
+                    || holder instanceof SlimefunInventoryHolder
+                    || holder instanceof Entity
+                    || !placed.isPlaced()
+                    || !sameBlock(physical, placed.getLocation())
+                    || DoctorPhysicalInventoryAccess.hasAttachedLootTable(placed)) {
+                return report(Decision.UNRESOLVED, report);
+            }
+            var state = physical.getBlock().getState(false);
+            if (!(state instanceof Container current)
+                    || !current.isPlaced()
+                    || current.getType() != placed.getType()
+                    || !sameBlock(physical, current.getLocation())) {
+                return report(Decision.UNRESOLVED, report);
+            }
+            // Checks loot first and uses only getBlockInventory() on a chest half.
+            Inventory backing = DoctorPhysicalInventoryAccess.getInventory(current);
+            if (backing == null || !backing.equals(inventory)) {
+                return report(Decision.UNRESOLVED, report);
+            }
+            return QuickShopNumericStockGuard.allowsPhysical(current, physical, report)
+                    && checkStoredBlock(inventory, physical, false, report);
+        } catch (RuntimeException | LinkageError failure) {
+            return report(Decision.UNRESOLVED, report);
+        }
+    }
+
+    private static boolean sameBlock(Location expected, @Nullable Location actual) {
+        return actual != null
+                && expected.getWorld() == actual.getWorld()
+                && expected.getBlockX() == actual.getBlockX()
+                && expected.getBlockY() == actual.getBlockY()
+                && expected.getBlockZ() == actual.getBlockZ();
+    }
+
     private static boolean checkBlock(
             Inventory inventory, @Nullable Location location, boolean explicitMenu, ItemDoctorReport report) {
         if (!ownsLoadedLocation(location)) {
@@ -185,6 +236,11 @@ final class NumericRefreshInventoryOwners {
         if (!explicitMenu && !QuickShopNumericStockGuard.allows(inventory, location, report)) {
             return false;
         }
+        return checkStoredBlock(inventory, location, explicitMenu, report);
+    }
+
+    private static boolean checkStoredBlock(
+            Inventory inventory, Location location, boolean explicitMenu, ItemDoctorReport report) {
         var controller = Slimefun.getDatabaseManager().getBlockDataController();
         if (controller.isInventoryMutationBlocked(location)) {
             return report(Decision.UNRESOLVED, report);
@@ -206,17 +262,21 @@ final class NumericRefreshInventoryOwners {
         if (Slimefun.getSchedulerService().isFolia() || !org.bukkit.Bukkit.isPrimaryThread()) {
             return report(Decision.UNRESOLVED, report);
         }
-        var data = Slimefun.getDatabaseManager().getBlockDataController()
-                .getUniversalDataFromCache(UUID.fromString(key));
-        if (data == null || !data.isDataLoaded() || data.isPendingRemove()
-                || data.getMenu() == null || data.getMenu().toInventory() != inventory) {
+        var data =
+                Slimefun.getDatabaseManager().getBlockDataController().getUniversalDataFromCache(UUID.fromString(key));
+        if (data == null
+                || !data.isDataLoaded()
+                || data.isPendingRemove()
+                || data.getMenu() == null
+                || data.getMenu().toInventory() != inventory) {
             return report(Decision.UNRESOLVED, report);
         }
         return allowsOwner(data.getSfId(), report);
     }
 
     private static boolean ownsLoadedLocation(@Nullable Location location) {
-        return location != null && location.getWorld() != null
+        return location != null
+                && location.getWorld() != null
                 && Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
                 && location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4);
     }

@@ -340,6 +340,44 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void physicalSlicesYieldAtTimeOrStackLimitsAndRecheckLiveSlots() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backups = new java.util.ArrayList<String>();
+        var executor = new ResourcePackModelExecutor(
+                true, (identity, original) -> backups.add(identity), new ItemModelEnableExecutor(true, plan));
+        var world = MockBukkit.getMock().addSimpleWorld("slices");
+        Location location = new Location(world, 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        for (int i = 0; i < 9; i++) inventory.setItem(i, modeled(this.item(), 2305060.0f));
+        var report = new ItemDoctorReport(true);
+        var time = new java.util.concurrent.atomic.AtomicLong();
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            int slot = executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L);
+            Assertions.assertEquals(4, slot);
+            Assertions.assertEquals(4, backups.size());
+            inventory.setItem(slot, new ItemStack(Material.EMERALD, 17));
+            slot = executor.inspectPhysicalSlice(
+                    inventory, location, report, slot, () -> true, () -> time.getAndAdd(2_000_000L));
+            Assertions.assertEquals(5, slot);
+            Assertions.assertEquals(new ItemStack(Material.EMERALD, 17), inventory.getItem(4));
+            Assertions.assertEquals(4, backups.size());
+            Assertions.assertEquals(
+                    -1, executor.inspectPhysicalSlice(inventory, location, report, slot, () -> false, () -> 0L));
+            Assertions.assertEquals(4, backups.size());
+            Assertions.assertEquals(
+                    -1, executor.inspectPhysicalSlice(inventory, location, report, slot, () -> true, () -> 0L));
+            Assertions.assertEquals(8, backups.size());
+            Assertions.assertEquals(8, new java.util.HashSet<>(backups).size());
+            Assertions.assertEquals(8L, report.getItemModelRepairs());
+            Assertions.assertEquals(1L, report.getInventories());
+        }
+    }
+
+    @Test
     void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
