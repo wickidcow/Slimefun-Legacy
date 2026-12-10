@@ -175,6 +175,31 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False) -
     return data
 
 
+QUICKSHOP_ECONOMY = {
+    "VaultUnlocked.jar": "4e9fcae67e4fc8253d8025fe82a31ae847b27fff680dcbb29c5af1f7ec9410d3",
+    "banco.jar": "d4cbef102f5bb04f3bbfa4f7c339bf9220fad008f36e57c54bd06fce4eee12d2",
+}
+
+
+def install_quickshop_economy(source: Path, plugins: Path) -> dict:
+    """Load only the pinned economy dependencies for this disposable stock test."""
+    if not source.is_dir() or source.is_symlink():
+        raise RuntimeError("Missing QuickShop economy input directory")
+    for name, expected in QUICKSHOP_ECONOMY.items():
+        jar = source / name
+        target = plugins / name
+        if (not jar.is_file() or jar.is_symlink() or target.exists() or target.is_symlink()
+                or hashlib.sha256(jar.read_bytes()).hexdigest() != expected):
+            raise RuntimeError("Missing, stale or unverified QuickShop dependency " + name)
+    for name, expected in QUICKSHOP_ECONOMY.items():
+        dest = plugins / name
+        with dest.open("xb") as dst, (source / name).open("rb") as origin:
+            shutil.copyfileobj(origin, dst)
+        if hashlib.sha256(dest.read_bytes()).hexdigest() != expected:
+            raise RuntimeError("QuickShop dependency changed during installation")
+    return dict(QUICKSHOP_ECONOMY)
+
+
 def require_quickshop_numeric(proof: Path, captured: dict) -> None:
     """Re-open the seven distinct, immutable snapshots after the final clean stop."""
     if tuple(captured) != SHOP_NUMERIC_PHASES:
@@ -397,7 +422,11 @@ def main() -> None:
                         help="Two-boot Hikari API, synthetic shop row and physical stock check")
     parser.add_argument("--quickshop-numeric-only", action="store_true",
                         help="Three-boot Hikari stock deferral and unowned chest numeric refresh")
+    parser.add_argument("--quickshop-economy-dir", type=Path,
+                        help="Pinned economy dependencies for the disposable numeric shop fixture")
     args = parser.parse_args()
+    if args.quickshop_numeric_only != (args.quickshop_economy_dir is not None):
+        parser.error("--quickshop-numeric-only requires --quickshop-economy-dir exclusively")
     if args.quickshop_numeric_only and (not args.quickshop_jar or args.quickshop_api_only or args.expect_folia
                                         or args.protocol_module or args.verify_paxel_player
                                         or args.fresh_model_defaults_only or args.numeric_refresh_only):
@@ -452,6 +481,8 @@ def main() -> None:
     shutil.copy2(args.core.resolve(), core)
     if args.quickshop_jar:
         shutil.copy2(args.quickshop_jar.resolve(), root / "plugins/QuickShop-Hikari.jar")
+    if args.quickshop_numeric_only:
+        economy_hashes = install_quickshop_economy(args.quickshop_economy_dir, root / "plugins")
     port = 0
     if args.protocol_module:
         with socket.socket() as reservation:
@@ -647,7 +678,7 @@ def main() -> None:
                     "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                     "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                     "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
-                    "phases": captured,
+                    "economy_inputs": economy_hashes, "phases": captured,
                 }
                 (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
                 result = "PASS: managed Hikari stock deferred, unowned control refreshed once across three boots."

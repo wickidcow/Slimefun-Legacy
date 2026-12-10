@@ -165,6 +165,36 @@ class QuickShopSnapshotTest(unittest.TestCase):
                 require_quickshop_restart(self.proof, self.prepared)
 
 
+class QuickShopEconomyTest(unittest.TestCase):
+    def test_stage_only_preverified_dependencies(self):
+        import hashlib
+        from scripts import resource_pack_doctor_probe as probe
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp)
+            plugins = source / "plugins"
+            plugins.mkdir()
+            pins = {name: hashlib.sha256(name.encode()).hexdigest() for name in probe.QUICKSHOP_ECONOMY}
+            first, second = pins
+            (source / first).write_bytes(first.encode())
+            with patch.object(probe, "QUICKSHOP_ECONOMY", pins):
+                for broken in ("missing", "wrong", "link"):
+                    with self.subTest(broken=broken):
+                        path = source / second
+                        if broken == "wrong":
+                            path.write_bytes(b"wrong")
+                        if broken == "link":
+                            path.symlink_to(source / first)
+                        with self.assertRaises(RuntimeError):
+                            probe.install_quickshop_economy(source, plugins)
+                        self.assertEqual([], list(plugins.iterdir()))
+                        path.unlink(missing_ok=True)
+                (source / second).write_bytes(second.encode())
+                self.assertEqual(pins, probe.install_quickshop_economy(source, plugins))
+                with self.assertRaises(RuntimeError):
+                    probe.install_quickshop_economy(source, plugins)
+                self.assertEqual(set(pins), {p.name for p in plugins.iterdir()})
+
+
 class QuickShopNumericTest(unittest.TestCase):
     phases = ("prepare", "preview", "checkpoint", "active", "resume", "restart", "idempotent")
 
@@ -239,7 +269,7 @@ class QuickShopNumericTest(unittest.TestCase):
         import io
         from scripts.resource_pack_doctor_probe import main
         args = ["probe", "--core", "unused.jar", "--java-home", "unused", "--server-jar", "unused.jar",
-                "--work-dir", "unused-world", "--quickshop-numeric-only"]
+                "--work-dir", "unused-world", "--quickshop-numeric-only", "--quickshop-economy-dir", "unused"]
         for conflict in (None, "--numeric-refresh-only", "--quickshop-api-only", "--fresh-model-defaults-only",
                          "--expect-folia", "--verify-paxel-player"):
             flags = [] if conflict is None else ["--quickshop-jar", "unused.jar", conflict]
