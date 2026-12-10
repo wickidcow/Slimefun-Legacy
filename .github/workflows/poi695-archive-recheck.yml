@@ -1,0 +1,58 @@
+name: Verify the retained 26.3 and 26.4 helper-only worlds
+on:
+  push:
+    branches: ['exp/v84-695-check-stopped-schema-20261210']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  recheck:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: fixture/scripts/diagnostics/poi695
+      PROBES: scripts/diagnostics/poi695
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d337630b263cdc770f2922fb5af04b816cf04a45
+          path: fixture
+          persist-credentials: false
+      - name: Confirm the exact parents and prove rejection of malformed records
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 9afaa0a5d71a64ff3b078491aaf6595b99841038
+          test "$(git -C fixture rev-parse HEAD^{tree})" = 2cd67081d9281310428b4b5cf54b70554f1b1d07
+          for flags in -B -BO; do
+            python3 "$flags" -m unittest discover -s "$PROBES" -p 'test_*.py' -v
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: poi695-version-paper-26.3-273-48546076395-1
+          run-id: '48546076395'
+          github-token: ${{ github.token }}
+          path: retained/paper-26.3-273
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: poi695-version-paper-26.4-58-48546076395-1
+          run-id: '48546076395'
+          github-token: ${{ github.token }}
+          path: retained/paper-26.4-58
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: poi695-version-purpur-26.4-2663-48546076395-1
+          run-id: '48546076395'
+          github-token: ${{ github.token }}
+          path: retained/purpur-26.4-2663
+      - name: Review the original stopped worlds, without launching new servers
+        run: python3 -B "$PROBES/recheck_lifetime.py" retained
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: poi695-version-archive-review
+          path: '*-review.json'
+          if-no-files-found: error

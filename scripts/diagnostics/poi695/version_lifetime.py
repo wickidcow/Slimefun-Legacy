@@ -12,6 +12,7 @@ import subprocess
 import zipfile
 
 import matched_ticket_ab as matched
+from chunk_status import region_statuses
 
 paper = matched.paper
 require = paper.require
@@ -214,7 +215,7 @@ def phase(work, output, java, runtime, label, world=None):
     try:
         check_server(work, runtime)
         matched.verify_jars(work, plugins)
-        status = paper.region_statuses(work / paper.WORLD_NAME, 4)
+        status = region_statuses(work / paper.WORLD_NAME, 4, runtime)
         row["regions"] = status
         require(status["total"] == len(status["statuses"]) == 81, "incomplete position grid")
         if arm:
