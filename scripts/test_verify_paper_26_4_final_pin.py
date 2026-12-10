@@ -24,9 +24,9 @@ def maven(*coordinates):
 
 
 class FinalPinTest(unittest.TestCase):
-    build = 58
-    size = 55541254
-    sha256 = "395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26"
+    build = 59
+    size = 55657302
+    sha256 = "5bfc8a94971ab7d3497cf60921dfec146f990286e77dda7361dcdd9a5c122401"
 
     def setUp(self):
         self.pin = unique_json((PINS / f"paper-26.4-final-build{self.build}.json").read_bytes())
@@ -104,6 +104,12 @@ class FinalPinTest(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             verify_launcher(pin, path)
+
+
+class HistoricalBuild58Test(FinalPinTest):
+    build = 58
+    size = 55541254
+    sha256 = "395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26"
 
 
 class HistoricalBuild53Test(FinalPinTest):

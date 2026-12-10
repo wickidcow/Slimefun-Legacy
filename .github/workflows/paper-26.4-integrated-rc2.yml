@@ -7,6 +7,7 @@ on:
       - 'compatibility/paper-26.4-experimental-runtime.json'
       - 'compatibility/paper-26.4-final-build53.json'
       - 'compatibility/paper-26.4-final-build58.json'
+      - 'compatibility/paper-26.4-final-build59.json'
       - 'scripts/runtime_download.sh'
       - 'scripts/verify_paper_26_4_final_pin.py'
       - 'scripts/test_verify_paper_26_4_final_pin.py'
@@ -30,7 +31,7 @@ concurrency:
 
 jobs:
   rc2:
-    name: Exact integrated core / Paper 26.4 RC2 and final alpha build 58
+    name: Exact integrated core / Paper 26.4 RC2 and final alpha build 59
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -84,10 +85,10 @@ jobs:
             --pin "$PIN" --launcher candidate/paper.jar --core candidate/Slimefun.jar \
             --work-dir "$RUNNER_TEMP/paper264-integrated-rc2"
           sha256sum --check --strict candidate/core.sha256
-      - name: Verify exact final Minecraft 26.4 build 58 inputs
+      - name: Verify exact final Minecraft 26.4 build 59 inputs
         run: |
           set -euo pipefail
-          PIN=compatibility/paper-26.4-final-build58.json
+          PIN=compatibility/paper-26.4-final-build59.json
           mkdir -p candidate/final
           source scripts/runtime_download.sh
           runtime_download 'https://fill.papermc.io/v3/projects/paper/versions/26.4/builds' candidate/final/builds.json
@@ -100,19 +101,19 @@ jobs:
       - name: Compile and test the exact final-version API against the same core source
         run: |
           set -euo pipefail
-          API="$(jq -er '.api_coordinate' compatibility/paper-26.4-final-build58.json)"
-          test "$API" = '26.4.build.58-alpha'
+          API="$(jq -er '.api_coordinate' compatibility/paper-26.4-final-build59.json)"
+          test "$API" = '26.4.build.59-alpha'
           printf '%s\n' "$API" > candidate/final/api-coordinate.txt
           python3 scripts/run_gradle_with_repository_retry.py --log candidate/final/api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
           sha256sum --check --strict candidate/core.sha256
       - name: Reuse the identical baseline core for two final-version alpha boots
         run: |
           set -euo pipefail
-          PIN=compatibility/paper-26.4-final-build58.json
+          PIN=compatibility/paper-26.4-final-build59.json
           printf '%s  candidate/final/paper.jar\n' "$(jq -er '.sha256' "$PIN")" | sha256sum --check --strict
           python3 scripts/paper_26_4_runtime_smoke.py \
             --pin "$PIN" --launcher candidate/final/paper.jar --core candidate/Slimefun.jar \
-            --work-dir "$RUNNER_TEMP/paper264-final-build58"
+            --work-dir "$RUNNER_TEMP/paper264-final-build59"
           sha256sum --check --strict candidate/core.sha256
       - name: Retain exact experimental scope and source evidence
         if: always()
@@ -132,7 +133,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: paper264-final-build58-evidence
+          name: paper264-final-build59-evidence
           path: |
             candidate/final/*.json
             candidate/final/*.log
@@ -140,7 +141,7 @@ jobs:
             candidate/maven-metadata.xml
             candidate/source.txt
             candidate/core.sha256
-            compatibility/paper-26.4-final-build58.json
-            ${{ runner.temp }}/paper264-final-build58/*.log
-            ${{ runner.temp }}/paper264-final-build58/evidence.json
+            compatibility/paper-26.4-final-build59.json
+            ${{ runner.temp }}/paper264-final-build59/*.log
+            ${{ runner.temp }}/paper264-final-build59/evidence.json
           if-no-files-found: warn
