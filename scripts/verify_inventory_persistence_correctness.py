@@ -96,24 +96,42 @@ def source_block(source: str, marker: str) -> str:
 
 
 def verify_scoped_write_submission(source: str) -> None:
-    """Follow both public completion routes through their shared locked submission."""
+    """Follow aggregate, legacy exact-entry, and typed routes through the same locked submission."""
     code = scoped_write_code(source)
     aggregate = source_block(code, "protected CompletableFuture<Void> scheduleWriteTaskWithCompletion("
                              "ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey)")
-    if aggregate != "return submitScopedWrite(scopeKey, key, task, forceScopeKey, false);":
+    if aggregate != "return submitScopedWrite(scopeKey, key, task, forceScopeKey, false).completion();":
         raise SystemExit("Inventory persistence correctness failed: aggregate completion route changed")
-    individual = source_block(code, "protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt("
+    legacy = source_block(code, "protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt("
+                          "ScopeKey scopeKey, RecordKey key, Runnable task)")
+    if legacy != "return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, task).completion();":
+        raise SystemExit("Inventory persistence correctness failed: legacy receipt must adapt typed entry completion")
+    individual = source_block(code, "protected BlockRecordWriteReceipt scheduleBlockRecordWriteWithExecutionReceipt("
                               "ScopeKey scopeKey, RecordKey key, Runnable task)")
     require(individual, "if (key.getScope() != DataScope.BLOCK_RECORD) { throw new IllegalArgumentException(",
             "individual receipts refuse compacted child records")
-    require(individual, "return submitScopedWrite(scopeKey, key, task, true, true);", "individual receipt route")
-    enqueue = source_block(code, "private static CompletableFuture<Void> enqueueWrite(")
-    expected = ("if (individualReceipt) { return queue.queueBlockRecordWithReceipt(key, task); } "
-                "return queue.queue(key, task) ? queue.getCompletionFuture() : null;")
+    expected_individual = ("if (key.getScope() != DataScope.BLOCK_RECORD) { throw new IllegalArgumentException(\"\"); } "
+                           "return submitScopedWrite(scopeKey, key, task, true, true).receipt();")
+    if individual != expected_individual:
+        raise SystemExit("Inventory persistence correctness failed: typed receipt must use exact-entry submission")
+    for return_type, method in (
+        ("CompletableFuture<Void>", "scheduleBlockRecordWriteWithReceipt"),
+        ("BlockRecordWriteReceipt", "scheduleBlockRecordWriteWithExecutionReceipt"),
+    ):
+        record_route = source_block(code, f"protected {return_type} {method}("
+                                    "ScopeKey scopeKey, RecordKey key, RecordSet data)")
+        if record_route != f"return {method}(scopeKey, key, () -> executeRecordWrite(key, data));":
+            raise SystemExit(f"Inventory persistence correctness failed: record data bypasses {method} runnable route")
+    require(code, "private record ScopedWriteSubmission(CompletableFuture<Void> completion, "
+            "BlockRecordWriteReceipt receipt) {}", "shared completion and typed receipt carrier")
+    enqueue = source_block(code, "private static ScopedWriteSubmission enqueueWrite(")
+    expected = ("if (individualReceipt) { var receipt = queue.queueBlockRecordWithExecutionReceipt(key, task); "
+                "return receipt == null ? null : new ScopedWriteSubmission(receipt.completion(), receipt); } "
+                "return queue.queue(key, task) ? new ScopedWriteSubmission(queue.getCompletionFuture(), null) : null;")
     if enqueue != expected:
-        raise SystemExit("Inventory persistence correctness failed: aggregate and individual enqueue results changed")
+        raise SystemExit("Inventory persistence correctness failed: exact entry receipt and queue completion were mixed")
 
-    submission = source_block(code, "private CompletableFuture<Void> submitScopedWrite(")
+    submission = source_block(code, "private ScopedWriteSubmission submitScopedWrite(")
     locked = source_block(submission, "synchronized (writeSubmissionLock)")
     require(locked, "checkDestroy(); lock.lock(scopeKey); try {", "scope lock before shared submission")
     require(locked, "} finally { lock.unlock(scopeKey); }", "scope lock released only after submission")
@@ -126,7 +144,7 @@ def verify_scoped_write_submission(source: str) -> None:
             "if (accepted != null) { return accepted; }", "existing queue completion returned under both locks")
     require(source_block(scoped, "protected void onSuccess()"),
             "scheduledWriteTasks.remove(scopeToUse, this);", "completed queue removes only its own registration")
-    capture = "CompletableFuture<Void> completion = enqueueWrite(queuedTask, key, task, individualReceipt);"
+    capture = "ScopedWriteSubmission completion = enqueueWrite(queuedTask, key, task, individualReceipt);"
     registration = "scheduledWriteTasks.put(scopeToUse, queuedTask);"
     require_before(scoped, capture, registration, "capture exact completion before queue publication")
     for executor in ("serialWriteExecutor", "writeExecutor"):

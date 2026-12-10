@@ -103,6 +103,22 @@ public class QueuedWriteTask implements Runnable {
      * @throws IllegalArgumentException if the key does not describe a block-parent mutation
      */
     public synchronized CompletableFuture<Void> queueBlockRecordWithReceipt(RecordKey key, Runnable next) {
+        var receipt = queueBlockRecordWithExecutionReceipt(key, next);
+        return receipt == null ? null : receipt.completion();
+    }
+
+    /**
+     * Queues one uncompacted block-parent mutation with an explicit execution-state receipt.
+     *
+     * <p>The receipt is claimed when this queue removes its entry for execution. Positive retirement before that
+     * boundary is distinct from any failure thrown by a claimed body, including {@link CancellationException}.
+     * Normal return describes this runnable only; it does not prove database atomicity, predecessor success, or
+     * safe cache/world publication. Observer callbacks run outside this queue's monitor.
+     *
+     * @return a read-only execution receipt, or {@code null} if this queue no longer accepts work
+     * @throws IllegalArgumentException if the key does not describe a block-parent mutation
+     */
+    public synchronized BlockRecordWriteReceipt queueBlockRecordWithExecutionReceipt(RecordKey key, Runnable next) {
         if (key.getScope() != DataScope.BLOCK_RECORD) {
             throw new IllegalArgumentException("Individual write receipts require a block record");
         }
@@ -110,10 +126,10 @@ public class QueuedWriteTask implements Runnable {
             return null;
         }
 
-        var receipt = new CompletableFuture<Void>();
+        var receipt = new BlockRecordWriteReceipt();
         tasks.clear();
         queue.offer(new WriteEntry(key, next, receipt));
-        return receipt.copy();
+        return receipt;
     }
 
     public void abort() {
@@ -127,7 +143,7 @@ public class QueuedWriteTask implements Runnable {
         // Receipt callbacks may submit more work through the controller. Do not
         // invoke them while holding this queue's monitor and reverse its lock order.
         for (var entry : discarded) {
-            entry.fail(new CancellationException("Queued write entry was aborted before execution"));
+            entry.abort();
         }
         if (!started.get()) {
             finish();
@@ -159,33 +175,46 @@ public class QueuedWriteTask implements Runnable {
         tasks.remove(entry.key, entry);
         // Removing the entry claims it for execution. A later abort must not
         // report cancellation for an operation that could already have committed.
+        entry.claim();
         return entry;
     }
 
     private static final class WriteEntry {
         private final RecordKey key;
-        private final CompletableFuture<Void> receipt;
+        private final BlockRecordWriteReceipt receipt;
         private Runnable task;
 
         private WriteEntry(RecordKey key, Runnable task) {
             this(key, task, null);
         }
 
-        private WriteEntry(RecordKey key, Runnable task, CompletableFuture<Void> receipt) {
+        private WriteEntry(RecordKey key, Runnable task, BlockRecordWriteReceipt receipt) {
             this.key = key;
             this.task = task;
             this.receipt = receipt;
         }
 
+        private void claim() {
+            if (receipt != null) {
+                receipt.claim();
+            }
+        }
+
         private void succeed() {
             if (receipt != null) {
-                receipt.complete(null);
+                receipt.returned();
             }
         }
 
         private void fail(Throwable failure) {
             if (receipt != null) {
-                receipt.completeExceptionally(failure);
+                receipt.failed(failure);
+            }
+        }
+
+        private void abort() {
+            if (receipt != null) {
+                receipt.notExecuted();
             }
         }
 

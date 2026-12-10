@@ -24,18 +24,26 @@ import org.junit.jupiter.params.provider.CsvSource;
 class ADataControllerRejectedSubmissionTest {
 
     @ParameterizedTest
-    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
-    void rejectedQueueDoesNotTrapItsRetry(boolean serial, boolean individualReceipt) throws Exception {
+    @CsvSource({
+        "false, aggregate",
+        "false, individual",
+        "false, typed",
+        "true, aggregate",
+        "true, individual",
+        "true, typed"
+    })
+    void rejectedQueueDoesNotTrapItsRetry(boolean serial, String receiptMode) throws Exception {
         try (var controller = new TestController(serial)) {
             var scope = new LocationKey(DataScope.NONE, "world;0:64:0");
-            var record = new RecordKey(serial || individualReceipt ? DataScope.BLOCK_RECORD : DataScope.BLOCK_DATA);
+            var record = new RecordKey(
+                    serial || !receiptMode.equals("aggregate") ? DataScope.BLOCK_RECORD : DataScope.BLOCK_DATA);
             record.addCondition(FieldKey.LOCATION, "world;0:64:0");
             var rejectedBodyRan = new AtomicBoolean();
             var successfulWrites = new AtomicInteger();
 
             assertThrows(
                     RejectedExecutionException.class,
-                    () -> controller.schedule(scope, record, () -> rejectedBodyRan.set(true), individualReceipt));
+                    () -> controller.schedule(scope, record, () -> rejectedBodyRan.set(true), receiptMode));
 
             // A queue that no executor accepted must not remain discoverable.
             // Otherwise the next save appends to it and can never execute.
@@ -45,7 +53,7 @@ class ADataControllerRejectedSubmissionTest {
             assertTrue(controller.hasObservedWriteFailure());
 
             controller
-                    .schedule(scope, record, successfulWrites::incrementAndGet, individualReceipt)
+                    .schedule(scope, record, successfulWrites::incrementAndGet, receiptMode)
                     .get(5, TimeUnit.SECONDS);
             assertEquals(1, successfulWrites.get());
             assertFalse(rejectedBodyRan.get());
@@ -66,11 +74,15 @@ class ADataControllerRejectedSubmissionTest {
             }
         }
 
-        private CompletableFuture<Void> schedule(
-                LocationKey scope, RecordKey key, Runnable task, boolean individualReceipt) {
-            return individualReceipt
-                    ? scheduleBlockRecordWriteWithReceipt(scope, key, task)
-                    : scheduleWriteTaskWithCompletion(scope, key, task, true);
+        private CompletableFuture<Void> schedule(LocationKey scope, RecordKey key, Runnable task, String receiptMode) {
+            return switch (receiptMode) {
+                case "individual" -> scheduleBlockRecordWriteWithReceipt(scope, key, task);
+                case "typed" ->
+                    scheduleBlockRecordWriteWithExecutionReceipt(scope, key, task)
+                            .completion();
+                case "aggregate" -> scheduleWriteTaskWithCompletion(scope, key, task, true);
+                default -> throw new IllegalArgumentException("Unknown receipt mode: " + receiptMode);
+            };
         }
 
         private CompletableFuture<Void> currentCompletion(LocationKey scope) {

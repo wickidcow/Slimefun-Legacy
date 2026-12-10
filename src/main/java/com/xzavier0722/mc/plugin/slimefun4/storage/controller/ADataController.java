@@ -12,6 +12,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.DatabaseThreadFactory;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.QueuedWriteTask;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
@@ -202,7 +203,7 @@ public abstract class ADataController {
             logger.log(Level.WARNING, "Interrupted while saving data", e);
         }
         if (getPendingWriteTaskCount() != 0) {
-            abortUnclaimedGenericWrites();
+            abortUnclaimedWrites();
         }
         writeExecutor.shutdown();
         if (serialWriteExecutor != null) {
@@ -211,12 +212,12 @@ public abstract class ADataController {
         try {
             if (!writeExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
                 lastShutdownClean = false;
-                abortUnclaimedGenericWrites();
+                abortUnclaimedWrites();
                 writeExecutor.shutdownNow();
             }
             if (serialWriteExecutor != null && !serialWriteExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
                 lastShutdownClean = false;
-                abortUnclaimedGenericWrites();
+                abortUnclaimedWrites();
                 serialWriteExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
@@ -224,10 +225,10 @@ public abstract class ADataController {
             Thread.currentThread().interrupt();
             logger.log(Level.WARNING, "Interrupted while waiting for database writers to stop", e);
         } finally {
-            // Admission may have registered a task just before shutdown, while its
-            // submitter has not reached the executor yet. Retire only bodies that
-            // still have not been claimed. A running write keeps its actual receipt.
-            abortUnclaimedGenericWrites();
+            // An accepted executor task may never have reached its body. Retire
+            // unclaimed generic bodies and scoped entries before adapter teardown.
+            // An already claimed write keeps its actual execution receipt.
+            abortUnclaimedWrites();
             if (getPendingWriteTaskCount() != 0 || writeFailureObserved) {
                 lastShutdownClean = false;
             }
@@ -283,7 +284,7 @@ public abstract class ADataController {
      */
     protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey) {
-        return submitScopedWrite(scopeKey, key, task, forceScopeKey, false);
+        return submitScopedWrite(scopeKey, key, task, forceScopeKey, false).completion();
     }
 
     /**
@@ -297,10 +298,23 @@ public abstract class ADataController {
      */
     protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
             ScopeKey scopeKey, RecordKey key, Runnable task) {
+        return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, task).completion();
+    }
+
+    /**
+     * Queues one block-parent write and exposes whether that entry was claimed for execution.
+     *
+     * <p>The receipt distinguishes positive cancellation before claim from a claimed body that throws, including one
+     * that throws a cancellation exception itself. A returned body is an execution outcome, not independent proof of
+     * database commit, world publication, or a recoverable relocation. Observers cannot cancel execution by altering
+     * the receipt's dependent futures.
+     */
+    protected BlockRecordWriteReceipt scheduleBlockRecordWriteWithExecutionReceipt(
+            ScopeKey scopeKey, RecordKey key, Runnable task) {
         if (key.getScope() != DataScope.BLOCK_RECORD) {
             throw new IllegalArgumentException("Individual write receipts require a block parent record");
         }
-        return submitScopedWrite(scopeKey, key, task, true, true);
+        return submitScopedWrite(scopeKey, key, task, true, true).receipt();
     }
 
     protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
@@ -308,7 +322,14 @@ public abstract class ADataController {
         return scheduleBlockRecordWriteWithReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
     }
 
-    private CompletableFuture<Void> submitScopedWrite(
+    protected BlockRecordWriteReceipt scheduleBlockRecordWriteWithExecutionReceipt(
+            ScopeKey scopeKey, RecordKey key, RecordSet data) {
+        return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
+    }
+
+    private record ScopedWriteSubmission(CompletableFuture<Void> completion, BlockRecordWriteReceipt receipt) {}
+
+    private ScopedWriteSubmission submitScopedWrite(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, boolean individualReceipt) {
         checkDestroy();
         validateLiteralRecordKey(key);
@@ -351,7 +372,7 @@ public abstract class ADataController {
                                         e);
                     }
                 };
-                CompletableFuture<Void> completion = enqueueWrite(queuedTask, key, task, individualReceipt);
+                ScopedWriteSubmission completion = enqueueWrite(queuedTask, key, task, individualReceipt);
                 scheduledWriteTasks.put(scopeToUse, queuedTask);
 
                 try {
@@ -377,12 +398,13 @@ public abstract class ADataController {
         }
     }
 
-    private static CompletableFuture<Void> enqueueWrite(
+    private static ScopedWriteSubmission enqueueWrite(
             QueuedWriteTask queue, RecordKey key, Runnable task, boolean individualReceipt) {
         if (individualReceipt) {
-            return queue.queueBlockRecordWithReceipt(key, task);
+            var receipt = queue.queueBlockRecordWithExecutionReceipt(key, task);
+            return receipt == null ? null : new ScopedWriteSubmission(receipt.completion(), receipt);
         }
-        return queue.queue(key, task) ? queue.getCompletionFuture() : null;
+        return queue.queue(key, task) ? new ScopedWriteSubmission(queue.getCompletionFuture(), null) : null;
     }
 
     /**
@@ -598,6 +620,32 @@ public abstract class ADataController {
             throw failure;
         }
         return task.completion();
+    }
+
+    private void abortUnclaimedWrites() {
+        abortUnclaimedGenericWrites();
+
+        Map<ScopeKey, QueuedWriteTask> pending;
+        synchronized (writeSubmissionLock) {
+            pending = Map.copyOf(scheduledWriteTasks);
+        }
+        for (var entry : pending.entrySet()) {
+            var scope = entry.getKey();
+            var task = entry.getValue();
+            var completion = task.getCompletionFuture();
+            // A queue aborted before run() has no onSuccess callback to remove
+            // its registration. A claimed entry must remain tracked until its
+            // actual body returns, even if shutdown has cancelled the queued tail.
+            // Conditional removal cannot detach a later queue for the same scope.
+            completion.whenComplete((unused, failure) -> scheduledWriteTasks.remove(scope, task));
+            if (!completion.isDone()) {
+                writeFailureObserved = true;
+                lastShutdownClean = false;
+                // QueuedWriteTask aborts only entries not claimed by next(). Its
+                // receipt callbacks run outside both the admission and queue locks.
+                task.abort();
+            }
+        }
     }
 
     private void abortUnclaimedGenericWrites() {

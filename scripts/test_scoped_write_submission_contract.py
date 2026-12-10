@@ -14,6 +14,10 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER = "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java"
+SUBMISSION = "private ScopedWriteSubmission submitScopedWrite("
+ENQUEUE = "private static ScopedWriteSubmission enqueueWrite("
+LEGACY_RECEIPT = ("protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt("
+                  "ScopeKey scopeKey, RecordKey key, Runnable task)")
 
 
 class ScopedWriteSubmissionContractTest(unittest.TestCase):
@@ -40,29 +44,66 @@ class ScopedWriteSubmissionContractTest(unittest.TestCase):
         inventory.verify_scoped_write_submission(self.source)
 
     def test_completion_modes_cannot_be_exchanged(self):
-        self.reject("return submitScopedWrite(scopeKey, key, task, forceScopeKey, false);",
-                    "return submitScopedWrite(scopeKey, key, task, forceScopeKey, true);")
-        self.reject("return submitScopedWrite(scopeKey, key, task, true, true);",
-                    "return submitScopedWrite(scopeKey, key, task, true, false);")
-        self.reject("return queue.queueBlockRecordWithReceipt(key, task);",
-                    "queue.queueBlockRecordWithReceipt(key, task); return queue.getCompletionFuture();")
+        self.reject("return submitScopedWrite(scopeKey, key, task, forceScopeKey, false).completion();",
+                    "return submitScopedWrite(scopeKey, key, task, forceScopeKey, true).completion();")
+        self.reject("return submitScopedWrite(scopeKey, key, task, true, true).receipt();",
+                    "return submitScopedWrite(scopeKey, key, task, true, false).receipt();")
+        self.reject("new ScopedWriteSubmission(receipt.completion(), receipt)",
+                    "new ScopedWriteSubmission(queue.getCompletionFuture(), receipt)", ENQUEUE)
+
+    def test_legacy_future_must_adapt_exact_typed_completion(self):
+        adapter = "return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, task).completion();"
+        for replacement in (
+            "return scheduleWriteTaskWithCompletion(scopeKey, key, task, true);",
+            "return submitScopedWrite(scopeKey, key, task, true, false).completion();",
+            "return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, task)"
+            ".outcome().thenApply(ignored -> null);",
+            "return CompletableFuture.completedFuture(null);",
+            "task.run(); " + adapter,
+        ):
+            self.reject(adapter, replacement, LEGACY_RECEIPT)
+
+    def test_typed_carrier_keeps_the_same_exact_entry_receipt(self):
+        carrier = "new ScopedWriteSubmission(receipt.completion(), receipt)"
+        for replacement in (
+            "new ScopedWriteSubmission(receipt.completion(), null)",
+            "new ScopedWriteSubmission(receipt.outcome().thenApply(ignored -> null), receipt)",
+            "new ScopedWriteSubmission(receipt.completion(), "
+            "queue.queueBlockRecordWithExecutionReceipt(key, task))",
+        ):
+            self.reject(carrier, replacement, ENQUEUE)
+        self.reject("var receipt = queue.queueBlockRecordWithExecutionReceipt(key, task);",
+                    "var receipt = queue.queueBlockRecordWithExecutionReceipt(key, () -> {});", ENQUEUE)
+
+    def test_record_overloads_preserve_their_legacy_and_typed_runnable_routes(self):
+        for return_type, method in (
+            ("CompletableFuture<Void>", "scheduleBlockRecordWriteWithReceipt"),
+            ("BlockRecordWriteReceipt", "scheduleBlockRecordWriteWithExecutionReceipt"),
+        ):
+            boundary = f"protected {return_type} {method}(ScopeKey scopeKey, RecordKey key, RecordSet data)"
+            route = f"return {method}(scopeKey, key, () -> executeRecordWrite(key, data));"
+            self.reject(route, f"return {method}(scopeKey, key, () -> {{}});", boundary)
+            self.reject(route, "executeRecordWrite(key, data); " + route, boundary)
+            self.reject(route, "return scheduleWriteTaskWithCompletion(scopeKey, key, data, true);", boundary)
 
     def test_untracked_success_is_rejected(self):
-        self.reject("return queue.queue(key, task) ? queue.getCompletionFuture() : null;",
-                    "return CompletableFuture.completedFuture(null);")
-        self.reject("return accepted;", "return CompletableFuture.completedFuture(null);")
-        self.reject("return completion;", "return CompletableFuture.completedFuture(null);")
-        self.reject("return completion;", "completion.complete(null); return completion;")
+        self.reject("return queue.queue(key, task) ? new ScopedWriteSubmission(queue.getCompletionFuture(), null) : null;",
+                    "return new ScopedWriteSubmission(CompletableFuture.completedFuture(null), null);", ENQUEUE)
+        self.reject("return accepted;", "return new ScopedWriteSubmission(CompletableFuture.completedFuture(null), null);",
+                    SUBMISSION)
+        self.reject("return completion;", "return new ScopedWriteSubmission(CompletableFuture.completedFuture(null), null);",
+                    SUBMISSION)
+        self.reject("return completion;", "completion.completion().complete(null); return completion;", SUBMISSION)
 
     def test_completion_must_be_captured_before_each_executor(self):
-        capture = "CompletableFuture<Void> completion = enqueueWrite(queuedTask, key, task, individualReceipt);"
+        capture = "ScopedWriteSubmission completion = enqueueWrite(queuedTask, key, task, individualReceipt);"
         for executor in ("serialWriteExecutor", "writeExecutor"):
-            self.reject(capture, f"{executor}.submit(queuedTask); {capture}")
+            self.reject(capture, f"{executor}.submit(queuedTask); {capture}", SUBMISSION)
 
     def test_missing_locks_and_early_unlock_fail(self):
         # Shutdown and completion snapshots also use these locks. Mutate only
         # the submission method whose admission contract the verifier protects.
-        boundary = "private CompletableFuture<Void> submitScopedWrite("
+        boundary = SUBMISSION
         self.reject("synchronized (writeSubmissionLock)", "synchronized (new Object())", boundary)
         self.reject("lock.lock(scopeKey);", "", boundary)
         self.reject("lock.lock(scopeKey); try {", "lock.lock(scopeKey); lock.unlock(scopeKey); try {", boundary)
@@ -80,8 +121,11 @@ class ScopedWriteSubmissionContractTest(unittest.TestCase):
         self.reject("if (key.getScope() != DataScope.BLOCK_RECORD)", "if (false)")
 
     def test_comments_cannot_supply_missing_executable_guard(self):
-        self.reject("return queue.queueBlockRecordWithReceipt(key, task);",
-                    "return queue.getCompletionFuture(); /* return queue.queueBlockRecordWithReceipt(key, task); */")
+        self.reject("new ScopedWriteSubmission(receipt.completion(), receipt)",
+                    "new ScopedWriteSubmission(queue.getCompletionFuture(), receipt) "
+                    "/* new ScopedWriteSubmission(receipt.completion(), receipt) */", ENQUEUE)
+        adapter = "return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, task).completion();"
+        self.reject(adapter, "return CompletableFuture.completedFuture(null); /* " + adapter + " */", LEGACY_RECEIPT)
 
 
 if __name__ == "__main__":
