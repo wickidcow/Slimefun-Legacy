@@ -922,7 +922,6 @@ public class BlockDataController extends ADataController {
             menu.lock();
         }
 
-        boolean cacheTransferred = false;
         try {
             var chunk = blockData.getLocation().getChunk();
             var chunkData = getChunkDataCache(chunk, false);
@@ -955,7 +954,6 @@ public class BlockDataController extends ADataController {
                     retireBlockInventoryPersistence(blockData);
                     chunkData.removeBlockDataCacheInternal(blockData.getKey());
                     targetChunkData.addBlockCacheInternal(newBlockData, true);
-                    cacheTransferred = true;
                 }
             }
 
@@ -981,16 +979,8 @@ public class BlockDataController extends ADataController {
                 Slimefun.getTickerTask().enableTicker(target);
             }
         } finally {
-            try {
-                if (menu != null) {
-                    menu.unlock();
-                }
-            } finally {
-                // A late admission refusal still belongs to the original owner. Re-enable its
-                // ticker only if cache transfer never happened; uncertain parent writes are separate.
-                if (!cacheTransferred && hasTicker && isCurrentBlockData(blockData)) {
-                    Slimefun.getTickerTask().enableTicker(blockData.getLocation());
-                }
+            if (menu != null) {
+                menu.unlock();
             }
         }
     }

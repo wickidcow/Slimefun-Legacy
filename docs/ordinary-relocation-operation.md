@@ -60,6 +60,8 @@ An unrelated aggregate queue failure must not overwrite the exact parent result.
 
 ## Menu ownership and positive hydration
 
+Ticker-state recovery remains part of the future operation. The legacy move disables registration before its parent write and clears pause/circuit state through that path. Re-enabling a source merely because its item type ticks would not restore its prior state and could resume an operator-paused machine after a refusal. This prerequisite batch does not add that unqualified recovery step.
+
 BlockMenu construction invokes preset logic. The default location initializer schedules its per-block callback later and catches its failures. Constructor return, a menu reference and isDataLoaded therefore cannot establish successful initialization. Unit-test runSyncAt executes inline, whereas production normally queues the callback. [Menus][menus]
 
 A future readiness receipt must distinguish stored-data installation from activation. Bind initialization to the exact owner and load attempt before callbacks can run. Claim a short logical in-flight lease at callback entry, run addon code outside the state monitor, and settle in finally. Concurrent detach must refuse/retry while the lease is active, rather than block an owner waiting for its own callback. A stale queued initializer must never modify a replacement obtained through a fresh location lookup.
