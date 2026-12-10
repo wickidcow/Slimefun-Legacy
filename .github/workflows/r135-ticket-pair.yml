@@ -1,8 +1,8 @@
-name: Actual barrel command with two ticket lifetimes on Paper 273
+name: Reverse-order barrel ticket comparison on Paper 273
 
 on:
   push:
-    branches: ['exp/v84-r135-ticket-pair-20261210']
+    branches: ['exp/v84-r135-ticket-order-20261210']
 
 permissions:
   contents: read
@@ -89,17 +89,17 @@ jobs:
             cp -a template "$variant/$SERVER"
             (cd "$variant/$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/baseline.sha256")
           done
-      - name: Release immediately after native operations
-        working-directory: release
+      - name: Original disable-time release on the independent clone
+        working-directory: control
         run: |
           set -euo pipefail
           (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/baseline.sha256")
           python3 -B scripts/runtime/r135_fluffy_networks/run_probe.py --verify-paxel-recipes \
             --retain-failure-evidence --runtime-dir "$SERVER" --bundle "$BUNDLE"
           (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/roster.sha256")
-      - name: Original disable-time release on the independent clone
+      - name: Release immediately after native operations
         if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
-        working-directory: control
+        working-directory: release
         run: |
           set -euo pipefail
           (cd "$SERVER" && sha256sum --quiet --check --strict "$GITHUB_WORKSPACE/baseline.sha256")
