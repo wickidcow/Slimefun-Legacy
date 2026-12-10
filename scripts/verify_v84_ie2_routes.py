@@ -1,4 +1,5 @@
 """Read-only IE2 exact carrier roster validation (no image dependencies)."""
+from collections import Counter
 import hashlib
 import json
 import re
@@ -23,20 +24,30 @@ def unique_json(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 
-def exact_routes(node, ids):
+def candidate_routes(node, ids):
     if isinstance(node, dict):
         if (node.get('type', '').removeprefix('minecraft:') == 'range_dispatch'
                 and node.get('property', '').removeprefix('minecraft:') == 'custom_model_data'
                 and node.get('index', 0) == 0 and node.get('scale', 1) == 1):
             for row in node['entries']:
                 number = row['threshold']
-                if number in ids and re.search(r'"infinityexpansion2?:', json.dumps(row['model'])):
-                    yield number
+                if number in ids:
+                    yield number, bool(re.search(r'"infinityexpansion2?:', json.dumps(row['model'])))
         for child in node.values():
-            yield from exact_routes(child, ids)
+            yield from candidate_routes(child, ids)
     elif isinstance(node, list):
         for child in node:
-            yield from exact_routes(child, ids)
+            yield from candidate_routes(child, ids)
+
+
+def exact_routes(node, ids):
+    """Reject multiple exact selectors even when one uses a non-IE2 model."""
+    candidates = list(candidate_routes(node, ids))
+    counts = Counter(number for number, _ in candidates)
+    for number, is_ie2 in candidates:
+        if is_ie2:
+            require(counts[number] == 1, 'Ambiguous IE2 exact model route: ' + str(number))
+            yield number
 
 
 def layer_pairs(java, ids):
@@ -74,6 +85,10 @@ def canonical_ids(models):
     require(len(ids) == 180 and 2305143 not in ids and ids.get(2302210) == 'IE_INFINITY_SWORD',
             'IE2 canonical ID roster changed')
     ids[2305143] = 'IE_INFINITY_SWORD'
+    for name, number in models.items():
+        if number in ids:
+            require(ids[number] == name and number != 2305143,
+                    'IE2 model number assigned outside its canonical ID: ' + name)
     return ids
 
 
