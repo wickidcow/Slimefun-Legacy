@@ -416,7 +416,7 @@ class UniversalMigrationDurabilityTest {
         assertOrdinaryMoveRetry(true);
     }
 
-    private void assertOrdinaryMoveRetry(boolean serial) throws Exception {
+    private void loadOrdinarySource() {
         // Keep the seeded parent in ordinary storage for this test. No conversion or simulated write adapter.
         var ordinary = new SlimefunItem(
                 new ItemGroup(new NamespacedKey("slimefun", "ordinary_move_test"), new ItemStack(Material.CHEST)),
@@ -445,11 +445,65 @@ class UniversalMigrationDurabilityTest {
         assertTrue(adapter.attempts.isEmpty());
         var menu = source.getBlockMenu();
         assertNotNull(menu);
-        var inventory = menu.getInventory();
         assertEquals(37, menu.getItemInSlot(8).getAmount());
         assertEquals("existing-mode", source.getData("mode"));
         assertFalse(controller.hasObservedWriteFailure());
         assertEquals(0, controller.getPendingWriteTaskCount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sameCoordinateReplacementKeepsOnlyNewMetadataAndInventory(boolean delayed) throws Exception {
+        loadOrdinarySource();
+        controller.setDelayedSavingEnable(delayed);
+        var oldMenu = source.getBlockMenu();
+        var replacementItem = oldMenu.getItemInSlot(8).clone();
+        replacementItem.setAmount(23);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        try {
+            // Keep the first write queued and the second one behind its inventory barrier.
+            oldMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+            var submitted = controller.saveBlockInventoryAsync(source);
+            oldMenu.replaceExistingItem(8, new ItemStack(Material.EMERALD, 17));
+            var deferred = controller.saveBlockInventoryAsync(source);
+            source.setData("retired-only", "old");
+            assertFalse(submitted.isDone());
+            assertFalse(deferred.isDone());
+
+            controller.removeBlock(location);
+            var replacement = controller.createBlock(location, ID);
+            replacement.setData("mode", "replacement-mode");
+            replacement.getBlockMenu().replaceExistingItem(8, replacementItem);
+            var current = controller.saveBlockInventoryAsync(replacement);
+            assertFalse(current.isDone());
+            controller.createDelayedSavingLooper(0).run();
+            assertOrdinaryRows(location);
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            submitted.get(5, TimeUnit.SECONDS);
+            deferred.get(5, TimeUnit.SECONDS);
+            current.get(5, TimeUnit.SECONDS);
+
+            // A stale public save can complete normally, but must leave the new inventory alone.
+            controller.saveBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+            assertSame(replacement, controller.getBlockDataFromCache(location));
+            assertEquals(replacementItem, replacement.getBlockMenu().getItemInSlot(8));
+            assertFalse(replacement.getBlockMenu().isDirty());
+        } finally {
+            release.countDown();
+        }
+        controller.writeExecutor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        assertEquals(0, controller.getPendingWriteTaskCount());
+        assertFalse(controller.hasObservedWriteFailure());
+        reopenObserver();
+        assertOrdinaryRows(location, "replacement-mode", ItemStackDataCodec.serialize(replacementItem));
+    }
+
+    private void assertOrdinaryMoveRetry(boolean serial) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var inventory = menu.getInventory();
 
         // The controller remains live. Its actual scoped submit must encounter a terminated JDK executor.
         var closed = serial ? Executors.newSingleThreadExecutor() : controller.writeExecutor;
@@ -510,13 +564,21 @@ class UniversalMigrationDurabilityTest {
         assertEquals("existing-mode", moved.getData("mode"));
         assertTrue(source.isInventoryPersistenceRetired());
         assertFalse(moved.isInventoryPersistenceRetired());
-        String jdbc = observer.getMetaData().getURL();
-        observer.close();
-        observer = DriverManager.getConnection(jdbc);
+        reopenObserver();
         assertOrdinaryRows(target);
     }
 
+    private void reopenObserver() throws SQLException {
+        String jdbc = observer.getMetaData().getURL();
+        observer.close();
+        observer = DriverManager.getConnection(jdbc);
+    }
+
     private void assertOrdinaryRows(Location owner) throws SQLException {
+        assertOrdinaryRows(owner, "existing-mode", savedItem);
+    }
+
+    private void assertOrdinaryRows(Location owner, String expectedMode, byte[] expectedItem) throws SQLException {
         assertEquals(1, count("block_record"));
         assertEquals(1, count("block_data"));
         assertEquals(1, count("block_inventory"));
@@ -531,9 +593,9 @@ class UniversalMigrationDurabilityTest {
             assertEquals(LocationUtils.getChunkKey(owner), rows.getString(2));
             assertEquals(ID, rows.getString(3));
             assertEquals("mode", rows.getString(4));
-            assertEquals(DataUtils.blockDataBase64("existing-mode"), rows.getString(5));
+            assertEquals(DataUtils.blockDataBase64(expectedMode), rows.getString(5));
             assertEquals(8, rows.getInt(6));
-            assertArrayEquals(savedItem, rows.getBytes(7));
+            assertArrayEquals(expectedItem, rows.getBytes(7));
             assertFalse(rows.next());
         }
         try (var statement = observer.createStatement();
