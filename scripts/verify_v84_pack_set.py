@@ -231,6 +231,10 @@ def verify(manifest, source, paths, release_dir=None):
                 read_archive(archive, portable=False)
                 if name == core:
                     require(archive.read(MAP_NAME) == mapping, "Final JAR embedded map mismatch")
+    # Full staging candidates must qualify every exact IE2 carrier before
+    # client testing, not only after final publication inputs are assembled.
+    # Small synthetic fixtures remain explicitly unqualified (None).
+    if release_dir is not None or len(models) == 2596:
         with zipfile.ZipFile(io.BytesIO(raws["java"])) as archive:
             ie2_pair_count = ie2_routes.verify_current_pairs(archive, models, pairs)
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),

@@ -80,12 +80,19 @@ class RoutesTest(unittest.TestCase):
             gate.require_bedrock_pairs(expected, {('minecraft:a', 1), ('minecraft:c', 1)})
         gate.require_bedrock_pairs(expected, expected | {('minecraft:c', 1)})
 
-    def test_current_gate_calls_both_checks(self):
+    def test_non_reference_namespace_does_not_count_as_exact_route(self):
+        node = json.loads(selector(1))
+        node['entries'][0]['model'] = {'comment': 'infinityexpansion2:item/test'}
+        self.assertEqual([], list(gate.exact_routes(node, {1})))
+
+    def test_current_gate_calls_all_checks(self):
         with patch.object(gate, 'canonical_ids', return_value={1: 'IE_TEST'}) as ids, \
-                patch.object(gate, 'route_inventory', return_value={('minecraft:a', 1)}) as routes:
+                patch.object(gate, 'route_inventory', return_value={('minecraft:a', 1)}) as routes, \
+                patch.object(gate.targets, 'verify_targets') as targets:
             self.assertEqual(1, gate.verify_current_pairs('java', 'map', {('minecraft:a', 1)}))
             ids.assert_called_once_with('map')
             routes.assert_called_once_with('java', {1: 'IE_TEST'})
+            targets.assert_called_once_with('java')
             with self.assertRaisesRegex(ValueError, 'Missing IE2 Bedrock'):
                 gate.verify_current_pairs('java', 'map', {('minecraft:b', 1)})
 

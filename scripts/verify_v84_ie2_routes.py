@@ -4,6 +4,11 @@ import hashlib
 import json
 import re
 
+if __package__:
+    from . import verify_v84_ie2_targets as targets
+else:
+    import verify_v84_ie2_targets as targets
+
 LAYERS = ('', 'sfl_26_1_plus/', 'sfl_26_2_plus/')
 # Sorted (carrier, CMD, Slimefun ID) triples from the reviewed v2 pack and
 # 2,596-entry core map, including the historical Infinity Sword alias. A
@@ -35,7 +40,7 @@ def candidate_routes(node, ids):
             for row in node['entries']:
                 number = row['threshold']
                 if number in ids:
-                    yield number, bool(re.search(r'"infinityexpansion2?:', json.dumps(row['model'])))
+                    yield number, any(targets.references(row['model']))
         for child in node.values():
             yield from candidate_routes(child, ids)
     elif isinstance(node, list):
@@ -104,4 +109,5 @@ def require_bedrock_pairs(expected, actual):
 def verify_current_pairs(java, models, bedrock_pairs):
     pairs = route_inventory(java, canonical_ids(models))
     require_bedrock_pairs(pairs, bedrock_pairs)
+    targets.verify_targets(java)
     return len(pairs)

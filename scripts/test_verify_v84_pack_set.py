@@ -167,6 +167,23 @@ class PackSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not qualified"):
             self.verify(self.root)
 
+    def test_full_staging_cannot_skip_ie2_carrier_validation(self):
+        from unittest.mock import patch
+
+        missing = 2596 - self.manifest["mapping_count"]
+        self.mapping += "".join(f"FIXTURE_{i}: {3000000 + i}\n" for i in range(missing)).encode()
+        self.manifest["mapping_count"] = 2596
+        self.manifest["model_map_sha256"] = gate.sha(self.mapping)
+        self.restage_java(self.java_entries)
+        with self.assertRaisesRegex(ValueError, "IE2 canonical ID roster changed"):
+            self.verify()
+        with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as routes:
+            self.assertEqual(458, self.verify()["ie2_exact_pairs_per_layer"])
+            routes.assert_called_once()
+
+    def test_small_synthetic_fixture_is_not_full_ie2_evidence(self):
+        self.assertIsNone(self.verify()["ie2_exact_pairs_per_layer"])
+
     def test_duplicate_bedrock_uuid_refused_even_with_updated_pins(self):
         self.geyser_entries["Geyser-Spigot/packs/duplicate.mcpack"] = archive(self.mcpack_entries)
         self.stage("geyser", archive(self.geyser_entries))
