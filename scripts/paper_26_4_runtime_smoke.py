@@ -66,12 +66,15 @@ def check_launcher_version(output, pin):
     pattern = re.compile(
         rf"{version}-{build}(?:-[a-zA-Z0-9]+)?(?: \(MC:\s*{version}\))?"
     )
-    matches = [line.strip() for line in output.splitlines() if pattern.fullmatch(line.strip())]
-    require(len(matches) == 1, "Launcher did not identify exactly one pinned Paper version/build")
+    # Count other build lines as well, so an old launcher followed by the
+    # expected identity cannot satisfy the single-launcher requirement.
+    identities = [line.strip() for line in output.splitlines() if re.match(r"^\d+(?:\.\d+){1,2}-", line.strip())]
+    require(len(identities) == 1 and pattern.fullmatch(identities[0]),
+            "Launcher did not identify exactly one pinned Paper version/build")
     declared = re.findall(r"\(MC:\s*([^\r\n)]+)\)", output)
     require(all(value.strip() == pin["minecraft"] for value in declared),
             "Launcher reported a contradictory Minecraft version")
-    return matches[0]
+    return identities[0]
 
 
 def core_version(jar):
@@ -85,10 +88,11 @@ def core_version(jar):
 def audit_log(output, expected, label, exit_code, forced):
     require(exit_code == 0 and not forced, "Server did not stop normally")
     require(not FAILURES.search(output), "Completed server log contains a runtime error")
-    enabled = f"Enabling Slimefun v{expected}"
-    require(output.count(enabled) == 1, "Expected core was not enabled exactly once")
+    lifecycle = list(re.finditer(r"\b(Enabling|Disabling) Slimefun v(\S+)", output))
+    require([event.groups() for event in lifecycle] == [("Enabling", expected), ("Disabling", expected)],
+            "Expected one enable and one disable of the exact candidate core")
     ready = READY.search(output)
-    require(ready is not None and output.index(enabled) < ready.start(), "Server not ready")
+    require(ready is not None and lifecycle[0].start() < ready.start(), "Server not ready")
     doctor = output.find("Slimefun Upgrade Readiness", ready.end())
     require(doctor >= 0, "Doctor did not execute")
     status = DOCTOR_STATUS.search(output, doctor)
@@ -97,7 +101,7 @@ def audit_log(output, expected, label, exit_code, forced):
     acknowledged = output.find(marker, status.end())
     stop = output.find("Stopping server", acknowledged + len(marker))
     require(acknowledged >= 0 and stop > acknowledged, "Missing ordered command/stop receipt")
-    require(f"Disabling Slimefun v{expected}" in output[stop:], "Missing normal core disable")
+    require(lifecycle[1].start() > stop, "Missing normal core disable")
     if label == "second":
         require(CLEAN.search(output[:stop]) is not None, "Clean prior shutdown not observed")
     return {"doctor_status": status.group(1), "previous_clean": label == "second",

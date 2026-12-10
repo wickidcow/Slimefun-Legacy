@@ -9,7 +9,7 @@ import zipfile
 
 from scripts.verify_paper_26_4_final_pin import verify_pin, verify_metadata, verify_launcher, unique_json
 
-PIN = Path(__file__).resolve().parents[1] / "compatibility/paper-26.4-final-build53.json"
+PINS = Path(__file__).resolve().parents[1] / "compatibility"
 
 
 def metadata(pin):
@@ -24,15 +24,32 @@ def maven(*coordinates):
 
 
 class FinalPinTest(unittest.TestCase):
+    build = 58
+    size = 55541254
+    sha256 = "395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26"
+
     def setUp(self):
-        self.pin = unique_json(PIN.read_bytes())
+        self.pin = unique_json((PINS / f"paper-26.4-final-build{self.build}.json").read_bytes())
 
     def test_reviewed_pin(self):
-        self.assertEqual("paper-26.4-53.jar", verify_pin(self.pin))
-        self.assertEqual(55526109, self.pin["launcher_bytes"])
-        self.assertEqual("1972d2686263cb3419436c0bf3f3a688c7ea870cd415afdee46acc6d52d0af58", self.pin["sha256"])
-        self.assertEqual("26.4.build.53-alpha", self.pin["api_coordinate"])
+        self.assertEqual(f"paper-26.4-{self.build}.jar", verify_pin(self.pin))
+        self.assertEqual(self.size, self.pin["launcher_bytes"])
+        self.assertEqual(self.sha256, self.pin["sha256"])
+        self.assertEqual(f"26.4.build.{self.build}-alpha", self.pin["api_coordinate"])
         verify_metadata(self.pin, metadata(self.pin), maven(self.pin["api_coordinate"], "26.4-rc-2.build.48-alpha"))
+
+    def test_builds_cannot_substitute_for_each_other(self):
+        other_build = 53 if self.build == 58 else 58
+        other = unique_json((PINS / f"paper-26.4-final-build{other_build}.json").read_bytes())
+        both = metadata(other) + metadata(self.pin)
+        verify_metadata(self.pin, both, maven(other["api_coordinate"], self.pin["api_coordinate"]))
+        with self.assertRaises(ValueError):
+            verify_metadata(self.pin, both, maven(other["api_coordinate"]))
+        with self.assertRaises(ValueError):
+            verify_metadata(self.pin, metadata(other), maven(self.pin["api_coordinate"]))
+        for field in ("url", "build", "sha256", "api_coordinate"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify_pin(dict(self.pin, **{field: other[field]}))
 
     def test_no_other_version_or_channel(self):
         for field, value in (("minecraft", "26.4-rc-2"), ("channel", "stable"), ("metadata_channel", "STABLE"),
@@ -42,7 +59,7 @@ class FinalPinTest(unittest.TestCase):
 
     def test_no_fallback_to_rc_other_build_or_ambiguous_api(self):
         for coordinates in (("26.4-rc-2.build.48-alpha",), ("26.4.build.54-alpha",),
-                            ("26.3.build.53-alpha",), ("26.4.build.53-stable",),
+                            (f"26.3.build.{self.build}-alpha",), (f"26.4.build.{self.build}-stable",),
                             (self.pin["api_coordinate"], self.pin["api_coordinate"])):
             with self.subTest(coordinates=coordinates), self.assertRaises(ValueError):
                 verify_metadata(self.pin, metadata(self.pin), maven(*coordinates))
@@ -54,7 +71,7 @@ class FinalPinTest(unittest.TestCase):
 
     def test_remote_digest_url_name_size_and_channel(self):
         for field, value in (("checksums", {"sha256": "a" * 64}), ("url", "https://example.invalid/x"),
-                             ("name", "paper-26.4-rc-2-53.jar"), ("size", 1), ("size", True)):
+                             ("name", f"paper-26.4-rc-2-{self.build}.jar"), ("size", 1), ("size", True)):
             builds = copy.deepcopy(metadata(self.pin))
             builds[0]["downloads"]["server:default"][field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
@@ -79,7 +96,7 @@ class FinalPinTest(unittest.TestCase):
                                                                 "java_version": 25, "stable": stable}))
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
                     pin = dict(self.pin, sha256=digest, launcher_bytes=path.stat().st_size,
-                               url=f"https://fill-data.papermc.io/v1/objects/{digest}/paper-26.4-53.jar")
+                               url=f"https://fill-data.papermc.io/v1/objects/{digest}/paper-26.4-{self.build}.jar")
                     if allowed:
                         verify_launcher(pin, path)
                         with self.assertRaises(ValueError):
@@ -87,6 +104,12 @@ class FinalPinTest(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             verify_launcher(pin, path)
+
+
+class HistoricalBuild53Test(FinalPinTest):
+    build = 53
+    size = 55526109
+    sha256 = "1972d2686263cb3419436c0bf3f3a688c7ea870cd415afdee46acc6d52d0af58"
 
 
 if __name__ == "__main__":
