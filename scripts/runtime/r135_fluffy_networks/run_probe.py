@@ -31,9 +31,10 @@ BAD_LOG = re.compile(
     r"(?:^|\s)(?:[\w$]+\.)*[\w$]*(?:Exception|Error|Throwable)(?::|$)", re.MULTILINE)
 EXPECTED_TICKET_EVENTS = [
     "[R135FluffyNetworksProbe] R135_CHUNK_TICKET ADD true chunk=256,256",
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256",
     "[R135FluffyNetworksProbe] R135_INTEGRATION_RESULT PASS",
     "Stopping server",
-    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256",
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET DISABLED_AFTER_RELEASE",
 ]
 EXPECTED_VERSIONS = {
     "wickidcow/SF_FluffyMachines": ("SF_FluffyMachines26.2.16.jar", "3d5286877e2307b4b9bc48be886d14d75e6889c6"),

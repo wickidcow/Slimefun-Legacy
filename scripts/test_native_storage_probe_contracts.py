@@ -19,8 +19,11 @@ probe = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(probe)
 
 ADD = "[03:45:52 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET ADD true chunk=256,256\n"
+REMOVE = "[03:45:52 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256\n"
 PASS = "[03:45:52 INFO]: [R135FluffyNetworksProbe] R135_INTEGRATION_RESULT PASS\n"
-REMOVE = "[03:45:54 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256\n"
+DISABLED = "[03:45:54 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET DISABLED_AFTER_RELEASE\n"
+CLEANUP = "[03:45:54 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET CLEANUP true chunk=256,256\n"
+COMPLETE = ADD + REMOVE + PASS
 RESULT = "PASS\nall native conservation cases passed\n"
 
 # Exact shutdown excerpt from PR #692 Paper 273 native-r135.console.log:
@@ -643,7 +646,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertEqual("NOT_TESTED", evidence["paxel_input_consumption"])
         self.assertEqual("NOT_TESTED", evidence["paxel_recipe_selection"])
 
-    def completed_process(self, shutdown_log, *, command_log=ADD + PASS, release_log=REMOVE, result_text=RESULT):
+    def completed_process(self, shutdown_log, *, command_log=COMPLETE, disable_log=DISABLED, result_text=RESULT):
         """Model late child output without launching Java or waiting on a timer."""
         process = Mock()
         process.pid = 12345
@@ -672,7 +675,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
 
         def wait(*, timeout):
             process.stdin.write.assert_called_with("stop\n")
-            output.write(release_log)
+            output.write(disable_log)
             output.write(shutdown_log)
             output.write("[03:46:03 INFO]: Closing Server\n")
             output.flush()
@@ -697,9 +700,11 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
         log = log_file.read_text(encoding="utf-8")
         self.assertEqual(probe.EXPECTED_TICKET_EVENTS, evidence["ticket_events"])
+        self.assertLess(log.index(ADD), log.index(REMOVE))
+        self.assertLess(log.index(REMOVE), log.index(PASS))
         self.assertLess(log.index(PASS), log.index("Stopping server"))
-        self.assertLess(log.index("Stopping server"), log.index(REMOVE))
-        self.assertLess(log.index(REMOVE), log.index("Accessing poi chunk off-main"))
+        self.assertLess(log.index("Stopping server"), log.index(DISABLED))
+        self.assertLess(log.index(DISABLED), log.index("Accessing poi chunk off-main"))
         self.assertLess(log.index("Accessing poi chunk off-main"), log.index("Closing Server"))
 
     def test_clean_post_stop_pass_preserves_complete_log_provenance(self):
@@ -716,27 +721,33 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertIn("Closing Server", log_file.read_text(encoding="utf-8"))
         self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
 
-    def test_ticket_receipts_must_bracket_the_command_and_stop_even_on_exit_zero(self):
+    def test_ticket_release_must_precede_pass_and_disable_must_follow_stop_even_on_exit_zero(self):
         baseline = self.prepare()
         cases = {
-            "missing add": (PASS, REMOVE),
-            "missing pass": (ADD, REMOVE),
-            "missing removal": (ADD + PASS, ""),
-            "refused": (ADD.replace("true", "false") + PASS, REMOVE),
-            "failed removal": (ADD + PASS, REMOVE.replace("true", "false")),
-            "duplicate": (ADD + PASS, REMOVE + REMOVE),
-            "duplicate stop": (ADD + PASS + "[03:45:53 INFO]: Stopping server\n", REMOVE),
-            "contradiction": (ADD + PASS, REMOVE.replace("true", "false") + REMOVE),
-            "wrong owner": (ADD.replace("R135FluffyNetworksProbe", "Other") + PASS, REMOVE),
-            "wrong chunk": (ADD + PASS, REMOVE.replace("256,256", "256,257")),
-            "late add": (PASS + ADD, REMOVE),
-            "early removal": (ADD + PASS + REMOVE, ""),
-            "late pass": (ADD, PASS + REMOVE),
+            "missing add": (REMOVE + PASS, DISABLED),
+            "missing removal": (ADD + PASS, DISABLED),
+            "missing pass": (ADD + REMOVE, DISABLED),
+            "missing disable": (COMPLETE, ""),
+            "refused": (ADD.replace("true", "false") + REMOVE + PASS, DISABLED),
+            "failed removal": (ADD + REMOVE.replace("true", "false") + PASS, DISABLED),
+            "duplicate removal": (ADD + REMOVE + REMOVE + PASS, DISABLED),
+            "duplicate stop": (COMPLETE + "[03:45:53 INFO]: Stopping server\n", DISABLED),
+            "duplicate disable": (COMPLETE, DISABLED + DISABLED),
+            "contradiction": (ADD + REMOVE.replace("true", "false") + REMOVE + PASS, DISABLED),
+            "wrong owner": (ADD.replace("R135FluffyNetworksProbe", "Other") + REMOVE + PASS, DISABLED),
+            "wrong chunk": (ADD + REMOVE.replace("256,256", "256,257") + PASS, DISABLED),
+            "late add": (REMOVE + ADD + PASS, DISABLED),
+            "late removal": (ADD + PASS + REMOVE, DISABLED),
+            "control lifetime": (ADD + PASS, REMOVE),
+            "late pass": (ADD + REMOVE, PASS + DISABLED),
+            "early disable": (COMPLETE + DISABLED, ""),
+            "unexpected cleanup": (COMPLETE, CLEANUP + DISABLED),
+            "cleanup instead of release": (ADD + PASS, CLEANUP),
         }
-        for reason, (command, release) in cases.items():
+        for reason, (command, disable) in cases.items():
             with self.subTest(reason=reason):
                 evidence = baseline.copy()
-                process = self.completed_process("", command_log=command, release_log=release)
+                process = self.completed_process("", command_log=command, disable_log=disable)
                 with self.assertRaisesRegex(RuntimeError, "ticket receipts"):
                     probe.run(self.work, self.java, evidence, 1)
                 self.assertEqual("NATIVE_RECEIPT_VALIDATION", evidence["stage"])
@@ -748,7 +759,8 @@ class NativeStorageProbeContracts(unittest.TestCase):
 
     def test_failed_removal_overrides_command_pass_in_final_receipt(self):
         evidence = self.prepare()
-        self.completed_process("", release_log=REMOVE.replace("true", "false"))
+        self.completed_process("", command_log=ADD + REMOVE.replace("true", "false") + PASS,
+                               disable_log=CLEANUP)
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "ticket receipts"):
             probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, False)
         final = json.loads((self.work / "native-r135-result.json").read_text())
@@ -756,7 +768,26 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertEqual("PASS", final["probe_reported_result"])
         self.assertEqual(0, final["process_exit_code"])
         self.assertEqual("NATIVE_RECEIPT_VALIDATION", final["failure_stage"])
-        self.assertIn("REMOVE false", final["ticket_events"][-1])
+        self.assertIn("REMOVE false", final["ticket_events"][1])
+        self.assertIn("CLEANUP true", final["ticket_events"][-1])
+
+    def test_failed_release_and_disable_cleanup_are_retained_separately(self):
+        baseline = self.prepare()
+        for outcome in ("false chunk=256,256", "THREW"):
+            for cleanup in (CLEANUP, CLEANUP.replace("true", "false")):
+                with self.subTest(outcome=outcome, cleanup=cleanup):
+                    evidence = baseline.copy()
+                    failure = ADD + REMOVE.replace("true chunk=256,256", outcome)
+                    failure += "[03:45:52 ERROR]: [R135FluffyNetworksProbe] R135_INTEGRATION_RESULT FAIL\n"
+                    self.completed_process("", command_log=failure, disable_log=cleanup, result_text="FAIL\nrelease\n")
+                    with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "runtime failure"):
+                        probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, False)
+                    self.assertEqual("FAIL", evidence["result"])
+                    self.assertEqual("FAIL", evidence["probe_reported_result"])
+                    self.assertIn("REMOVE " + outcome, evidence["ticket_events"][1])
+                    self.assertIn(evidence["ticket_events"][-1], cleanup)
+                    self.assertNotIn("DISABLED_AFTER_RELEASE", str(evidence["ticket_events"]))
+                    (self.plugins / "R135FluffyNetworksProbe/result.txt").unlink()
 
     def test_partial_pass_file_cannot_satisfy_a_clean_run(self):
         baseline = self.prepare()
@@ -778,10 +809,22 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertIn("boolean added = chunk.addPluginChunkTicket(this);", java)
         self.assertRegex(java, r"if \(added\) \{\s+heldChunk = chunk;")
         self.assertLess(java.index("check(added,"), java.index("blocks.getChunkData(heldChunk)"))
-        disable = java.split("public void onDisable()", 1)[1].split("private void recordTicket", 1)[0]
-        self.assertIn("boolean removed = heldChunk.removePluginChunkTicket(this);", disable)
-        self.assertIn('recordTicket("REMOVE", heldChunk, removed);', disable)
-        self.assertIn("if (!removed)", disable)
+
+    def test_java_releases_the_acquired_chunk_before_publishing_and_only_cleans_up_if_held(self):
+        java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
+        start = java.index("runNativeCase();")
+        release = java.index('releasedInCommand = releaseTicket("REMOVE");')
+        self.assertLess(start, release)
+        self.assertLess(release, java.index("check(releasedInCommand,"))
+        self.assertLess(java.index("check(releasedInCommand,"), java.index('publish("PASS",'))
+        self.assertEqual(1, java.count(".removePluginChunkTicket("))
+        self.assertIn("Chunk chunk = heldChunk;", java)
+        self.assertIn("removed = chunk.removePluginChunkTicket(this);", java)
+        self.assertRegex(java, r"if \(removed\) \{\s*(?://[^\n]*\n\s*)?heldChunk = null;")
+        self.assertLess(java.index("heldChunk = null;"), java.index("recordTicket(action, chunk, removed);"))
+        disable = java.split("public void onDisable()", 1)[1].split("private boolean releaseTicket", 1)[0]
+        self.assertLess(disable.index("if (heldChunk != null)"), disable.index('releaseTicket("CLEANUP")'))
+        self.assertLess(disable.index("else if (releasedInCommand)"), disable.index("DISABLED_AFTER_RELEASE"))
 
     def retention_fixture(self, shutdown_log=POI_SHUTDOWN_FAILURE):
         evidence = self.prepare()

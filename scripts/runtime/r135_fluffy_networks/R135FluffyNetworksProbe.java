@@ -39,6 +39,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class R135FluffyNetworksProbe extends JavaPlugin {
     private static final int[] REAL_SLOTS = {19, 20, 24, 25};
     private Chunk heldChunk;
+    private boolean releasedInCommand;
 
     @Override
     public void onEnable() {
@@ -48,12 +49,31 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
     @Override
     public void onDisable() {
         if (heldChunk != null) {
-            boolean removed = heldChunk.removePluginChunkTicket(this);
-            recordTicket("REMOVE", heldChunk, removed);
-            if (!removed) {
-                getLogger().severe("Could not remove the R135 probe chunk ticket");
+            // A failed barrel case or failed release can leave a ticket for cleanup.
+            if (!releaseTicket("CLEANUP")) {
+                getLogger().severe("Could not clean up the R135 probe chunk ticket");
             }
+        } else if (releasedInCommand) {
+            getLogger().info("R135_CHUNK_TICKET DISABLED_AFTER_RELEASE");
         }
+    }
+
+    private boolean releaseTicket(String action) {
+        Chunk chunk = heldChunk;
+        check(chunk != null, "Missing acquired R135 probe chunk ticket");
+        boolean removed;
+        try {
+            removed = chunk.removePluginChunkTicket(this);
+        } catch (RuntimeException | Error failure) {
+            getLogger().severe("R135_CHUNK_TICKET " + action + " THREW");
+            throw failure;
+        }
+        if (removed) {
+            // Clear ownership before logging so a receipt failure cannot trigger a second removal.
+            heldChunk = null;
+        }
+        recordTicket(action, chunk, removed);
+        return removed;
     }
 
     private void recordTicket(String action, Chunk chunk, boolean success) {
@@ -69,6 +89,8 @@ public final class R135FluffyNetworksProbe extends JavaPlugin {
         }
         try {
             runNativeCase();
+            releasedInCommand = releaseTicket("REMOVE");
+            check(releasedInCommand, "Could not release the R135 probe chunk ticket before PASS");
             publish("PASS", "12 withdrawn; 9 redeposited; 14 withdrawn; rich PDC and counts conserved");
             getLogger().info("R135_INTEGRATION_RESULT PASS");
         } catch (Throwable failure) {
