@@ -40,6 +40,7 @@ public final class ResourcePackDoctorService {
     private final AtomicBoolean sweepActive = new AtomicBoolean();
     private final ItemDoctorReport numericPostLoadReport = new ItemDoctorReport(true);
     private final ItemDoctorReport numericOpens = new ItemDoctorReport(true);
+    private final ItemDoctorReport numericTiles = new ItemDoctorReport(true);
     private volatile ResourcePackModelExecutor deferredExecutor;
     private volatile Job job;
     private volatile boolean stopping;
@@ -276,7 +277,7 @@ public final class ResourcePackDoctorService {
         // Use a private executor for this pass. A sweep must not implicitly authorize
         // join, pickup, chunk, frame, or addon ticker work, even while it runs.
         ResourcePackModelExecutor pass = new ResourcePackModelExecutor(
-                true, this.job.backup()::item, new ItemModelEnableExecutor(true, plan));
+                this.job.backup(), new ItemModelEnableExecutor(true, plan));
         if (!this.startSweep(true, pass, completion)) {
             return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }
@@ -305,8 +306,7 @@ public final class ResourcePackDoctorService {
             if (!plan.matchesJournal(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
                 return new BeginResult(false, "Numeric refresh policy changed. Review a new scan first.", directory);
             }
-            var executor = new ResourcePackModelExecutor(
-                    true, current.backup()::item, new ItemModelEnableExecutor(true, plan));
+            var executor = new ResourcePackModelExecutor(current.backup(), new ItemModelEnableExecutor(true, plan));
             this.activeNumericPlan = plan;
             this.deferredExecutor = executor;
             return new BeginResult(true, liveStatus(), directory);
@@ -1069,11 +1069,18 @@ public final class ResourcePackDoctorService {
         return numericOpens;
     }
 
+    ItemDoctorReport numericTileReport() {
+        return numericTiles;
+    }
+
     private String numericOpenStatus() {
         return " Live top inventories since startup (events): managed "
                 + numericOpens.getItemModelManagedOwnerDeferrals() + ", unresolved "
                 + numericOpens.getItemModelUnresolvedOwnerDeferrals() + ", not ready "
-                + numericOpens.getItemModelReadinessDeferrals() + ", failures " + numericOpens.getFailures() + ".";
+                + numericOpens.getItemModelReadinessDeferrals() + ", failures " + numericOpens.getFailures() + "."
+                + " Live physical chunks since startup (events): repaired " + numericTiles.getItemModelRepairs()
+                + ", not ready " + numericTiles.getItemModelReadinessDeferrals()
+                + ", failures " + numericTiles.getFailures() + ".";
     }
 
     public String status() {

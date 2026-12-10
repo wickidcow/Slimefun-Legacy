@@ -12,6 +12,7 @@ import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
 import java.io.IOException;
@@ -337,6 +338,331 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(2, backups.get());
         Assertions.assertEquals(2L, report.getItemModelRepairs());
         Assertions.assertEquals(1L, report.getItemModelConflicts());
+    }
+
+    @Test
+    void physicalBackupDispatchBalancesDelayedCancelledAndRejectedDelivery() {
+        var pending = new AtomicInteger();
+        var calls = new AtomicInteger();
+        var failures = new java.util.ArrayList<Throwable>();
+        var active = new AtomicBoolean(true);
+        var queue = new ArrayDeque<Runnable>();
+        var accepted = Mockito.mock(TaskHandle.class);
+        var cancelled = Mockito.mock(TaskHandle.class);
+        Mockito.when(cancelled.isCancelled()).thenReturn(true);
+        java.util.function.Function<Runnable, TaskHandle> submit = task -> {
+            queue.add(task);
+            return accepted;
+        };
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                submit,
+                () -> {
+                    Assertions.assertEquals(1, pending.get());
+                    NumericPhysicalJournal.dispatch(
+                            pending, active::get, submit, calls::incrementAndGet, failures::add);
+                    Assertions.assertEquals(2, pending.get());
+                },
+                failures::add);
+        Assertions.assertEquals(1, pending.get());
+        queue.remove().run();
+        Assertions.assertEquals(1, pending.get());
+        Assertions.assertEquals(0, calls.get());
+        Runnable publish = queue.remove();
+        publish.run();
+        publish.run();
+        Assertions.assertEquals(1, calls.get());
+        Assertions.assertEquals(0, pending.get());
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                task -> {
+                    queue.add(task);
+                    return cancelled;
+                },
+                calls::incrementAndGet,
+                failures::add);
+        queue.remove().run();
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                task -> {
+                    throw new java.util.concurrent.RejectedExecutionException();
+                },
+                calls::incrementAndGet,
+                failures::add);
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                submit,
+                () -> {
+                    throw new java.io.UncheckedIOException(new IOException("simulated force failure"));
+                },
+                failures::add);
+        queue.remove().run();
+        NumericPhysicalJournal.dispatch(pending, active::get, submit, calls::incrementAndGet, failures::add);
+        active.set(false);
+        queue.remove().run();
+        Assertions.assertEquals(0, pending.get());
+        Assertions.assertEquals(1, calls.get());
+        Assertions.assertEquals(3, failures.size());
+        Assertions.assertInstanceOf(java.util.concurrent.CancellationException.class, failures.get(0));
+        Assertions.assertInstanceOf(java.util.concurrent.RejectedExecutionException.class, failures.get(1));
+        Assertions.assertInstanceOf(java.io.UncheckedIOException.class, failures.get(2));
+    }
+
+    @Test
+    void livePhysicalJournalBoundsPendingWritesAcrossChunksAndReleasesRetiredWork() throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var workers = new ArrayDeque<Runnable>();
+        var accepted = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return accepted;
+        });
+        var live = new NumericLiveJournal();
+        var report = new ItemDoctorReport(true);
+        var inventory = Mockito.mock(Inventory.class);
+        var world = MockBukkit.getMock().addSimpleWorld("busy");
+        for (int window = 0; window < 2; window++) {
+            var expected = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+            Mockito.when(service.deferredExecutor()).thenReturn(expected);
+            for (int index = 0; index < 5; index++) {
+                var location = new Location(world, 16 * index, 65, 9);
+                var journal = expected.beginPhysicalJournal();
+                journal.stage(0, "test:" + index, this.item());
+                live.submit(
+                        scheduler,
+                        expected,
+                        service,
+                        inventory,
+                        location,
+                        report,
+                        () -> Assertions.fail("Worker touched a retired chunk"),
+                        journal.seal(),
+                        null,
+                        () -> Assertions.fail("Retired chunk continued"));
+            }
+            Assertions.assertEquals(4, workers.size());
+            Assertions.assertEquals(window * 5 + 1, report.getItemModelReadinessDeferrals());
+            Mockito.when(service.deferredExecutor()).thenReturn(null);
+            while (!workers.isEmpty()) workers.remove().run();
+            Assertions.assertEquals((window + 1) * 5, report.getItemModelReadinessDeferrals());
+            Assertions.assertFalse(Files.exists(backup.directory().resolve("items.tsv")));
+        }
+        Mockito.verifyNoInteractions(inventory);
+        Assertions.assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"off-on", "close", "retire", "reject"})
+    void livePhysicalJournalDiscardsStalePublicationAndAllowsFreshRetry(String action) throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var path = backup.directory().resolve("items.tsv");
+        var active =
+                new AtomicReference<>(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var accepted = Mockito.mock(TaskHandle.class);
+        var workers = new ArrayDeque<Runnable>();
+        var publications = new ArrayDeque<Runnable>();
+        var location = new Location(MockBukkit.getMock().addSimpleWorld("live"), 7, 65, 9);
+        var viewer = action.equals("close") || action.equals("retire")
+                ? MockBukkit.getMock().addPlayer()
+                : null;
+        var first = new AtomicBoolean(true);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(true);
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return accepted;
+        });
+        if (viewer == null) {
+            Mockito.when(scheduler.runAtLater(Mockito.eq(location), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                    .thenAnswer(call -> {
+                        if (action.equals("reject") && first.get()) {
+                            throw new java.util.concurrent.RejectedExecutionException();
+                        }
+                        publications.add(call.getArgument(1));
+                        return accepted;
+                    });
+        } else {
+            Mockito.when(scheduler.isOwnedByCurrentRegion(viewer)).thenReturn(true);
+            Mockito.when(scheduler.runForLater(
+                            Mockito.same(viewer),
+                            Mockito.any(Runnable.class),
+                            Mockito.any(Runnable.class),
+                            Mockito.eq(1L)))
+                    .thenAnswer(call -> {
+                        // Simulate retirement instead of publication for the first viewer dispatch.
+                        publications.add(call.getArgument(action.equals("retire") && first.get() ? 2 : 1));
+                        return accepted;
+                    });
+        }
+
+        var live = new NumericLiveJournal();
+        var report = new ItemDoctorReport(true);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        old.setAmount(13);
+        inventory.setItem(8, old.clone());
+        var ownerThread = Thread.currentThread();
+        var open = new AtomicBoolean(true);
+        var continued = new AtomicInteger();
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class);
+                var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                var expected = active.get();
+                var journal = expected.beginPhysicalJournal();
+                expected.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal);
+                live.submit(
+                        scheduler,
+                        expected,
+                        service,
+                        inventory,
+                        location,
+                        report,
+                        () -> {
+                            Assertions.assertSame(
+                                    ownerThread, Thread.currentThread(), "Worker checked live inventory access");
+                            return open.get();
+                        },
+                        journal.seal(),
+                        viewer,
+                        continued::incrementAndGet);
+                if (first.get()) Assertions.assertFalse(Files.exists(path));
+                Assertions.assertTrue(publications.isEmpty());
+                worker.submit(workers.remove()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                Assertions.assertEquals(attempt, Files.readAllLines(path).size());
+                Assertions.assertEquals(old, inventory.getItem(8));
+                Assertions.assertEquals(0, report.getItemModelRepairs());
+                Assertions.assertEquals(0, continued.get());
+                if (first.get() && action.equals("off-on")) {
+                    // The replacement window shares the same backup and plan, but has a distinct authorization.
+                    active.set(null);
+                    active.set(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+                }
+                if (first.get() && action.equals("close")) open.set(false);
+                if (first.get() && action.equals("reject")) Assertions.assertTrue(publications.isEmpty());
+                else publications.remove().run();
+                if (first.getAndSet(false)) {
+                    Assertions.assertEquals(old, inventory.getItem(8));
+                    Assertions.assertEquals(0, report.getItemModelRepairs());
+                    Assertions.assertEquals(0, continued.get());
+                    open.set(true);
+                }
+            }
+            var repaired = modeled(this.item(), MODEL);
+            repaired.setAmount(13);
+            Assertions.assertEquals(repaired, inventory.getItem(8));
+            Assertions.assertEquals(1, report.getItemModelRepairs());
+            Assertions.assertEquals(action.equals("reject") ? 1 : 0, report.getFailures());
+            Assertions.assertEquals(1, continued.get());
+            Assertions.assertTrue(workers.isEmpty());
+            Assertions.assertTrue(publications.isEmpty());
+        }
+    }
+
+    @Test
+    void asynchronousJournalIsDurableBeforeOwnerPublicationAndCountsEachSlotOnce() throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var path = backup.directory().resolve("items.tsv");
+        Location location = new Location(MockBukkit.getMock().addSimpleWorld("durable"), 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        for (int i = 5; i < 9; i++) inventory.setItem(i, old.clone());
+        var report = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            var journal = executor.beginPhysicalJournal();
+            Assertions.assertEquals(
+                    -1, executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal));
+            Assertions.assertTrue(journal.full());
+            Assertions.assertFalse(Files.exists(path));
+            var pending = journal.seal();
+            Assertions.assertThrows(IllegalStateException.class, journal::seal);
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            for (int i = 5; i < 9; i++) Assertions.assertEquals(old, inventory.getItem(i));
+            NumericPhysicalJournal.Receipt receipt;
+            try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                receipt = worker.submit(pending::force).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            Assertions.assertThrows(IOException.class, pending::force);
+            var lines = Files.readAllLines(path);
+            Assertions.assertEquals(4, lines.size());
+            for (int i = 5; i < 9; i++) {
+                Assertions.assertEquals(old, inventory.getItem(i));
+                String id = "block:" + location.getWorld().getUID() + ":7:65:9:" + i;
+                Assertions.assertEquals(
+                        ResourcePackDoctorBackup.itemLine(id, old).strip(), lines.get(i - 5));
+            }
+            var replaced = old.clone();
+            replaced.setAmount(old.getAmount() + 1);
+            inventory.setItem(6, replaced);
+            inventory.setItem(7, new ItemStack(Material.EMERALD, 13));
+            Assertions.assertTrue(executor.publishPhysical(inventory, location, report, () -> true, receipt));
+            Assertions.assertEquals(replaced, inventory.getItem(6));
+            Assertions.assertEquals(new ItemStack(Material.EMERALD, 13), inventory.getItem(7));
+            for (int i : new int[] {5, 8})
+                Assertions.assertEquals(modeled(this.item(), 2200080.0f), inventory.getItem(i));
+            Assertions.assertEquals(2, report.getItemModelRepairs());
+            Assertions.assertEquals(4, report.getScannedStacks());
+            Assertions.assertEquals(0, report.getFailures());
+            Assertions.assertEquals(2, report.getItemModelReadinessDeferrals());
+            Assertions.assertEquals(lines, Files.readAllLines(path));
+            Assertions.assertThrows(
+                    IllegalStateException.class,
+                    () -> executor.publishPhysical(inventory, location, report, () -> true, receipt));
+        }
+    }
+
+    @Test
+    void partialJournalOrStaleOwnerCannotAuthorizePhysicalWrites() throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var path = backup.directory().resolve("items.tsv");
+        Location location = new Location(MockBukkit.getMock().addSimpleWorld("stale"), 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        inventory.setItem(8, old.clone());
+        var report = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            var journal = executor.beginPhysicalJournal();
+            executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal);
+            var receipt = journal.seal().force();
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(false);
+            Assertions.assertFalse(executor.publishPhysical(inventory, location, report, () -> true, receipt));
+            Assertions.assertEquals(old, inventory.getItem(8));
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            Files.writeString(path, "partial", java.nio.file.StandardOpenOption.APPEND);
+            var malformed = Files.readAllBytes(path);
+            var failed = executor.beginPhysicalJournal();
+            failed.stage(8, "test:8", old);
+            var pending = failed.seal();
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertArrayEquals(malformed, Files.readAllBytes(path));
+        }
     }
 
     @Test
@@ -1360,11 +1686,11 @@ class TestResourcePackModelExecutor {
         var anchor = new Location(null, 0, 0, 0);
         var state = Mockito.mock(BlockState.class);
         Mockito.when(state.getBlock()).thenReturn(block);
-        Mockito.when(block.getState()).thenReturn(state);
+        Mockito.when(block.getState(false)).thenReturn(state);
         Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
         Mockito.when(block.getLocation()).thenReturn(anchor);
         Mockito.when(chunk.isLoaded()).thenReturn(true);
-        Mockito.when(chunk.getTileEntities()).thenReturn(new BlockState[] {state, state, state, state, state});
+        Mockito.when(chunk.getTileEntities(false)).thenReturn(new BlockState[] {state, state, state, state, state});
         Mockito.when(chunk.getEntities()).thenReturn(new Entity[0]);
         Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(true);
         org.mockito.stubbing.Answer<Object> queue = call -> {
@@ -1381,7 +1707,8 @@ class TestResourcePackModelExecutor {
             slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
             listener.onChunkLoad(event);
             tasks.remove().run();
-            Mockito.verify(block, Mockito.times(4)).getState();
+            Mockito.verify(chunk).getTileEntities(false);
+            Mockito.verify(block, Mockito.times(4)).getState(false);
             Assertions.assertEquals(1, tasks.size());
             if (action.equals("off")) Mockito.when(service.deferredExecutor()).thenReturn(null);
             if (action.equals("unload")) Mockito.when(chunk.isLoaded()).thenReturn(false);
@@ -1389,7 +1716,9 @@ class TestResourcePackModelExecutor {
                 Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(false);
             tasks.remove().run();
             Mockito.verify(block, Mockito.times(action.equals("continue") ? 5 : 4))
-                    .getState();
+                    .getState(false);
+            Mockito.verify(chunk, Mockito.never()).getTileEntities();
+            Mockito.verify(block, Mockito.never()).getState();
             Assertions.assertTrue(tasks.isEmpty());
         }
     }

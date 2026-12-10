@@ -269,8 +269,18 @@ against the limit. If two scheduled runs are at least 75 ms apart, the sweep red
 It adds one slot back after each 20 consecutive shorter intervals until it reaches four. Lower
 `stability.item-doctor.inventories-per-tick` values still apply. This uses the sweep scheduler's
 timing and cannot measure every region or guarantee a particular TPS. Live chunk callbacks
-process up to four tile or entity entries per chunk slice. Large inventories, nested items, database work
-and backup writes have variable costs. Monitor tick times during upgrades and keep a large sweep in maintenance.
+process up to four tile or entity entries per chunk slice.
+
+For ordinary physical containers, numeric refresh yields after four occupied slots or about 2 ms of
+inspection, whichever comes first. Doctor writes the backup on a worker, then checks the owner and
+the exact slot again before applying an update. Live repair allows up to four of these batches in
+flight across the server. It defers excess work for a later visit or a manual pass. Closing the view,
+turning live repair off or starting a new live session prevents stale callbacks from writing items.
+A backup entry alone does not mean the item changed. Check `/sf doctor rp status` for deferrals and
+failures, then scan again during maintenance if needed.
+
+Large nested items, player inventories, pickups, database saves and other backups still have variable
+costs. Monitor tick times during upgrades and keep a large sweep in maintenance.
 The separate English repair settings under `stability.item-doctor` retain operator choices on upgrade.
 
 This operation is distinct from install/uninstall (which remove legacy numeric overrides).

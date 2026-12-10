@@ -33,6 +33,7 @@ import org.bukkit.inventory.ItemStack;
 
 /** Deferred model cleanup requires an authorized, active operation, including opt-in numeric live repair. */
 final class ResourcePackDoctorListener implements Listener {
+    private final NumericLiveJournal liveJournal = new NumericLiveJournal();
     private final Slimefun plugin;
     private final ResourcePackDoctorService service;
     private final ItemDoctorReport report = new ItemDoctorReport(true);
@@ -165,15 +166,33 @@ final class ResourcePackDoctorListener implements Listener {
             if (!authorized.getAsBoolean()) return;
             Inventory opened = target.opened();
             if (target.holder() instanceof Container) {
+                var scheduler = Slimefun.getSchedulerService();
+                var batch = executor.beginPhysicalJournal();
                 int next = executor.inspectPhysicalSlice(
-                        opened, target.location(), live, first, authorized, System::nanoTime);
-                if (next > 0) {
-                    Slimefun.getSchedulerService()
-                            .runForLater(
-                                    viewer,
-                                    () -> inspectNumericOpen(viewer, target, executor, authorized, live, next),
-                                    () -> live.itemModelOwnerDeferred(false),
-                                    1L);
+                        opened, target.location(), live, first, authorized, System::nanoTime, batch);
+                Runnable resume = () -> {
+                    if (next > 0 && service.deferredExecutor() == executor) {
+                        scheduler.runForLater(
+                                viewer,
+                                () -> inspectNumericOpen(viewer, target, executor, authorized, live, next),
+                                () -> live.itemModelOwnerDeferred(false),
+                                1L);
+                    }
+                };
+                if (batch != null && !batch.isEmpty()) {
+                    liveJournal.submit(
+                            scheduler,
+                            executor,
+                            service,
+                            opened,
+                            target.location(),
+                            live,
+                            authorized,
+                            batch.seal(),
+                            viewer,
+                            resume);
+                } else {
+                    resume.run();
                 }
             } else if (target.holder() instanceof BlockMenu menu) {
                 var data =
@@ -245,7 +264,8 @@ final class ResourcePackDoctorListener implements Listener {
                 // Only live upgrade work uses the continuation. Capture positions, then
                 // read current block states on the owning region in each later slice.
                 var anchor = chunk.getBlock(0, 0, 0).getLocation();
-                visitChunkSlice(chunk, anchor, expected, chunk.getTileEntities(), 0, chunk.getEntities(), 0, null, 0);
+                visitChunkSlice(
+                        chunk, anchor, expected, chunk.getTileEntities(false), 0, chunk.getEntities(), 0, null, 0);
                 return;
             }
             for (BlockState blockState : chunk.getTileEntities()) {
@@ -282,33 +302,53 @@ final class ResourcePackDoctorListener implements Listener {
         for (int remaining = 4; remaining > 0; remaining--) {
             if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) return;
             if (tileIndex < tiles.length) {
-                BlockState state = tiles[tileIndex++].getBlock().getState();
+                BlockState state = tiles[tileIndex++].getBlock().getState(false);
                 Inventory inventory =
                         pendingTile == null ? DoctorPhysicalInventoryAccess.getInventory(state) : pendingTile;
                 if (inventory != null && (pendingTile != null || state instanceof org.bukkit.block.Container)) {
+                    var live = service.numericTileReport();
+                    var batch = expected.beginPhysicalJournal();
+                    Location location = state.getLocation();
+                    BooleanSupplier authorized = () -> service.deferredExecutor() == expected
+                            && scheduler.isOwnedByCurrentRegion(anchor)
+                            && chunk.isLoaded();
                     int nextSlot = expected.inspectPhysicalSlice(
-                            inventory,
-                            state.getLocation(),
-                            this.report,
-                            firstSlot,
-                            () -> this.service.deferredExecutor() == expected,
-                            System::nanoTime);
-                    if (nextSlot > 0) {
-                        int sameTile = tileIndex - 1;
+                            inventory, location, live, firstSlot, authorized, System::nanoTime, batch);
+                    if (nextSlot > 0 || (batch != null && !batch.isEmpty())) {
+                        int resumeTile = nextSlot > 0 ? tileIndex - 1 : tileIndex;
                         int sameEntity = entityIndex;
-                        scheduler.runAtLater(
-                                anchor,
-                                () -> visitChunkSlice(
-                                        chunk,
-                                        anchor,
-                                        expected,
-                                        tiles,
-                                        sameTile,
-                                        entities,
-                                        sameEntity,
-                                        inventory,
-                                        nextSlot),
-                                1L);
+                        Runnable resume = () -> {
+                            if (!authorized.getAsBoolean()
+                                    || (resumeTile >= tiles.length && sameEntity >= entities.length)) return;
+                            scheduler.runAtLater(
+                                    anchor,
+                                    () -> visitChunkSlice(
+                                            chunk,
+                                            anchor,
+                                            expected,
+                                            tiles,
+                                            resumeTile,
+                                            entities,
+                                            sameEntity,
+                                            nextSlot > 0 ? inventory : null,
+                                            Math.max(0, nextSlot)),
+                                    1L);
+                        };
+                        if (batch != null && !batch.isEmpty()) {
+                            liveJournal.submit(
+                                    scheduler,
+                                    expected,
+                                    service,
+                                    inventory,
+                                    location,
+                                    live,
+                                    authorized,
+                                    batch.seal(),
+                                    null,
+                                    resume);
+                        } else {
+                            resume.run();
+                        }
                         return;
                     }
                     pendingTile = null;

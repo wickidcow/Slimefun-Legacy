@@ -599,12 +599,14 @@ public final class ItemDoctorService implements Listener {
         }
 
         private void collectChunk(Chunk chunk) {
-            for (BlockState state : chunk.getTileEntities()) {
+            boolean numeric =
+                    traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh();
+            // Numeric slices check the live tile again before publishing. Avoid copying all container contents here.
+            for (BlockState state : numeric ? chunk.getTileEntities(false) : chunk.getTileEntities()) {
                 Inventory inventory = DoctorPhysicalInventoryAccess.getInventory(state);
                 if (inventory != null) {
                     addInventory(inventory, null, null, state.getLocation());
-                } else if (traversalExecutor instanceof ResourcePackModelExecutor models
-                        && models.isNumericRefresh()
+                } else if (numeric
                         && state instanceof InventoryHolder
                         && DoctorPhysicalInventoryAccess.hasAttachedLootTable(state)) {
                     report.itemModelReadinessDeferred("unopened physical loot container");
@@ -1048,13 +1050,19 @@ public final class ItemDoctorService implements Listener {
                     }
                     var current = owner.getBlock().getState(false);
                     if (target.nextSlot > 0 || current instanceof org.bukkit.block.Container) {
+                        var journal = numeric.beginPhysicalJournal();
                         target.nextSlot = numeric.inspectPhysicalSlice(
                                 target.inventory(),
                                 owner,
                                 report,
                                 target.nextSlot,
                                 () -> !aborted && !shuttingDown,
-                                System::nanoTime);
+                                System::nanoTime,
+                                journal);
+                        if (journal != null && !journal.isEmpty()) {
+                            flushPhysicalJournal(target, owner, numeric, journal.seal());
+                            return;
+                        }
                         if (target.nextSlot > 0 && !aborted && !shuttingDown) {
                             // Re-enter the same bounded dispatcher before releasing this
                             // callback's pending count. Completion cannot race the handoff.
@@ -1104,6 +1112,40 @@ public final class ItemDoctorService implements Listener {
                 report.failure();
                 plugin.getLogger().log(Level.WARNING, "Item doctor failed to inspect an inventory.", ex);
             }
+        }
+
+        private void flushPhysicalJournal(
+                InventoryTarget target,
+                Location owner,
+                ResourcePackModelExecutor numeric,
+                NumericPhysicalJournal.Pending pending) {
+            // The pending count transfers from owner to I/O to owner with no zero-count gap.
+            // The queue only ever retains cursors, never a backlog of serialized inventories.
+            dispatchJournalWork(task -> Slimefun.getSchedulerService().runAsync(task), () -> {
+                NumericPhysicalJournal.Receipt receipt;
+                try {
+                    receipt = pending.force();
+                } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+                dispatchJournalWork(task -> Slimefun.getSchedulerService().runAt(owner, task), () -> {
+                    if (numeric.publishPhysical(
+                                    target.inventory(), owner, report, () -> !aborted && !shuttingDown, receipt)
+                            && target.nextSlot > 0
+                            && !aborted
+                            && !shuttingDown) {
+                        inventories.add(target);
+                    }
+                });
+            });
+        }
+
+        private void dispatchJournalWork(java.util.function.Function<Runnable, TaskHandle> submit, Runnable work) {
+            NumericPhysicalJournal.dispatch(
+                    pendingOwnedWork, () -> !aborted && !shuttingDown, submit, work, failure -> {
+                        report.failure();
+                        plugin.getLogger().log(Level.WARNING, "Physical upgrade paused for this container.", failure);
+                    });
         }
 
         private void inspectDroppedItem(Item itemEntity) {
