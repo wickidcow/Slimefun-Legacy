@@ -1,0 +1,113 @@
+name: Experimental Paper 26.4 build 58 ALPHA on combined v84
+
+on:
+  push:
+    branches: ['exp/v84-paper264-b58-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_COMMIT: '360c4b083e3312b84c07a08c0ddb1298245d294d'
+  INPUT_RUN: '48534880038'
+  CORE_SHA256: '752bb38f67f71fb3583bedbbad720974ba8d2a23a42e987a4b46e97e70ab75d7'
+  CORE: candidate/Slimefun-Legacy-doctor.jar
+
+jobs:
+  diagnostic:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-doctor-test-input
+          github-token: ${{ github.token }}
+          run-id: ${{ env.INPUT_RUN }}
+          path: candidate
+      - name: Verify exact source and original hosted core
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD^{tree})" = '784a30d11ac0a9d042a75c68c4a9d846515582da'
+          printf '%s  %s\n' "$CORE_SHA256" "$CORE" | sha256sum --check --strict
+          python3 scripts/verify_release_artifact.py "$CORE" --root .
+          printf 'source=%s\ntree=%s\ninput_run=%s\ncore_sha256=%s\n' \
+            "$SOURCE_COMMIT" "$(git rev-parse HEAD^{tree})" "$INPUT_RUN" "$CORE_SHA256" > candidate/source.txt
+          java -version 2>> candidate/source.txt
+      - name: Check build 58 ALPHA against fresh Fill and Maven metadata and launcher bytes
+        id: verified
+        run: |
+          set -euo pipefail
+          cat > candidate/pin.json <<'JSON'
+          {
+            "schema": 1,
+            "software": "Paper",
+            "minecraft": "26.4",
+            "build": 58,
+            "channel": "experimental",
+            "metadata_channel": "ALPHA",
+            "java": 25,
+            "launcher_bytes": 55541254,
+            "sha256": "395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26",
+            "url": "https://fill-data.papermc.io/v1/objects/395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26/paper-26.4-58.jar",
+            "api_coordinate": "26.4.build.58-alpha",
+            "scope": "FINAL_MINECRAFT_EXPERIMENTAL_CORE_ONLY"
+          }
+          JSON
+          source scripts/runtime_download.sh
+          runtime_download 'https://fill.papermc.io/v3/projects/paper/versions/26.4/builds' candidate/builds.json
+          runtime_download 'https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml' candidate/maven-metadata.xml
+          runtime_download "$(jq -er '.url' candidate/pin.json)" candidate/paper.jar
+          python3 scripts/verify_paper_26_4_final_pin.py \
+            --pin candidate/pin.json --builds candidate/builds.json \
+            --maven candidate/maven-metadata.xml --launcher candidate/paper.jar | tee candidate/inputs.json
+          printf '%s  %s\n' "$CORE_SHA256" "$CORE" "$(jq -er '.sha256' candidate/pin.json)" candidate/paper.jar \
+            > candidate/verified.sha256
+      - name: Three boots for numeric refresh and frame persistence
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict candidate/verified.sha256
+          work="$RUNNER_TEMP/numeric-refresh"
+          python3 scripts/resource_pack_doctor_probe.py --server-jar candidate/paper.jar \
+            --core "$CORE" --java-home "$JAVA_HOME" --work-dir "$work" --numeric-refresh-only
+          jq -e --arg core "$CORE_SHA256" --arg server "$(jq -er '.sha256' candidate/pin.json)" \
+            '.result == "PASS" and .mode == "numeric-refresh" and .boots == 3
+             and .core_sha256 == $core and .server_sha256 == $server' "$work/evidence.json"
+          sha256sum --check --strict candidate/verified.sha256
+      - name: Two independent core-only boots with Doctor and clean restart
+        if: ${{ !cancelled() && steps.verified.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict candidate/verified.sha256
+          python3 scripts/paper_26_4_runtime_smoke.py --pin candidate/pin.json \
+            --launcher candidate/paper.jar --core "$CORE" --work-dir "$RUNNER_TEMP/core-smoke"
+          sha256sum --check --strict candidate/verified.sha256
+      - name: Retain experimental input checks and both disposable server logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: combined-paper264-b58-alpha-diagnostic
+          path: |
+            candidate/source.txt
+            candidate/verified.sha256
+            candidate/pin.json
+            candidate/builds.json
+            candidate/maven-metadata.xml
+            candidate/inputs.json
+            ${{ runner.temp }}/numeric-refresh/*.log
+            ${{ runner.temp }}/numeric-refresh/evidence.json
+            ${{ runner.temp }}/numeric-refresh/PASS.txt
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
+            ${{ runner.temp }}/core-smoke/*.log
+            ${{ runner.temp }}/core-smoke/evidence.json
+          if-no-files-found: error
