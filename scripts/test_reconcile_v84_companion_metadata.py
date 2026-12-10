@@ -10,7 +10,10 @@ from pathlib import Path
 import unittest
 import zipfile
 
-import reconcile_v84_companion_metadata as reconcile
+if __package__:
+    from . import reconcile_v84_companion_metadata as reconcile
+else:
+    import reconcile_v84_companion_metadata as reconcile
 
 
 def archive_bytes(rows):
