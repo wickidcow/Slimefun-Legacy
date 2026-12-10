@@ -11,7 +11,6 @@ from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -24,10 +23,10 @@ else:
     import verify_v84_pack_set as packs
     import verify_v84_texture_bundle as textures
 
-REPOSITORY = "wickidcow/SFL_RP_Official"
+REPOSITORY = packs.metadata.REPOSITORY
 # The default Legacy sender uses releases/latest/download/SlimefunLegacyRP.zip.
 # This compatibility name belongs to the official pack release only.
-HOSTED_ALIAS = "SlimefunLegacyRP.zip"
+HOSTED_ALIAS = packs.metadata.HOSTED_ALIAS
 SOURCE_ASSETS = {**packs.NAMES, "hosted_alias": HOSTED_ALIAS}
 CORE = "Slimefun-Legacy4.1.84.jar"
 BUNDLE = "SF_Addons_1.21.11-26.3.zip"
@@ -40,40 +39,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def positive(value):
-    return type(value) is int and value > 0
-
-
 def approved_source(manifest):
-    require(manifest.get("schema") == 1 and manifest.get("release") == "4.1.84"
-            and manifest.get("status") == "VERIFIED", "v84 pack set not qualified")
-    evidence = manifest.get("review_evidence")
-    require(isinstance(evidence, dict) and set(evidence) == packs.REVIEW
-            and all(isinstance(value, str) and value.strip() for value in evidence.values()),
-            "Incomplete v84 pack review evidence")
-    pins = manifest["assets"]
-    require(set(pins) == set(packs.NAMES), "Incomplete v84 asset pins")
-    for key, name in packs.NAMES.items():
-        pin = pins[key]
-        require(pin.get("name") == name and positive(pin.get("size"))
-                and re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256"))) is not None,
-                "Invalid v84 exact asset pin: " + key)
-    require(pins["geyser"]["sha256"] != packs.LEGACY_GEYSER, "Historical Geyser carry refused")
-    source = manifest.get("official_source")
-    require(isinstance(source, dict) and set(source) == {
-        "repository", "release_tag", "release_id", "source_commit", "asset_ids"},
-        "Missing exact official v84 source")
-    require(source["repository"] == REPOSITORY, "Unexpected pack source repository")
-    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", str(source["release_tag"]))
-    require(match is not None and tuple(map(int, match.groups())) > (4, 0, 3),
-            "Historical or nonstable pack source tag refused")
-    require(positive(source["release_id"]) and re.fullmatch(r"[0-9a-f]{40}", str(source["source_commit"])),
-            "Invalid exact official release or source commit")
-    ids = source["asset_ids"]
-    require(isinstance(ids, dict) and set(ids) == set(SOURCE_ASSETS)
-            and all(positive(value) for value in ids.values()) and len(set(ids.values())) == len(SOURCE_ASSETS),
-            "Missing or duplicate official pack asset IDs")
-    return source
+    return packs.metadata.approved_source(manifest, packs.NAMES, packs.REVIEW, packs.LEGACY_GEYSER)
+
 
 
 def verify_remote(manifest, source, release, tag_commit):
