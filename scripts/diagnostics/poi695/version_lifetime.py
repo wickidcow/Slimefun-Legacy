@@ -154,7 +154,7 @@ def identity(text, runtime):
     return {"software": name, "build": desc, "api": api}
 
 
-def audit(text, row, runtime, world):
+def audit(text, row, runtime, world, loaded=None):
     label = row["label"]
     arm = label in matched.MODES
     require(arm or label in matched.BOOTS, "unknown phase")
@@ -168,11 +168,14 @@ def audit(text, row, runtime, world):
     require(row["stop_sent"] is True and row["forced_kill"] is False and row["exit_code"] == 0
             and "execution_error" not in row and row["ready_wait_seconds"] >= 15, "incomplete run")
     counts = re.findall(r"\[PluginInitializerManager\] Initialized (\d+) plugins?\b", text)
-    # With no plugins some versions emit no count. The filesystem and enable
-    # log are also checked on both sides of every boot.
-    require(counts == ["1"] if arm else counts in ([], ["0"]), "wrong initialized plugin count")
-    plugins = re.findall(r"(?m)\] Enabling (\S+) v\S+\s*$", text)
-    require(plugins == (["POI695MatchedTicket"] if arm else []), "unexpected enabled plugins")
+    if loaded is not None:
+        loaded.audit_plugins(text, row, counts, arm)
+    else:
+        # With no plugins some versions emit no count. The filesystem and enable
+        # log are also checked on both sides of every boot.
+        require(counts == ["1"] if arm else counts in ([], ["0"]), "wrong initialized plugin count")
+        plugins = re.findall(r"(?m)\] Enabling (\S+) v\S+\s*$", text)
+        require(plugins == (["POI695MatchedTicket"] if arm else []), "unexpected enabled plugins")
 
     def only(fragment):
         positions = [i for i, line in enumerate(lines) if fragment in line]
@@ -197,19 +200,22 @@ def audit(text, row, runtime, world):
             "completed log failed strict runtime checks")
 
 
-def phase(work, output, java, runtime, label, world=None):
+def phase(work, output, java, runtime, label, world=None, loaded=None):
     arm = label in matched.MODES
     plugins = {matched.HELPER: HELPER["jar_sha256"]} if arm else {}
+    if loaded is not None:
+        plugins.update(loaded.jars)
     check_server(work, runtime)
     matched.verify_jars(work, plugins)
-    commands = (["poi695pair " + label] if arm else []) + ["say POI695_ACK_" + label.upper()]
+    bootstrap = ["sf doctor upgrade"] if loaded is not None else []
+    commands = (["poi695pair " + label] if arm else bootstrap) + ["say POI695_ACK_" + label.upper()]
     row = paper.run_server(work, java, commands, label, timeout=480, ready_wait=15)
     errors = row["errors"] = []
     try:
         log = work / (label + ".console.log")
         require(log.is_file() and not log.is_symlink() and paper.sha(log) == row["closed_log_sha256"],
                 "closed console changed")
-        audit(log.read_text(), row, runtime, world)
+        audit(log.read_text(), row, runtime, world, loaded)
     except Exception as exc:
         errors.append(repr(exc))
     try:
@@ -225,15 +231,18 @@ def phase(work, output, java, runtime, label, world=None):
     except Exception as exc:
         errors.append(repr(exc))
     if arm or errors:
-        matched.freeze(work, output, row)
+        if any(p.suffix.lower() == ".jar" for p in (work / paper.WORLD_NAME).rglob("*")):
+            row["retention_error"] = "refusing to capture a JAR in world data"
+        else:
+            matched.freeze(work, output, row)
         if "retention_error" in row:
             errors.append(row["retention_error"])
     row["accepted"] = not errors
     return row
 
 
-def execute(runtime, java):
-    output = OUTPUT.absolute()
+def execute(runtime, java, *, loaded=None):
+    output = (OUTPUT if loaded is None else Path("build/poi695-loaded")).absolute()
     require(output.resolve() == output and not output.exists() and not output.is_symlink(),
             "require a fresh disposable output under build")
     output.mkdir(parents=True)
@@ -241,6 +250,8 @@ def execute(runtime, java):
     report = {"schema": "poi695-version-control-v1", "fixture": FIXTURE, "runtime": runtime,
               "seed": paper.SEED, "target": [256, 256], "scope": "matched helper only, no addons or Slimefun",
               "cases": cases, "outcome": "INCOMPLETE"}
+    if loaded is not None:
+        report.update(schema="poi695-loaded-control-v1", scope="matched helper with Slimefun and 44 addons")
     receipt = output / "result.json"
 
     def save():
@@ -254,9 +265,11 @@ def execute(runtime, java):
         shutil.copyfile(release, output / "jdk-release.txt")
         template = output / "template"
         report["launcher"] = stage(runtime, template, output)
+        if loaded is not None:
+            report["cohort"] = loaded.install(template)
         save()
         for label in matched.BOOTS:
-            cases[label] = phase(template, output, java, runtime, label)
+            cases[label] = phase(template, output, java, runtime, label, loaded=loaded)
             save()
             require(cases[label]["accepted"], "unusable bootstrap")
         patched = [p for p in (template / "versions").rglob("*.jar") if ".paper-remapped" not in p.parts]
@@ -264,6 +277,8 @@ def execute(runtime, java):
         report["patched_runtime_sha256"] = paper.sha(patched[0])
         if runtime == "paper-26.3-273":
             require(report["patched_runtime_sha256"] == matched.PAPER_RUNTIME, "wrong historical runtime")
+        if loaded is not None:
+            require(report["patched_runtime_sha256"] == loaded.PATCHED[runtime], "different patched control")
         compiled = output / "compiled"
         report["helper"] = matched.compile_helper(template, compiled, java)
         require(report["helper"] == HELPER, "compiled helper must match the historical control byte for byte")
@@ -283,7 +298,7 @@ def execute(runtime, java):
             work = output / mode
             try:
                 require(matched.inventory(work) == expected, "changed clone before command")
-                row = phase(work, output, java, runtime, mode, uid)
+                row = phase(work, output, java, runtime, mode, uid, loaded)
                 uid = uid or row.get("world")
             except Exception as exc:
                 row = {"label": mode, "accepted": False, "errors": [repr(exc)]}

@@ -1,0 +1,105 @@
+name: POI 695 ticket lifetime with Slimefun and 44 addons
+
+on:
+  push:
+    branches: ['exp/v84-poi695-loaded-264-20261210']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  control:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [paper-26.3-273, paper-26.4-58, purpur-26.4-2663]
+    name: Loaded shutdown controls on ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+      PYTHONPATH: fixture/scripts/diagnostics/poi695:cohort/scripts/diagnostics:cohort/scripts
+      PROBES: scripts/diagnostics/poi695
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require the exact schema fix and only the loaded diagnostic delta
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 9b500678b921d82e49c078a3e8e5500c13ddbcac
+          test "$(git show -s --format=%T HEAD^)" = 698dae162ae40c21585ca1fef616f6baaf041d25
+          {
+            printf 'A\t%s\n' .github/workflows/poi695-loaded-lifetime.yml \
+              "$PROBES/loaded_lifetime.py" "$PROBES/test_loaded_lifetime.py"
+            printf 'M\t%s\n' "$PROBES/version_lifetime.py"
+          } | diff -u - <(git diff --no-renames --name-status HEAD^ HEAD)
+      - name: Retrieve the reviewed launch protocol and stopped-world readers
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: d337630b263cdc770f2922fb5af04b816cf04a45
+          path: fixture
+          persist-credentials: false
+      - name: Retrieve the exact reviewed bundle reader and smoke checks
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 6d6c1af20802bc1c14bee69610ad601c94051701
+          path: cohort
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Verify pinned fixtures and run offline rejection tests
+        run: |
+          set -euo pipefail
+          test "$(git -C fixture rev-parse HEAD)" = d337630b263cdc770f2922fb5af04b816cf04a45
+          test "$(git -C fixture rev-parse HEAD^{tree})" = 2cd67081d9281310428b4b5cf54b70554f1b1d07
+          test "$(git -C cohort rev-parse HEAD)" = 6d6c1af20802bc1c14bee69610ad601c94051701
+          test "$(git -C cohort rev-parse HEAD^{tree})" = 01c7c72c12116ceac383d0e68657b5eb5e4ff879
+          for flags in -B -BO; do
+            python3 "$flags" -m unittest discover -s fixture/scripts/diagnostics/poi695 -p test_matched_ticket_ab.py -v
+            python3 "$flags" -m unittest discover -s "$PROBES" -p 'test_*.py' -v
+          done
+      - name: Obtain the original helper and the failed control log from the same exact job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: poi695-lifetime-candidate-48539219104-1
+          run-id: '48539219104'
+          github-token: ${{ github.token }}
+          path: prior
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-doctor-test-input
+          github-token: ${{ github.token }}
+          run-id: '48534880038'
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: SF_Addons_1.21.11-26.3
+          github-token: ${{ github.token }}
+          run-id: '48538293484'
+          path: bundle
+      - name: Replay the negative log and compare three one-shot helper lifetimes
+        run: |
+          set -euo pipefail
+          python3 -B "$PROBES/loaded_lifetime.py" "$RUNTIME"
+      - name: Retain both positive and negative receipts and all stopped arm worlds
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: poi695-loaded-${{ matrix.runtime }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/poi695-loaded/*.json
+            build/poi695-loaded/*.txt
+            build/poi695-loaded/*-stopped.zip
+            build/poi695-loaded/template/bootstrap_*.console.log
+            build/poi695-loaded/lookup/lookup.console.log
+            build/poi695-loaded/release/release.console.log
+            build/poi695-loaded/ticket/ticket.console.log
+            build/poi695-loaded/compiled/javac.log
