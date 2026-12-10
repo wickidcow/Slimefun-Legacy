@@ -1,0 +1,67 @@
+name: Native four-boot Beacon policy checks on three distributions
+on:
+  push:
+    branches: ['exp/v84-beacon-policy-264-20261210']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: paper-26.3-273
+            sha: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - server: paper-26.4-58
+            sha: 395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26
+          - server: purpur-26.4-2663
+            sha: f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+          - server: folia-26.3-30
+            sha: a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SERVER: ${{ matrix.server }}
+      DIGEST: ${{ matrix.sha }}
+      CORE: 7b6e3af422cd10573e05c3c6db09acd238713764c9b13048f0ba07de82f69421
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: curios-core-input
+          path: candidate
+          run-id: '48547905039'
+          github-token: ${{ github.token }}
+      - name: Verify core and replay unchanged Beacon policy over four boots
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = bc3aea54e805f0fc8719a08cd07ed95e658e8eca
+          test "$(cat candidate/source.txt)" = "$(git rev-parse HEAD^)"
+          sha256sum --check --strict candidate/core.sha256
+          source scripts/runtime_download.sh
+          url="https://fill-data.papermc.io/v1/objects/$DIGEST/$SERVER.jar"
+          if [[ "$SERVER" == purpur-* ]]; then url="https://api.purpurmc.org/v2/purpur/26.4/2663/download"; fi
+          runtime_download "$url" candidate/server.jar
+          echo "$DIGEST  candidate/server.jar" >> candidate/core.sha256
+          sha256sum --check --strict candidate/core.sha256
+          PYTHONPATH=scripts/runtime/beacon_policy python3 -B scripts/diagnostics/beacon_matrix.py "$SERVER" "$RUNNER_TEMP/native-policy"
+          test "$(jq '.phases|length' "$RUNNER_TEMP/native-policy/evidence.json")" = 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: policy-${{ matrix.server }}
+          if-no-files-found: error
+          path: |
+            candidate/core.sha256
+            candidate/source.txt
+            ${{ runner.temp }}/native-policy/*.log
+            ${{ runner.temp }}/native-policy/evidence.json
