@@ -64,7 +64,7 @@ final class ResourcePackDoctorBackup {
         this.append("items.tsv", lines.toString());
     }
 
-    private String itemLine(String identity, ItemStack original) throws IOException {
+    static String itemLine(String identity, ItemStack original) throws IOException {
         byte[] bytes = DataUtils.serializeItemStackBytesForStorage(original);
         ItemStack roundTrip = DataUtils.deserializeItemStack(bytes);
         if (bytes.length == 0 || roundTrip == null || !original.equals((Object) roundTrip)) {
@@ -84,12 +84,25 @@ final class ResourcePackDoctorBackup {
                         + (original.isBinary() ? "B" : "T") + "\t" + ResourcePackDoctorBackup.encode(payload) + "\n");
     }
 
+    void appendPhysical(String lines) throws IOException {
+        this.append("items.tsv", lines);
+    }
+
     private synchronized void append(String name, String record) throws IOException {
+        Path file = this.directory.resolve(name);
+        if (Files.exists(file)) {
+            try (FileChannel prior = FileChannel.open(file, StandardOpenOption.READ)) {
+                long end = prior.size();
+                if (end > 0) {
+                    ByteBuffer last = ByteBuffer.allocate(1);
+                    if (prior.read(last, end - 1) != 1 || last.get(0) != 10) {
+                        throw new IOException("Incomplete backup record. Preserve the journal for review.");
+                    }
+                }
+            }
+        }
         try (FileChannel channel = FileChannel.open(
-                this.directory.resolve(name),
-                StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE,
-                StandardOpenOption.APPEND); ) {
+                file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
             ByteBuffer buffer = StandardCharsets.UTF_8.encode(record);
             while (buffer.hasRemaining()) {
                 channel.write(buffer);

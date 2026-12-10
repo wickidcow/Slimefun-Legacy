@@ -29,12 +29,27 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private final boolean repair;
     private final ItemDoctorTraversalExecutor models;
     private final BeforeChange backup;
+    private final ResourcePackDoctorBackup physicalBackup;
+
+    ResourcePackModelExecutor(ResourcePackDoctorBackup journal, ItemModelEnableExecutor models) {
+        this(true, journal::item, models, journal);
+    }
+
+    NumericPhysicalJournal beginPhysicalJournal() {
+        return physicalBackup == null ? null : new NumericPhysicalJournal(physicalBackup);
+    }
 
     ResourcePackModelExecutor(boolean repair, BeforeChange backup) {
         this(repair, backup, new ItemModelRepairExecutor(repair, !repair, true));
     }
 
     ResourcePackModelExecutor(boolean repair, BeforeChange backup, ItemDoctorTraversalExecutor models) {
+        this(repair, backup, models, null);
+    }
+
+    private ResourcePackModelExecutor(
+            boolean repair, BeforeChange backup, ItemDoctorTraversalExecutor models, ResourcePackDoctorBackup journal) {
+        this.physicalBackup = journal;
         this.repair = repair;
         this.backup = backup;
         this.models = models;
@@ -110,9 +125,12 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             int first,
             BooleanSupplier authorized,
             java.util.function.LongSupplier clock) {
-        if (!isNumericRefresh() || !authorized.getAsBoolean()) return -1;
-        long started = clock.getAsLong();
-        BooleanSupplier owner = new BooleanSupplier() {
+        return inspectPhysicalSlice(inventory, location, report, first, authorized, clock, null);
+    }
+
+    private static BooleanSupplier physicalOwner(
+            Inventory inventory, Location location, ItemDoctorReport report, BooleanSupplier authorized) {
+        return new BooleanSupplier() {
             private boolean lost;
 
             @Override
@@ -125,32 +143,105 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 return !lost;
             }
         };
+    }
+
+    private static String physicalPrefix(Location location) {
+        return "block:" + location.getWorld().getUID() + ":" + location.getBlockX() + ":"
+                + location.getBlockY() + ":" + location.getBlockZ() + ":";
+    }
+
+    int inspectPhysicalSlice(
+            Inventory inventory,
+            Location location,
+            ItemDoctorReport report,
+            int first,
+            BooleanSupplier authorized,
+            java.util.function.LongSupplier clock,
+            @Nullable NumericPhysicalJournal journal) {
+        if (!isNumericRefresh() || !authorized.getAsBoolean()) return -1;
+        long started = clock.getAsLong();
+        BooleanSupplier owner = physicalOwner(inventory, location, report, authorized);
         if (!owner.getAsBoolean()) return -1;
         if (first == 0) report.inventoryScanned();
-        String prefix = "block:" + location.getWorld().getUID() + ":" + location.getBlockX() + ":"
-                + location.getBlockY() + ":" + location.getBlockZ() + ":";
+        String prefix = physicalPrefix(location);
         int size = inventory.getSize();
         int occupied = 0;
         for (int index = first; index < size; index++) {
-            if (!owner.getAsBoolean()) return -1;
-            if (!isEmptyNumericSlot(inventory.getItem(index))) {
+            if (!owner.getAsBoolean()) {
+                if (journal != null) journal.discard();
+                return -1;
+            }
+            ItemStack live = inventory.getItem(index);
+            if (!isEmptyNumericSlot(live)) {
                 int slot = index;
-                inspectOwnedNumericStack(
-                        owner,
-                        () -> inventory.getItem(slot),
-                        item -> inventory.setItem(slot, item),
-                        report,
-                        prefix + slot);
-                if (!owner.getAsBoolean()) return -1;
+                if (journal == null) {
+                    inspectOwnedNumericStack(
+                            owner,
+                            () -> inventory.getItem(slot),
+                            item -> inventory.setItem(slot, item),
+                            report,
+                            prefix + slot);
+                } else {
+                    // Keep all Bukkit cloning, model decisions and lossless serialization on this owner.
+                    ItemDoctorReport staged = new ItemDoctorReport(true);
+                    ItemStack original = live.clone();
+                    if (models.inspectItem(original.clone(), staged) && staged.getFailures() == 0) {
+                        try {
+                            journal.stage(slot, prefix + slot, original);
+                        } catch (IOException | RuntimeException | LinkageError failure) {
+                            report.failure();
+                            Slimefun.logger().log(Level.WARNING, "Could not prepare a physical item backup.", failure);
+                        }
+                    }
+                    // Count traversal once. Only a verified owner callback can credit a repair.
+                    report.mergeItemModels(staged, false);
+                }
+                if (!owner.getAsBoolean()) {
+                    if (journal != null) journal.discard();
+                    return -1;
+                }
                 occupied++;
             }
-            // Check between atomic backup/write/readback sequences. One slow I/O
-            // operation cannot be preempted. The queue bounds concurrent slices.
-            if (index + 1 < size && (occupied >= 4 || clock.getAsLong() - started >= 2_000_000L)) {
+            if (index + 1 < size
+                    && (occupied >= 4 || (journal != null && journal.full()) || clock.getAsLong() - started >= 2_000_000L)) {
                 return index + 1;
             }
         }
         return -1;
+    }
+
+    boolean publishPhysical(
+            Inventory inventory,
+            Location location,
+            ItemDoctorReport report,
+            BooleanSupplier authorized,
+            NumericPhysicalJournal.Receipt receipt) {
+        var entries = receipt.claim();
+        if (physicalBackup == null || !isNumericRefresh() || !authorized.getAsBoolean()) return false;
+        BooleanSupplier owner = physicalOwner(inventory, location, report, authorized);
+        if (!owner.getAsBoolean()) return false;
+        String prefix = physicalPrefix(location);
+        for (var entry : entries) {
+            if (!owner.getAsBoolean()) return false;
+            int slot = entry.slot();
+            ItemDoctorReport checked = new ItemDoctorReport(true);
+            // Recompute from the live stack. The receipt checks both identity and exact before-image
+            // before the existing publication path rechecks the slot, writes and verifies readback.
+            var verified = new ResourcePackModelExecutor(true, entry::verify, models);
+            if (verified.inspectOwnedNumericStack(
+                    owner,
+                    () -> inventory.getItem(slot),
+                    item -> inventory.setItem(slot, item),
+                    checked,
+                    prefix + slot)) {
+                report.recordVerifiedItemModelRepairs(checked.getItemModelRepairs(), checked.getRepairedStacks());
+            } else if (checked.getFailures() != 0) {
+                report.failure();
+            } else {
+                report.itemModelReadinessDeferred("physical item changed while its backup was pending");
+            }
+        }
+        return owner.getAsBoolean();
     }
 
     // Keep the native equality check and explicitly compare all model lanes;

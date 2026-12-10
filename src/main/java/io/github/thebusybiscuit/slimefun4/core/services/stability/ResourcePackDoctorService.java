@@ -274,7 +274,7 @@ public final class ResourcePackDoctorService {
         // Use a private executor for this pass. A sweep must not implicitly authorize
         // join, pickup, chunk, frame, or addon ticker work, even while it runs.
         ResourcePackModelExecutor pass = new ResourcePackModelExecutor(
-                true, this.job.backup()::item, new ItemModelEnableExecutor(true, plan));
+                this.job.backup(), new ItemModelEnableExecutor(true, plan));
         if (!this.startSweep(true, pass, completion)) {
             return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }

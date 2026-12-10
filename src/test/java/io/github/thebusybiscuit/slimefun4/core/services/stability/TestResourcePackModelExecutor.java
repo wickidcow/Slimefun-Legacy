@@ -340,6 +340,95 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void asynchronousJournalIsDurableBeforeOwnerPublicationAndCountsEachSlotOnce() throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var path = backup.directory().resolve("items.tsv");
+        Location location = new Location(MockBukkit.getMock().addSimpleWorld("durable"), 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        for (int i = 5; i < 9; i++) inventory.setItem(i, old.clone());
+        var report = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            var journal = executor.beginPhysicalJournal();
+            Assertions.assertEquals(-1, executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal));
+            Assertions.assertTrue(journal.full());
+            Assertions.assertFalse(Files.exists(path));
+            var pending = journal.seal();
+            Assertions.assertThrows(IllegalStateException.class, journal::seal);
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            for (int i = 5; i < 9; i++) Assertions.assertEquals(old, inventory.getItem(i));
+            NumericPhysicalJournal.Receipt receipt;
+            try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                receipt = worker.submit(pending::force).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            Assertions.assertThrows(IOException.class, pending::force);
+            var lines = Files.readAllLines(path);
+            Assertions.assertEquals(4, lines.size());
+            for (int i = 5; i < 9; i++) {
+                Assertions.assertEquals(old, inventory.getItem(i));
+                String id = "block:" + location.getWorld().getUID() + ":7:65:9:" + i;
+                Assertions.assertEquals(ResourcePackDoctorBackup.itemLine(id, old).strip(), lines.get(i - 5));
+            }
+            var replaced = old.clone();
+            replaced.setAmount(old.getAmount() + 1);
+            inventory.setItem(6, replaced);
+            inventory.setItem(7, new ItemStack(Material.EMERALD, 13));
+            Assertions.assertTrue(executor.publishPhysical(inventory, location, report, () -> true, receipt));
+            Assertions.assertEquals(replaced, inventory.getItem(6));
+            Assertions.assertEquals(new ItemStack(Material.EMERALD, 13), inventory.getItem(7));
+            for (int i : new int[] {5, 8}) Assertions.assertEquals(modeled(this.item(), 2200080.0f), inventory.getItem(i));
+            Assertions.assertEquals(2, report.getItemModelRepairs());
+            Assertions.assertEquals(4, report.getScannedStacks());
+            Assertions.assertEquals(1, report.getFailures());
+            Assertions.assertEquals(1, report.getItemModelReadinessDeferrals());
+            Assertions.assertEquals(lines, Files.readAllLines(path));
+            Assertions.assertThrows(IllegalStateException.class,
+                    () -> executor.publishPhysical(inventory, location, report, () -> true, receipt));
+        }
+    }
+
+    @Test
+    void partialJournalOrStaleOwnerCannotAuthorizePhysicalWrites() throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var path = backup.directory().resolve("items.tsv");
+        Location location = new Location(MockBukkit.getMock().addSimpleWorld("stale"), 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        inventory.setItem(8, old.clone());
+        var report = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            var journal = executor.beginPhysicalJournal();
+            executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal);
+            var receipt = journal.seal().force();
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(false);
+            Assertions.assertFalse(executor.publishPhysical(inventory, location, report, () -> true, receipt));
+            Assertions.assertEquals(old, inventory.getItem(8));
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            Files.writeString(path, "partial", java.nio.file.StandardOpenOption.APPEND);
+            var malformed = Files.readAllBytes(path);
+            var failed = executor.beginPhysicalJournal();
+            failed.stage(8, "test:8", old);
+            var pending = failed.seal();
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertArrayEquals(malformed, Files.readAllBytes(path));
+        }
+    }
+
+    @Test
     void physicalSlicesYieldAtTimeOrStackLimitsAndRecheckLiveSlots() {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);
