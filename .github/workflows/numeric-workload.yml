@@ -1,0 +1,77 @@
+name: Sample slow startup ticks around numeric upgrades with all 45 addons
+on:
+  push:
+    branches: ['exp/v84-45-startup-sample-16c7820a']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [paper263, paper, purpur]
+    env:
+      SERVER: ${{ matrix.server }}
+      CORE: 03183eff941fe13d249e99819475f58ffeba11009d6e00a1318efd7a92da2967
+      BUNDLE: bundle/SF_Addons_1.21.11-26.3.zip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Verify unchanged source and smoke harness
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = 16c7820a1d82def340c0255fc5df433b310c3640
+          printf 'A\t%s\n' .github/workflows/numeric-workload.yml scripts/diagnostics/upgrade-load/{UpgradeLoad.java,cohort.py,plugin.yml,run.py} \
+             | diff -u - <(git diff --no-renames --name-status HEAD^ HEAD)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: resource-pack-doctor-core
+          github-token: ${{ github.token }}
+          run-id: '48564098991'
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: SF_Addons_1.21.11-26.3
+          github-token: ${{ github.token }}
+          run-id: '48564099050'
+          path: bundle
+      - name: Check pinned inputs and measure preview, one upgrade and idle restart
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          case "$SERVER" in
+            paper263)
+              export SERVER_SHA=2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+              url="https://fill-data.papermc.io/v1/objects/$SERVER_SHA/paper-26.3-273.jar"
+              python3 -B scripts/prepare_worldedit_runtime.py --minecraft 26.3 --output we263 --allow-prerelease ;;
+            paper) export SERVER_SHA=395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26
+              url=https://fill-data.papermc.io/v1/objects/395dd5752a5f327f63ad8581fe16ba7145395342a226dccaa4c1a6c8206aab26/paper-26.4-58.jar ;;
+            purpur) export SERVER_SHA=f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6
+              url=https://api.purpurmc.org/v2/purpur/26.4/2663/download ;;
+            *) exit 1 ;;
+          esac
+          runtime_download "$url" candidate/server.jar
+          if [[ "$SERVER" != paper263 ]]; then
+            runtime_download 'https://ci.enginehub.org/repository/download/bt10/30836%3Aid/worldedit-bukkit-7.4.7-SNAPSHOT-dist.jar?branch=version%2F7.4.x&guest=1' candidate/WorldEdit.jar
+          fi
+          PYTHONPATH=scripts python3 -B scripts/diagnostics/upgrade-load/run.py "$RUNNER_TEMP/workload"
+          cat "$RUNNER_TEMP/workload/metrics.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain complete stopped logs for either outcome
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: startup-45-${{ matrix.server }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/workload/*.log
+            ${{ runner.temp }}/workload/*.json
