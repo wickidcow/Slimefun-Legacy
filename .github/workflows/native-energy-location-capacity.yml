@@ -63,6 +63,8 @@ jobs:
     name: Build and test exact core and addon pairs
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      build_artifact_id: ${{ steps.upload_build.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
@@ -316,9 +318,12 @@ jobs:
               (root / 'build-index.json').write_text(json.dumps({'schema': 1, 'files': files}, indent=2) + '\n')
           PY
       - uses: actions/upload-artifact@v7
+        id: upload_build
         if: always()
         with:
-          name: energy-location-capacity-build
+          # Download v8 keeps only the highest ID per name before filtering by ID.
+          # Retain failed diagnostics without shadowing a later successful retry.
+          name: energy-location-capacity-build${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           path: ${{ runner.temp }}/energy-capacity-build/artifact/
           if-no-files-found: error
 
@@ -363,9 +368,13 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
+      - name: Require exactly one artifact from the successful build
+        env:
+          BUILD_ARTIFACT_ID: ${{ needs.build.outputs.build_artifact_id }}
+        run: '[[ "$BUILD_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@v8
         with:
-          name: energy-location-capacity-build
+          artifact-ids: ${{ needs.build.outputs.build_artifact_id }}
           path: ${{ runner.temp }}/energy-capacity-build
       - name: Independently bind downloaded builds to the actual checkout and paired sources
         run: |
