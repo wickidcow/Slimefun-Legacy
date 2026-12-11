@@ -4,9 +4,14 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.StorageType;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
@@ -59,15 +64,8 @@ public class BackupService implements Runnable {
         File file = new File(directory, format.format(LocalDateTime.now()) + ".zip");
         if (!file.exists()) {
             try {
-                if (file.createNewFile()) {
-                    try (ZipOutputStream output = new ZipOutputStream(new FileOutputStream(file))) {
-                        createBackup(output);
-                    }
-
-                    Slimefun.logger().log(Level.INFO, "Backed up Slimefun data to: {0}", file.getName());
-                } else {
-                    Slimefun.logger().log(Level.WARNING, "Unable to create backup file: {0}", file.getName());
-                }
+                publishBackup(file.toPath(), this::createBackup);
+                Slimefun.logger().log(Level.INFO, "Backed up Slimefun data to: {0}", file.getName());
             } catch (IOException exception) {
                 Slimefun.logger()
                         .log(
@@ -79,12 +77,51 @@ public class BackupService implements Runnable {
             }
         }
 
-        File[] files = directory.listFiles(candidate -> candidate.isFile() && candidate.getName().endsWith(".zip"));
+        File[] files = directory.listFiles(
+                candidate -> candidate.isFile() && candidate.getName().endsWith(".zip"));
         if (files != null && files.length > MAX_BACKUPS) {
             try {
                 purgeBackups(Arrays.asList(files));
             } catch (IOException exception) {
                 Slimefun.logger().log(Level.WARNING, "Unable to delete old Slimefun backup file", exception);
+            }
+        }
+    }
+
+    @FunctionalInterface
+    interface ArchiveWriter {
+        void write(ZipOutputStream output) throws IOException;
+    }
+
+    static void publishBackup(Path target, ArchiveWriter writer) throws IOException {
+        Path partial = Files.createTempFile(target.getParent(), ".slimefun-backup-", ".part");
+        try {
+            try (var file = FileChannel.open(partial, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                    var output = new ZipOutputStream(Channels.newOutputStream(file))) {
+                writer.write(output);
+                output.finish();
+                file.force(true);
+            }
+
+            publishClosedArchive(partial, target);
+        } finally {
+            Files.deleteIfExists(partial);
+        }
+    }
+
+    // Prefer one exclusive link. ATOMIC_MOVE can overwrite an existing backup.
+    // On filesystems without hard links, serialize same-directory moves and never request replacement.
+    static synchronized void publishClosedArchive(Path partial, Path target) throws IOException {
+        try {
+            Files.createLink(target, partial);
+        } catch (FileAlreadyExistsException conflict) {
+            throw conflict;
+        } catch (UnsupportedOperationException | IOException linkFailure) {
+            try {
+                Files.move(partial, target);
+            } catch (IOException moveFailure) {
+                moveFailure.addSuppressed(linkFailure);
+                throw moveFailure;
             }
         }
     }
@@ -98,13 +135,15 @@ public class BackupService implements Runnable {
 
     /** Returns the number of existing Slimefun shutdown backup ZIPs. */
     public int getBackupCount() {
-        File[] backups = directory.listFiles(file -> file.isFile() && file.getName().endsWith(".zip"));
+        File[] backups =
+                directory.listFiles(file -> file.isFile() && file.getName().endsWith(".zip"));
         return backups == null ? 0 : backups.length;
     }
 
     /** Returns the newest backup file modification time, or {@code 0} when no backup exists. */
     public long getLatestBackupModifiedMillis() {
-        File[] backups = directory.listFiles(file -> file.isFile() && file.getName().endsWith(".zip"));
+        File[] backups =
+                directory.listFiles(file -> file.isFile() && file.getName().endsWith(".zip"));
         if (backups == null || backups.length == 0) {
             return 0L;
         }
