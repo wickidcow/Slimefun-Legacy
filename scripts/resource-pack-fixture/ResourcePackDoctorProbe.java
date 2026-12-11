@@ -64,6 +64,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private static final int NUMERIC_FIXTURE_SLOTS = 16;
     private static final int FAR_CHUNK = 512;
     private static final int FAR_BLOCK = FAR_CHUNK << 4;
+    private static final int SYNC_CHUNK = 768;
+    private static final int SYNC_BLOCK = (SYNC_CHUNK << 4) + 8;
     private PlayerBackpack heldBackpack;
     private ResourcePackPlayerProbe playerProbe;
     private final IdentityProbeRunner.Admission identityRuns = new IdentityProbeRunner.Admission();
@@ -145,7 +147,14 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                                     .setItem(0, expected("old-0"));
                             seedNumericFrame(FAR_BLOCK + 4, FAR_BLOCK + 4, true, "far");
                             seedNumericFrame(FAR_BLOCK + 6, FAR_BLOCK + 4, false, "far-regular");
-                            pass("numeric-seed");
+                            // Leave this chest unloaded throughout the subsequent configured sweep.
+                            at(SYNC_CHUNK, SYNC_CHUNK, 1L, () -> {
+                                var remote = chest(SYNC_BLOCK, SYNC_BLOCK).getBlockInventory();
+                                var bronze = configuredBronze();
+                                remote.setItem(0, modeled(bronze, List.of(0F, 42.25F), true));
+                                remote.setItem(1, modeled(bronze, List.of(MODEL, 1F), true));
+                                pass("numeric-seed");
+                            });
                         });
                         return;
                     }
@@ -167,15 +176,25 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     }
                     case "numeric-verified" -> verifyNumericRefresh();
                     case "sync-seed" -> seedConfiguredSync();
-                    case "sync-preview", "sync-applied", "sync-repeated" -> verifyConfiguredSync(args[0]);
-                    case "sync-live", "sync-off" -> {
+                    case "sync-preview", "sync-applied", "sync-repeated", "sync-verified" ->
+                        verifyConfiguredSync(args[0]);
+                    case "sync-reopened" -> {
+                        verifyConfiguredSync(args[0]);
+                        verifyDeferredSync(args[0], false);
+                        return;
+                    }
+                    case "sync-live", "sync-off", "sync-armed" -> {
                         idle();
                         var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
                         String status = doctor.status();
                         verifySyncStatus(args[0], status);
                         require(status.contains("sync: checkpoint ready")
-                                        && doctor.isNumericStorageRefreshActive() == args[0].equals("sync-live"),
+                                        && doctor.isNumericStorageRefreshActive() == !args[0].equals("sync-off"),
                                 "Configured sync live window did not follow explicit authorization");
+                        if (args[0].equals("sync-armed")) {
+                            verifyDeferredSync(args[0], true);
+                            return;
+                        }
                     }
                     case "numeric-lazy" -> {
                         // Simulate a delayed normal loader in the disposable
@@ -953,8 +972,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
 
     // After the independent refresh checks, exercise a positive server-specific mapping.
     // Use a different item's assigned number as an untrusted first float.
-    private void seedConfiguredSync() throws Exception {
-        idle();
+    private ItemStack configuredBronze() {
         var definition = SlimefunItem.getById("BRONZE_INGOT");
         require(definition != null, "Missing bronze template");
         var template = definition.getItem();
@@ -962,6 +980,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Custom model was not applied to the newly registered template");
         ItemStack bronze = new ItemStack(template.getType(), 32);
         require(bronze.setItemMeta(item("BRONZE_INGOT").getItemMeta()), "Cannot seed custom model fixture");
+        return bronze;
+    }
+
+    private void seedConfiguredSync() throws Exception {
+        idle();
+        ItemStack bronze = configuredBronze();
         var near = chest(8, 8).getBlockInventory();
         var sources = List.of(List.<Float>of(), List.of(0F, 42.25F), List.of(2200081F, -7F), List.of(MODEL, 1F));
         var targets = List.of(List.of(99123F), List.of(99123F, 42.25F), List.of(99123F, -7F), sources.get(3));
@@ -979,7 +1003,13 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
         require(!doctor.isNumericStorageRefreshActive(), "Sync enabled listeners without authorization");
         String status = doctor.status();
-        verifySyncStatus(phase, status);
+        boolean reopened = phase.equals("sync-reopened");
+        if (reopened) {
+            require(status.contains("repair OFF") && !status.contains("Last pass |") && !status.contains("Running |"),
+                    "Live authorization or in-memory pass history survived restart");
+        } else {
+            verifySyncStatus(phase, status);
+        }
         require(status.contains((preview ? "refresh" : "sync") + ": checkpoint ready"),
                 "Unexpected checkpoint after " + phase);
         require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123
@@ -995,8 +1025,16 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             require(Files.readString(doctor.backupPath().resolve("numeric-refresh.sha256")).startsWith("sync-v1:")
                             && Files.isRegularFile(doctor.backupPath().resolve("items.tsv")),
                     "Configured sync lost its policy fingerprint or original stacks");
-            require(phase.equals("sync-applied") ? report.getItemModelRepairs() >= 3 : report.getItemModelRepairs() == 0,
-                    "Configured sync did not converge");
+            if (!reopened) {
+                long expectedRepairs = phase.equals("sync-applied") ? 3 : 0;
+                require(report.getItemModelRepairs() == expectedRepairs,
+                        "Configured sync did not converge");
+            }
+            if (reopened || phase.equals("sync-verified")) {
+                require(Files.mismatch(doctor.backupPath().resolve("items.tsv"),
+                                getDataFolder().toPath().resolve("sync-journal.tsv")) == -1,
+                        "Restart or repeated sync changed the before-images");
+            }
         }
         var near = chest(8, 8).getBlockInventory();
         for (int index = 0; index < 4; index++) {
@@ -1006,6 +1044,41 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             verifyNumericModelLanes(actual, reference.getItemMeta().getCustomModelDataComponent().getFloats(), phase);
         }
         verifyNumericModelLanes(near.getItem(15), List.of(99123F, 42.25F, -7F), "Cross-ID control");
+    }
+
+    private void verifyDeferredSync(String phase, boolean live) throws Exception {
+        var world = Bukkit.getWorlds().getFirst();
+        require(!world.isChunkLoaded(SYNC_CHUNK, SYNC_CHUNK), "Sync fixture must start unloaded");
+        var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+        var journal = doctor.backupPath().resolve("items.tsv");
+        var before = Files.readAllLines(journal);
+        at(SYNC_CHUNK, SYNC_CHUNK, 1L, () -> {
+            world.getChunkAt(SYNC_CHUNK, SYNC_CHUNK).addPluginChunkTicket(this);
+            at(SYNC_CHUNK, SYNC_CHUNK, 60L, () -> {
+                idle();
+                var remote = chest(SYNC_BLOCK, SYNC_BLOCK).getBlockInventory();
+                require(expected("sync-after-1").equals(remote.getItem(0)), "Deferred sync lost the configured item");
+                require(expected("sync-before-3").equals(remote.getItem(1)), "Deferred sync changed a foreign model");
+                require(doctor.isNumericStorageRefreshActive() == live, "Unexpected live state after chunk load");
+                var after = Files.readAllLines(journal);
+                if (live) {
+                    require(after.size() == before.size() + 1 && after.subList(0, before.size()).equals(before),
+                            "Expected exactly one new deferred before-image");
+                    String[] fields = after.getLast().split("\t", -1);
+                    require(fields.length == 3 && "B".equals(fields[1]), "Malformed deferred backup");
+                    String id =
+                            new String(Base64.getDecoder().decode(fields[0]), java.nio.charset.StandardCharsets.UTF_8);
+                    String slot = "block:" + world.getUID() + ":" + SYNC_BLOCK + ":80:" + SYNC_BLOCK + ":0";
+                    require(slot.equals(id) && expected("sync-before-1").equals(
+                                    DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2]))),
+                            "Deferred sync did not journal the original stack at the correct slot");
+                    Files.copy(journal, getDataFolder().toPath().resolve("sync-journal.tsv"));
+                } else {
+                    require(after.equals(before), "Reopening a chunk with live repair off wrote new before-images");
+                }
+                pass(phase);
+            });
+        });
     }
 
     private static void verifySyncStatus(String phase, String status) {

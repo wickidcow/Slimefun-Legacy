@@ -469,7 +469,7 @@ def main() -> None:
     parser.add_argument("--fresh-model-defaults-only", action="store_true",
                         help="Four disposable boots: fresh, restart, explicit overrides, missing file")
     parser.add_argument("--numeric-refresh-only", action="store_true",
-                        help="Three-boot numeric migration and frame fixture; separate from legacy removal proof")
+                        help="Four-boot numeric migration, frame and configured inventory sync fixture")
     parser.add_argument("--quickshop-jar", type=Path,
                         help="Verified official QuickShop-Hikari binary in disposable server")
     parser.add_argument("--quickshop-api-only", action="store_true",
@@ -648,6 +648,8 @@ def main() -> None:
         if (args.numeric_refresh_only or args.quickshop_numeric_only) and Path(log.name).name == "console-3.log":
             # Two refresh passes, plus scan, confirm and resume in the inventory sync fixture.
             require_manual_pass_count(output, 5 if args.numeric_refresh_only else 2)
+        if args.numeric_refresh_only and Path(log.name).name == "console-4.log":
+            require_manual_pass_count(output, 1)
         require_completed_probe_log(
             output, log.name, strict=args.numeric_refresh_only or args.quickshop_numeric_only
             or args.quickshop_transaction_only or args.fresh_model_defaults_only)
@@ -855,12 +857,27 @@ def main() -> None:
             probe(process, 3, "sync-live")
             command(process, "sf doctor rp off")
             probe(process, 3, "sync-off")
+            # Trigger one real chunk-load repair and stop with the live window still open.
+            command(process, "sf doctor rp live confirm")
+            probe(process, 3, "sync-armed")
             if mappings.read_bytes() != original_mappings:
                 raise RuntimeError("Configured inventory sync rewrote item-models.yml")
             stop(process, log)
+            process, log = boot(4)
+            path = root / "console-4.log"
+            wait(lambda: "Numeric upgrade is idle. Live repair is OFF." in path.read_text(), process, path)
+            require_manual_pass_count(path.read_text(), 0)
+            probe(process, 4, "sync-reopened")
+            require_manual_pass_count(path.read_text(), 0)
+            reopened_mappings = mappings.read_bytes()
+            sweep(process, 4, "resume")
+            probe(process, 4, "sync-verified")
+            if mappings.read_bytes() != reopened_mappings:
+                raise RuntimeError("Resuming configured inventory sync rewrote item-models.yml")
+            stop(process, log)
             evidence = {
                 "configured_sync": {p.stem: p.read_text().strip() for p in sorted(proof.glob("sync-*.pass"))},
-                "result": "PASS", "mode": "numeric-refresh", "boots": 3,
+                "result": "PASS", "mode": "numeric-refresh", "boots": 4,
                 "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                 "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                 "folia_ownership_checks": args.expect_folia,

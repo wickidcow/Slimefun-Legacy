@@ -542,7 +542,7 @@ class CompletedProbeLogTest(unittest.TestCase):
                 with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
                     require_completed_probe_log(output, mode, strict=True)
 
-    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False, paired=False, third=False):
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False, paired=False, boot=None):
         """Execute the real nested stop body with a controlled, non-JVM process."""
         import ast
         from types import SimpleNamespace
@@ -564,7 +564,7 @@ class CompletedProbeLogTest(unittest.TestCase):
         }
         exec(compile(function, probe.__file__, "exec"), namespace)
         with tempfile.TemporaryDirectory() as temporary:
-            log = (Path(temporary) / ("console-3.log" if third else "console.log")).open("w", encoding="utf-8")
+            log = (Path(temporary) / (f"console-{boot}.log" if boot else "console.log")).open("w", encoding="utf-8")
             log.write(self.clean)
 
             def finish(*, timeout):
@@ -590,10 +590,17 @@ class CompletedProbeLogTest(unittest.TestCase):
         line = "[INFO] Resource-pack Doctor pass: 3 stacks scanned\n"
         for shop in (False, True):
             expected = 2 if shop else 5
-            self.run_actual_stop(not shop, False, line * expected, shop_numeric=shop, third=True)
+            self.run_actual_stop(not shop, False, line * expected, shop_numeric=shop, boot=3)
             for unexpected in (expected - 1, expected + 1):
                 with self.assertRaisesRegex(RuntimeError, "manual Doctor passes"):
-                    self.run_actual_stop(not shop, False, line * unexpected, shop_numeric=shop, third=True)
+                    self.run_actual_stop(not shop, False, line * unexpected, shop_numeric=shop, boot=3)
+
+    def test_configured_restart_requires_exactly_one_explicit_resume_through_shutdown(self):
+        line = "[INFO] Resource-pack Doctor pass: 3 stacks scanned\n"
+        self.run_actual_stop(True, False, line, boot=4)
+        for unexpected in (0, 2):
+            with self.assertRaisesRegex(RuntimeError, "manual Doctor passes"):
+                self.run_actual_stop(True, False, line * unexpected, boot=4)
 
     def test_actual_stop_rejects_late_watchdog_and_poi_for_every_mode(self):
         failures = (

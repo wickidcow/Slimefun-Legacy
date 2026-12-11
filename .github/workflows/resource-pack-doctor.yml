@@ -394,15 +394,17 @@ jobs:
             cmp candidate/Slimefun-Legacy-doctor.jar "$dir/plugins/Slimefun.jar"
             jq -e --arg server "$DOCTOR_SERVER_SHA256" \
               --arg core "$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)" \
-              --argjson boots "$boots" --argjson phases "$phases" \
+              --arg scenario "$1" --argjson boots "$boots" --argjson phases "$phases" \
               '.result == "PASS" and .boots == $boots and (.phases|length) == $phases
                and .server_sha256 == $server and .core_sha256 == $core
-               and (if $boots == 3 then .mode == "numeric-refresh"
+               and (if $scenario == "numeric-refresh" then .mode == "numeric-refresh"
                     and (.upgrade_window | keys) == ["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]
+                    and (.configured_sync | keys) == ["sync-applied","sync-armed","sync-live","sync-off","sync-preview",
+                                                      "sync-reopened","sync-repeated","sync-seed","sync-verified"]
                     else .initial_slimefun_state == "absent_or_empty" end)' \
               "$dir/evidence.json"
           }
-          verify_doctor_run numeric-refresh 3 10
+          verify_doctor_run numeric-refresh 4 10
           if [[ "$EXPERIMENTAL" == true ]]; then
             verify_doctor_run fresh-defaults 4 4
           fi
@@ -420,4 +422,5 @@ jobs:
             ${{ runner.temp }}/numeric-refresh/evidence.json
             ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
             ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/upgrade-*.pass
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/sync-*.pass
           if-no-files-found: warn

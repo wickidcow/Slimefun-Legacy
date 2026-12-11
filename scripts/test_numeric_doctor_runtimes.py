@@ -37,8 +37,10 @@ class NumericDoctorRuntimes(unittest.TestCase):
     def test_every_probe_keeps_stopped_receipts(self):
         workflow = (ROOT / ".github/workflows/resource-pack-doctor.yml").read_text().split("  numeric-refresh:")[1]
         for required in ("--numeric-refresh-only", "--fresh-model-defaults-only",
-                         "verify_doctor_run numeric-refresh 3 10", "verify_doctor_run fresh-defaults 4 4",
+                         "verify_doctor_run numeric-refresh 4 10", "verify_doctor_run fresh-defaults 4 4",
                          ".server_sha256 == $server and .core_sha256 == $core", "if: always()",
+                         'if $scenario == "numeric-refresh"', '(.configured_sync | keys)', "sync-*.pass",
+                         '"sync-armed"', '"sync-reopened"', '"sync-verified"',
                          "/numeric-refresh/evidence.json", "/fresh-defaults/evidence.json",
                          '["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]' ):
             self.assertIn(required, workflow)
