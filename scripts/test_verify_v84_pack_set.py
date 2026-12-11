@@ -177,16 +177,27 @@ class PackSetTests(unittest.TestCase):
         self.restage_java(self.java_entries)
         with self.assertRaisesRegex(ValueError, "IE2 canonical ID roster changed"):
             self.verify()
-        with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as routes:
+        artwork = {"count": 458, "sha256": "a" * 64}
+        with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as routes, patch.object(
+                gate.ie2_routes, "canonical_ids", return_value={2302210: "IE_INFINITY_SWORD"}) as ids, patch.object(
+                gate.ie2_art, "verify", return_value=artwork) as art:
             receipt = self.verify()
             self.assertEqual(458, receipt["ie2_exact_pairs_per_layer"])
+            self.assertEqual(artwork, receipt["ie2_inventory_art_review"])
             self.assertEqual(2596, receipt["bedrock_numeric_coverage"]["assigned_slimefun_ids"])
             self.assertIn("Geyser provenance coverage counts missing",
                           receipt["unresolved_companion_metadata"])
             routes.assert_called_once()
+            ids.assert_called_once()
+            art.assert_called_once()
+            art.side_effect = ValueError("IE2 inventory artwork differs")
+            with self.assertRaisesRegex(ValueError, "IE2 inventory artwork differs"):
+                self.verify()
 
     def test_small_synthetic_fixture_is_not_full_ie2_evidence(self):
-        self.assertIsNone(self.verify()["ie2_exact_pairs_per_layer"])
+        receipt = self.verify()
+        self.assertIsNone(receipt["ie2_exact_pairs_per_layer"])
+        self.assertIsNone(receipt["ie2_inventory_art_review"])
 
     def test_duplicate_bedrock_uuid_refused_even_with_updated_pins(self):
         self.geyser_entries["Geyser-Spigot/packs/duplicate.mcpack"] = archive(self.mcpack_entries)
@@ -451,11 +462,19 @@ class PackSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "IE2 canonical ID roster changed"):
             self.verify(self.root)
         from unittest.mock import patch
-        with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as ie2:
+        artwork = {"count": 458, "sha256": "a" * 64}
+        with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as ie2, patch.object(
+                gate.ie2_routes, "canonical_ids", return_value={2302210: "IE_INFINITY_SWORD"}), patch.object(
+                gate.ie2_art, "verify", return_value=artwork) as art:
             result = self.verify(self.root)
             self.assertEqual(458, result["ie2_exact_pairs_per_layer"])
+            self.assertEqual(artwork, result["ie2_inventory_art_review"])
             self.assertEqual(3, result["reviewed_geyser_members"])
             ie2.assert_called_once()
+            art.assert_called_once()
+            art.side_effect = ValueError("IE2 inventory artwork differs")
+            with self.assertRaisesRegex(ValueError, "IE2 inventory artwork differs"):
+                self.verify(self.root)
         source = self.manifest.pop("official_source")
         with self.assertRaisesRegex(ValueError, "Missing exact official"):
             self.verify(self.root)

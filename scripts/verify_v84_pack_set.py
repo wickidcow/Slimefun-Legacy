@@ -178,6 +178,7 @@ def verify(manifest, source, paths, release_dir=None):
         hotbar.verify_java(models, archive)
         infernal.verify_java(models, archive)
     ie2_art_review = None
+    primary_raw = None
     with zipfile.ZipFile(io.BytesIO(raws["geyser"])) as archive:
         names = read_archive(archive)
         provenance = unique_json(archive.read("AUDIT/provenance.json"))
@@ -211,14 +212,13 @@ def verify(manifest, source, paths, release_dir=None):
                 nested_names = read_archive(nested)
                 if name == mcpack["path"]:
                     require(sha(raw) == mcpack["sha256"], "Slimefun mcpack digest mismatch")
+                    primary_raw = raw
                     atlas = unique_json(nested.read("textures/item_texture.json"))["texture_data"]
                     require(set(pairs.values()) <= set(atlas), "Missing Bedrock atlas icon")
                     hotbar.verify_bedrock(pairs, atlas, nested)
                     infernal.verify_bedrock(pairs, atlas, nested)
                     verify_atlas_files(atlas, nested_names)
-                    if release_dir is not None or len(models) == 2596:
-                        ie2_art_review = ie2_art.verify(ie2_routes.canonical_ids(models), pairs, atlas, nested)
-        require(mcpack["path"] in names, "Missing Slimefun mcpack")
+        require(primary_raw is not None, "Missing Slimefun mcpack")
         pack_identities = identity.verify_pack_identities(archive, mcpack["path"])
     companion_issues = metadata.companion_problems(mapping, sha(raws["java"]), provenance,
                                                    mcpack["sha256"], pack_identities[mcpack["path"]]["version"])
@@ -252,6 +252,11 @@ def verify(manifest, source, paths, release_dir=None):
     if release_dir is not None or len(models) == 2596:
         with zipfile.ZipFile(io.BytesIO(raws["java"])) as archive:
             ie2_pair_count = ie2_routes.verify_current_pairs(archive, models, pairs)
+        # Keep the inventory-art pin downstream of the route, metadata and
+        # release-layout checks. Both checks are required for real candidates;
+        # this uses the exact nested bytes already verified above.
+        with zipfile.ZipFile(io.BytesIO(primary_raw)) as nested:
+            ie2_art_review = ie2_art.verify(ie2_routes.canonical_ids(models), pairs, atlas, nested)
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
