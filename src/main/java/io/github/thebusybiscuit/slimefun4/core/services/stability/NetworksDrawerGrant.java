@@ -21,7 +21,12 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
         REVOKED
     }
 
-    private static final long LIMIT = TimeUnit.MINUTES.toNanos(2);
+    private static final long WINDOW = TimeUnit.MINUTES.toNanos(2);
+    private static final long MAX_LIFETIME = TimeUnit.MINUTES.toNanos(10);
+    private long checkedAt;
+    private long lastRenewal;
+    private long batches;
+    private boolean progress;
     private final String authorization;
     private final BooleanSupplier current;
     private final LongSupplier clock;
@@ -33,6 +38,7 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
         this.current = current;
         this.clock = clock;
         this.started = clock.getAsLong();
+        this.lastRenewal = started;
     }
 
     static String receiptId(String checkpoint, String operation, String fingerprint) {
@@ -58,12 +64,44 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
     public synchronized boolean getAsBoolean() {
         if (state != State.OPEN) return false;
         try {
-            if (clock.getAsLong() - started < LIMIT && current.getAsBoolean()) return true;
+            checkedAt = clock.getAsLong();
+            if (checkedAt - lastRenewal < WINDOW && checkedAt - started < MAX_LIFETIME && current.getAsBoolean()) {
+                return true;
+            }
         } catch (RuntimeException | LinkageError ignored) {
             // A failed ownership check is terminal, including on subsequent calls.
         }
         state = State.REVOKED;
         return false;
+    }
+
+    /**
+     * Report the increasing count of completed, owner-checked batches in this pass.
+     * A report never extends the grant itself. It cannot replace a live check at a transaction boundary.
+     * A false result requires the caller to stop. Replayed counts revoke the grant.
+     */
+    public synchronized boolean reportProgress(long completedBatches) {
+        if (!getAsBoolean()) return false;
+        if (completedBatches <= batches) {
+            state = State.REVOKED;
+            return false;
+        }
+        batches = completedBatches;
+        // Demand fresh progress in the second minute. Work at startup cannot buy time for an idle owner.
+        if (checkedAt - lastRenewal >= WINDOW / 2) progress = true;
+        return true;
+    }
+
+    synchronized boolean renewalDue() {
+        return progress && getAsBoolean();
+    }
+
+    // Only core can extend a live grant, after checking the checkpoint, policy, owner and registry again.
+    synchronized boolean renewAfterValidation() {
+        if (!renewalDue()) return false;
+        lastRenewal = checkedAt;
+        progress = false;
+        return true;
     }
 
     /** Signal success only after all transactions and receipt recovery have been independently verified. */

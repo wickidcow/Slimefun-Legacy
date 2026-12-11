@@ -255,7 +255,26 @@ public final class ResourcePackDoctorService {
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             return new BeginResult(false, "Wait until Slimefun item registration has finished.", this.backupPath());
         }
+        if (drawerOwner != null && isNumericStorageRefreshActive()) {
+            return new BeginResult(false, "Use /sf doctor rp off before resuming Networks maintenance.", backupPath());
+        }
         try {
+            if (drawersPending || !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS)) {
+                drawersPending = true;
+                var registration = drawerOwner;
+                String operation = this.job.operation();
+                if (!isNumeric(operation)
+                        || !this.job.phase().equals("active")
+                        || registration == null
+                        || !NetworksDrawerSession.Registration.eligible(registration.owner())) {
+                    return new BeginResult(
+                            false,
+                            "Networks drawer recovery requires the original numeric checkpoint and its owner.",
+                            backupPath());
+                }
+                new NetworksDrawerSession(registration, numericPlan(operation), backupPath(), drawerMarker(), operation)
+                        .requireRecovery();
+            }
             return this.finishSetup(completion);
         } catch (IOException | LinkageError | RuntimeException failure) {
             this.deferredExecutor = null;
@@ -1324,35 +1343,43 @@ public final class ResourcePackDoctorService {
 
     private void awaitDrawers(ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion) {
         var session = pass.drawers;
+        var grant = session.grant;
         try {
-            if (session.grant == null) {
-                if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()
-                        || !session.plan.equals(numericPlan(job.operation()))) {
-                    throw new IOException("Networks drawer policy changed");
-                }
-                session.dispatch(() -> currentDrawerOwner(pass));
-            }
-            if (!currentDrawerOwner(pass)
-                    || !NetworksDrawerSession.Registration.eligible(session.registration.owner())) {
-                throw new IOException("Networks drawer owner unavailable");
-            }
-            if (session.grant.getAsBoolean()) {
+            requireDrawerOwner(pass);
+            if (grant != null && grant.getAsBoolean() && !grant.renewalDue()) {
                 scheduleStep(
                         pass,
                         task -> Slimefun.getSchedulerService().runLater(task, 5L),
                         () -> awaitDrawers(pass, result, completion));
                 return;
             }
-            if (!session.grant.verified()) throw new IOException("Networks drawer grant expired or closed");
+            // A worker can complete while a renewal is due. Read terminal success last.
+            if (grant != null && !grant.renewalDue() && !grant.verified()) {
+                throw new IOException("Networks drawer grant expired or closed");
+            }
+            // Pause the poll chain for dispatch, renewal or completion. Keep journal I/O and YAML off the tick.
             scheduleStep(pass, task -> Slimefun.getSchedulerService().runAsync(task), () -> {
                 try {
-                    if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before verification");
-                    session.retire();
-                    // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
-                    drawerOwner = null;
-                    drawersPending = false;
-                    pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
-                    completeSweep(pass, result, completion);
+                    session.requireArmed();
+                    var bundled = NumericPackRefreshPlan.load();
+                    scheduleStep(pass, task -> Slimefun.getSchedulerService().run(task), () -> {
+                        try {
+                            requireDrawerOwner(pass);
+                            requireDrawerPolicy(session, bundled);
+                            if (session.grant != grant) throw new IOException("Networks drawer grant changed");
+                            if (grant == null) {
+                                session.dispatch(() -> currentDrawerOwner(pass));
+                            } else if (grant.verified()) {
+                                retireDrawers(pass, result, completion);
+                                return;
+                            } else if (!grant.renewAfterValidation() && !grant.verified()) {
+                                throw new IOException("Networks drawer grant expired during renewal");
+                            }
+                            awaitDrawers(pass, result, completion);
+                        } catch (IOException | RuntimeException | LinkageError failure) {
+                            deferDrawers(pass, result, completion, failure);
+                        }
+                    });
                 } catch (IOException | RuntimeException | LinkageError failure) {
                     deferDrawers(pass, result, completion, failure);
                 }
@@ -1360,6 +1387,44 @@ public final class ResourcePackDoctorService {
         } catch (IOException | RuntimeException | LinkageError failure) {
             deferDrawers(pass, result, completion, failure);
         }
+    }
+
+    private void requireDrawerOwner(ResourcePackPassProgress pass) throws IOException {
+        if (!currentDrawerOwner(pass)
+                || !NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())
+                || !Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
+            throw new IOException("Networks drawer owner or registry unavailable");
+        }
+    }
+
+    private void requireDrawerPolicy(NetworksDrawerSession session, NumericPackRefreshPlan bundled) throws IOException {
+        var current = job;
+        if (current == null
+                || !current.phase().equals("active")
+                || !session.directory.equals(current.backup().directory())
+                || !isNumeric(current.operation())) {
+            throw new IOException("Networks drawer operation changed");
+        }
+        var policy = current.operation().equals("sync")
+                ? bundled.forConfiguredModels(Slimefun.getItemTextureService().snapshotConfiguredModels())
+                : bundled;
+        if (!session.plan.equals(policy)) throw new IOException("Networks drawer policy changed");
+    }
+
+    private void retireDrawers(ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion) {
+        scheduleStep(pass, task -> Slimefun.getSchedulerService().runAsync(task), () -> {
+            try {
+                if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before verification");
+                pass.drawers.retire();
+                // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
+                drawerOwner = null;
+                drawersPending = false;
+                pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
+                completeSweep(pass, result, completion);
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                deferDrawers(pass, result, completion, failure);
+            }
+        });
     }
 
     private void deferDrawers(

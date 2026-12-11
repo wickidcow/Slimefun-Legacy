@@ -147,8 +147,21 @@ does not open the addon database or prove migration of existing drawers.
    read back the committed data and resolve and archive the matching receipt
    under that lease before calling `grant.complete()`. Do not admit gameplay
    on uncertain commit, inconsistent state, timeout or failed verification.
-5. Close the grant on failure. The two-minute limit, shutdown or owner loss
-   ends authorization. A pending marker protects the checkpoint from replacement.
+5. For long reviews, the owner may call `grant.reportProgress(long completedBatches)`
+   after each completed, lease-checked batch. Count from one across the entire pass,
+   including comparison batches. Stop on false. Repeated or decreasing counts revoke
+   the grant. Older bridges keep the original two-minute timeout. Polls, scheduled
+   tasks and attempted writes never count as progress.
+6. A report in the second minute of a two-minute window allows core to check the
+   same live grant, pending marker, backup identity, registry and model policy again.
+   Only a successful check before expiry opens another two-minute window. All work
+   stops at ten minutes from dispatch even with progress. The limit leaves room
+   for a large, tick-batched review while bounding a stuck maintenance pass.
+   Keep checking the live grant and independent lease throughout. No report guarantees
+   renewal. Completion still requires verified readback and marker retirement.
+7. Close the grant on failure. Timeout, shutdown or owner loss ends authorization.
+   A pending marker protects the checkpoint from replacement. Resume checks the
+   original receipt before inventory work and refuses an overlapping live window.
    Review failures and use an explicit resume of the same operation for
    recovery with a new grant. A digest alone never permits replay. Only verified
    completion retires the marker and consumes the registration.

@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.bukkit.Bukkit;
@@ -32,6 +34,7 @@ final class NetworksDrawerSession {
     final Path directory;
     private final Path pending;
     private final String id;
+    private Object directoryKey;
     volatile NetworksDrawerGrant grant;
 
     NetworksDrawerSession(
@@ -49,13 +52,25 @@ final class NetworksDrawerSession {
                 && Files.readString(file).equals(expected);
     }
 
+    private Object checkpointKey() throws IOException {
+        var attributes = Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attributes.isDirectory() || !matches(directory.resolve("numeric-refresh.sha256"), plan.fingerprint())) {
+            throw new IOException("Networks drawer checkpoint changed");
+        }
+        // A replacement backup can have the same map. Compare directory identity when the provider exposes it.
+        return attributes.fileKey();
+    }
+
+    // A recovery check must never create or replace the marker. Validate it before any resumed inventory writes.
+    void requireRecovery() throws IOException {
+        checkpointKey();
+        if (!matches(pending, id)) throw new IOException("Networks drawer recovery checkpoint does not match");
+    }
+
     // Before calling foreign code, retain the checkpoint even if the process stops after SQL commit.
     // Database receipts, exact before-images and admission remain exclusively Networks' responsibility.
     void arm() throws IOException {
-        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
-                || !matches(directory.resolve("numeric-refresh.sha256"), plan.fingerprint())) {
-            throw new IOException("Networks drawer checkpoint changed");
-        }
+        directoryKey = checkpointKey();
         if (Files.notExists(pending, LinkOption.NOFOLLOW_LINKS)) {
             try (var out = FileChannel.open(pending, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 var bytes = StandardCharsets.US_ASCII.encode(id);
@@ -80,13 +95,15 @@ final class NetworksDrawerSession {
         }
     }
 
-    void retire() throws IOException {
-        if (grant == null
-                || !grant.verified()
-                || !matches(pending, id)
-                || !matches(directory.resolve("numeric-refresh.sha256"), plan.fingerprint())) {
-            throw new IOException("Networks drawer work remains unresolved");
+    void requireArmed() throws IOException {
+        if (!matches(pending, id) || !Objects.equals(directoryKey, checkpointKey())) {
+            throw new IOException("Networks drawer checkpoint changed during maintenance");
         }
+    }
+
+    void retire() throws IOException {
+        if (grant == null || !grant.verified()) throw new IOException("Networks drawer work remains unresolved");
+        requireArmed();
         Files.delete(pending);
     }
 }
