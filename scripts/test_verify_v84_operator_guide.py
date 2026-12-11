@@ -19,14 +19,25 @@ Keep your original plugins/Slimefun/item-models.yml to preserve custom values.
 If only artwork changed, update the pack. Unchanged IDs need no item repair.
 Enter maintenance mode.
 /sf doctor rp status
+Sync uses the current enabled YAML assignments and leaves the file unchanged,
+including configured zeros. If you edited the YAML, restart normally before sync.
+/sf doctor rp sync scan
+/sf doctor rp sync confirm
+Refresh deliberately adopts the official v84 numeric map and can enable configured
+zero entries. Keep local nonzero custom mappings.
 /sf doctor rp refresh scan
 Review conflicts, unsupported storage and deferred items.
 /sf doctor resource-pack refresh confirm
 Stop normally and restart. Run one repair pass after setup.
+Resume only an authorized unfinished operation using its matching build, map and journal.
 /sf doctor rp resume
 Current server session only:
 /sf doctor rp live confirm
 /sf doctor rp off
+Revisit normal and glow item frames, including protected ones, without changing
+visibility, locks, attachment or rotation. Check shop listings and actual stock together;
+managed QuickShop stock and unknown ownership are deferred. A corrected listing
+is not proof of successful trades.
 Live repair starts off after every restart. Offline players, unloaded containers,
 private addon storage may remain pending.
 ItemsAdder, Oraxen: ownership-mode: external and resource-pack.enabled: false.
@@ -58,7 +69,7 @@ class GuideTests(unittest.TestCase):
         self.assertIn('Missing operator command: resume', self.problems(raw))
 
     def test_scan_before_confirmation(self):
-        for command in ('refresh', 'uninstall'):
+        for command in ('sync', 'refresh', 'uninstall'):
             with self.subTest(command=command):
                 lines = GUIDE.splitlines()
                 scan = next(i for i, line in enumerate(lines) if line.endswith(command + ' scan'))
@@ -81,6 +92,27 @@ class GuideTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertIn('Missing operator safety directions: ' + label,
                               self.problems(GUIDE.replace(phrase, '')))
+
+    def test_new_upgrade_boundaries(self):
+        for phrase, label in [
+                ('including configured zeros', 'sync preserves configured zeros'),
+                ('restart normally before sync', 'sync reloads edited YAML'),
+                ('can enable configured', 'refresh deliberately adopts official numbers'),
+                ('authorized unfinished operation', 'resume only authorized unfinished operations'),
+                ('visibility, locks, attachment or rotation', 'protected frame checks'),
+                ('not proof of successful trades', 'shop stock deferral and transaction limits')]:
+            with self.subTest(label=label):
+                self.assertIn('Missing operator safety directions: ' + label,
+                              self.problems(GUIDE.replace(phrase, '')))
+        for command in ('sync scan', 'sync confirm'):
+            with self.subTest(command=command):
+                self.assertIn('Missing operator command: ' + command,
+                              self.problems(GUIDE.replace('/sf doctor rp ' + command, '')))
+
+    def test_live_before_sync_confirmation_refused(self):
+        raw = GUIDE.replace('/sf doctor rp sync confirm\n', '').replace(
+            '/sf doctor rp off', '/sf doctor rp sync confirm\n/sf doctor rp off')
+        self.assertIn('Live repair command out of order: live confirm', self.problems(raw))
 
     def test_unqualified_or_ambiguous_status(self):
         status = 'RELEASE STATUS: Qualified for v4.1.84.'
