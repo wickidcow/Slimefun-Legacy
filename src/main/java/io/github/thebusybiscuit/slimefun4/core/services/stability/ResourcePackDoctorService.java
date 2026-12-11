@@ -53,6 +53,8 @@ public final class ResourcePackDoctorService {
     private Path refreshRestartRequired;
     private volatile Path incompatibleCheckpoint;
     private volatile NumericPackRefreshPlan activeNumericPlan;
+    private volatile NetworksDrawerSession.Registration drawerOwner;
+    private volatile boolean drawersPending;
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
         this.plugin = plugin;
@@ -62,6 +64,7 @@ public final class ResourcePackDoctorService {
     void register() {
         Bukkit.getPluginManager()
                 .registerEvents((Listener) new ResourcePackDoctorListener(this.plugin, this), (Plugin) this.plugin);
+        drawersPending = !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS);
         Path state = this.stateFile();
         if (!Files.exists(state, new LinkOption[0])) {
             return;
@@ -187,6 +190,12 @@ public final class ResourcePackDoctorService {
         if (operation.equals("sync") && this.job != null
                 && !this.job.operation().equals("sync") && !this.job.phase().equals("active")) {
             return new BeginResult(false, "Finish the pending pack setup before syncing inventories.", backupPath());
+        }
+        if (drawersPending || !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS)) {
+            return new BeginResult(
+                    false,
+                    "Networks drawer recovery pending. Preserve the backup and resume the same pass.",
+                    backupPath());
         }
         Job previousJob = this.job;
         ResourcePackModelExecutor previousExecutor = this.deferredExecutor;
@@ -338,9 +347,9 @@ public final class ResourcePackDoctorService {
         }
         // Use a private executor for this pass. A sweep must not implicitly authorize
         // join, pickup, chunk, frame, or addon ticker work, even while it runs.
-        ResourcePackModelExecutor pass = new ResourcePackModelExecutor(
-                this.job.backup(), new ItemModelEnableExecutor(true, plan));
-        if (!this.startSweep(this.job.operation(), true, pass, completion)) {
+        ResourcePackModelExecutor pass =
+                new ResourcePackModelExecutor(this.job.backup(), new ItemModelEnableExecutor(true, plan));
+        if (!this.startSweep(this.job.operation(), true, pass, completion, plan)) {
             return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }
         String message = this.job.operation().equals("sync")
@@ -353,7 +362,7 @@ public final class ResourcePackDoctorService {
     public synchronized boolean isLegacyModelChangeBlocked() {
         Job current = this.job;
         return blocksLegacyChange(
-                stopping || isSweepActive() || doctor.isServerRunActive(),
+                stopping || drawersPending || isSweepActive() || doctor.isServerRunActive(),
                 isNumericStorageRefreshActive(),
                 current == null ? null : current.phase());
     }
@@ -365,7 +374,11 @@ public final class ResourcePackDoctorService {
 
     /** Menu hint only. Confirmation checks the current job again, including registration and fingerprint. */
     public synchronized boolean isLiveUpgradeReady() {
-        return hasLiveCheckpoint(this.job) && !stopping && !isSweepActive() && !doctor.isServerRunActive();
+        return hasLiveCheckpoint(this.job)
+                && !drawersPending
+                && !stopping
+                && !isSweepActive()
+                && !doctor.isServerRunActive();
     }
 
     private boolean hasLiveCheckpoint(Job current) {
@@ -382,6 +395,10 @@ public final class ResourcePackDoctorService {
         }
         if (requiresNewPreview(current)) {
             return new BeginResult(false, checkpointAdvice(current), backupPath());
+        }
+        if (drawersPending) {
+            return new BeginResult(
+                    false, "Resolve Networks drawer recovery before enabling live repair.", backupPath());
         }
         if (!hasLiveCheckpoint(current)) {
             return new BeginResult(false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
@@ -932,8 +949,28 @@ public final class ResourcePackDoctorService {
 
     private synchronized boolean startSweep(
             String operation, boolean repair, ResourcePackModelExecutor executor, Consumer<SweepResult> completion) {
+        return startSweep(operation, repair, executor, completion, null);
+    }
+
+    private synchronized boolean startSweep(
+            String operation,
+            boolean repair,
+            ResourcePackModelExecutor executor,
+            Consumer<SweepResult> completion,
+            NumericPackRefreshPlan plan) {
         if (executor == null || this.stopping || isSweepActive()) return false;
         var pass = new ResourcePackPassProgress(operation, repair, System.nanoTime());
+        // Only finishRefreshSetup supplies the checked plan, after any required restart.
+        // A preview can run beside a saved checkpoint. Never infer a grant from that checkpoint.
+        if (plan != null && repair && executor.isNumericRefresh() && isNumeric(operation)) {
+            var registration = drawerOwner;
+            if (registration != null) {
+                pass.drawers = new NetworksDrawerSession(registration, plan, backupPath(), drawerMarker(), operation);
+            } else if (drawersPending) {
+                pass.drawerStatus = "Networks drawer recovery pending. Restore the matching owner before resume.";
+                pass.loaded.failure();
+            }
+        }
         if (!activePass.compareAndSet(null, pass)) return false;
         boolean started = false;
         try {
@@ -1145,14 +1182,169 @@ public final class ResourcePackDoctorService {
             // rows exactly once. No candidate is a durable repair merely because
             // its detached serialization succeeded.
             deferred += pendingNumericRows - (executor.isNumericRefresh() ? rewritten : 0L);
-            persisted.markComplete();
-            SweepResult result = new SweepResult(loaded, persisted, scanned, rewritten, deferred, busy,
-                    coldCachedRows, coldCachedOwners);
-            scheduleStep(pass, task -> Slimefun.getSchedulerService().run(task), () -> {
-                if (finishPass(pass, pass.finished(result, System.nanoTime()))) {
-                    completion.accept(result);
+            SweepResult result = new SweepResult(
+                    loaded, persisted, scanned, rewritten, deferred, busy, coldCachedRows, coldCachedOwners);
+            var session = pass.drawers;
+            if (session == null || stopping || busy || loaded.getFailures() != 0 || persisted.getFailures() != 0) {
+                if (session != null) pass.drawerStatus = "Networks drawers deferred after an incomplete pass.";
+                completeSweep(pass, result, completion);
+                return;
+            }
+            try {
+                // The pass remains active through the owner's second connection and receipt retirement.
+                if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before maintenance");
+                try {
+                    session.arm();
+                } finally {
+                    drawersPending = !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS);
+                }
+                pass.drawerStatus = "Waiting for Networks drawer verification.";
+                scheduleStep(
+                        pass,
+                        task -> Slimefun.getSchedulerService().run(task),
+                        () -> awaitDrawers(pass, result, completion));
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                deferDrawers(pass, result, completion, failure);
+            }
+        });
+    }
+
+    private Path drawerMarker() {
+        return plugin.getDataFolder().toPath().resolve("networks-drawers.pending");
+    }
+
+    /** Startup hint only. Keep unresolved receipts sealed. This never authorizes a database operation. */
+    public synchronized boolean isNetworksMaintenancePending(Plugin owner) {
+        if (stopping || !NetworksDrawerSession.Registration.eligible(owner)) return false;
+        return drawersPending
+                || (job != null
+                        && !requiresNewPreview(job)
+                        && job.operation().equals("refresh")
+                        && job.phase().equals("awaiting-restart")
+                        && !job.backup().directory().equals(refreshRestartRequired));
+    }
+
+    /** Register before starting a sweep. The callback must schedule rather than block on database work. */
+    public synchronized boolean registerNetworksDrawerMaintenance(
+            Plugin owner, Consumer<NetworksDrawerGrant> callback) {
+        if (stopping
+                || isSweepActive()
+                || drawerOwner != null
+                || callback == null
+                || !NetworksDrawerSession.Registration.eligible(owner)
+                || callback.getClass().getClassLoader() != owner.getClass().getClassLoader()) return false;
+        drawerOwner = new NetworksDrawerSession.Registration(owner, callback);
+        return true;
+    }
+
+    synchronized void unregisterNetworksDrawerMaintenance(Plugin owner) {
+        if (drawerOwner != null && drawerOwner.owner() == owner) drawerOwner = null;
+    }
+
+    private boolean currentDrawerOwner(ResourcePackPassProgress pass) {
+        return !stopping
+                && activePass.get() == pass
+                && pass.drawers != null
+                && drawerOwner == pass.drawers.registration;
+    }
+
+    /** Prepare one detached database template on the owning server thread. No SQL, cache or ledger writes. */
+    public ItemStack prepareNetworksDrawerTemplate(NetworksDrawerGrant grant, ItemStack before) {
+        var pass = activePass.get();
+        if (grant == null
+                || pass == null
+                || !currentDrawerOwner(pass)
+                || grant != pass.drawers.grant
+                || !grant.getAsBoolean()
+                || !NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())) {
+            return null;
+        }
+        ItemStack candidate = drawerCandidate(pass.drawers.plan, before);
+        return grant.getAsBoolean() ? candidate : null;
+    }
+
+    static ItemStack drawerCandidate(NumericPackRefreshPlan plan, ItemStack before) {
+        if (isEmptySlot(before)
+                || before.getAmount() <= 0
+                || !before.hasItemMeta()
+                || before.getItemMeta() instanceof org.bukkit.inventory.meta.BlockStateMeta
+                || before.getItemMeta() instanceof org.bukkit.inventory.meta.BundleMeta) return null;
+        String id = Slimefun.getItemDataService().getItemData(before).orElse(null);
+        if (id == null) return null;
+        var definition = SlimefunItem.getById(id);
+        if (definition == null || definition.getState() != ItemState.ENABLED || !id.equals(definition.getId())) {
+            return null;
+        }
+        ItemStack after = before.clone();
+        if (before == after || !ResourcePackModelExecutor.sameNumericSlot(before, after)) return null;
+        var report = new ItemDoctorReport(true);
+        var models = new ItemModelEnableExecutor(true, plan);
+        if (!models.inspectItem(after, report)
+                || report.getItemModelRepairs() != 1
+                || report.getFailures() != 0
+                || report.getItemModelReadinessDeferrals() != 0
+                || report.getItemModelConflicts() != 0
+                || ResourcePackModelExecutor.sameNumericSlot(before, after)
+                || !sameExceptFirstModel(before, after)) {
+            return null;
+        }
+        return after;
+    }
+
+    private void awaitDrawers(ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion) {
+        var session = pass.drawers;
+        try {
+            if (session.grant == null) {
+                if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()
+                        || !session.plan.equals(numericPlan(job.operation()))) {
+                    throw new IOException("Networks drawer policy changed");
+                }
+                session.dispatch(() -> currentDrawerOwner(pass));
+            }
+            if (!currentDrawerOwner(pass)
+                    || !NetworksDrawerSession.Registration.eligible(session.registration.owner())) {
+                throw new IOException("Networks drawer owner unavailable");
+            }
+            if (session.grant.getAsBoolean()) {
+                scheduleStep(
+                        pass,
+                        task -> Slimefun.getSchedulerService().runLater(task, 5L),
+                        () -> awaitDrawers(pass, result, completion));
+                return;
+            }
+            if (!session.grant.verified()) throw new IOException("Networks drawer grant expired or closed");
+            scheduleStep(pass, task -> Slimefun.getSchedulerService().runAsync(task), () -> {
+                try {
+                    if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before verification");
+                    session.retire();
+                    // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
+                    drawerOwner = null;
+                    drawersPending = false;
+                    pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
+                    completeSweep(pass, result, completion);
+                } catch (IOException | RuntimeException | LinkageError failure) {
+                    deferDrawers(pass, result, completion, failure);
                 }
             });
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            deferDrawers(pass, result, completion, failure);
+        }
+    }
+
+    private void deferDrawers(
+            ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion, Throwable failure) {
+        var grant = pass.drawers.grant;
+        if (grant != null) grant.close();
+        result.persisted().failure();
+        pass.drawerStatus = "Networks drawers unverified. Preserve receipts and resume after resolving the failure.";
+        plugin.getLogger().log(Level.WARNING, pass.drawerStatus, failure);
+        completeSweep(pass, result, completion);
+    }
+
+    private void completeSweep(ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion) {
+        result.persisted().markComplete();
+        scheduleStep(pass, task -> Slimefun.getSchedulerService().run(task), () -> {
+            if (finishPass(pass, pass.finished(result, System.nanoTime()))) completion.accept(result);
         });
     }
 
@@ -1230,6 +1422,7 @@ public final class ResourcePackDoctorService {
         var lines = new ArrayList<String>();
         var pass = activePass.get();
         lines.addAll(pass == null ? lastPass : pass.running(System.nanoTime()));
+        if (drawersPending) lines.add("Networks drawer verification pending. Keep the current backup and receipts.");
         Job current = this.job;
         if (current == null) {
             lines.add("Live upgrade repair OFF. No saved resource-pack operation.");
@@ -1260,6 +1453,7 @@ public final class ResourcePackDoctorService {
 
     void shutdown() {
         this.stopping = true;
+        this.drawerOwner = null;
         this.deferredExecutor = null;
         this.activeNumericPlan = null;
     }

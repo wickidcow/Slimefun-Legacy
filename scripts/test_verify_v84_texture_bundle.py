@@ -14,9 +14,8 @@ class TextureBundleGateTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.pending = json.loads((Path(__file__).resolve().parents[1] /
-                                  "compatibility/v84-texture-bundle.json").read_text())
-        self.lock = copy.deepcopy(self.pending)
+        self.lock = json.loads((Path(__file__).resolve().parents[1] /
+                               "compatibility/v84-texture-bundle.json").read_text())
         self.lock.update(status="VERIFIED", requirements=dict.fromkeys(gate.REQUIREMENTS, "VERIFIED"),
                          review_evidence=dict.fromkeys(gate.REQUIREMENTS, "synthetic control only"),
                          missing_head_ids=["TEST_HEAD_A", "TEST_HEAD_B", "TEST_HEAD_C", "TEST_HEAD_D"])
@@ -66,8 +65,16 @@ class TextureBundleGateTest(unittest.TestCase):
         gate.verify(self.root, self.lock, self.pin, self.jar, self.pack)
 
     def test_pending_never_qualifies(self):
+        # Release CI runs these tests immediately before requiring a verified
+        # lock. Create each negative control from the complete synthetic one.
+        pending = dict(self.lock, status="PENDING")
         with self.assertRaisesRegex(ValueError, "incomplete"):
-            gate.qualified_requirements(self.pending)
+            gate.qualified_requirements(pending)
+        for requirement in sorted(gate.REQUIREMENTS):
+            pending = copy.deepcopy(self.lock)
+            pending["requirements"][requirement] = "PENDING"
+            with self.subTest(requirement=requirement), self.assertRaisesRegex(ValueError, "incomplete"):
+                gate.qualified_requirements(pending)
 
     def test_complete_synthetic_control(self):
         self.verify()

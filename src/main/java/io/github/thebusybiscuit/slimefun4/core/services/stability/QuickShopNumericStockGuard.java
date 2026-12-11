@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
@@ -60,15 +61,21 @@ final class QuickShopNumericStockGuard {
         }
         // Do not consult an unreviewed runtime or cross a region boundary to
         // determine the adjacent half of a double chest.
-        boolean qualified = plugin != null
+        return record(
+                QuickShopStockAdmission.decide(
+                        marked, plugin != null, shared, qualifiedLookup(plugin), () -> hasDirectShop(plugin, location)),
+                report);
+    }
+
+    static boolean qualifiedLookup(Plugin plugin) {
+        // The primary-thread check does not prove that the global shop
+        // registry is safe to query from a Folia region tick.
+        return plugin != null
                 && plugin.isEnabled()
+                && !Slimefun.getSchedulerService().isFolia()
                 && Bukkit.isPrimaryThread()
                 && QuickShopStockAdmission.reviewedVersion(
                         plugin.getPluginMeta().getVersion());
-        return record(
-                QuickShopStockAdmission.decide(
-                        marked, plugin != null, shared, qualified, () -> hasDirectShop(plugin, location)),
-                report);
     }
 
     private static boolean hasDirectShop(Plugin plugin, Location location) {

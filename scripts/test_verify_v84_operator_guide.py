@@ -23,6 +23,9 @@ Sync uses the current enabled YAML assignments and leaves the file unchanged,
 including configured zeros. If you edited the YAML, restart normally before sync.
 /sf doctor rp sync scan
 /sf doctor rp sync confirm
+Wait for completion.
+/sf doctor rp status
+/sf doctor rp sync scan
 Refresh deliberately adopts the official v84 numeric map and can enable configured
 zero entries. Keep local nonzero custom mappings.
 /sf doctor rp refresh scan
@@ -59,6 +62,19 @@ class GuideTests(unittest.TestCase):
     def test_positive_and_crlf(self):
         self.assertEqual([], self.problems(GUIDE))
         self.assertEqual([], self.problems(GUIDE.replace('\n', '\r\n')))
+        self.assertEqual([], self.problems(GUIDE.replace('/sf doctor rp ', '/sf doctor resource-pack ')))
+
+    def test_manual_sync_precedes_alternatives_and_ends_with_a_rescan(self):
+        expected = 'Start with manual YAML sync: status, sync scan, sync confirm, status, sync scan'
+        status = '/sf doctor rp status\n'
+        scan = '/sf doctor rp sync scan\n'
+        for wrong in (scan, status, scan + status, '/sf doctor rp refresh scan\n' + status + scan):
+            with self.subTest(wrong=wrong):
+                raw = GUIDE.replace('Wait for completion.\n' + status + scan, 'Wait for completion.\n' + wrong)
+                self.assertIn(expected, self.problems(raw))
+        refresh = '/sf doctor rp refresh scan\n'
+        misplaced = GUIDE.replace(refresh, '').replace(status, refresh + status, 1)
+        self.assertIn(expected, self.problems(misplaced))
 
     def test_warning_must_be_prominent(self):
         raw = GUIDE.replace('USE AT YOUR OWN RISK\n', '') + 'USE AT YOUR OWN RISK\n'

@@ -16,7 +16,7 @@ class NumericDoctorRuntimes(unittest.TestCase):
         expression = lines[0].split("jq -c '", 1)[1].split("'", 1)[0]
         included = json.loads(subprocess.check_output(["jq", "-c", expression, MATRIX]))["include"]
         expected = ["paper-26.3-145", "folia-26.3-30", "paper-26.3-273",
-                    "paper-26.4-59-alpha", "purpur-26.4-2663-experimental"]
+                    "paper-26.4-61-alpha", "purpur-26.4-2663-experimental"]
         self.assertEqual(expected, [row["label"] for row in included])
         for row in included:
             self.assertEqual("25", row["java"])
@@ -24,7 +24,7 @@ class NumericDoctorRuntimes(unittest.TestCase):
             self.assertEqual(row["label"].startswith("folia-"), row.get("folia", False))
             self.assertFalse(row.get("connected_players", False))
         paper, purpur = included[-2:]
-        pin = json.loads((ROOT / "compatibility/paper-26.4-final-build59.json").read_text())
+        pin = json.loads((ROOT / "compatibility/paper-26.4-final-build61.json").read_text())
         self.assertEqual((pin["sha256"], pin["url"], pin["launcher_bytes"]),
                          (paper["sha256"], paper["url"], paper["size"]))
         self.assertEqual("https://api.purpurmc.org/v2/purpur/26.4/2663/download", purpur["url"])

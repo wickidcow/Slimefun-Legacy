@@ -110,3 +110,46 @@ Reviewed the held Fluffy 26.2.27 integration source at 389d55d7011005032a14963e7
 ### IE2 zero-reserve preparation (staged)
 
 The distinct optional `prepareIe2ZeroReserveTextureGroup(Location, ItemStack[], ItemStack)` API binds the exact loaded StorageUnit and menu, owner region, saved raw zero ledger, recovery/lock status, unchanged void policy and exact three actual slots. It returns [nullable cache, private template, input, output] only after journaling all changed slot originals and revalidating the owner. Existing cache and marker may migrate together only when the encoded template decodes to the same exact identity; null cache, empty/foreign icon and unknown custom physical models remain unchanged. Already-debited physical input/output are authorized independently, never credited to the ledger or used to invent a cache. The addon retains its guard, rollback and dirty-callback ownership. This does not establish native zero-reserve persistence or hard-crash atomicity; qualify with the exact staged IE2 paired candidate (including a viewer-cleared icon, custom output and refill/restart), plus nonnull matching and mismatched cache/template cases before release.
+
+## Networks drawer handoff for v4.1.84
+
+Core offers a one-shot callback for the registered Networks plugin on the primary
+server thread. Folia and unregistered providers continue to defer. This interface
+does not open the addon database or prove migration of existing drawers.
+
+1. Before opening the drawer database for normal use, check
+   `isNetworksMaintenancePending(Plugin)` and inspect the addon's own pending
+   receipts. The hint covers a restart awaiting refresh and unresolved work.
+   Neither the hint nor its absence permits a write. Keep unresolved storage
+   sealed. For manual sync, the owner must arrange exclusive maintenance before
+   the operator confirms the pass.
+2. While isolated, call `registerNetworksDrawerMaintenance(Plugin, Consumer)`
+   with a callback defined by the same Networks class loader. The callback
+   receives a `NetworksDrawerGrant` only at the end of a confirmed numeric
+   repair, after the loaded and persisted phases have succeeded. A scan,
+   live repair, mere restart with an active checkpoint, or ordinary gameplay
+   cannot issue the grant. If no callback arrives, preserve any existing receipt.
+3. Return promptly from the callback. Prepare bounded batches of detached
+   templates on the primary thread with
+   `prepareNetworksDrawerTemplate(grant, before)`. A null result supplies
+   no replacement. Preserve the encoded quantity and all metadata except the
+   approved first numeric model. The addon must independently validate the
+   candidate, collision checks, exact original bytes and stock totals.
+4. Keep JDBC on a worker. Hold the addon's exclusive database lease throughout.
+   Pass the grant as a live `BooleanSupplier` and `grant.authorization()` as
+   the stable receipt identifier. Check both authority and ownership at each
+   transaction boundary. Persist before-images before mutation. Independently
+   read back the committed data and resolve and archive the matching receipt
+   under that lease before calling `grant.complete()`. Do not admit gameplay
+   on uncertain commit, inconsistent state, timeout or failed verification.
+5. Close the grant on failure. The two-minute limit, shutdown or owner loss
+   ends authorization. A pending marker protects the checkpoint from replacement.
+   Review failures and use an explicit resume of the same operation for
+   recovery with a new grant. A digest alone never permits replay. Only verified
+   completion retires the marker and consumes the registration.
+
+The receipt ID is SHA-256 of UTF-8 text consisting of the domain
+`slimefun:networks:drawers:v1`, canonical backup UUID, operation, and full
+numeric fingerprint joined with LF and no trailing newline. Sync includes the
+hash of configured assignments. The grant is scoped to a single in-memory pass
+even when recovery requires the same receipt ID.

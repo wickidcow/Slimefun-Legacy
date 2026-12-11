@@ -17,6 +17,7 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -78,6 +79,16 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     || !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report)) return false;
             return inspectNumericInventory(inventory, report, identity, authorized);
         }
+        // Removing a model during install/uninstall can also invalidate a
+        // saved trade. Use the same live backing and shop checks as refresh.
+        if (inventory instanceof DoubleChestInventory) {
+            report.itemModelOwnerDeferred(false);
+            return false;
+        }
+        if (inventory.getHolder(false) instanceof Container) {
+            var owner = physicalOwner(inventory, inventory.getLocation(), report, authorized);
+            return inspectOwnedInventory(inventory, report, identity, owner);
+        }
         report.inventoryScanned();
         boolean changed = false;
         for (int slot = 0; slot < inventory.getSize(); ++slot) {
@@ -95,7 +106,6 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
      */
     private boolean inspectNumericInventory(
             Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
-        report.inventoryScanned();
         // Latch the first observed loss of owner authorization for this inventory
         // visit. A later positive check must not resume a retired traversal.
         BooleanSupplier owner = new BooleanSupplier() {
@@ -111,12 +121,18 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 return !lost;
             }
         };
+        return inspectOwnedInventory(inventory, report, identity, owner);
+    }
+
+    private boolean inspectOwnedInventory(
+            Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier owner) {
         if (!owner.getAsBoolean()) return false;
+        report.inventoryScanned();
         int size = inventory.getSize();
         boolean changed = false;
         for (int slot = 0; slot < size && owner.getAsBoolean(); slot++) {
             int index = slot;
-            changed |= inspectOwnedNumericStack(
+            changed |= inspectOwnedStack(
                     owner,
                     () -> inventory.getItem(index),
                     item -> inventory.setItem(index, item),
@@ -465,12 +481,21 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 "entity:" + item.getUniqueId());
     }
 
+    boolean inspectOwnedNumericStack(
+            BooleanSupplier owner,
+            Supplier<ItemStack> read,
+            Consumer<ItemStack> write,
+            ItemDoctorReport report,
+            String identity) {
+        return isNumericRefresh() && inspectOwnedStack(owner, read, write, report, identity);
+    }
+
     /**
      * Detached preparation, durable journal, exact owner/slot revalidation and
-     * readback for numeric stacks, including owner-controlled inventory slots. Never compensate
+     * readback for all frame operations and numeric inventory slots. Never compensate
      * an unattempted write or overwrite a foreign replacement during recovery.
      */
-    boolean inspectOwnedNumericStack(
+    private boolean inspectOwnedStack(
             BooleanSupplier owner,
             Supplier<ItemStack> read,
             Consumer<ItemStack> write,
@@ -482,7 +507,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         boolean attempted = false;
         boolean applied = false;
         try {
-            if (!isNumericRefresh() || !owner.getAsBoolean()) return false;
+            if (!owner.getAsBoolean()) return false;
             ItemStack live = read.get();
             if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
             staged = new ItemDoctorReport(repair);
@@ -531,56 +556,6 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
      * attachment, PDC or drop chance. The same journal guards the contained stack.
      */
     void inspectFrame(ItemFrame frame, ItemDoctorReport report, BooleanSupplier authorized) {
-        if (isNumericRefresh()) {
-            inspectNumericFrame(frame, report, authorized);
-            return;
-        }
-        if (!authorized.getAsBoolean() || !frame.isValid()) {
-            return;
-        }
-        ItemStack original = frame.getItem();
-        if (original.getType().isAir() || original.getAmount() <= 0) {
-            return;
-        }
-        ItemStack candidate = original.clone();
-        ItemDoctorReport staged = new ItemDoctorReport(this.repair);
-        boolean changed = this.inspectItem(candidate, staged, "frame:" + frame.getUniqueId());
-        boolean applied = false;
-        boolean attempted = false;
-        try {
-            if (changed) {
-                if (!matchesLiveFrame(frame, original)
-                        || original.getAmount() != candidate.getAmount()
-                        || original.getType() != candidate.getType()) {
-                    throw new IOException("Frame item changed before numeric metadata publication");
-                }
-                attempted = true;
-                frame.setItem(candidate, false);
-                if (!matchesLiveFrame(frame, candidate)) {
-                    throw new IOException("Frame rejected the prepared item metadata");
-                }
-                applied = true;
-            }
-        } catch (IOException | RuntimeException | LinkageError failure) {
-            // A matching value may have been installed by another integration
-            // before our write. Never restore it unless our write was attempted.
-            try {
-                if (attempted && matchesLiveFrame(frame, candidate)) {
-                    frame.setItem(original, false);
-                    if (!matchesLiveFrame(frame, original)) {
-                        throw new IOException("Frame item restoration could not be verified");
-                    }
-                }
-            } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
-                failure.addSuppressed(rollbackFailure);
-            }
-            report.failure();
-            Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an item frame.", failure);
-        }
-        report.mergeItemModels(staged, applied);
-    }
-
-    private void inspectNumericFrame(ItemFrame frame, ItemDoctorReport report, BooleanSupplier authorized) {
         BooleanSupplier owner = new BooleanSupplier() {
             private boolean lost;
 
@@ -594,12 +569,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             }
         };
         if (!owner.getAsBoolean()) return;
-        inspectOwnedNumericStack(
+        inspectOwnedStack(
                 owner, frame::getItem, item -> frame.setItem(item, false), report, "frame:" + frame.getUniqueId());
-    }
-
-    private static boolean matchesLiveFrame(ItemFrame frame, ItemStack expected) {
-        return frame.isValid() && sameNumericSlot(expected, frame.getItem()) && frame.isValid();
     }
 
     String inventoryIdentity(Inventory inventory) {

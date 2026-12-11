@@ -31,6 +31,7 @@ SAFETY = {
 
 COMMANDS = ("status", "sync scan", "sync confirm", "refresh scan", "refresh confirm", "resume", "live confirm", "off",
             "uninstall scan", "uninstall confirm")
+MANUAL_SYNC = ("status", "sync scan", "sync confirm", "status", "sync scan")
 
 
 def operator_guide_problems(raw):
@@ -56,6 +57,10 @@ def operator_guide_problems(raw):
     for command in COMMANDS:
         if command not in commands:
             problems.append("Missing operator command: " + command)
+    # An operator who just edited the YAML must see sync and its post-pass
+    # checks before refresh, which can re-enable intentionally disabled IDs.
+    if tuple(commands[:len(MANUAL_SYNC)]) != MANUAL_SYNC:
+        problems.append("Start with manual YAML sync: status, sync scan, sync confirm, status, sync scan")
     for scan, confirm in (("sync scan", "sync confirm"), ("refresh scan", "refresh confirm"),
                           ("uninstall scan", "uninstall confirm")):
         if scan in commands and confirm in commands and commands.index(scan) > commands.index(confirm):

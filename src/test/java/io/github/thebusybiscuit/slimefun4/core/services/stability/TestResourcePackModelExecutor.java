@@ -1234,6 +1234,32 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void networksDrawerProposalPreservesHistoricalAmountAndRejectsUnknownOrForeignModels() throws Exception {
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var definition = SlimefunItem.getById(ID);
+        setDefinitionState(definition, ItemState.ENABLED);
+        for (int amount : List.of(1, 17, 64)) {
+            var source = modeled(this.item(), 2305060F);
+            source.setAmount(amount);
+            var original = source.clone();
+            var proposal = ResourcePackDoctorService.drawerCandidate(plan, source);
+            Assertions.assertNotNull(proposal);
+            Assertions.assertNotSame(source, proposal);
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, source));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(modeled(source, MODEL), proposal));
+            Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, proposal));
+            Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, modeled(source, 987654F)));
+        }
+        this.mappings.setValue(ID, 0);
+        Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, modeled(this.item(), 2305060F)));
+        this.mappings.setValue(ID, 2200080);
+        setDefinitionState(definition, ItemState.DISABLED);
+        Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, modeled(this.item(), 2305060F)));
+    }
+
+    @Test
     void configuredSyncPreviewsAndJournalsOnlyRecognizedSourcesForTheSameItem() throws Exception {
         var bundled = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         var plan = bundled.forConfiguredModels(Map.of(ID, 730001));
@@ -2315,15 +2341,20 @@ class TestResourcePackModelExecutor {
         if (active.get()) Mockito.verify(player).getItemOnCursor();
     }
 
-    @Test
-    void numericFrameAuthorizationLossStopsReadsWritesAndCompensation() {
-        this.mappings.setValue(ID, (Object) 2200080);
-        this.registerTemplate(true);
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void frameAuthorizationLossStopsReadsWritesAndCompensation(boolean numeric) {
+        if (numeric) {
+            this.mappings.setValue(ID, (Object) 2200080);
+            this.registerTemplate(true);
+        }
         NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
         for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
-            for (String mode : List.of("initial", "read", "backup", "after-write")) {
-                ItemStack original = modeled(this.item(), 2305060.0f);
-                original.setAmount(1);
+            for (String mode : List.of("initial", "read", "backup", "after-write", "success")) {
+                ItemStack plain = this.item();
+                plain.setAmount(1);
+                ItemStack original = modeled(plain, numeric ? 2305060.0f : MODEL);
+                ItemStack target = numeric ? modeled(plain, MODEL) : plain;
                 AtomicReference<ItemStack> live = new AtomicReference<>(original);
                 AtomicBoolean loseOnce = new AtomicBoolean(mode.equals("initial"));
                 AtomicInteger reads = new AtomicInteger();
@@ -2364,7 +2395,9 @@ class TestResourcePackModelExecutor {
                             backups.incrementAndGet();
                             if (mode.equals("backup")) loseOnce.set(true);
                         },
-                        new ItemModelEnableExecutor(true, plan));
+                        numeric
+                                ? new ItemModelEnableExecutor(true, plan)
+                                : new ItemModelRepairExecutor(true, false, true));
                 ItemDoctorReport report = new ItemDoctorReport(true);
                 // One negative authorization is terminal for this visit even if
                 // the caller would immediately report positive ownership again.
@@ -2373,23 +2406,21 @@ class TestResourcePackModelExecutor {
                         switch (mode) {
                             case "initial" -> 0;
                             case "after-write" -> 2;
+                            case "success" -> 3;
                             default -> 1;
                         };
                 Assertions.assertEquals(expectedReads, reads.get(), mode);
-                Assertions.assertEquals(mode.equals("after-write") ? 1 : 0, writes.get(), mode);
-                Assertions.assertEquals(
-                        mode.equals("backup") || mode.equals("after-write") ? 1 : 0, backups.get(), mode);
-                Assertions.assertEquals(
-                        mode.equals("backup") || mode.equals("after-write") ? 1L : 0L, report.getFailures(), mode);
-                Assertions.assertEquals(
-                        mode.equals("backup") || mode.equals("after-write") ? 1L : 0L,
-                        report.getItemModelCandidates(),
-                        mode);
-                Assertions.assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals(), mode);
-                Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
+                boolean success = mode.equals("success");
+                boolean written = success || mode.equals("after-write");
+                boolean journaled = written || mode.equals("backup");
+                Assertions.assertEquals(written ? 1 : 0, writes.get(), mode);
+                Assertions.assertEquals(journaled ? 1 : 0, backups.get(), mode);
+                Assertions.assertEquals(journaled && !success ? 1L : 0L, report.getFailures(), mode);
+                Assertions.assertEquals(journaled ? 1L : 0L, report.getItemModelCandidates(), mode);
+                Assertions.assertEquals(success ? 0L : 1L, report.getItemModelUnresolvedOwnerDeferrals(), mode);
+                Assertions.assertEquals(success ? 1L : 0L, report.getItemModelRepairs(), mode);
                 if (mode.equals("initial")) Assertions.assertEquals(0, validityChecks.get(), mode);
-                Assertions.assertEquals(
-                        mode.equals("after-write") ? modeled(original, 2200080.0f) : original, live.get(), mode);
+                Assertions.assertEquals(written ? target : original, live.get(), mode);
             }
         }
     }

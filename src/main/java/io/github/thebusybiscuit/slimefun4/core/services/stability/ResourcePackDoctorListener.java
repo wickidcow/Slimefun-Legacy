@@ -25,6 +25,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.server.PluginDisableEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.inventory.Inventory;
@@ -44,6 +45,11 @@ final class ResourcePackDoctorListener implements Listener {
         this.plugin = plugin;
         this.service = service;
         this.players = new NumericPlayerVisits(service, liveJournal);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onDisable(PluginDisableEvent event) {
+        service.unregisterNetworksDrawerMaintenance(event.getPlugin());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

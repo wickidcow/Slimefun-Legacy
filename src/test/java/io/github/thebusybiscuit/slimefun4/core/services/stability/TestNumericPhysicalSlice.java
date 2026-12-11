@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -29,6 +30,7 @@ import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.loot.LootTable;
 import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -169,6 +171,47 @@ class TestNumericPhysicalSlice {
         verify(replacement, never()).getBlockInventory();
         verify(replacement, never()).getInventory();
         verifyNoInteractions(blocks);
+    }
+
+    @Test
+    void installAndUninstallNeverStripModelsFromProtectedShopStock() {
+        var models = mock(ItemDoctorTraversalExecutor.class);
+        var executor = new ResourcePackModelExecutor(
+                true,
+                (identity, original) -> {
+                    throw new AssertionError("A protected shop must never reach the backup writer");
+                },
+                models);
+        var key = new NamespacedKey("quickshop-hikari", "chest_shop");
+        when(markers.has(key)).thenReturn(true);
+        when(inventory.getSize()).thenReturn(1);
+        assertFalse(executor.inspectInventory(inventory, report, "block:test"));
+        verify(inventory, never()).getItem(anyInt());
+        assertEquals(
+                1L,
+                report.getItemModelReadinessDeferralCounts()
+                        .get("QuickShop managed stock: coordinated sale-template migration required"));
+        var combined = mock(DoubleChestInventory.class);
+        assertFalse(executor.inspectInventory(combined, report, "block:combined"));
+        verifyNoInteractions(combined, blocks, models);
+        assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals());
+
+        // Unmarked ordinary stock must still be inspected.
+        when(markers.has(key)).thenReturn(false);
+        assertFalse(executor.inspectInventory(inventory, report, "block:test"));
+        verify(inventory).getItem(0);
+        verifyNoInteractions(models);
+    }
+
+    @Test
+    void primaryThreadAloneCannotAuthorizeQuickShopOnFolia() {
+        Plugin provider = mock(Plugin.class, RETURNS_DEEP_STUBS);
+        when(provider.isEnabled()).thenReturn(true);
+        when(provider.getPluginMeta().getVersion()).thenReturn("6.3.0.4");
+        assertTrue(Bukkit.isPrimaryThread());
+        assertTrue(QuickShopNumericStockGuard.qualifiedLookup(provider));
+        when(scheduler.isFolia()).thenReturn(true);
+        assertFalse(QuickShopNumericStockGuard.qualifiedLookup(provider));
     }
 
     @Test

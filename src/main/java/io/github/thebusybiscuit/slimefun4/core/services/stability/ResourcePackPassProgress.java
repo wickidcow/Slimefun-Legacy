@@ -23,6 +23,8 @@ final class ResourcePackPassProgress {
     volatile boolean inventoriesDone;
     volatile boolean backpacksDone;
     private volatile Database database;
+    NetworksDrawerSession drawers;
+    volatile String drawerStatus;
 
     ResourcePackPassProgress(String operation, boolean repair, long now) {
         label = operation + (repair ? " repair" : " preview");
@@ -77,6 +79,7 @@ final class ResourcePackPassProgress {
                             + " | remaining " + (total - visited))
                     + " | candidates " + db.report.getItemModelCandidates());
         }
+        if (drawerStatus != null) lines.add(drawerStatus);
         addIssues(lines, db == null ? null : db.report);
         return List.copyOf(lines);
     }
@@ -93,8 +96,8 @@ final class ResourcePackPassProgress {
         lines.add("Database rows | visited " + result.persistedRows() + " | saved " + result.rewrittenRows()
                 + " | deferred " + result.deferredRows() + " | protected in cache " + result.coldCachedRows());
         lines.add("Database models | candidates " + saved.getItemModelCandidates()
-                + (loaded.isRepairMode() && numeric
-                        ? " | verified repairs " + saved.getItemModelRepairs() : ""));
+                + (loaded.isRepairMode() && numeric ? " | verified repairs " + saved.getItemModelRepairs() : ""));
+        if (drawerStatus != null) lines.add(drawerStatus);
         addIssues(lines, saved);
         return List.copyOf(lines);
     }
