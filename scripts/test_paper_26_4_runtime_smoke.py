@@ -43,6 +43,17 @@ class Experimental264Test(unittest.TestCase):
                   "Starting org.bukkit.craftbukkit.Main\n26.4-rc-1-32-905acab\n")
         self.assertEqual(check_launcher_version(output, pin), "26.4-rc-1-32-905acab")
 
+    def test_build64_launcher_cannot_mix_with_a_historical_build(self):
+        pin = load_pin(ROOT / "compatibility/paper-26.4-final-build64.json")
+        compact = "26.4-64-fa1a15d"
+        output = ("Downloading mojang_26.4.jar\nApplying patches\n"
+                  "Starting org.bukkit.craftbukkit.Main\n" + compact + "\n")
+        self.assertEqual(check_launcher_version(output, pin), compact)
+        for other in ("26.4-63-88a20a8", "26.4-53-abc123", "26.4-rc-2-48-abc123", "26.4-640-fa1a15d (MC: 26.4)"):
+            for mixed in (other, other + "\n" + output, output + other):
+                with self.subTest(mixed=mixed), self.assertRaises(RuntimeError):
+                    check_launcher_version(mixed, pin)
+
     def test_build63_launcher_cannot_mix_with_a_historical_build(self):
         pin = load_pin(ROOT / "compatibility/paper-26.4-final-build63.json")
         compact = "26.4-63-88a20a8"

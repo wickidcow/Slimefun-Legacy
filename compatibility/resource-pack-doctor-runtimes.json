@@ -56,12 +56,12 @@
       "sha256": "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364"
     },
     {
-      "label": "paper-26.4-63-alpha",
+      "label": "paper-26.4-64-alpha",
       "java": "25",
       "experimental": true,
-      "url": "https://fill-data.papermc.io/v1/objects/8c4a46914d0954318ea31a0bc6c09d376197c97ea368d88bd3d776ca76ef9de4/paper-26.4-63.jar",
-      "sha256": "8c4a46914d0954318ea31a0bc6c09d376197c97ea368d88bd3d776ca76ef9de4",
-      "size": 55681305
+      "url": "https://fill-data.papermc.io/v1/objects/0836f9303b8a4e5b251c6029965f81447105d6123247a9e53ed9c212a47a6bea/paper-26.4-64.jar",
+      "sha256": "0836f9303b8a4e5b251c6029965f81447105d6123247a9e53ed9c212a47a6bea",
+      "size": 55684716
     },
     {
       "label": "purpur-26.4-2663-experimental",

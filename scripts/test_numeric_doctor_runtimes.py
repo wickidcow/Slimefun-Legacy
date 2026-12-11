@@ -1,4 +1,5 @@
 """Separate numeric repair probes from API, full-stack and connected-player qualification."""
+from fnmatch import fnmatchcase
 import json
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ class NumericDoctorRuntimes(unittest.TestCase):
         expression = lines[0].split("jq -c '", 1)[1].split("'", 1)[0]
         included = json.loads(subprocess.check_output(["jq", "-c", expression, MATRIX]))["include"]
         expected = ["paper-26.3-145", "folia-26.3-30", "paper-26.3-273",
-                    "paper-26.4-63-alpha", "purpur-26.4-2663-experimental"]
+                    "paper-26.4-64-alpha", "purpur-26.4-2663-experimental"]
         self.assertEqual(expected, [row["label"] for row in included])
         for row in included:
             self.assertEqual("25", row["java"])
@@ -24,7 +25,16 @@ class NumericDoctorRuntimes(unittest.TestCase):
             self.assertEqual(row["label"].startswith("folia-"), row.get("folia", False))
             self.assertFalse(row.get("connected_players", False))
         paper, purpur = included[-2:]
-        pin = json.loads((ROOT / "compatibility/paper-26.4-final-build63.json").read_text())
+        pin_path = "compatibility/paper-26.4-final-build64.json"
+        pin = json.loads((ROOT / pin_path).read_text())
+        for event in ("pull_request", "push"):
+            paths = workflow.split(f"  {event}:\n", 1)[1].split("    paths:\n", 1)[1]
+            patterns = []
+            for line in paths.splitlines():
+                if not line.startswith("      - "):
+                    break
+                patterns.append(line.strip()[2:].strip("'"))
+            self.assertTrue(any(fnmatchcase(pin_path, pattern) for pattern in patterns), event)
         self.assertEqual((pin["sha256"], pin["url"], pin["launcher_bytes"]),
                          (paper["sha256"], paper["url"], paper["size"]))
         self.assertEqual("https://api.purpurmc.org/v2/purpur/26.4/2663/download", purpur["url"])

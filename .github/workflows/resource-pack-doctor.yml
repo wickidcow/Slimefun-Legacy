@@ -28,7 +28,7 @@ on:
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
       - 'compatibility/resource-pack-doctor-runtimes.json'
-      - 'compatibility/paper-26.4-final-build61.json'
+      - 'compatibility/paper-26.4-final-build*.json'
       - 'scripts/test_numeric_doctor_runtimes.py'
       - '.github/workflows/resource-pack-doctor.yml'
   push:
@@ -59,7 +59,7 @@ on:
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
       - 'compatibility/resource-pack-doctor-runtimes.json'
-      - 'compatibility/paper-26.4-final-build61.json'
+      - 'compatibility/paper-26.4-final-build*.json'
       - 'scripts/test_numeric_doctor_runtimes.py'
       - '.github/workflows/resource-pack-doctor.yml'
   workflow_dispatch:

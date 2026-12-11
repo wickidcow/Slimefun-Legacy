@@ -24,9 +24,9 @@ def maven(*coordinates):
 
 
 class FinalPinTest(unittest.TestCase):
-    build = 63
-    size = 55681305
-    sha256 = "8c4a46914d0954318ea31a0bc6c09d376197c97ea368d88bd3d776ca76ef9de4"
+    build = 64
+    size = 55684716
+    sha256 = "0836f9303b8a4e5b251c6029965f81447105d6123247a9e53ed9c212a47a6bea"
 
     def setUp(self):
         self.pin = unique_json((PINS / f"paper-26.4-final-build{self.build}.json").read_bytes())
@@ -39,7 +39,7 @@ class FinalPinTest(unittest.TestCase):
         verify_metadata(self.pin, metadata(self.pin), maven(self.pin["api_coordinate"], "26.4-rc-2.build.48-alpha"))
 
     def test_builds_cannot_substitute_for_each_other(self):
-        other_build = 61 if self.build == 63 else 63
+        other_build = 63 if self.build == 64 else 64
         other = unique_json((PINS / f"paper-26.4-final-build{other_build}.json").read_bytes())
         both = metadata(other) + metadata(self.pin)
         verify_metadata(self.pin, both, maven(other["api_coordinate"], self.pin["api_coordinate"]))
@@ -104,6 +104,12 @@ class FinalPinTest(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             verify_launcher(pin, path)
+
+
+class HistoricalBuild63Test(FinalPinTest):
+    build = 63
+    size = 55681305
+    sha256 = "8c4a46914d0954318ea31a0bc6c09d376197c97ea368d88bd3d776ca76ef9de4"
 
 
 class HistoricalBuild61Test(FinalPinTest):
