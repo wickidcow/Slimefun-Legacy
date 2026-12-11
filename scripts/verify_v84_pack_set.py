@@ -17,6 +17,7 @@ if __package__:
     from . import verify_v84_infernal_expansion as infernal
     from . import verify_v84_geyser_pack_identity as identity
     from . import verify_v84_ie2_routes as ie2_routes
+    from . import verify_v84_ie2_art as ie2_art
     from .verify_v84_archive_paths import verify_archive_paths
     from .verify_v84_mapping_collisions import verify_mapping_collisions
     from . import verify_v84_companion_metadata as metadata
@@ -28,6 +29,7 @@ else:
     import verify_v84_infernal_expansion as infernal
     import verify_v84_geyser_pack_identity as identity
     import verify_v84_ie2_routes as ie2_routes
+    import verify_v84_ie2_art as ie2_art
     from verify_v84_archive_paths import verify_archive_paths
     from verify_v84_mapping_collisions import verify_mapping_collisions
     import verify_v84_companion_metadata as metadata
@@ -175,6 +177,7 @@ def verify(manifest, source, paths, release_dir=None):
         verify_sword_layers(archive, names)
         hotbar.verify_java(models, archive)
         infernal.verify_java(models, archive)
+    ie2_art_review = None
     with zipfile.ZipFile(io.BytesIO(raws["geyser"])) as archive:
         names = read_archive(archive)
         provenance = unique_json(archive.read("AUDIT/provenance.json"))
@@ -213,6 +216,8 @@ def verify(manifest, source, paths, release_dir=None):
                     hotbar.verify_bedrock(pairs, atlas, nested)
                     infernal.verify_bedrock(pairs, atlas, nested)
                     verify_atlas_files(atlas, nested_names)
+                    if release_dir is not None or len(models) == 2596:
+                        ie2_art_review = ie2_art.verify(ie2_routes.canonical_ids(models), pairs, atlas, nested)
         require(mcpack["path"] in names, "Missing Slimefun mcpack")
         pack_identities = identity.verify_pack_identities(archive, mcpack["path"])
     companion_issues = metadata.companion_problems(mapping, sha(raws["java"]), provenance,
@@ -251,6 +256,7 @@ def verify(manifest, source, paths, release_dir=None):
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
+            "ie2_inventory_art_review": ie2_art_review,
             "bedrock_numeric_coverage": coverage,
             "reviewed_geyser_members": reviewed_geyser_members,
             "unresolved_companion_metadata": companion_issues,
