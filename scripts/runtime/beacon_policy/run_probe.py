@@ -88,7 +88,46 @@ def set_mode(config: Path, new_mode: str):
     config.write_text(text, encoding="utf-8")
 
 
-def run_phase(root: Path, phase: str, timeout: int = 330):
+def verify_stopped(root: Path, phase: str, software: str, log: str) -> str:
+    """Require one setup, an observed game-time delay and the exact selection after shutdown."""
+    starts = re.findall(
+        rf"BEACON_NATIVE_CHUNK_POLICY_BEGIN {phase} world=([0-9a-f-]{{36}}) initialTier=(\d+) tick=(\d+) initialTicket=(true|false)$",
+        log, re.MULTILINE)
+    regionized = software == "folia"
+    ticket = not regionized and phase.startswith("ALWAYS")
+    results = re.findall(
+        rf"{PASS} {phase} ticket={str(ticket).lower()} mode=SINGLE owner=preserved players=0 forceLoaded=false "
+        rf"regionized={str(regionized).lower()} nativeTier=(\d+) elapsed=(\d+) released=(-?\d+) probeTicket=false$",
+        log, re.MULTILINE)
+    if ("BEACON_NATIVE_CHUNK_POLICY_FAIL" in log or len(starts) != 1 or len(results) != 1
+            or log.count("BEACON_NATIVE_CHUNK_POLICY_BEGIN ") != 1 or log.count(PASS) != 1
+            or log.index("BEACON_NATIVE_CHUNK_POLICY_BEGIN ") >= log.index(PASS)):
+        raise RuntimeError(f"{phase} lacks an unambiguous completed observation")
+    if "Accessing poi chunk off-main" in log or "Stopping server" not in log:
+        raise RuntimeError(f"{phase} did not complete a normal server shutdown")
+    initial_ticket = starts[0][3] == "true"
+    if (phase == "ALWAYS_FIRST" or not ticket) and initial_ticket != ticket:
+        raise RuntimeError(f"{phase} invalid initial Slimefun ticket")
+    tier, elapsed, released = map(int, results[0])
+    if not (60 <= elapsed <= 400):
+        raise RuntimeError(f"{phase} invalid elapsed game ticks {elapsed}")
+    if ticket:
+        if tier <= 0 or released < 60 or elapsed - released < 40:
+            raise RuntimeError(f"{phase} did not sustain independent native loading")
+    elif released != -1:
+        raise RuntimeError(f"{phase} used a probe ticket during a no-ticket observation")
+
+    world_id = starts[0][0]
+    registry = root / "plugins/Slimefun/adventurers-curios-beacons.properties"
+    entries = [line for line in registry.read_text(encoding="iso-8859-1").splitlines()
+               if line.strip() and not line.startswith(("#", "!"))]
+    expected = f"{world_id};2056;200;2056=984c4ff4-6ff7-4d36-99a9-64d3e15400bf;SINGLE;OFF"
+    if entries != [expected]:
+        raise RuntimeError(f"{phase} stored beacon changed at shutdown: {entries!r}")
+    return world_id
+
+
+def run_phase(root: Path, phase: str, software: str, timeout: int = 330) -> str:
     log_file = root / f"{phase.lower()}.log"
     with log_file.open("w", encoding="utf-8") as output:
         process = subprocess.Popen(
@@ -129,7 +168,9 @@ def run_phase(root: Path, phase: str, timeout: int = 330):
         raise RuntimeError(f"Native Beacon phase {phase} failed: "
                            f"pass={success} exit={process.returncode}\n"
                            + "\n".join(log.splitlines()[-110:]))
-    print(f"{phase}: native Paper ticket & stored-owner verification PASS", flush=True)
+    world_id = verify_stopped(root, phase, software, log)
+    print(f"{phase}: native {software} ticket & stored-owner verification PASS", flush=True)
+    return world_id
 
 
 def main():
@@ -184,10 +225,14 @@ def main():
     config_text = re.sub(r"(?m)^enabled: false[ \t]*$", "enabled: true",
                          config_text, count=1)
     config.write_text(config_text, encoding="utf-8")
+    world_id = None
     for phase in PHASES:
         set_mode(config, "ALWAYS" if phase.startswith("ALWAYS") else phase)
         (root / "beacon-policy-phase.txt").write_text(phase, encoding="utf-8")
-        run_phase(root, phase)
+        observed_world = run_phase(root, phase, args.software)
+        if world_id is not None and world_id != observed_world:
+            raise RuntimeError(f"{phase} used a different world")
+        world_id = observed_world
     print(f"PASS native {args.software} {args.minecraft} build {paper_build}: "
           "zero-player tickets, admin mode, owner registry and restarts", flush=True)
 
