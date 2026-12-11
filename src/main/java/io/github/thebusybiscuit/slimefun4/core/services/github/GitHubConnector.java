@@ -17,6 +17,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -157,7 +160,29 @@ abstract class GitHubConnector {
     }
 
     HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
-        return client.send(request, HttpResponse.BodyHandlers.ofString());
+        return awaitResponse(client.sendAsync(request, HttpResponse.BodyHandlers.ofString()));
+    }
+
+    HttpResponse<String> awaitResponse(CompletableFuture<HttpResponse<String>> response)
+            throws IOException, InterruptedException {
+        // Stop may win between sendAsync and registration. Never block on an unowned response.
+        if (!github.trackRequest(response)) {
+            response.cancel(true);
+            throw new IOException("GitHub service stopped");
+        }
+        try {
+            return response.get();
+        } catch (InterruptedException interrupted) {
+            response.cancel(true);
+            throw interrupted;
+        } catch (CancellationException cancelled) {
+            throw new IOException("GitHub request cancelled", cancelled);
+        } catch (ExecutionException failure) {
+            if (failure.getCause() instanceof IOException io) throw io;
+            throw new IOException("GitHub request failed", failure.getCause());
+        } finally {
+            github.forgetRequest(response);
+        }
     }
 
     File getCacheFile() {

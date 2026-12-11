@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.RejectedExecutionException;
@@ -45,6 +46,7 @@ public class GitHubService {
     private final ConcurrentMap<UUID, String> notifiedReleaseByPlayer = new ConcurrentHashMap<>();
     private final GitHubReleaseUpdateService releaseUpdateService;
     private final Set<OwnedTask> ownedTasks = new HashSet<>();
+    private final Set<CompletableFuture<?>> requests = new HashSet<>();
 
     // A core instance owns one terminal scheduler/thread-service lifetime. Keep its resources after stop so an
     // in-flight response can never rebind itself to the singleton of a replacement plugin.
@@ -108,6 +110,7 @@ public class GitHubService {
     /** Stops this service permanently, discarding late results and cancelling its scheduled work. */
     public void shutdown() {
         List<TaskHandle> handles;
+        List<CompletableFuture<?>> pending;
         synchronized (this) {
             if (stopped) {
                 return;
@@ -118,9 +121,13 @@ public class GitHubService {
                     .filter(java.util.Objects::nonNull)
                     .toList();
             ownedTasks.clear();
+            pending = List.copyOf(requests);
+            requests.clear();
         }
 
-        // Cancellation need not wait for a running HTTP request. Its eventual result still has to pass the gate.
+        // Cancelling a Bukkit task alone leaves a worker blocked in HTTP while Paper waits to save worlds.
+        // Cancel only this instance's requests, outside the lock, including any running release check.
+        for (var request : pending) request.cancel(true);
         IllegalStateException failure = null;
         for (TaskHandle handle : handles) {
             try {
@@ -136,6 +143,15 @@ public class GitHubService {
         if (failure != null) {
             throw failure;
         }
+    }
+
+    synchronized boolean trackRequest(CompletableFuture<?> request) {
+        if (stopped) return false;
+        return requests.add(request);
+    }
+
+    synchronized void forgetRequest(CompletableFuture<?> request) {
+        requests.remove(request);
     }
 
     boolean isActive() {
