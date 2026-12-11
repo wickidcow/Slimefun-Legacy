@@ -11,6 +11,8 @@ on:
       - 'scripts/runtime/entity_retirement/run_probe.py'
       - 'scripts/test_rune_output_probe.py'
       - 'scripts/runtime_download.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - '.github/workflows/native-rune-output.yml'
   push:
     branches: [master]
@@ -23,6 +25,8 @@ on:
       - 'scripts/runtime/entity_retirement/run_probe.py'
       - 'scripts/test_rune_output_probe.py'
       - 'scripts/runtime_download.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - '.github/workflows/native-rune-output.yml'
   workflow_dispatch:
 
@@ -55,7 +59,7 @@ jobs:
           set -euo pipefail
           export SOURCE_COMMIT="$(git rev-parse HEAD)"
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
-          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/rune-gradle.log" -- ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -s "$JAR"
           python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
