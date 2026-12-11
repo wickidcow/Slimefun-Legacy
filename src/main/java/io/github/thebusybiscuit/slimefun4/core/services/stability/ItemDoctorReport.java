@@ -305,6 +305,16 @@ public final class ItemDoctorReport {
         return itemModelRepairs.get();
     }
 
+    /**
+     * Whether a finished traversal has model candidates to review. Counts are historical.
+     * A candidate can mean either adding or removing a model. It never authorizes a cleanup.
+     * The pack's database phase and deferred owners are tracked separately.
+     */
+    public boolean hasModelCandidatesToReview() {
+        long candidates = getItemModelCandidates();
+        return isComplete() && candidates > 0 && (!isRepairMode() || getItemModelRepairs() != candidates);
+    }
+
     public long getItemModelConflicts() {
         return itemModelConflicts.get();
     }

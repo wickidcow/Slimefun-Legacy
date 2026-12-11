@@ -1,6 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
-import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
+import io.github.thebusybiscuit.slimefun4.core.services.ExternalResourcePackService;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import javax.annotation.Nonnull;
@@ -15,16 +15,20 @@ final class DoctorNextSteps {
         boolean any = false;
         send(sender, "&6Slimefun Doctor Next Steps");
 
+        var pack = Slimefun.getItemDoctorService().getResourcePackDoctor();
+        boolean packRunning = pack.isSweepActive();
+        if (packRunning || !report.isComplete()) {
+            send(sender, packRunning ? "&e  /sf doctor rp status" : "&e  /sf doctor status");
+            return;
+        }
+
+        var delivery = new ExternalResourcePackService(Slimefun.instance());
         int packEnableMappings = Slimefun.getItemTextureService().getHostedPackEnableCandidateCount();
-        if (CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled") && packEnableMappings > 0) {
-            send(
-                    sender,
-                    "&eResource-pack delivery is enabled but bundled item mappings are still disabled: &f"
-                            + packEnableMappings);
-            send(sender, "&6  /sf doctor item-models enable-pack scan");
-            send(
-                    sender,
-                    "&8  This opt-in audit prevents new resource-pack items from silently splitting from old stored items.");
+        if (!report.isRepairMode() && !report.hasModelCandidatesToReview() && delivery.isDeliveryEnabled()
+                && !delivery.hasOwnershipContradiction() && packEnableMappings > 0) {
+            send(sender, "&7Optional bundled mappings set to zero: &f" + packEnableMappings);
+            send(sender, "&7Keep intentional zeros. Only to adopt the official pack, preview:");
+            send(sender, "&6  /sf doctor rp refresh scan");
             any = true;
         }
 
@@ -84,13 +88,17 @@ final class DoctorNextSteps {
         }
 
         if (report.getItemModelCandidates() > 0) {
-            send(sender, "&eItem-model candidates from the last traversal: &f" + report.getItemModelCandidates());
-            send(sender, "&7To adopt the matching updated numeric resource pack, preview:");
-            send(sender, "&6  /sf doctor resource-pack refresh scan");
-            send(sender, "&7Only if intentionally removing stale bundled model values, preview:");
-            send(sender, "&6  /sf doctor item-models scan");
-            send(sender, "&8  These operations are different. Review results before confirming either.");
-            send(sender, "&8  Generic /sf doctor repair confirm intentionally does not remove item-model data.");
+            send(sender, "&7Last traversal | model candidates &f" + report.getItemModelCandidates()
+                    + " &7| repairs &a" + report.getItemModelRepairs());
+            if (report.hasModelCandidatesToReview()) {
+                send(sender, "&7Choose a preview according to the intended change:");
+                send(sender, "&6  /sf doctor rp sync scan &7uses the loaded item-models.yml.");
+                send(sender, "&6  /sf doctor rp refresh scan &7previews adopting official mappings.");
+                send(sender, "&6  /sf doctor item-models scan &7is only for removing disabled bundled models.");
+            } else {
+                send(sender, "&7All counted candidates have a reported repair. Deferred storage is separate.");
+            }
+            send(sender, "&7For pack passes, review saved rows and deferrals with &f/sf doctor rp status&7.");
             any = true;
         }
 
@@ -134,9 +142,18 @@ final class DoctorNextSteps {
         if (report.getItemModelReadinessDeferrals() > 0) {
             send(
                     sender,
-                    "&eNumeric refresh inventory readiness deferrals: &f" + report.getItemModelReadinessDeferrals());
+                    "&eInventory readiness deferrals (encounters): &f" + report.getItemModelReadinessDeferrals());
             send(sender, "&7  " + report.getItemModelReadinessDeferralCounts());
             send(sender, "&8  These targets were protected, not repaired or counted as failures.");
+            any = true;
+        }
+
+        long managed = report.getItemModelManagedOwnerDeferrals();
+        long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
+        if (managed != 0 || unresolved != 0) {
+            send(sender, "&eModel ownership deferrals (encounters) | managed &f" + managed
+                    + " &e| unresolved &f" + unresolved);
+            send(sender, "&7  Check shop listings and stock together before attempting further changes.");
             any = true;
         }
 

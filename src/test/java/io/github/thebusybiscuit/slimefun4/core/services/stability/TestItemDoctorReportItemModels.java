@@ -9,6 +9,40 @@ import org.junit.jupiter.api.Test;
 class TestItemDoctorReportItemModels {
 
     @Test
+    void completedRepairsDoNotRecommendRemovingModelsOrHideDeferrals() {
+        var report = new ItemDoctorReport(true);
+        for (int i = 0; i < 244; i++) {
+            report.itemModelCandidateFound("STEEL_INGOT");
+            report.itemModelRepaired();
+        }
+        report.itemModelReadinessDeferred("unavailable");
+        report.itemModelOwnerDeferred(true);
+        report.markComplete();
+
+        Assertions.assertFalse(report.hasModelCandidatesToReview());
+        Assertions.assertEquals(244L, report.getItemModelCandidates());
+        Assertions.assertEquals(244L, report.getItemModelRepairs());
+        Assertions.assertEquals(1L, report.getItemModelReadinessDeferrals());
+        Assertions.assertEquals(1L, report.getItemModelManagedOwnerDeferrals());
+    }
+
+    @Test
+    void previewsAndPartialResultsNeedReviewOnlyAfterCompletion() {
+        for (boolean repair : new boolean[] {false, true}) {
+            var report = new ItemDoctorReport(repair);
+            report.itemModelCandidateFound("A");
+            report.itemModelCandidateFound("B");
+            if (repair) report.itemModelRepaired();
+            Assertions.assertFalse(report.hasModelCandidatesToReview());
+            report.markComplete();
+            Assertions.assertTrue(report.hasModelCandidatesToReview());
+        }
+        var empty = new ItemDoctorReport(false);
+        empty.markComplete();
+        Assertions.assertFalse(empty.hasModelCandidatesToReview());
+    }
+
+    @Test
     void testItemModelCandidateCountsAndRepairs() {
         ItemDoctorReport report = new ItemDoctorReport(true);
 

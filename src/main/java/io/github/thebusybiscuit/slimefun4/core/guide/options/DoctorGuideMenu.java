@@ -8,6 +8,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.ExternalResourcePackServ
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -299,7 +300,7 @@ final class DoctorGuideMenu {
         switch (recommendation.action()) {
             case RUN_SCAN -> runCommand(player, "slimefun doctor scan");
             case SHOW_STATUS -> runCommand(player, "slimefun doctor status");
-            case UPGRADE_PACK_ITEMS -> openResourcePackRecovery(player, returnGuide);
+            case UPGRADE_PACK_ITEMS, REVIEW_ITEM_MODELS -> openPackUpgradeFlow(player, returnGuide);
             case PACK_PREFLIGHT -> openResourcePackPreflight(player, returnGuide);
             case PROXY_HEALTH -> DoctorOperationsCenterMenu.openProxyCenter(player, returnGuide);
             case PERFORMANCE_HEALTH -> DoctorOperationsCenterMenu.openPerformanceCenter(player, returnGuide);
@@ -307,7 +308,6 @@ final class DoctorGuideMenu {
             case REPAIR_PRESENTATION -> openGeneralRepairConfirmation(player, returnGuide);
             case SCHEMA_MIGRATION -> runCommand(player, "slimefun doctor migrations schemas scan");
             case LEGACY_MIGRATION -> runCommand(player, "slimefun doctor migrations plan");
-            case ITEM_MODEL_SCAN -> openItemTextureRepairs(player, returnGuide);
             case RUNTIME_HEALTH -> openRuntimeRecovery(player, returnGuide);
             case DEPENDENCY_HEALTH -> openAddonDependencyHealth(player, returnGuide);
             case INTEGRATION_HEALTH -> runCommand(player, "slimefun doctor integrations");
@@ -359,8 +359,9 @@ final class DoctorGuideMenu {
                         Material.COMPARATOR,
                         "&eResource Pack Item Texture Repairs",
                         "",
-                        "&7Scan and repair stale Legacy texture metadata",
-                        "&7on existing Slimefun items after model changes.",
+                        "&cCleanup only for IDs you set to zero.",
+                        "&7Removes matching old bundled model numbers.",
+                        "&7To update textures, use Upgrade Items.",
                         "",
                         "&aScan is read-only.",
                         "&cRepair changes eligible stored items and requires review.",
@@ -395,11 +396,11 @@ final class DoctorGuideMenu {
                         "&7Changes Legacy delivery and reconciles ownership.",
                         "&8Item-model mappings are never changed.",
                         "&6Upgrade Items",
-                        "&7Adopts Legacy mappings and updates eligible items.",
+                        "&7Sync to your YAML or adopt the official models.",
                         "&dRemove Item Models",
                         "&7Removes only exact Legacy bundled mappings.",
                         "&eTexture Repairs",
-                        "&7Repairs stale exact bundled model data on items.",
+                        "&7Remove stale models on disabled IDs only.",
                         "",
                         "&8None of these unregister Slimefun items or machines."));
 
@@ -409,35 +410,26 @@ final class DoctorGuideMenu {
 
     private static void openItemTextureRepairs(
             @Nonnull Player player, @Nonnull ItemStack returnGuide) {
-        ItemDoctorReport last = Slimefun.getItemDoctorService().getLastReport();
-        ChestMenu menu = subMenu("&e&lResource Pack Item Texture Repairs", 27);
+        if (!requireRecoveryAccess(player)) return;
+        ChestMenu menu = subMenu("&e&lDisabled Model Cleanup", 27);
 
+        // The last traversal can be a sync, refresh or schema pass. Never present it as a cleanup audit.
         menu.addItem(
                 4,
-                last == null
-                        ? menuItem(
-                                Material.PAPER,
-                                "&fLatest Item-Model Snapshot",
-                                "",
-                                "&7No completed server-wide Doctor scan is available.",
-                                "&aRun the texture scan below before repairing.")
-                        : menuItem(
-                                last.getItemModelCandidates() > 0 ? Material.COMPARATOR : Material.EMERALD,
-                                "&fLatest Item-Model Snapshot",
-                                "",
-                                "&7Item-model candidates: &e" + last.getItemModelCandidates(),
-                                "&7Scan complete: " + (last.isComplete() ? "&aYes" : "&eNo"),
-                                "&7Traversal failures: &e" + last.getFailures(),
-                                "",
-                                last.getItemModelCandidates() > 0
-                                        ? "&eReview the dedicated texture scan before repair."
-                                        : "&aNo stale bundled item-model candidates in the latest scan."));
+                menuItem(
+                        Material.PAPER,
+                        "&fRemove Old Model Numbers",
+                        "",
+                        "&7Only for IDs intentionally configured as zero.",
+                        "&7Run the cleanup scan below before repairing.",
+                        "&7See chat for results from that specific scan.",
+                        "&eFor new textures, go back to Upgrade Items."));
 
         menu.addItem(
                 10,
                 menuItem(
                         Material.SPYGLASS,
-                        "&aScan Resource-Pack Item Textures",
+                        "&aPreview Disabled Model Cleanup",
                         "",
                         "&7Runs:",
                         "&f/sf doctor item-models scan",
@@ -455,7 +447,7 @@ final class DoctorGuideMenu {
                 12,
                 menuItem(
                         Material.ANVIL,
-                        "&eRepair Resource-Pack Item Textures",
+                        "&eRemove Matching Old Models",
                         "",
                         "&7Runs the guarded stored-item texture repair.",
                         "&7Only exact eligible bundled model data is changed.",
@@ -658,13 +650,13 @@ final class DoctorGuideMenu {
                         Material.SMITHING_TABLE,
                         "&6Upgrade Items for Resource Pack",
                         "",
-                        "&7Adds Slimefun Legacy's exact bundled model IDs",
-                        "&7only where item-models.yml is currently 0.",
-                        "&7Then updates reachable stored Slimefun items.",
+                        "&7Sync stored items to your loaded YAML or",
+                        "&7adopt official models with a refresh.",
+                        "&7Check progress and manage live repair.",
                         "",
-                        "&7Mappings available: &e" + candidates,
-                        "&cServer-wide item change. Full backup first.",
-                        "&eClick to review scan/apply steps"));
+                        "&7Disabled bundled mappings: &e" + candidates,
+                        "&cBack up the server and databases first.",
+                        "&eClick to review the two upgrade paths"));
         menu.addMenuClickHandler(12, (player, slot, item, action) -> {
             openPackUpgradeFlow(player, returnGuide);
             return false;
@@ -733,62 +725,123 @@ final class DoctorGuideMenu {
         });
     }
 
-    private static void openPackUpgradeFlow(
-            @Nonnull Player player, @Nonnull ItemStack returnGuide) {
-        int candidates = Slimefun.getItemTextureService().getHostedPackEnableCandidateCount();
-        ChestMenu menu = subMenu("&6&lUpgrade Items for Resource Pack", 27);
-
+    private static void openPackUpgradeFlow(@Nonnull Player player, @Nonnull ItemStack returnGuide) {
+        if (!requireRecoveryAccess(player)) return;
+        var service = Slimefun.getItemDoctorService();
+        var pack = service.getResourcePackDoctor();
+        boolean busy = pack.isSweepActive() || service.isServerRunActive();
+        boolean live = pack.isNumericStorageRefreshActive();
+        Path backup = pack.backupPath();
+        ChestMenu menu = subMenu("&6&lUpgrade Items for Resource Pack", 36);
         menu.addItem(
-                10,
+                4,
                 menuItem(
-                        Material.SPYGLASS,
-                        "&a1. Scan Pack Upgrade",
+                        Material.BOOK,
+                        "&6Server-wide Texture Updates",
                         "",
-                        "&7Runs:",
-                        "&f/sf doctor item-models enable-pack scan",
+                        "&cBack up the server and databases first.",
+                        "&7Compare a new item with an older copy.",
+                        "&7Skip repair if both already look right.",
+                        "&7Choose one preview and review the results.",
+                        "&7Confirm only during maintenance.",
                         "",
-                        "&7Audits zero-valued Legacy mappings and reachable",
-                        "&7stored items that can safely adopt bundled textures.",
-                        "&aRead-only. No mappings or items are changed.",
-                        "&8Review chat output, then reopen this menu to continue.",
-                        "&eClick to scan"));
-        menu.addMenuClickHandler(10, (clickedPlayer, slot, item, action) -> {
-            runCommand(clickedPlayer, "slimefun doctor item-models enable-pack scan");
-            return false;
-        });
+                        busy ? "&eDoctor running. Check progress below." : "&aNo pass running.",
+                        live ? "&aLive repair is on." : "&7Live repair is off."));
 
+        addCommandButton(
+                menu, 10, Material.SPYGLASS, "&bPreview Sync", "slimefun doctor rp sync scan",
+                "&7New items look right but old ones do not?",
+                "&7Check stored items against item-models.yml.",
+                "&7Restart first if you edited the file.",
+                "&aRead-only. Intentional zeros stay disabled.");
+        addPackAction(menu, 12, Material.ANVIL, DoctorPackAction.SYNC, returnGuide, backup, !busy);
+        addCommandButton(
+                menu, 14, Material.MAP, "&6Preview Refresh", "slimefun doctor rp refresh scan",
+                "&7Only for adopting the official numeric pack.",
+                "&7Review conflicts and disabled mappings.",
+                "&aRead-only. No mappings or items change.");
+        addPackAction(menu, 16, Material.SMITHING_TABLE, DoctorPackAction.REFRESH, returnGuide, backup, !busy);
+        addCommandButton(
+                menu, 20, Material.CLOCK, "&ePass Status and Backups", "slimefun doctor rp status",
+                "&7Check progress, saved operation and live mode.",
+                "&7A preview does not replace the saved repair.",
+                "&7Deferrals count encounters, not unique items.");
         menu.addItem(
-                12,
+                22,
                 menuItem(
-                        Material.SMITHING_TABLE,
-                        "&62. Apply Pack Texture Upgrade",
+                        Material.GLOW_ITEM_FRAME,
+                        "&fWhen Players Return",
                         "",
-                        "&7Current mappings available: &e" + candidates,
-                        "&7Adopts only exact bundled Legacy model mappings",
-                        "&7where the current server mapping is 0.",
-                        "",
-                        "&cReview the scan and make a full backup first.",
-                        "&eClick for final confirmation"));
-        menu.addMenuClickHandler(12, (clickedPlayer, slot, item, action) -> {
-            openUpgradeConfirmation(clickedPlayer, returnGuide);
-            return false;
-        });
-
-        menu.addItem(
-                14,
-                menuItem(
-                        Material.KNOWLEDGE_BOOK,
-                        "&fWhat this changes",
-                        "",
-                        "&7Adds Legacy's bundled item texture mappings",
-                        "&7and updates eligible reachable Slimefun items.",
-                        "",
-                        "&8Custom non-zero mappings are preserved.",
-                        "&8This does not enable pack delivery by itself.",
-                        "&8Use Enable Legacy Pack Sender separately if needed."));
-
-        addBack(menu, 18, "&fBack to Resource Pack & Item Textures",
+                        "&7Optional after a confirmed sync or refresh.",
+                        "&7Live repair checks returning players,",
+                        "&7containers and loaded item frames.",
+                        "&7Check shop listings and stock together.",
+                        "&7Protected stock can remain deferred."));
+        var toggle = live ? DoctorPackAction.OFF : DoctorPackAction.LIVE;
+        addPackAction(menu, 24, live ? Material.REDSTONE : Material.EMERALD, toggle, returnGuide, backup,
+                live || pack.isLiveUpgradeReady());
+        addBack(menu, 27, "&fBack to Resource Pack & Item Textures",
                 () -> openResourcePackRecovery(player, returnGuide));
+        menu.open(player);
+    }
+
+    private static void addPackAction(
+            ChestMenu menu, int slot, Material icon, DoctorPackAction action, ItemStack guide,
+            @Nullable Path backup, boolean available) {
+        menu.addItem(
+                slot,
+                menuItem(
+                        available ? icon : Material.GRAY_DYE,
+                        (available ? "&e" : "&7") + action.label,
+                        "",
+                        action.effect,
+                        action.timing,
+                        available ? "&eClick for confirmation." : "&7Unavailable. Check pass status first."));
+        if (available) {
+            menu.addMenuClickHandler(slot, (player, clicked, item, click) -> {
+                openPackConfirmation(player, guide, action, backup);
+                return false;
+            });
+        }
+    }
+
+    private static void openPackConfirmation(
+            Player player, ItemStack guide, DoctorPackAction action, @Nullable Path backup) {
+        if (!requireRecoveryAccess(player)) return;
+        ChestMenu menu = confirmationMenu("&6&l" + action.label);
+        menu.addItem(
+                11,
+                menuItem(
+                        Material.LIME_CONCRETE,
+                        "&aConfirm " + action.label,
+                        "",
+                        "&f/" + action.command,
+                        action.effect,
+                        action.timing,
+                        switch (action) {
+                            case SYNC, REFRESH -> "&cReview your preview and full backup first.";
+                            case LIVE -> "&eCheck the saved operation in RP Status first.";
+                            case OFF -> "&7Completed changes remain in place.";
+                        }));
+        menu.addMenuClickHandler(11, (clickedPlayer, slot, item, click) -> {
+            if (!requireRecoveryAccess(clickedPlayer)) return false;
+            var service = Slimefun.getItemDoctorService();
+            var pack = service.getResourcePackDoctor();
+            if (action.canConfirm(
+                    backup,
+                    pack.backupPath(),
+                    pack.isSweepActive() || service.isServerRunActive(),
+                    pack.isLiveUpgradeReady(),
+                    pack.isNumericStorageRefreshActive())) {
+                runCommand(clickedPlayer, action.command);
+            } else {
+                clickedPlayer.sendMessage(Component.text(
+                        "Doctor state changed. Review status before confirming again.", NamedTextColor.YELLOW));
+                runCommand(clickedPlayer, "slimefun doctor rp status");
+            }
+            return false;
+        });
+        addBack(menu, 15, "&cCancel", () -> openPackUpgradeFlow(player, guide));
         menu.open(player);
     }
 
@@ -1553,7 +1606,12 @@ final class DoctorGuideMenu {
                             "&7Complete: " + (last.isComplete() ? "&aYes" : "&eNo"),
                             "&7Slimefun stacks: &e" + last.getSlimefunStacks(),
                             "&7Unknown IDs: &e" + last.getUnknownIds(),
-                            "&7Item-model candidates: &e" + last.getItemModelCandidates(),
+                            "&7Model candidates: &e" + last.getItemModelCandidates()
+                                    + " &7| repairs: &a" + last.getItemModelRepairs(),
+                            "&7Readiness deferrals: &e" + last.getItemModelReadinessDeferrals(),
+                            "&7Owner deferrals (managed / unresolved): &e" + last.getItemModelManagedOwnerDeferrals()
+                                    + " / " + last.getItemModelUnresolvedOwnerDeferrals(),
+                            "&8Deferrals count encounters and can repeat.",
                             "&7Legacy-ID candidates: &e" + last.getLegacyMigrationCandidates(),
                             "&7Schema candidates: &e" + last.getSchemaMigrationCandidates(),
                             "&7Failures: &e" + last.getFailures()));
@@ -1618,32 +1676,6 @@ final class DoctorGuideMenu {
         menu.open(player);
     }
 
-    private static void openUpgradeConfirmation(@Nonnull Player player, @Nonnull ItemStack returnGuide) {
-        ChestMenu menu = confirmationMenu("&6&lConfirm Item Upgrade");
-        menu.addItem(
-                11,
-                menuItem(
-                        Material.LIME_CONCRETE,
-                        "&aConfirm Upgrade Items",
-                        "",
-                        "&7Runs:",
-                        "&f/sf doctor item-models enable-pack confirm",
-                        "",
-                        "&7Updates exact bundled mappings and reachable",
-                        "&7Slimefun ItemStacks for packs using Legacy models.",
-                        "&cOnly continue after a full backup."));
-        menu.addMenuClickHandler(11, (clickedPlayer, slot, item, action) -> {
-            runCommand(clickedPlayer, "slimefun doctor item-models enable-pack confirm");
-            return false;
-        });
-        menu.addItem(15, menuItem(Material.BARRIER, "&cCancel", "", "&7Return without making changes."));
-        menu.addMenuClickHandler(15, (clickedPlayer, slot, item, action) -> {
-            openPackUpgradeFlow(clickedPlayer, returnGuide);
-            return false;
-        });
-        menu.open(player);
-    }
-
     private static void openRemoveModelsConfirmation(@Nonnull Player player, @Nonnull ItemStack returnGuide) {
         int mappingCandidates = Slimefun.getItemTextureService().getHostedPackRemovalCandidateCount();
         ChestMenu menu = confirmationMenu("&d&lConfirm Remove Item Models");
@@ -1700,7 +1732,7 @@ final class DoctorGuideMenu {
                 11,
                 menuItem(
                         Material.ORANGE_CONCRETE,
-                        "&eConfirm Resource Pack Item Texture Repair",
+                        "&eConfirm Disabled Model Cleanup",
                         "",
                         "&7Runs:",
                         "&f/sf doctor item-models repair confirm",

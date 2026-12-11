@@ -3,13 +3,30 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
+from textwrap import dedent
 
 
 def require(text: str, needle: str, label: str) -> None:
     if " ".join(needle.split()) not in " ".join(text.split()):
         raise SystemExit(f"Resource-pack migration verification failed: missing {label}: {needle}")
+
+
+def upgrade_guide(template: str, label: str) -> str:
+    """Compare the shipped and one-time migration instructions independently of Java indentation."""
+    start = "# Optional Slimefun textures (v84 numeric pack)"
+    _, marker, tail = template.partition(start)
+    body, end, _ = tail.partition("# DISABLING THE LEGACY PACK SENDER:")
+    if not marker or not end or template.count(start) != 1:
+        raise SystemExit(f"Missing or duplicate numeric pack guide in {label}")
+    if "/sf doctor item-models enable-pack" in template:
+        raise SystemExit(f"Conflicting legacy pack adoption instructions in {label}")
+    guide = dedent(body).strip()
+    if not all(line.startswith("#") for line in guide.splitlines()):
+        raise SystemExit(f"Numeric pack guide must contain only YAML comments in {label}")
+    return guide
 
 
 def main() -> int:
@@ -65,8 +82,24 @@ def main() -> int:
     require(config_source, 'Pattern.compile("(?m)^\\\\s{2}ownership-mode\\\\s*:")', "ownership-key duplicate guard")
     require(config_yaml, "config-version: 3", "bundled addon config version")
     require(config_yaml, "Slimefun Legacy resource-pack safety guide (config-version 1)", "versioned pack safety guide")
-    require(config_yaml, "/sf doctor item-models enable-pack scan", "pack enable scan instruction")
-    require(config_yaml, "/sf doctor item-models enable-pack confirm", "pack enable confirm instruction")
+    guide = upgrade_guide(config_yaml, "configSFLAddons.yml")
+    if guide != upgrade_guide(config_source, "CuriositiesConfig.java"):
+        raise SystemExit("Bundled and migrated numeric pack instructions differ")
+    if not guide.startswith("# Back up your server first."):
+        raise SystemExit("Numeric pack instructions must start with a server backup")
+    require(guide, "test a restore on an isolated copy", "backup restoration check")
+    require(guide, "ownership-mode: legacy and enabled: true", "standalone delivery")
+    require(guide, "ownership-mode: external and enabled: false", "external delivery")
+    require(guide, "Fresh servers and artwork-only changes need no item repair", "optional repair")
+    require(guide, "Compare a new item with an older copy", "existing-item diagnosis")
+    require(guide, "A configured 0 stays disabled", "sync preserves disabled models")
+    require(guide, "can enable zero mappings", "refresh mapping change")
+    require(guide, "stop normally and restart for one pass", "refresh restart")
+    require(guide, "wait for the confirmed pass to finish", "live repair sequencing")
+    require(guide, "off or restart to end live repair", "temporary live repair")
+    commands = re.findall(r"/sf doctor rp ([a-z]+(?: (?:scan|confirm))?)\b", guide)
+    if commands != ["sync scan", "sync confirm", "refresh scan", "refresh confirm", "status", "live confirm", "off"]:
+        raise SystemExit(f"Unexpected numeric pack command sequence: {commands}")
     require(config_yaml, "The sender toggle NEVER rewrites item-models.yml or stored ItemStacks.", "safe pack disable boundary")
     require(config_yaml, "/sf doctor item-models remove-resourcepack-texture-ids", "clear model cleanup instruction")
 

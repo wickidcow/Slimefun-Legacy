@@ -235,15 +235,39 @@ public final class CuriositiesConfig {
                 # ---------------------------------------------------------------------------
                 # Slimefun Legacy resource-pack safety guide (config-version 1)
                 #
-                # ENABLING THE LEGACY PACK ON AN EXISTING SERVER:
-                # 1) Make a full backup and keep players offline / use maintenance mode.
-                # 2) Leave resource-pack.enabled: false while auditing.
-                # 3) Run: /sf doctor item-models enable-pack scan
-                # 4) If the audit is correct, run: /sf doctor item-models enable-pack confirm
-                # 5) Run /sf doctor status and wait for pending database writes to reach 0.
-                # 6) Stop the server normally.
-                # 7) Set resource-pack.enabled: true, then start the server.
-                # 8) Verify with: /sf doctor item-models enable-pack scan
+                # Optional Slimefun textures (v84 numeric pack)
+                # Back up your server first. Include worlds, player data, plugin files and all databases.
+                # Keep the original item-models.yml and test a restore on an isolated copy.
+                #
+                # Choose one sender under resource-pack. Leave the top-level enabled setting alone.
+                # Slimefun delivery uses ownership-mode: legacy and enabled: true.
+                # Set url to the matching direct Java ZIP and update sha1 if set.
+                # For ItemsAdder or Oraxen, use ownership-mode: external and enabled: false.
+                # Merge the matching assets into your combined pack and rebuild it.
+                # Restart normally and reconnect with the updated pack.
+                #
+                # Fresh servers and artwork-only changes need no item repair.
+                # Compare a new item with an older copy. If both look right, stop here.
+                # If new items look wrong, check the client pack and item-models.yml first.
+                # Preserve custom numbers and intentional zeros. After editing the YAML,
+                # restart normally and test a new item again.
+                #
+                # For a server-wide update, choose one path. Review the scan and confirm
+                # only in maintenance mode.
+                # SYNC keeps the loaded item-models.yml. A configured 0 stays disabled.
+                # Use this when only older items look wrong. Confirmation starts one pass immediately.
+                #   /sf doctor rp sync scan
+                #   /sf doctor rp sync confirm
+                #
+                # REFRESH adopts the official numbers and can enable zero mappings.
+                # Keep the original file. After confirmation, stop normally and restart for one pass.
+                #   /sf doctor rp refresh scan
+                #   /sf doctor rp refresh confirm
+                #
+                # Check /sf doctor rp status and wait for the confirmed pass to finish.
+                # Optional live repair lasts for this session. To catch eligible items as players
+                # return and chunks load, run /sf doctor rp live confirm.
+                # Use /sf doctor rp off or restart to end live repair. Completed repairs remain.
                 #
                 # DISABLING THE LEGACY PACK SENDER:
                 # 1) Set resource-pack.enabled: false and restart normally.

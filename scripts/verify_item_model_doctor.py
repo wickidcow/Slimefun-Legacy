@@ -38,6 +38,7 @@ doctor_router = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/comm
 doctor_next_steps = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorNextSteps.java")
 support_report = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorSupportReport.java")
 tabs = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/SlimefunTabCompleter.java")
+pack_action = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/DoctorPackAction.java")
 doctor_menu = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/DoctorGuideMenu.java")
 resource_pack_menu = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/ResourcePackGuideMenu.java")
 doctor_assistant = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/DoctorGuideAssistant.java")
@@ -177,10 +178,37 @@ require("&aEnable Legacy Pack Sender" in doctor_menu
         and "&dRemove Resource-Pack Item Models" in doctor_menu
         and "&eResource Pack Item Texture Repairs" in doctor_menu,
         "Guide Doctor menu must retain four clearly separated resource-pack admin actions")
-require('"slimefun doctor item-models enable-pack confirm"' in doctor_menu
-        and '"slimefun doctor item-models remove-resourcepack-texture-ids confirm"' in doctor_menu
-        and '"slimefun doctor item-models repair confirm"' in doctor_menu,
-        "Guide Doctor menu must keep guarded item upgrade/removal/cleanup command paths")
+pack_flow = doctor_menu.partition("private static void openPackUpgradeFlow(")[2].partition(
+    "private static void openRemoveModelsFlow(")[0]
+confirmation = pack_flow.partition("private static void openPackConfirmation(")[2]
+cleanup = doctor_menu.partition("private static void openItemTextureRepairs(")[2].partition(
+    "private static void ")[0]
+require(all(f'"slimefun doctor rp {action}"' in pack_action
+            for action in ("sync confirm", "refresh confirm", "live confirm", "off"))
+        and all(f"DoctorPackAction.{action}" in pack_flow for action in ("SYNC", "REFRESH", "LIVE", "OFF"))
+        and "openPackConfirmation(player, guide, action, backup)" in pack_flow
+        and "requireRecoveryAccess(clickedPlayer)" in confirmation
+        and "action.canConfirm(" in confirmation and "pack.backupPath()" in confirmation
+        and "pack.isLiveUpgradeReady()" in confirmation and "pack.isSweepActive()" in confirmation
+        and "runCommand(clickedPlayer, action.command)" in confirmation
+        and "Objects.equals(displayedBackup, currentBackup)" in pack_action,
+        "Guide texture updates must confirm the saved operation and recheck access and readiness")
+reject("item-models enable-pack" in doctor_menu,
+        "Guide numeric upgrades must use RP Doctor so operators can opt into live repair")
+require('"slimefun doctor item-models remove-resourcepack-texture-ids confirm"' in doctor_menu
+        and '"slimefun doctor item-models repair confirm"' in doctor_menu
+        and '"slimefun doctor item-models scan"' in cleanup and "getLastReport" not in cleanup,
+        "Keep removal and disabled-model cleanup separate from a previous numeric pass")
+require("hasModelCandidatesToReview()" in report and "last.hasModelCandidatesToReview()" in doctor_assistant
+        and "report.hasModelCandidatesToReview()" in doctor_next_steps
+        and "delivery.isDeliveryEnabled()" in doctor_next_steps
+        and "report.hasModelCandidatesToReview()" in operations_menu
+        and "completedRepairsDoNotRecommendRemovingModelsOrHideDeferrals" in test,
+        "Completed repairs must not trigger another cleanup recommendation")
+require("isSweepActive()" in doctor_assistant and "isSweepActive()" in operations_menu
+        and "!doctorBusy" in operations_menu and "isSweepActive()" in doctor_next_steps
+        and "DoctorResourcePackCommand.showProgress" in support_report,
+        "Guide, restart advice and support reports must account for the database phase")
 require("setDeliveryEnabled(true)" in doctor_menu and "setDeliveryEnabled(false)" in doctor_menu,
         "Guide Doctor menu must keep explicit server resource-pack enable/disable controls")
 require("setResourcePackEnabled(boolean enabled)" in addons_config
@@ -226,8 +254,9 @@ require("&7Current ownership: &e" in doctor_menu
         and "&8LEGACY ownership is reconciled back to AUTO." in doctor_menu
         and "Item-model mappings are never changed." in doctor_menu,
         "sender controls must show the resulting ownership and avoid implying item-model mutation")
-require("&a1. Scan Pack Upgrade" in doctor_menu
-        and '"slimefun doctor item-models enable-pack scan"' in doctor_menu
+require('"slimefun doctor rp sync scan"' in pack_flow
+        and '"slimefun doctor rp refresh scan"' in pack_flow
+        and '"slimefun doctor rp status"' in pack_flow
         and "&a1. Audit Model Removal" in doctor_menu
         and '"slimefun doctor item-models remove-resourcepack-texture-ids"' in doctor_menu,
         "resource-pack mutation paths must expose a read-only scan/audit step before confirmation")
