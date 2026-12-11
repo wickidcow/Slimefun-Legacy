@@ -104,6 +104,7 @@ final class DoctorResourcePackCommand {
             DoctorResourcePackCommand.send(
                     sender, "&7Review the results and make a full server backup before confirming this operation.");
             if (action.equals("sync")) {
+                showSyncCandidates(sender, result);
                 send(sender, "&7During maintenance, use /sf doctor rp sync confirm for one pass.");
             }
         })) {
@@ -113,6 +114,20 @@ final class DoctorResourcePackCommand {
         } else {
             DoctorResourcePackCommand.send(
                     sender, "&aStarted a read-only preview; pack settings and items are unchanged.");
+        }
+    }
+
+    private static void showSyncCandidates(CommandSender sender, ResourcePackDoctorService.SweepResult result) {
+        var counts = new java.util.HashMap<>(result.loaded().getItemModelCandidateCounts());
+        result.persisted().getItemModelCandidateCounts().forEach((id, count) -> counts.merge(id, count, Long::sum));
+        counts.entrySet().stream()
+                .sorted(java.util.Map.Entry.<String, Long>comparingByValue()
+                        .reversed()
+                        .thenComparing(java.util.Map.Entry.comparingByKey()))
+                .limit(12)
+                .forEach(entry -> send(sender, "&7  Sync candidate: &f" + entry.getKey() + " &8x &e" + entry.getValue()));
+        if (counts.size() > 12) {
+            send(sender, "&7Additional candidate model IDs: " + (counts.size() - 12));
         }
     }
 

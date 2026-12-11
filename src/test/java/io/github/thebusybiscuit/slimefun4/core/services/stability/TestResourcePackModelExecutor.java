@@ -1324,6 +1324,15 @@ class TestResourcePackModelExecutor {
         this.registerCardTemplate(generic, null, 2303000F);
         this.registerCardTemplate(cow, "cow", 730002F);
         ItemStack stack = card(generic, "cow", 2303000F);
+        var original = SlimefunItem.getById(generic);
+        for (var state : List.of(ItemState.DISABLED, ItemState.UNREGISTERED)) {
+            setDefinitionState(original, state);
+            assertConfiguredSyncRefused(plan, stack);
+        }
+        setDefinitionState(original, ItemState.ENABLED);
+        var scan = new ItemDoctorReport(false);
+        Assertions.assertFalse(new ItemModelEnableExecutor(false, plan).inspectItem(stack, scan));
+        Assertions.assertEquals(Map.of(cow, 1L), scan.getItemModelCandidateCounts());
         var repair = new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
         Assertions.assertTrue(repair.inspectItem(stack, new ItemDoctorReport(true)));
         Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(card(generic, "cow", 730002F), stack));

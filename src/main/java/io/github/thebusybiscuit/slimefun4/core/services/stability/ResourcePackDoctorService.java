@@ -179,6 +179,12 @@ public final class ResourcePackDoctorService {
             if (!authorizationSaved) {
                 this.job = previousJob;
                 this.deferredExecutor = previousExecutor;
+                // A resume would run the previous operation, possibly a different pack workflow.
+                this.plugin.getLogger().log(Level.WARNING, "No new Doctor checkpoint was saved.", failure);
+                String advice = operation.equals("sync")
+                        ? "Sync could not start. Check the log and the enabled values in item-models.yml."
+                        : "Pack setup could not start. Check the log.";
+                return new BeginResult(false, advice + " No new checkpoint was saved.", null);
             }
             this.plugin
                     .getLogger()

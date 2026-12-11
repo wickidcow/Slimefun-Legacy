@@ -984,7 +984,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Sync changed the pack settings or model configuration");
         var report = Slimefun.getItemDoctorService().getLastReport();
         if (preview) {
-            require(report.getItemModelCandidates() >= 3 && report.getItemModelRepairs() == 0,
+            require(report.getItemModelCandidateCounts().getOrDefault("BRONZE_INGOT", 0L) >= 3
+                            && report.getItemModelRepairs() == 0,
                     "Configured scan missed candidates or changed stacks");
         } else {
             require(Files.readString(doctor.backupPath().resolve("numeric-refresh.sha256")).startsWith("sync-v1:")

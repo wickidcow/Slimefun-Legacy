@@ -171,6 +171,14 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             return false;
         }
 
+        // Verify the saved ID before a generic IE2 card is resolved to its mob.
+        // The generic registration is a placeholder. Only the variant owns the material.
+        if (refresh != null && refresh.configuredOnly() && definition != null
+                && (definition.getState() != ItemState.ENABLED || !slimefunId.equals(definition.getId()))) {
+            report.itemModelConflictFound(slimefunId);
+            return false;
+        }
+
         String modelId = slimefunId;
         boolean genericCard = false;
         if (refresh != null
@@ -225,9 +233,6 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             ItemStack template = definition == null ? guideTemplate(guide) : definition.getItem();
             if (template == null
                     || template.getType() != item.getType()
-                    || (refresh.configuredOnly()
-                            && definition != null
-                            && (definition.getState() != ItemState.ENABLED || !modelId.equals(definition.getId())))
                     || ((repair || refresh.configuredOnly()) && !hasModel(template, bundledModel))) {
                 report.itemModelConflictFound(slimefunId);
                 return false;
@@ -258,7 +263,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             }
         }
 
-        report.itemModelCandidateFound(slimefunId);
+        report.itemModelCandidateFound(refresh != null && refresh.configuredOnly() ? modelId : slimefunId);
         if (!repair) {
             return false;
         }
