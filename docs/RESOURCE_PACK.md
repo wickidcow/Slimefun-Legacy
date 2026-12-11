@@ -167,6 +167,8 @@ For numeric packs, match the client ZIP to the server’s `plugins/Slimefun/item
 
 ## Slimefun Legacy release mirror
 
+Slimefun Legacy 4.1.83 provides the official Java pack as a **separate** `SlimefunLegacyRP.zip` asset beside the core JAR and addon archive.
+
 The v84 release plan pairs the player pack `SlimefunLegacyRPv2.zip` with the server configuration archive `SlimefunRP-item-models-yml.zip`. Existing senders keep the `SlimefunLegacyRP.zip` download name. Give players the Java resource pack. Keep the YAML on the server.
 
 The release workflow downloads the approved pack from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and resource namespaces, then uploads the verified bytes.
