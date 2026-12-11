@@ -10,6 +10,8 @@ on:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
@@ -26,6 +28,8 @@ on:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
@@ -137,7 +141,8 @@ jobs:
       - name: Build exact child-PR Slimefun JAR
         run: |
           set -euo pipefail
-          ./gradlew shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py \
+            --log "$RUNNER_TEMP/quickshop-build.log" -- ./gradlew shadowJar --no-daemon
           mkdir -p candidate
           cp "$(find build/libs -maxdepth 1 -name 'Slimefun-*.jar' ! -name '*-sources.jar' -print -quit)" candidate/Slimefun-Legacy-doctor.jar
       - name: Download pinned Paper and QuickShop-Hikari JARs
