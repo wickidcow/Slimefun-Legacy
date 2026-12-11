@@ -28,5 +28,6 @@
   },
   "official_source": null,
   "review_evidence": {},
+  "geyser_member_review": null,
   "notes": "Staging proposal only: corrected Oscillator Frame Java model (gui_light at top level), matching map checksum comment, updated sync versus refresh and temporary live repair guidance, synchronized Geyser provenance. All 2596 numeric assignments and all 29 Geyser runtime payloads unchanged. 2247 assigned IDs have a numeric mapping; the other 349 require separate visual review. Prior static IE2 carrier evidence is not a fresh full verifier run on these bytes. Owner authorizes release when ready; official source IDs, distribution review (including unrelated companions), final archive and client qualification, native safety and protected-stock acceptance remain pending. No publication authorization from this manifest alone."
 }

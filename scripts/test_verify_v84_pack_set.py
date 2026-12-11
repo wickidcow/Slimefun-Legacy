@@ -436,6 +436,13 @@ class PackSetTests(unittest.TestCase):
         self.geyser_entries["AUDIT/provenance.json"] = json.dumps(provenance)
         self.stage("geyser", archive(self.geyser_entries))
         self.assertEqual([], self.verify()["unresolved_operator_directions"])
+        self.assertIsNone(self.verify()["reviewed_geyser_members"])
+        with self.assertRaisesRegex(ValueError, "Missing or invalid Geyser member review"):
+            self.verify(self.root)
+        review = gate.member_review.inventory(self.paths["geyser"].read_bytes(), self.mcpack_path)
+        for row in review["members"].values():
+            row.update(decision="approved-for-general-distribution", evidence="https://example.invalid/test")
+        self.manifest["geyser_member_review"] = review
         core = self.root / "Slimefun-Legacy4.1.84.jar"
         bundle = self.root / "SF_Addons_1.21.11-26.3.zip"
         core.write_bytes(archive({gate.MAP_NAME: self.mapping}))
@@ -445,7 +452,9 @@ class PackSetTests(unittest.TestCase):
             self.verify(self.root)
         from unittest.mock import patch
         with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as ie2:
-            self.assertEqual(458, self.verify(self.root)["ie2_exact_pairs_per_layer"])
+            result = self.verify(self.root)
+            self.assertEqual(458, result["ie2_exact_pairs_per_layer"])
+            self.assertEqual(3, result["reviewed_geyser_members"])
             ie2.assert_called_once()
         source = self.manifest.pop("official_source")
         with self.assertRaisesRegex(ValueError, "Missing exact official"):

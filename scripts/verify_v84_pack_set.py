@@ -21,6 +21,7 @@ if __package__:
     from .verify_v84_mapping_collisions import verify_mapping_collisions
     from . import verify_v84_companion_metadata as metadata
     from . import verify_v84_geyser_coverage as coverage_gate
+    from . import verify_v84_geyser_member_review as member_review
     from .verify_v84_operator_guide import operator_guide_problems
 else:
     import verify_v84_hotbar_pets as hotbar
@@ -31,6 +32,7 @@ else:
     from verify_v84_mapping_collisions import verify_mapping_collisions
     import verify_v84_companion_metadata as metadata
     import verify_v84_geyser_coverage as coverage_gate
+    import verify_v84_geyser_member_review as member_review
     from verify_v84_operator_guide import operator_guide_problems
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
@@ -219,10 +221,13 @@ def verify(manifest, source, paths, release_dir=None):
     if release_dir is not None or len(models) == 2596:
         companion_issues.extend(coverage_gate.problems(provenance, coverage))
     ie2_pair_count = None
+    reviewed_geyser_members = None
     if release_dir is not None:
         metadata.approved_source(manifest, NAMES, REVIEW, LEGACY_GEYSER)
         require(not companion_issues, "Unresolved companion metadata: " + "; ".join(companion_issues))
         require(not guide_issues, "Unresolved operator directions: " + "; ".join(guide_issues))
+        reviewed_geyser_members = member_review.verify_review(
+            member_review.inventory(raws["geyser"], mcpack["path"]), manifest.get("geyser_member_review"))
         core = "Slimefun-Legacy4.1.84.jar"
         bundle = "SF_Addons_1.21.11-26.3.zip"
         expected = set(NAMES.values()) | {core, bundle}
@@ -247,6 +252,7 @@ def verify(manifest, source, paths, release_dir=None):
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
             "bedrock_numeric_coverage": coverage,
+            "reviewed_geyser_members": reviewed_geyser_members,
             "unresolved_companion_metadata": companion_issues,
             "unresolved_operator_directions": guide_issues,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},
