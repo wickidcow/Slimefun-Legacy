@@ -7,6 +7,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.block.Container;
 import org.bukkit.block.DoubleChest;
 import org.bukkit.block.TileState;
+import org.bukkit.block.data.type.Chest;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.plugin.Plugin;
@@ -32,7 +33,7 @@ final class QuickShopNumericStockGuard {
         var state = location.getBlock().getState();
         if (!(state instanceof TileState tile) || !(state instanceof InventoryHolder)) {
             // A combined chest location may not identify a particular half.
-            if (shared && plugin != null) {
+            if (shared) {
                 return record(QuickShopStockAdmission.Decision.UNRESOLVED, report);
             }
             return true;
@@ -48,23 +49,59 @@ final class QuickShopNumericStockGuard {
 
     private static boolean allowsTile(
             Plugin plugin, boolean shared, TileState tile, Location location, ItemDoctorReport report) {
-        boolean marked = false;
-        for (NamespacedKey marker : MARKERS) {
-            if (tile.getPersistentDataContainer().has(marker)) {
-                marked = true;
-                break;
-            }
-        }
-        if (tile.getBlockData() instanceof org.bukkit.block.data.type.Chest chest
-                && chest.getType() != org.bukkit.block.data.type.Chest.Type.SINGLE) {
+        boolean marked = hasMarker(tile);
+        if (!marked && tile.getBlockData() instanceof Chest chest && chest.getType() != Chest.Type.SINGLE) {
+            // Hikari can leave a persisted marker on just its own tile after the provider is removed.
+            if (!shared && plugin == null) return record(checkPartner(tile, chest, location), report);
             shared = true;
         }
-        // Do not consult an unreviewed runtime or cross a region boundary to
-        // determine the adjacent half of a double chest.
         return record(
                 QuickShopStockAdmission.decide(
                         marked, plugin != null, shared, qualifiedLookup(plugin), () -> hasDirectShop(plugin, location)),
                 report);
+    }
+
+    private static boolean hasMarker(TileState tile) {
+        var data = tile.getPersistentDataContainer();
+        for (NamespacedKey marker : MARKERS) {
+            if (data.has(marker)) return true;
+        }
+        return false;
+    }
+
+    private static QuickShopStockAdmission.Decision checkPartner(TileState tile, Chest chest, Location location) {
+        var facing = chest.getFacing();
+        var side = chest.getType();
+        if (!(tile instanceof org.bukkit.block.Chest)
+                || (side != Chest.Type.LEFT && side != Chest.Type.RIGHT)
+                || facing == null
+                || !facing.isCartesian()
+                || facing.getModY() != 0) {
+            return QuickShopStockAdmission.Decision.UNRESOLVED;
+        }
+        // Vanilla connects LEFT clockwise from facing, RIGHT counterclockwise. Never request the combined inventory.
+        int turn = side == Chest.Type.LEFT ? 1 : -1;
+        var world = location.getWorld();
+        var neighbor = new Location(
+                world,
+                location.getBlockX() - turn * facing.getModZ(),
+                location.getBlockY(),
+                location.getBlockZ() + turn * facing.getModX());
+        if (world == null
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(neighbor)
+                || !world.isChunkLoaded(neighbor.getBlockX() >> 4, neighbor.getBlockZ() >> 4)) {
+            return QuickShopStockAdmission.Decision.UNRESOLVED;
+        }
+        if (!(neighbor.getBlock().getState(false) instanceof org.bukkit.block.Chest other)
+                || !other.isPlaced()
+                || !neighbor.equals(other.getLocation())
+                || other.getType() != tile.getType()
+                || !(other.getBlockData() instanceof Chest data)
+                || data.getFacing() != facing
+                || data.getType() != (side == Chest.Type.LEFT ? Chest.Type.RIGHT : Chest.Type.LEFT)) {
+            return QuickShopStockAdmission.Decision.UNRESOLVED;
+        }
+        return hasMarker(other) ? QuickShopStockAdmission.Decision.MANAGED : QuickShopStockAdmission.Decision.DIRECT;
     }
 
     static boolean qualifiedLookup(Plugin plugin) {

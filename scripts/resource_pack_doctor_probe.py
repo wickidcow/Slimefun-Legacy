@@ -151,6 +151,8 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, p
         fields.add("numeric")
     if paired:
         fields.add("pair")
+        if phase in ("before", "reopen", "restored"):
+            fields.add("transfer")
     if (not isinstance(data, dict) or set(data) != fields
             or data["phase"] != phase
             or any(type(data[key]) is not int or not 0 < data[key] < 2**63 for key in ids)
@@ -203,6 +205,14 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, p
                 or type(pair["model"]) is not int or pair["model"] != expected_model
                 or pair["matching_slots"] != [0, 18] or any(type(i) is not int for i in pair["matching_slots"])):
             raise RuntimeError("Malformed paired QuickShop evidence for " + phase)
+        if "transfer" in fields:
+            # Matching quantities observed before commit, after commit and after provider rollback.
+            expected_counts = ({"shop": [28, 4, 28], "counterparty": [0, 24, 0]} if side == "SELLING" else
+                               {"shop": [28, 52, 28], "counterparty": [28, 4, 28]})
+            transfer = data["transfer"]
+            if (transfer != expected_counts
+                    or any(type(count) is not int for counts in transfer.values() for count in counts)):
+                raise RuntimeError("Incorrect Hikari inventory transfer or rollback for " + phase)
     return data
 
 
@@ -733,14 +743,15 @@ def main() -> None:
             evidence = {
                 "result": "PASS", "mode": "quickshop-paired-round-trip", "boots": len(SHOP_PAIR_BOOTS),
                 "side": side,
-                "scope": "One synthetic listing and two matched stacks. No trades, concurrent writers or crash recovery.",
+                "scope": ("One synthetic listing with reversible 24-item Hikari inventory transfers. "
+                          "No connected trades, economy settlement, competing writers or crash recovery."),
                 "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                 "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                 "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
                 "economy_inputs": economy_hashes, "phases": captured,
             }
             (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-            result = "PASS: synthetic sale and matched stock survived forward and rollback restarts."
+            result = "PASS: paired restarts and reversible 24-item Hikari inventory transfers verified."
             (root / "PASS.txt").write_text(result + "\n", encoding="utf-8")
             print(result, flush=True)
             return

@@ -2278,6 +2278,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             observation.put("pair", pair.inspect(phase, data, quickShopPersistedItem(true), quickShopStock(true)));
         }
         if (!publish) return pair;
+        if (paired && List.of("before", "reopen", "restored").contains(phase)) {
+            observation.put("transfer", pair.transfer());
+            require(
+                    Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock)),
+                    "Hikari transfer rollback changed physical stock");
+        }
         if (numeric) {
             var direct = managerType.getMethod("getShop", Location.class, boolean.class);
             var managed = direct.invoke(manager, loc, true);

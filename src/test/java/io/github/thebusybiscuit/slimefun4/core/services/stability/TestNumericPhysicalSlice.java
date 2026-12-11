@@ -25,7 +25,9 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.Chest;
+import org.bukkit.block.data.type.Chest.Type;
 import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.loot.LootTable;
@@ -34,6 +36,8 @@ import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockito.MockedStatic;
 
@@ -91,11 +95,93 @@ class TestNumericPhysicalSlice {
         return NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report);
     }
 
+    private Chest pair(BlockFace facing, Type side, BlockFace direction) {
+        var half = mock(org.bukkit.block.data.type.Chest.class);
+        when(half.getType()).thenReturn(side);
+        when(half.getFacing()).thenReturn(facing);
+        when(chest.getBlockData()).thenReturn(half);
+        var neighbor = location.clone().add(direction.getModX(), 0, direction.getModZ());
+        var otherBlock = mock(Block.class);
+        var other = mock(Chest.class);
+        var data = mock(org.bukkit.block.data.type.Chest.class);
+        when(scheduler.isOwnedByCurrentRegion(neighbor)).thenReturn(true);
+        when(world.isChunkLoaded(neighbor.getBlockX() >> 4, neighbor.getBlockZ() >> 4))
+                .thenReturn(true);
+        when(world.getBlockAt(neighbor)).thenReturn(otherBlock);
+        when(otherBlock.getState(false)).thenReturn(other);
+        when(other.isPlaced()).thenReturn(true);
+        when(other.getType()).thenReturn(Material.CHEST);
+        when(other.getLocation()).thenReturn(neighbor);
+        when(other.getPersistentDataContainer()).thenReturn(mock(PersistentDataContainer.class));
+        when(other.getBlockData()).thenReturn(data);
+        when(data.getType()).thenReturn(side == Type.LEFT ? Type.RIGHT : Type.LEFT);
+        when(data.getFacing()).thenReturn(facing);
+        return other;
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "NORTH,LEFT,EAST", "NORTH,RIGHT,WEST", "EAST,LEFT,SOUTH", "EAST,RIGHT,NORTH",
+        "SOUTH,LEFT,WEST", "SOUTH,RIGHT,EAST", "WEST,LEFT,NORTH", "WEST,RIGHT,SOUTH"
+    })
+    void absentProviderStillProtectsEitherHalfWithoutJoiningInventories(BlockFace facing, Type side, BlockFace toward) {
+        var other = pair(facing, side, toward);
+        assertTrue(allowed());
+        var key = new NamespacedKey("quickshop-hikari", side == Type.LEFT ? "chest_shop" : "chest_shop_owner");
+        when(other.getPersistentDataContainer().has(key)).thenReturn(true);
+        assertFalse(allowed());
+        assertEquals(
+                1L,
+                report.getItemModelReadinessDeferralCounts()
+                        .get("QuickShop managed stock: coordinated sale-template migration required"));
+        verify(other, never()).getInventory();
+        verify(other, never()).getBlockInventory();
+        verify(other, never()).getSnapshotInventory();
+        verify(inventory, never()).getItem(anyInt());
+    }
+
+    @Test
+    void unownedUnloadedOrInconsistentPartnerCannotAuthorizeStock() {
+        var other = pair(BlockFace.NORTH, Type.LEFT, BlockFace.EAST);
+        var neighbor = other.getLocation();
+        when(scheduler.isOwnedByCurrentRegion(neighbor)).thenReturn(false);
+        assertFalse(allowed());
+        verify(world, never()).isChunkLoaded(0, 1);
+        when(scheduler.isOwnedByCurrentRegion(neighbor)).thenReturn(true);
+        when(world.isChunkLoaded(0, 1)).thenReturn(false);
+        assertFalse(allowed());
+        verify(world, never()).getBlockAt(neighbor);
+        when(world.isChunkLoaded(0, 1)).thenReturn(true);
+        var data = (org.bukkit.block.data.type.Chest) other.getBlockData();
+        when(data.getType()).thenReturn(Type.LEFT);
+        assertFalse(allowed());
+        when(data.getType()).thenReturn(Type.RIGHT);
+        when(data.getFacing()).thenReturn(BlockFace.SOUTH);
+        assertFalse(allowed());
+        when(data.getFacing()).thenReturn(BlockFace.NORTH);
+        when(other.getType()).thenReturn(Material.TRAPPED_CHEST);
+        assertFalse(allowed());
+        verify(other, never()).getPersistentDataContainer();
+        verifyNoInteractions(blocks);
+    }
+
+    @Test
+    void markedHalfOrPresentProviderNeedsNoPartnerRead() {
+        var other = pair(BlockFace.NORTH, Type.LEFT, BlockFace.EAST);
+        var key = new NamespacedKey("quickshop", "chest_shop_owner");
+        when(markers.has(key)).thenReturn(true);
+        assertFalse(allowed());
+        when(markers.has(key)).thenReturn(false);
+        MockBukkit.createMockPlugin("QuickShop-Hikari");
+        assertFalse(allowed());
+        var neighbor = other.getLocation();
+        verify(world, never()).getBlockAt(neighbor);
+        verifyNoInteractions(blocks);
+    }
+
     @Test
     void liveBackingIsRecheckedWithoutSnapshotsOrJoiningChestHalves() {
-        var half = mock(org.bukkit.block.data.type.Chest.class);
-        when(half.getType()).thenReturn(org.bukkit.block.data.type.Chest.Type.LEFT);
-        when(chest.getBlockData()).thenReturn(half);
+        pair(BlockFace.NORTH, Type.LEFT, BlockFace.EAST);
         assertTrue(allowed());
         verify(block).getState(false);
         verify(inventory).getHolder(false);

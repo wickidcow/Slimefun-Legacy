@@ -12,7 +12,16 @@ The current Hikari source has an independent internal sale item, cached Bukkit Y
 - Verify actual persisted record and physical stock on a fresh process, display and configured matcher, old/new stock matching, a real sale and purchase, unchanged price, exact stock/economy conservation, and idempotence. Use same-material different-ID and distinct typed-PDC controls, conflict/rollback/restart tests, loaded and unloaded owner fixtures.
 - Audit other installed shop/trade/auction providers individually (e.g. ChestShop, Shopkeepers, VillagerMarket, zAuctionHouse and ShopGUIPlus where present). Do not assume the QuickShop API covers those systems, their stored items or virtual inventories.
 
-The interim guard is limited to the numeric refresh of physical inventories reached by the existing generic owner policy. It checks persisted QuickShop markers and a reviewed direct no-chunk-load owner lookup on the primary thread. It defers shared containers or unknown APIs instead of claiming a safe attached-stock lookup. Custom inventory wrappers, shop SQL rows, unloaded templates and the ordinary historical-presentation updater remain unqualified. Do not advertise complete player-shop coverage until the owner-specific adapter and native gates pass. Existing published releases and the approved numeric model map remain unchanged.
+The interim guard is limited to the numeric refresh of physical inventories reached by the existing generic owner policy. It checks persisted QuickShop markers and a reviewed direct no-chunk-load owner lookup on the primary thread. It defers combined inventories and unreviewed providers. With Hikari absent, a physical half of a double chest is eligible only if both reciprocal tiles are loaded, locally owned and free of Hikari markers. Doctor never loads the neighboring chunk or opens its inventory for that check. Custom inventory wrappers, shop SQL rows, unloaded templates and the ordinary historical-presentation updater remain unqualified. Do not advertise complete player-shop coverage until the owner-specific adapter and native gates pass. Existing published releases and the approved numeric model map remain unchanged.
+
+### Reversible inventory transfer check
+
+The isolated Hikari fixture uses the provider's own inventory transaction and rollback. On each side it moves
+24 matching items across two source stacks and checks every slot, including same-material controls, before
+migration, after reopening the changed listing and after restoring the original. A selling shop goes from
+28 items to 4 and back to 28. A buying shop goes from 28 to 52 and back to 28. The counterparty is a
+detached inventory. Connected trades, balances, taxes, displays and recovery from an interrupted trade
+still require separate checks.
 
 ### Locationless virtual inventory admission (staged)
 

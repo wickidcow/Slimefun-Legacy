@@ -18,10 +18,13 @@ final class QuickShopStockAdmission {
         if (marked) {
             return Decision.MANAGED;
         }
+        if (sharedContainer) {
+            return Decision.UNRESOLVED;
+        }
         if (!pluginPresent) {
             return Decision.DIRECT;
         }
-        if (sharedContainer || !qualifiedLookup) {
+        if (!qualifiedLookup) {
             return Decision.UNRESOLVED;
         }
         try {

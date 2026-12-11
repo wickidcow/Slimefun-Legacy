@@ -27,6 +27,8 @@ import org.bukkit.event.EventException;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 
 /**
@@ -239,6 +241,93 @@ final class QuickShopPairProbe {
                 MATCHES,
                 "model",
                 phase.equals("apply") || phase.equals("reopen") ? 2200080 : 0);
+    }
+
+    private static final class Counterparty implements InventoryHolder {
+        private final Inventory inventory = Bukkit.createInventory(this, 27);
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+    }
+
+    private static int matchingAmount(ItemStack[] contents) {
+        return MATCHES.stream()
+                .map(index -> contents[index])
+                .filter(stack -> stack != null && !stack.getType().isAir())
+                .mapToInt(ItemStack::getAmount)
+                .sum();
+    }
+
+    /**
+     * Exercise Hikari's inventory transaction after a clean reopen. The detached counterparty
+     * is an inventory, not a connected player. This never executes economy settlement.
+     */
+    Map<String, List<Integer>> transfer() throws Exception {
+        requireIsolation(plugin);
+        boolean selling = (boolean) read("isSelling");
+        require(selling != (boolean) read("isBuying"), "Ambiguous listing direction");
+        var chest = wrapper();
+        var inventory = new Counterparty().getInventory();
+        if (!selling) {
+            for (int index = 0; index < stock.length; index++) {
+                if (stock[index] != null) inventory.setItem(index, stock[index].clone());
+            }
+        }
+        var other = Class.forName("com.ghostchu.quickshop.shop.inventory.BukkitInventoryWrapper", true, loader)
+                .getConstructor(Inventory.class)
+                .newInstance(inventory);
+        var initial = selling ? new ItemStack[27] : stock;
+        require(encoded(inventory.getContents()).equals(encoded(initial)), "Wrong counterparty stock");
+        int shopBefore = matchingAmount(verifyContents(stock));
+        int otherBefore = matchingAmount(inventory.getContents());
+
+        // Cross both matching stacks, skipping the same-material ID and PDC-type controls.
+        int amount = stock[0].getAmount() + 1;
+        var outgoing = stock.clone();
+        outgoing[0] = null;
+        outgoing[18] = stock[18].clone();
+        outgoing[18].setAmount(stock[18].getAmount() - 1);
+        var incoming = initial.clone();
+        incoming[0] = sale.clone();
+        incoming[0].setAmount(amount + (selling ? 0 : stock[0].getAmount()));
+
+        var from = selling ? chest : other;
+        var to = selling ? other : chest;
+        var api = api("shop.InventoryTransaction");
+        var transaction = Class.forName("com.ghostchu.quickshop.shop.SimpleInventoryTransaction", true, loader)
+                .getConstructor(inventoryApi, inventoryApi, ItemStack.class, int.class)
+                .newInstance(from, to, ((ItemStack) read("getItem")).clone(), amount);
+        require(
+                api.getMethod("getFrom").invoke(transaction) == from
+                        && api.getMethod("getTo").invoke(transaction) == to
+                        && (int) api.getMethod("getAmount").invoke(transaction) == amount
+                        && encode(sale).equals(encode((ItemStack) api.getMethod("getItem").invoke(transaction))),
+                "Hikari redirected the inventory transaction");
+        require((boolean) api.getMethod("failSafeCommit").invoke(transaction), "Hikari rejected the inventory transfer");
+        int shopAfter;
+        int otherAfter;
+        try {
+            shopAfter = matchingAmount(verifyContents(selling ? outgoing : incoming));
+            var observed = inventory.getContents();
+            require(encoded(observed).equals(encoded(selling ? incoming : outgoing)), "Counterparty transfer mismatch");
+            otherAfter = matchingAmount(observed);
+            require(
+                    shopAfter - shopBefore == (selling ? -amount : amount)
+                            && shopBefore + otherBefore == shopAfter + otherAfter,
+                    "Hikari inventory transfer lost or duplicated items");
+            verifySale(sale);
+        } finally {
+            api.getMethod("rollback", boolean.class).invoke(transaction, true);
+        }
+        var restored = verifyContents(stock);
+        var returned = inventory.getContents();
+        require(encoded(returned).equals(encoded(initial)), "Counterparty rollback changed stock");
+        verifySale(sale);
+        return Map.of(
+                "shop", List.of(shopBefore, shopAfter, matchingAmount(restored)),
+                "counterparty", List.of(otherBefore, otherAfter, matchingAmount(returned)));
     }
 
     /** One real cancellable MAIN event must reject the template before any stock write. */

@@ -28,6 +28,9 @@ class TestQuickShopStockAdmission {
     @Test
     void noSharedOrUnqualifiedLookupAndNoFallbackAfterFailure() {
         AtomicInteger lookups = new AtomicInteger();
+        assertEquals(
+                QuickShopStockAdmission.Decision.UNRESOLVED,
+                QuickShopStockAdmission.decide(false, false, true, false, () -> lookups.incrementAndGet() != 0));
         assertEquals(QuickShopStockAdmission.Decision.UNRESOLVED,
                 QuickShopStockAdmission.decide(false, true, true, true,
                         () -> lookups.incrementAndGet() != 0));

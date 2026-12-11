@@ -354,9 +354,13 @@ class QuickShopPairTest(unittest.TestCase):
         for phase in self.phases:
             self.write(phase, self.snapshot(phase))
 
-    def snapshot(self, phase):
+    def snapshot(self, phase, side="SELLING"):
         data = QuickShopSnapshotTest.snapshot(phase)
-        data.update(sql_type=0, loaded_type=0, owner_offline=True)
+        listing = 1 if side == "BUYING" else 0
+        data.update(sql_type=listing, loaded_type=listing, owner_offline=True)
+        if phase in ("before", "reopen", "restored"):
+            data["transfer"] = ({"shop": [28, 4, 28], "counterparty": [0, 24, 0]} if side == "SELLING" else
+                                {"shop": [28, 52, 28], "counterparty": [28, 4, 28]})
         changed = phase in ("apply", "reopen")
         data["pair"] = {
             "matching_slots": [0, 18], "model": 2200080 if changed else 0,
@@ -389,7 +393,7 @@ class QuickShopPairTest(unittest.TestCase):
 
     def test_reopened_buying_listing_cannot_be_replaced_by_a_selling_row(self):
         for phase in self.phases:
-            self.write(phase, self.snapshot(phase) | {"sql_type": 1, "loaded_type": 1})
+            self.write(phase, self.snapshot(phase, "BUYING"))
             partial = {k: self.captured[k] for k in self.phases[:self.phases.index(phase) + 1]}
             require_quickshop_pair(self.proof, partial, through=phase, side="BUYING")
         for phase in self.phases:
@@ -402,6 +406,35 @@ class QuickShopPairTest(unittest.TestCase):
                 self.write(phase, valid)
         with self.assertRaises(ValueError):
             read_quickshop_snapshot(self.proof, "reopen", paired=True, side="OTHER")
+
+    def test_transfer_requires_both_exact_deltas_and_restoration_at_each_reopen(self):
+        for side, other in (("SELLING", "BUYING"), ("BUYING", "SELLING")):
+            for phase in self.phases:
+                valid = self.snapshot(phase, side)
+                failures = []
+                if "transfer" in valid:
+                    failures.extend((None, self.snapshot(phase, other)["transfer"]))
+                    for key, counts in valid["transfer"].items():
+                        for index, value in enumerate(counts):
+                            for wrong in (value + 1, float(value)):
+                                changed = counts.copy()
+                                changed[index] = wrong
+                                failures.append(valid["transfer"] | {key: changed})
+                    if side == "SELLING":
+                        failures.append(valid["transfer"] | {"counterparty": [False, 24, 0]})
+                else:
+                    failures.append(self.snapshot("before", side)["transfer"])
+                for wrong in failures:
+                    data = valid.copy()
+                    if wrong is None:
+                        data.pop("transfer")
+                    else:
+                        data["transfer"] = wrong
+                    self.write(phase, data)
+                    with self.subTest(phase=phase, side=side, wrong=wrong), self.assertRaises(RuntimeError):
+                        read_quickshop_snapshot(self.proof, phase, paired=True, side=side)
+                self.write(phase, valid)
+            require_quickshop_pair(self.proof, self.captured, side=side)
 
     def test_missing_or_changed_before_image_stops_transition(self):
         for contents in (None, b"", b"other", b"x" * 131073):
