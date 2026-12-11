@@ -8,6 +8,7 @@ import re
 LAYERS = ('', 'sfl_26_1_plus/', 'sfl_26_2_plus/')
 RESOURCE = re.compile(r'(infinityexpansion2?):([a-z0-9_./-]+)')
 SELECTOR = re.compile(r'assets/minecraft/items/[^/]+\.json')
+MODEL_FILE = re.compile(r'(?:[^/]+/)*assets/[^/]+/models/.+\.json')
 
 
 def require(ok, message):
@@ -47,6 +48,18 @@ def local_path(resource, kind, suffix):
     return f'assets/{namespace}/{kind}/{name}{suffix}'
 
 
+def verify_gui_light(java):
+    """Reject misplaced GUI light metadata in every packaged Java model."""
+    for name in java.namelist():
+        if not MODEL_FILE.fullmatch(name):
+            continue
+        data = unique_json(java.read(name))
+        if isinstance(data, dict):
+            textures = data.get('textures')
+            require(not isinstance(textures, dict) or 'gui_light' not in textures,
+                    'GUI light nested inside textures: ' + name)
+
+
 def verify_targets(java):
     """Resolve IE2 selector model/base references and their IE2 parents/textures.
 
@@ -55,6 +68,7 @@ def verify_targets(java):
     """
     names = java.namelist()
     require(len(names) == len(set(names)), 'Duplicate Java archive member')
+    verify_gui_light(java)
     effective = {}
     for layer in LAYERS:
         for name in names:
