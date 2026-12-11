@@ -189,8 +189,10 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, p
                 or (control["control_sha256"] != slots[0]["sha256"]) != active
                 or control["control_before_images"] != int(active)
                 or (control["managed_deferrals"] > 0) != (phase != "prepare")
-                or (phase == "preview" and not control["steel_candidates"])
-                or (phase != "active" and control["repairs"])):
+                # Only the ordinary control chest is eligible. The checkpoint retains
+                # the preview report, and the one-time restart sweep repairs it once.
+                or control["steel_candidates"] != int(phase in ("preview", "checkpoint", "active"))
+                or control["repairs"] != int(phase == "active")):
             raise RuntimeError("Invalid QuickShop numeric control for " + phase)
     if paired:
         pair = data["pair"]

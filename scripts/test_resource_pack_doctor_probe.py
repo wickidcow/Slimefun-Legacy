@@ -265,6 +265,24 @@ class QuickShopNumericTest(unittest.TestCase):
                 require_quickshop_numeric(self.proof, self.captured)
             self.write(phase, self.snapshot(phase))
 
+    def test_one_plain_control_explains_every_candidate_and_repair_on_both_sides(self):
+        for side, shop_type in (("SELLING", 0), ("BUYING", 1)):
+            for phase in self.phases:
+                expected = self.snapshot(phase)
+                expected.update(loaded_type=shop_type, sql_type=shop_type)
+                self.write(phase, expected)
+                self.assertEqual(expected, read_quickshop_snapshot(self.proof, phase, numeric=True, side=side))
+                for field in ("steel_candidates", "repairs"):
+                    for count in (0, 1, 2):
+                        if count == expected["numeric"][field]:
+                            continue
+                        changed = self.snapshot(phase)
+                        changed.update(loaded_type=shop_type, sql_type=shop_type)
+                        changed["numeric"][field] = count
+                        self.write(phase, changed)
+                        with self.subTest(side=side, phase=phase, field=field, count=count), self.assertRaises(RuntimeError):
+                            read_quickshop_snapshot(self.proof, phase, numeric=True, side=side)
+
     def test_each_sweep_must_keep_original_identity_and_every_item_byte(self):
         for phase in self.phases[1:]:
             for mode in ("sql", "stock"):
