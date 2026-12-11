@@ -1248,8 +1248,17 @@ public final class ResourcePackDoctorService {
                 && drawerOwner == pass.drawers.registration;
     }
 
-    /** Prepare one detached database template on the owning server thread. No SQL, cache or ledger writes. */
+    /** Compatibility entry point: only a verified replacement is returned. */
     public ItemStack prepareNetworksDrawerTemplate(NetworksDrawerGrant grant, ItemStack before) {
+        return classifyNetworksDrawerTemplate(grant, before).replacement();
+    }
+
+    /**
+     * Classify one detached template on the owning server thread. No SQL, cache or ledger writes.
+     * Recheck the same live grant after preparation; results cannot outlive authorization.
+     * A preserved conflict is not proof of matcher compatibility or full migration.
+     */
+    public NetworksDrawerPreparation classifyNetworksDrawerTemplate(NetworksDrawerGrant grant, ItemStack before) {
         var pass = activePass.get();
         if (grant == null
                 || pass == null
@@ -1257,38 +1266,60 @@ public final class ResourcePackDoctorService {
                 || grant != pass.drawers.grant
                 || !grant.getAsBoolean()
                 || !NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())) {
-            return null;
+            return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.UNAUTHORIZED);
         }
-        ItemStack candidate = drawerCandidate(pass.drawers.plan, before);
-        return grant.getAsBoolean() ? candidate : null;
+        var result = classifyDrawerTemplate(pass.drawers.plan, before);
+        return grant.getAsBoolean() && currentDrawerOwner(pass)
+                        && NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())
+                ? result
+                : NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.UNAUTHORIZED);
     }
 
     static ItemStack drawerCandidate(NumericPackRefreshPlan plan, ItemStack before) {
-        if (isEmptySlot(before)
-                || before.getAmount() <= 0
-                || !before.hasItemMeta()
-                || before.getItemMeta() instanceof org.bukkit.inventory.meta.BlockStateMeta
-                || before.getItemMeta() instanceof org.bukkit.inventory.meta.BundleMeta) return null;
-        String id = Slimefun.getItemDataService().getItemData(before).orElse(null);
-        if (id == null) return null;
-        var definition = SlimefunItem.getById(id);
-        if (definition == null || definition.getState() != ItemState.ENABLED || !id.equals(definition.getId())) {
-            return null;
+        return classifyDrawerTemplate(plan, before).replacement();
+    }
+
+    static NetworksDrawerPreparation classifyDrawerTemplate(NumericPackRefreshPlan plan, ItemStack before) {
+        try {
+            if (isEmptySlot(before) || before.getAmount() <= 0) {
+                return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.DEFERRED);
+            }
+            var meta = before.getItemMeta();
+            if (meta instanceof org.bukkit.inventory.meta.BlockStateMeta
+                    || meta instanceof org.bukkit.inventory.meta.BundleMeta) {
+                return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.DEFERRED);
+            }
+            String id = Slimefun.getItemDataService().getItemData(before).orElse(null);
+            if (id == null) {
+                // Only absence of all PDC can establish a non-target here. Malformed IDs,
+                // guide identities and unknown private owner keys must remain deferred.
+                return NetworksDrawerPreparation.withoutReplacement(
+                        meta != null && meta.getPersistentDataContainer().isEmpty()
+                                ? NetworksDrawerPreparation.Disposition.NOT_TARGET
+                                : NetworksDrawerPreparation.Disposition.DEFERRED);
+            }
+            var definition = SlimefunItem.getById(id);
+            if (definition == null || definition.getState() != ItemState.ENABLED || !id.equals(definition.getId())) {
+                return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.DEFERRED);
+            }
+            if (!before.hasItemMeta()) {
+                return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.DEFERRED);
+            }
+            ItemStack after = before.clone();
+            if (before == after || !ResourcePackModelExecutor.sameNumericSlot(before, after)) {
+                return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.FAILED);
+            }
+            var report = new ItemDoctorReport(true);
+            var models = new ItemModelEnableExecutor(true, plan);
+            boolean changed = models.inspectItem(after, report);
+            boolean unchanged = ResourcePackModelExecutor.sameNumericSlot(before, after);
+            boolean verified = changed && !unchanged && sameExceptFirstModel(before, after);
+            var disposition = NetworksDrawerPreparation.classifyInspection(report, changed, unchanged, verified);
+            return new NetworksDrawerPreparation(
+                    disposition, disposition == NetworksDrawerPreparation.Disposition.REPLACEMENT ? after : null);
+        } catch (RuntimeException | LinkageError failure) {
+            return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.FAILED);
         }
-        ItemStack after = before.clone();
-        if (before == after || !ResourcePackModelExecutor.sameNumericSlot(before, after)) return null;
-        var report = new ItemDoctorReport(true);
-        var models = new ItemModelEnableExecutor(true, plan);
-        if (!models.inspectItem(after, report)
-                || report.getItemModelRepairs() != 1
-                || report.getFailures() != 0
-                || report.getItemModelReadinessDeferrals() != 0
-                || report.getItemModelConflicts() != 0
-                || ResourcePackModelExecutor.sameNumericSlot(before, after)
-                || !sameExceptFirstModel(before, after)) {
-            return null;
-        }
-        return after;
     }
 
     private void awaitDrawers(ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion) {

@@ -51,9 +51,18 @@ def operator_guide_problems(raw):
     # Match entire command lines, not mentions embedded in explanatory text.
     commands = []
     for line in lines:
-        match = re.fullmatch(r"\s*/sf doctor (?:rp|resource-pack) ([a-z ]+)\s*", line)
+        match = re.fullmatch(r"/sf\s+doctor\s+(?:rp|resource-pack)(?:\s+(.*))?", line.strip(), re.IGNORECASE)
         if match:
-            commands.append(match.group(1).strip())
+            command = " ".join((match.group(1) or "").split()).casefold()
+            if command not in COMMANDS:
+                problems.append("Unexpected resource-pack command: " + line.strip())
+            else:
+                commands.append(command)
+    # Each alternative has one confirmation example. In particular, a second
+    # live confirmation after off would silently leave the upgrade window open.
+    for command in COMMANDS:
+        if command.endswith(" confirm") and commands.count(command) > 1:
+            problems.append("Duplicate operator confirmation: " + command)
     for command in COMMANDS:
         if command not in commands:
             problems.append("Missing operator command: " + command)

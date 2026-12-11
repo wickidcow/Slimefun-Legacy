@@ -250,9 +250,11 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                         && (Float.compare(first, (float) genericModel) == 0 || refresh.replaceable(MOB_CARD, first));
                 if (refresh == null || (!refresh.replaceable(modelId, first) && !knownGeneric)) {
                     report.itemModelConflictFound(slimefunId);
+                    if (refresh != null) report.numericConflictPreserved();
                     return false;
                 }
             } else {
+                if (refresh != null) report.exactModelMatched();
                 return false;
             }
         }

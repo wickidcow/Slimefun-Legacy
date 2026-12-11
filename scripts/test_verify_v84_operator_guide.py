@@ -137,6 +137,19 @@ class GuideTests(unittest.TestCase):
             with self.subTest(text=text[-100:]):
                 self.assertIn('Operator guide still lacks final release qualification status', self.problems(text))
 
+    def test_duplicate_confirmations_are_refused_across_aliases(self):
+        for command in ('sync confirm', 'refresh confirm', 'uninstall confirm', 'live confirm'):
+            with self.subTest(command=command):
+                raw = GUIDE + '/SF  DOCTOR resource-pack ' + command.upper() + '\n'
+                self.assertIn('Duplicate operator confirmation: ' + command, self.problems(raw))
+
+    def test_unreviewed_resource_pack_command_examples_are_refused(self):
+        for command in ('install confirm', 'clear confirm', 'refresh confirm extra', '', 'live confirm # now'):
+            with self.subTest(command=command):
+                line = ('/sf doctor rp ' + command).strip()
+                self.assertIn('Unexpected resource-pack command: ' + line, self.problems(GUIDE + line + '\n'))
+        self.assertEqual([], self.problems(GUIDE + 'Do not use /sf doctor rp install confirm here.\n'))
+
     def test_invalid_encoding(self):
         self.assertEqual(['Operator guide is not UTF-8'], operator_guide_problems(b'\xff'))
 

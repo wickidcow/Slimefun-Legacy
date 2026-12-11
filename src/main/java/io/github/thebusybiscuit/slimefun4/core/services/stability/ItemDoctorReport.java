@@ -43,6 +43,8 @@ public final class ItemDoctorReport {
     private final AtomicLong itemModelCandidates = new AtomicLong();
     private final AtomicLong itemModelRepairs = new AtomicLong();
     private final AtomicLong itemModelConflicts = new AtomicLong();
+    private final AtomicLong exactModelMatches = new AtomicLong();
+    private final AtomicLong preservedNumericConflicts = new AtomicLong();
     private final AtomicLong itemModelManagedOwnerDeferrals = new AtomicLong();
     private final AtomicLong itemModelUnresolvedOwnerDeferrals = new AtomicLong();
     private final AtomicLong itemModelReadinessDeferrals = new AtomicLong();
@@ -553,6 +555,22 @@ public final class ItemDoctorReport {
             LegacyItemSchemaValidation.Status status,
             String detail) {}
 
+    void exactModelMatched() {
+        exactModelMatches.incrementAndGet();
+    }
+
+    long exactModelMatches() {
+        return exactModelMatches.get();
+    }
+
+    void numericConflictPreserved() {
+        preservedNumericConflicts.incrementAndGet();
+    }
+
+    long preservedNumericConflicts() {
+        return preservedNumericConflicts.get();
+    }
+
     void recordVerifiedItemModelRepairs(long models, long stacks) {
         if (models < 0L || stacks < 0L) {
             throw new IllegalArgumentException("Negative verified repair counts");
@@ -567,6 +585,8 @@ public final class ItemDoctorReport {
         this.slimefunStacks.addAndGet(staged.getSlimefunStacks());
         this.itemModelCandidates.addAndGet(staged.getItemModelCandidates());
         this.itemModelConflicts.addAndGet(staged.getItemModelConflicts());
+        this.exactModelMatches.addAndGet(staged.exactModelMatches());
+        this.preservedNumericConflicts.addAndGet(staged.preservedNumericConflicts());
         this.itemModelManagedOwnerDeferrals.addAndGet(staged.getItemModelManagedOwnerDeferrals());
         this.itemModelUnresolvedOwnerDeferrals.addAndGet(staged.getItemModelUnresolvedOwnerDeferrals());
         this.itemModelReadinessDeferrals.addAndGet(staged.getItemModelReadinessDeferrals());
