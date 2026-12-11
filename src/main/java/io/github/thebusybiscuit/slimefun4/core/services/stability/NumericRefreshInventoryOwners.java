@@ -163,10 +163,11 @@ final class NumericRefreshInventoryOwners {
 
             Location location = inventory.getLocation();
             if (location != null) {
-                if (!ownsLoadedLocation(location)) {
-                    return report(Decision.UNRESOLVED, report);
-                }
-                return checkBlock(inventory, location, false, report);
+                // A location supplied by a third-party view is not a proof of
+                // physical ownership. Require the same live backing/loot and
+                // region checks as a scheduled physical slice. Combined chest
+                // views defer; the physical sweep can visit each owned half.
+                return allowsPhysicalSlice(inventory, location, report);
             }
             // A locationless third-party GUI or holderless inventory is not
             // proof of durable storage ownership. Do not publish numeric changes

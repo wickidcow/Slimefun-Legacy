@@ -24,6 +24,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.logging.Level;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -528,10 +529,11 @@ public final class ResourcePackDoctorService {
             SlimefunItem owner = SlimefunItem.getById(data.getSfId());
             var menu = data.getBlockMenu();
             if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
-                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName()) || menu == null
+                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName()) || menu == null || menu.locked()
                     || menu.toInventory().getSize() <= IE2_TEXTURE_SLOTS[2]) {
                 return null;
             }
+            String voidExcess = data.getData("void_excess");
             // Match the actual menu slots, not merely the caller's encoded copy.
             for (int i = 0; i < before.length; i++) {
                 if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
@@ -586,10 +588,10 @@ public final class ResourcePackDoctorService {
             // Journal writes can be slow. Recheck ownership and every actual
             // slot after journaling; the caller checks again before publication.
             if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
-                    || controller.getBlockDataFromCache(location) != data || data.getBlockMenu() != menu
+                    || controller.getBlockDataFromCache(location) != data
                     || data.isPendingRemove() || !data.isDataLoaded()
                     || controller.isInventoryMutationBlocked(location)
-                    || !Integer.toString(storedAmount).equals(data.getData("stored_amount"))) return null;
+                    || !matchesIe2StorageSettings(data, menu, Integer.toString(storedAmount), voidExcess)) return null;
             for (int i = 0; i < before.length; i++) {
                 if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
             }
@@ -646,11 +648,10 @@ public final class ResourcePackDoctorService {
             if (originals.isEmpty()) return null;
             current.backup().items(originals);
             if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
-                    || controller.getBlockDataFromCache(location) != data || data.getBlockMenu() != menu
-                    || data.isPendingRemove() || !data.isDataLoaded() || menu.locked()
+                    || controller.getBlockDataFromCache(location) != data
+                    || data.isPendingRemove() || !data.isDataLoaded()
                     || controller.isInventoryMutationBlocked(location)
-                    || !"0".equals(data.getData("stored_amount"))
-                    || !Objects.equals(voidExcess, data.getData("void_excess"))) return null;
+                    || !matchesIe2StorageSettings(data, menu, "0", voidExcess)) return null;
             for (int i = 0; i < before.length; i++) {
                 if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
             }
@@ -660,6 +661,20 @@ public final class ResourcePackDoctorService {
                     "IE2 zero-reserve texture preparation preserved its original group.", failure);
             return null;
         }
+    }
+
+    /**
+     * A journaled IE2 group must still belong to the same unlocked menu and ledger settings.
+     * A matching amount alone does not prove the owner's void policy remained unchanged.
+     */
+    static boolean matchesIe2StorageSettings(
+            SlimefunBlockData data, BlockMenu menu, String storedAmount, String voidExcess) {
+        return data != null
+                && menu != null
+                && data.getBlockMenu() == menu
+                && !menu.locked()
+                && storedAmount.equals(data.getData("stored_amount"))
+                && Objects.equals(voidExcess, data.getData("void_excess"));
     }
 
     /** Prepare detached slots; the public wrapper must establish owner and zero-ledger authority first. */

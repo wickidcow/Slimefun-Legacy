@@ -10,13 +10,13 @@
     },
     "models": {
       "name": "SlimefunRP-item-models-yml.zip",
-      "size": 22974,
-      "sha256": "c259234703a611cdb97eafcaac1a0062090be4365eb22df0c8318c8106f1ba77"
+      "size": 21364,
+      "sha256": "d6b7d921ad42a03990b7a1adfe09ca248e43a0505388b32c02b7178b52af1d84"
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
       "size": 2462840,
-      "sha256": "174f29fa11855ff425c84409601aa4e92b8e1f3fa007270d7cb3d18e5e4648cf"
+      "sha256": "7dd4ceb0c69969fa59618871050a23a7dd55d2972e462d1b82bd4bab288405ff"
     }
   },
   "model_map_sha256": "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f",
@@ -29,5 +29,5 @@
   "official_source": null,
   "review_evidence": {},
   "geyser_member_review": null,
-  "notes": "Staging proposal only: corrected Oscillator Frame Java model (gui_light at top level), matching map checksum comment, updated sync versus refresh and temporary live repair guidance, synchronized Geyser provenance. All 2596 numeric assignments and all 29 Geyser runtime payloads unchanged. 2247 assigned IDs have a numeric mapping; the other 349 require separate visual review. Prior static IE2 carrier evidence is not a fresh full verifier run on these bytes. Owner authorizes release when ready; official source IDs, distribution review (including unrelated companions), final archive and client qualification, native safety and protected-stock acceptance remain pending. No publication authorization from this manifest alone."
+  "notes": "Staging proposal only: simplified backup-first manual YAML replacement and sync directions per owner request. Java ZIP, 2596 numeric assignments, exact embedded YAML and all Geyser runtime payloads unchanged; Geyser provenance reflects the new model ZIP. Corrected Oscillator Frame gui_light and IE2 1.0.9 inventory artwork retained. 2247 assigned IDs have a numeric mapping; 349 require visual review. Owner authorizes release when ready, with all Doctor work in v84. Official source IDs, distribution rights, actual client and native qualification, protected stock and private owner transaction evidence remain pending. No publication authorization from this manifest alone."
 }

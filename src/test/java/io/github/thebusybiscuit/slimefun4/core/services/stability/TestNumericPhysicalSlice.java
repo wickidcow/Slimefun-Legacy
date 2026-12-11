@@ -108,6 +108,30 @@ class TestNumericPhysicalSlice {
     }
 
     @Test
+    void locationfulGenericViewMustProveTheCurrentPhysicalBacking() {
+        assertTrue(NumericRefreshInventoryOwners.allowsInventory(inventory, "OPEN", report));
+        verify(block).getState(false);
+        when(chest.getBlockInventory()).thenReturn(mock(Inventory.class));
+        assertFalse(NumericRefreshInventoryOwners.allowsInventory(inventory, "OPEN", report));
+        when(inventory.getHolder(false)).thenReturn(null);
+        assertFalse(NumericRefreshInventoryOwners.allowsInventory(inventory, "OPEN", report));
+        assertEquals(2L, report.getItemModelUnresolvedOwnerDeferrals());
+        verify(inventory, never()).getItem(anyInt());
+        verify(block, never()).getState();
+    }
+
+    @Test
+    void genericCombinedViewDefersWithoutInspectingEitherHalf() {
+        var combined = mock(DoubleChestInventory.class);
+        when(combined.getLocation()).thenReturn(location);
+        assertFalse(NumericRefreshInventoryOwners.allowsInventory(combined, "OPEN", report));
+        assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals());
+        verify(combined, never()).getHolder(false);
+        verify(combined, never()).getItem(anyInt());
+        verifyNoInteractions(block, chest, blocks);
+    }
+
+    @Test
     void regionUnloadAndMovedInventoryAreRejectedBeforeHolderLookup() {
         when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(false);
         assertFalse(allowed());
