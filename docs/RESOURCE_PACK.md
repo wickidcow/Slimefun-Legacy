@@ -5,6 +5,22 @@ Slimefun Legacy supports custom item model IDs independently from resource-pack 
 For the exact native Doctor test matrix, reproduction steps and remaining validation
 limits, see [resource-pack Doctor validation](resource-pack-doctor-validation.md).
 
+## Enable Slimefun textures
+
+> [!IMPORTANT]
+> **Back up your server first.** Include the worlds, player data, plugin files, original `plugins/Slimefun/item-models.yml` and all databases. Test restoration on a disposable copy with separate databases and economy data. A Doctor journal covers affected items only. A full rollback requires the matching worlds, files and databases together.
+
+1. Get the Java pack for your Slimefun version. For v84, the player pack is `SlimefunLegacyRPv2.zip`. Keep the configuration archive `SlimefunRP-item-models-yml.zip` on the server.
+2. Open `plugins/Slimefun/configSFLAddons.yml`. Edit the existing `resource-pack` section. Leave the unrelated top-level `enabled` switch alone.
+
+   | Who sends the pack? | Settings under `resource-pack` |
+   | --- | --- |
+   | Slimefun Legacy | Set `ownership-mode: legacy`, `enabled: true` and `url` to the matching direct Java ZIP. If set, `sha1` must match that exact ZIP. |
+   | ItemsAdder, Oraxen or another pack manager | Set `ownership-mode: external` and `enabled: false`. Merge the matching assets and model definitions into the combined pack, rebuild it and distribute it through that manager. |
+
+3. Restart normally, reconnect and accept the pack. [Check a new item and an existing copy](#do-i-need-to-update-item-modelsyml). Fresh servers and artwork-only updates need no server-wide repair.
+4. If existing stacks need new model numbers, choose [sync](#sync-existing-inventories-with-item-modelsyml-v84-development) or [refresh](#v84-numeric-texture-refresh-pending-release-qualification). Use only one workflow for the v84 numeric pack. Skip older `item-models enable-pack` instructions in saved configuration comments. The `rp install` command is for the separate identity-based pack.
+
 ## Default behavior
 
 Resource-pack delivery is **disabled by default**. Slimefun Legacy does not upload, host, download or force a resource pack unless a server owner explicitly enables the external sender in `plugins/Slimefun/configSFLAddons.yml`. The resource-pack section is independent of the top-level Curiosities/additions `enabled` switch.
@@ -317,6 +333,10 @@ open, pickup, chunk, frame and supported storage callbacks for this server sessi
 pass to finish. This switch does not start a new sweep. Use `/sf doctor rp off` to stop admitting live
 work. A normal restart also turns it off. Existing changes and backups remain. A pass already requested
 can finish independently. Disabling live repair cannot undo a migration.
+
+**Visit a build and a player shop while live repair is on.** Check the items in regular and glow item frames as the area loads. Compare the shop display and listing with its physical stock. QuickShop-managed stock requires a coordinated listing and inventory update. Doctor also leaves stock with uncertain ownership alone. Avoid manually replacing shop items just to clear a counter.
+
+Use the same read-only preview again after checking. If candidates equal repairs on a completed pass, Doctor reports a repair for each candidate it counted. Readiness and ownership deferrals are separate encounters. A single inventory can appear more than once. An updated display alone cannot verify every stored stack.
 
 Numeric sweeps dispatch up to four top-level targets per tick, counting outstanding callbacks and saves
 against the limit. If two scheduled runs are at least 75 ms apart, the sweep reduces its limit to one.
