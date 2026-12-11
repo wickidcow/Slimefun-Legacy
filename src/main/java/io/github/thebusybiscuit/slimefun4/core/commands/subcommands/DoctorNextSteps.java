@@ -24,8 +24,11 @@ final class DoctorNextSteps {
 
         var delivery = new ExternalResourcePackService(Slimefun.instance());
         int packEnableMappings = Slimefun.getItemTextureService().getHostedPackEnableCandidateCount();
-        if (!report.isRepairMode() && !report.hasModelCandidatesToReview() && delivery.isDeliveryEnabled()
-                && !delivery.hasOwnershipContradiction() && packEnableMappings > 0) {
+        if (!report.isRepairMode()
+                && !report.hasModelCandidatesToReview()
+                && delivery.isDeliveryEnabled()
+                && !delivery.hasOwnershipContradiction()
+                && packEnableMappings > 0) {
             send(sender, "&7Optional bundled mappings set to zero: &f" + packEnableMappings);
             send(sender, "&7Keep intentional zeros. Only to adopt the official pack, preview:");
             send(sender, "&6  /sf doctor rp refresh scan");
@@ -88,8 +91,10 @@ final class DoctorNextSteps {
         }
 
         if (report.getItemModelCandidates() > 0) {
-            send(sender, "&7Last traversal | model candidates &f" + report.getItemModelCandidates()
-                    + " &7| repairs &a" + report.getItemModelRepairs());
+            send(
+                    sender,
+                    "&7Last traversal | model candidates &f" + report.getItemModelCandidates() + " &7| repairs &a"
+                            + report.getItemModelRepairs());
             if (report.hasModelCandidatesToReview()) {
                 send(sender, "&7Choose a preview according to the intended change:");
                 send(sender, "&6  /sf doctor rp sync scan &7uses the loaded item-models.yml.");
@@ -140,9 +145,7 @@ final class DoctorNextSteps {
         }
 
         if (report.getItemModelReadinessDeferrals() > 0) {
-            send(
-                    sender,
-                    "&eInventory readiness deferrals (encounters): &f" + report.getItemModelReadinessDeferrals());
+            send(sender, "&eInventory readiness deferrals (encounters): &f" + report.getItemModelReadinessDeferrals());
             send(sender, "&7  " + report.getItemModelReadinessDeferralCounts());
             send(sender, "&8  These targets were protected, not repaired or counted as failures.");
             any = true;
@@ -151,8 +154,10 @@ final class DoctorNextSteps {
         long managed = report.getItemModelManagedOwnerDeferrals();
         long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
         if (managed != 0 || unresolved != 0) {
-            send(sender, "&eModel ownership deferrals (encounters) | managed &f" + managed
-                    + " &e| unresolved &f" + unresolved);
+            send(
+                    sender,
+                    "&eModel ownership deferrals (encounters) | managed &f" + managed + " &e| unresolved &f"
+                            + unresolved);
             send(sender, "&7  Check shop listings and stock together before attempting further changes.");
             any = true;
         }
