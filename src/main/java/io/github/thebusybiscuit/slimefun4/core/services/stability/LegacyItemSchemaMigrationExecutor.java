@@ -4,7 +4,6 @@ import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaCandid
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaMigrator;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaProbe;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -103,7 +102,9 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
         boolean changed = false;
         ItemMeta meta = item.getItemMeta();
         if (meta instanceof BundleMeta bundleMeta && bundleMeta.hasItems()) {
-            List<ItemStack> contents = new ArrayList<>(bundleMeta.getItems());
+            // Some servers expose live child mirrors even from cloned bundle metadata.
+            List<ItemStack> contents =
+                    bundleMeta.getItems().stream().map(ItemStack::clone).toList();
             boolean nestedChanged = false;
             for (ItemStack nested : contents) {
                 nestedChanged |= inspectItem(nested, report, depth);

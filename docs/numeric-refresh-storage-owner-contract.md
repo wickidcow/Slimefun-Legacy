@@ -132,7 +132,12 @@ does not open the addon database or prove migration of existing drawers.
 3. Return promptly from the callback. Prepare bounded batches of detached
    templates on the primary thread with
    `prepareNetworksDrawerTemplate(grant, before)`. A null result supplies
-   no replacement. Preserve the encoded quantity and all metadata except the
+   no replacement. It can mean an unchanged model, an unsupported or
+   protected record, a conflict, or loss of authorization. Check the grant
+   again. Stop on authorization loss. Otherwise leave those bytes untouched
+   and count the result separately as unapproved or deferred. A null result
+   alone never proves that a row was current or migrated. For every proposed
+   replacement, preserve the encoded quantity and all metadata except the
    approved first numeric model. The addon must independently validate the
    candidate, collision checks, exact original bytes and stock totals.
 4. Keep JDBC on a worker. Hold the addon's exclusive database lease throughout.

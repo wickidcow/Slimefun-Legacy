@@ -250,6 +250,30 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void nestedPreparationCannotEditAnExposedChildBeforeBackup() {
+        var exposed = modeled(item(), MODEL);
+        var before = exposed.clone();
+        var outer = Mockito.mock(ItemStack.class);
+        var bundle = Mockito.mock(BundleMeta.class);
+        Mockito.when(outer.getItemMeta()).thenReturn(bundle);
+        Mockito.when(bundle.hasItems()).thenReturn(true);
+        Mockito.when(bundle.getItems()).thenReturn(List.of(exposed));
+        var report = new ItemDoctorReport(true);
+        boolean changed = NestedModelItems.inspect(outer, report, 1, (copy, current, depth) -> {
+            Assertions.assertNotSame(exposed, copy);
+            Assertions.assertEquals(before, copy);
+            copy.setAmount(17);
+            current.failure();
+            return true;
+        });
+        Assertions.assertFalse(changed);
+        Assertions.assertEquals(1L, report.getFailures());
+        Assertions.assertEquals(before, exposed);
+        Mockito.verify(bundle, Mockito.never()).setItems(Mockito.anyList());
+        Mockito.verify(outer, Mockito.never()).setItemMeta(Mockito.any());
+    }
+
+    @Test
     void checkedMappingResetBacksUpLiveValuesAndPreservesCustomMappings() throws IOException {
         this.mappings.setValue(ID, (Object) 2200080);
         this.mappings.setValue("BRONZE_INGOT", (Object) 123456);
@@ -1054,14 +1078,12 @@ class TestResourcePackModelExecutor {
                     return ignore;
                 }
             };
-            Assertions.assertThrows(
-                    IllegalStateException.class,
-                    () -> ItemModelEnableExecutor.publishNumericNestedMeta(rejected, expected));
+            Assertions.assertThrows(IllegalStateException.class, () -> NestedModelItems.publish(rejected, expected));
             Assertions.assertEquals(
                     3,
                     ((BundleMeta) rejected.getItemMeta()).getItems().getFirst().getAmount());
         }
-        ItemModelEnableExecutor.publishNumericNestedMeta(bundle, expected);
+        NestedModelItems.publish(bundle, expected);
         Assertions.assertEquals(
                 5, ((BundleMeta) bundle.getItemMeta()).getItems().getFirst().getAmount());
     }

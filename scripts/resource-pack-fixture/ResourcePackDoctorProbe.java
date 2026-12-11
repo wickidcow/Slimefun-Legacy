@@ -579,6 +579,18 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         near.setItem(0, old);
         save("clean-0", clean);
         save("old-0", old);
+        // A persisted QuickShop marker must still protect stock while the provider is absent.
+        var marked = world.getBlockAt(14, 180, 14);
+        require(marked.getType().isAir(), "Refusing to replace a marked-chest fixture site");
+        marked.setType(Material.CHEST);
+        var stock = (Chest) marked.getState();
+        stock.getPersistentDataContainer()
+                .set(key("quickshop-hikari:chest_shop_owner"), PersistentDataType.STRING, OWNER);
+        require(stock.update(false, false), "Could not persist the synthetic shop marker");
+        var contents = ((Chest) marked.getState()).getBlockInventory();
+        require(contents.isEmpty(), "Unexpected initial managed stock");
+        contents.setItem(0, old.clone());
+        verifyMarkedStock();
         ItemStack external = modeled(clean, List.of(99123F), false);
         near.setItem(1, external);
         save("clean-1", external);
@@ -1230,8 +1242,36 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Native frame before-image was not journaled");
     }
 
+    private void verifyMarkedStock() throws Exception {
+        var state = Bukkit.getWorlds().getFirst().getBlockAt(14, 180, 14).getState();
+        require(state instanceof Chest, "Protected chest disappeared");
+        var chest = (Chest) state;
+        require(
+                OWNER.equals(chest.getPersistentDataContainer()
+                        .get(key("quickshop-hikari:chest_shop_owner"), PersistentDataType.STRING)),
+                "Protected stock lost its marker");
+        var data = (org.bukkit.block.data.type.Chest) chest.getBlockData();
+        require(data.getType() == org.bukkit.block.data.type.Chest.Type.SINGLE, "Protected chest changed shape");
+        var slots = chest.getBlockInventory().getContents();
+        require(slots.length == 27, "Protected chest size changed");
+        // NBT field order can differ across a save and reload. Compare the decoded original
+        // including its quantity, model and private bytes, without re-encoding it as a new reference.
+        ItemStack original = expected("old-0");
+        require(original.equals(slots[0]) && slots[0].getAmount() == 32, "Protected stock changed");
+        var meta = slots[0].getItemMeta();
+        require(meta.getCustomModelDataComponent().getFloats().equals(List.of(MODEL)),
+                "Protected model changed");
+        require(Arrays.equals(new byte[] {0, -1, 42, 127},
+                        meta.getPersistentDataContainer().get(key("itemsadder:opaque"), PersistentDataType.BYTE_ARRAY)),
+                "Protected stock lost private metadata");
+        for (int i = 1; i < slots.length; i++) {
+            require(slots[i] == null || slots[i].getType().isAir(), "Unexpected protected stock at slot " + i);
+        }
+    }
+
     private void verifyPreview() throws Exception {
         idle();
+        verifyMarkedStock();
         require(Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == (int) MODEL, "Scan changed mappings");
         require(expected("old-0").equals(chest(8, 8).getBlockInventory().getItem(0)), "Scan changed a stored stack");
         require(
@@ -1241,6 +1281,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
 
     private void verifyCheckpoint() throws Exception {
         idle();
+        verifyMarkedStock();
         require(
                 Slimefun.getItemDoctorService().getResourcePackDoctor().status().contains("awaiting-restart"),
                 "Missing restart checkpoint");
@@ -1275,14 +1316,37 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         require(
                 backup != null && Files.isRegularFile(backup.resolve("item-models-current.yml")),
                 "Config backup missing");
+        var report = Slimefun.getItemDoctorService().getLastReport();
+        require(report != null, "Install report missing");
+        long deferred = report.getItemModelReadinessDeferralCounts()
+                .getOrDefault("QuickShop managed stock: coordinated sale-template migration required", 0L);
+        require(deferred > 0, "Install did not defer protected shop stock");
+        String block = "block:" + Bukkit.getWorlds().getFirst().getUID() + ":";
         boolean oldStackBackedUp = false;
+        boolean bundleBackedUp = false;
+        boolean shulkerBackedUp = false;
         for (String line : Files.readAllLines(backup.resolve("items.tsv"))) {
-            String[] fields = line.split("\t");
+            String[] fields = line.split("\t", -1);
+            require(fields.length == 3 && "B".equals(fields[1]), "Malformed install journal");
+            String id = new String(Base64.getDecoder().decode(fields[0]), java.nio.charset.StandardCharsets.UTF_8);
+            require(!id.startsWith(block + "14:180:14:"), "Protected stock entered the install journal");
             ItemStack original =
                     DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2]));
             require(original != null, "Unreadable item journal entry");
-            oldStackBackedUp |= expected("old-0").equals(original);
+            oldStackBackedUp |= id.equals(block + "8:80:8:0") && expected("old-0").equals(original);
+            if (id.equals(block + "8:80:8:3")) {
+                var children = ((BundleMeta) original.getItemMeta()).getItems();
+                require(children.size() == 1 && expected("old-0").equals(children.getFirst()),
+                        "Bundle journal lost the original model or child quantity");
+                bundleBackedUp = true;
+            } else if (id.equals(block + "8:80:8:4")) {
+                var container = (Container) ((BlockStateMeta) original.getItemMeta()).getBlockState();
+                require(expected("old-0").equals(container.getSnapshotInventory().getItem(0)),
+                        "Shulker journal lost the original model or child quantity");
+                shulkerBackedUp = true;
+            }
         }
+        require(bundleBackedUp && shulkerBackedUp, "Missing nested before-image journal");
         require(oldStackBackedUp, "Original native model component missing from before-image journal");
         List<String> rows = Files.readAllLines(backup.resolve("rows.tsv"));
         require(rows.size() >= 3, "Unloaded database before-images missing");
@@ -1295,6 +1359,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     }
 
     private void verifyContents() throws Exception {
+        verifyMarkedStock();
         if (Files.exists(getDataFolder().toPath().resolve("menus-prepare.pass"))) {
             verifyMachine(10, 8);
             verifyVirtualMenu();
@@ -2510,7 +2575,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
 
     void pass(String phase) throws Exception {
         String proof = "RESOURCE_PACK_DOCTOR_PROBE_PASS " + phase + " | " + Bukkit.getVersion();
-        Files.writeString(getDataFolder().toPath().resolve(phase + ".pass"), proof + '\n');
+        NativePhaseProof.publish(getDataFolder().toPath().resolve(phase + ".pass"), proof);
         getLogger().info(proof);
     }
 

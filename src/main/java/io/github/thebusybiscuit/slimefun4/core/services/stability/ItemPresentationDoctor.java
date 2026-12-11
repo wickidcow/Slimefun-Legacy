@@ -478,7 +478,9 @@ public final class ItemPresentationDoctor {
         ItemMeta meta = item.getItemMeta();
         boolean changed = false;
         if (meta instanceof BundleMeta bundleMeta && bundleMeta.hasItems()) {
-            List<ItemStack> contents = new ArrayList<>(bundleMeta.getItems());
+            // Some servers expose live child mirrors even from cloned bundle metadata.
+            List<ItemStack> contents =
+                    bundleMeta.getItems().stream().map(ItemStack::clone).toList();
             for (ItemStack nested : contents) {
                 changed |= inspectItem(nested, repair, report, depth);
             }

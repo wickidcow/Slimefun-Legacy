@@ -54,6 +54,14 @@ class IdentityProbeRunnerTest(unittest.TestCase):
         self.assertEqual([f"IDENTITY_RUNNER_TEST_PASS {case}"], result.stdout.splitlines())
         self.assertEqual("", result.stderr)
 
+    def test_native_phase_publication(self):
+        harness = HARNESS.with_name("NativePhaseProofTest.java")
+        subprocess.run([self.javac, "--release", "21", "-d", str(self.classes),
+                        str(FIXTURE / "NativePhaseProof.java"), str(harness)], check=True, timeout=60)
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([self.java, "-cp", str(self.classes),
+                            "io.github.wickidcow.validation.NativePhaseProofTest", folder], check=True, timeout=30)
+
     def test_timing_artifact(self):
         target = Path(self.temporary.name) / "identity-timings.json"
         self.run_case("timing_artifact", target)
