@@ -827,17 +827,20 @@ final class DoctorGuideMenu {
             if (!requireRecoveryAccess(clickedPlayer)) return false;
             var service = Slimefun.getItemDoctorService();
             var pack = service.getResourcePackDoctor();
-            if (action.canConfirm(
-                    backup,
-                    pack.backupPath(),
-                    pack.isSweepActive() || service.isServerRunActive(),
-                    pack.isLiveUpgradeReady(),
-                    pack.isNumericStorageRefreshActive())) {
-                runCommand(clickedPlayer, action.command);
-            } else {
-                clickedPlayer.sendMessage(Component.text(
-                        "Doctor state changed. Review status before confirming again.", NamedTextColor.YELLOW));
-                runCommand(clickedPlayer, "slimefun doctor rp status");
+            // Keep the displayed checkpoint valid through synchronous command dispatch.
+            synchronized (pack) {
+                if (action.canConfirm(
+                        backup,
+                        pack.backupPath(),
+                        pack.isSweepActive() || service.isServerRunActive(),
+                        pack.isLiveUpgradeReady(),
+                        pack.isNumericStorageRefreshActive())) {
+                    runCommand(clickedPlayer, action.command);
+                } else {
+                    clickedPlayer.sendMessage(Component.text(
+                            "Doctor state changed. Review status before confirming again.", NamedTextColor.YELLOW));
+                    runCommand(clickedPlayer, "slimefun doctor rp status");
+                }
             }
             return false;
         });

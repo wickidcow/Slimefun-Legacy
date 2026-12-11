@@ -193,6 +193,22 @@ require(all(f'"slimefun doctor rp {action}"' in pack_action
         and "runCommand(clickedPlayer, action.command)" in confirmation
         and "Objects.equals(displayedBackup, currentBackup)" in pack_action,
         "Guide texture updates must confirm the saved operation and recheck access and readiness")
+# Check the complete monitor body, so a lock around only the read is insufficient.
+locked_confirmation = ""
+lock_body = confirmation.partition("synchronized (pack) {")[2]
+depth = 1
+for index, character in enumerate(lock_body):
+    if character == "{":
+        depth += 1
+    elif character == "}":
+        depth -= 1
+    if depth == 0:
+        locked_confirmation = lock_body[:index]
+        break
+require("action.canConfirm(" in locked_confirmation
+        and "pack.backupPath()" in locked_confirmation
+        and "runCommand(clickedPlayer, action.command)" in locked_confirmation,
+        "Guide confirmation must hold the pack monitor from checkpoint validation through command dispatch")
 reject("item-models enable-pack" in doctor_menu,
         "Guide numeric upgrades must use RP Doctor so operators can opt into live repair")
 require('"slimefun doctor item-models remove-resourcepack-texture-ids confirm"' in doctor_menu
