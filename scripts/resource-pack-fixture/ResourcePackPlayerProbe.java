@@ -64,7 +64,10 @@ final class ResourcePackPlayerProbe implements Listener {
             player.setInvulnerable(true);
             player.setAllowFlight(true);
             player.setFlying(true);
-            if (!stage.equals("seed")) verifyStoredOutputs(player);
+            if (!stage.equals("seed")) {
+                // Arrival and post-cleanup validate different snapshots of the same connection.
+                verifyStoredOutputs(player, stage.equals("retire") ? "retire" : stage + "-arrival");
+            }
             if (stage.equals("join") || stage.equals("retire")) {
                 verifySavedPlayer(player, false);
             } else if (stage.equals("restart")) {
@@ -96,7 +99,7 @@ final class ResourcePackPlayerProbe implements Listener {
                         verifyBackpackOutputs(player, id, "restart");
                         verifyLoadedBackpack(player, id);
                     }
-                    verifyStoredOutputs(player);
+                    verifyStoredOutputs(player, stage);
                     if (stage.equals("join")) verifyHistoricalRepairRestart(player);
                     if (stage.equals("join") || stage.equals("restart")) {
                         DoctorBatchPlayerProbe.verify(plugin, player, stage.equals("restart"));
@@ -169,7 +172,7 @@ final class ResourcePackPlayerProbe implements Listener {
                     player.getEnderChest().setItem(0, plugin.expected("old-0"));
                     later(player, 40L, () -> {
                         verifySavedPlayer(player, false);
-                        verifyStoredOutputs(player);
+                        verifyStoredOutputs(player, "seed");
                         plugin.pass(action);
                     });
                 }
@@ -1068,7 +1071,7 @@ final class ResourcePackPlayerProbe implements Listener {
         }
     }
 
-    private void verifyStoredOutputs(Player player) throws Exception {
+    private void verifyStoredOutputs(Player player, String phase) throws Exception {
         owned(player);
         var folder = plugin.getDataFolder().toPath();
         ItemStack crafted = player.getEnderChest().getItem(10);
@@ -1085,7 +1088,7 @@ final class ResourcePackPlayerProbe implements Listener {
         var stacks = Arrays.stream(merge.getContents()).filter(item -> item != null && !item.getType().isAir()).toList();
         require(stacks.size() == 1 && stacks.getFirst().getAmount() == 16, "Stored outputs lost or duplicated on merge");
         require(Arrays.deepEquals(before, inventoryBytes(player.getEnderChest())), "Storage inspection mutated ender chest");
-        plugin.pass("player-identity-ender-" + stage);
+        plugin.pass("player-identity-ender-" + phase);
     }
 
     private String inventorySummary(org.bukkit.inventory.Inventory inventory) {
@@ -1157,7 +1160,7 @@ final class ResourcePackPlayerProbe implements Listener {
         var profiles = Slimefun.getDatabaseManager().getProfileDataController();
         backpack = profiles.createBackpack(player, "Connected Doctor fixture", 77, 9);
         backpack.getInventory().setItem(0, plugin.expected("old-0"));
-        verifyStoredOutputs(player);
+        verifyStoredOutputs(player, "before-backpack");
         backpack.getInventory().setItem(1, player.getEnderChest().getItem(10).clone());
         backpack.getInventory().setItem(2, player.getEnderChest().getItem(11).clone());
         profiles.saveBackpackInventoryAsync(backpack).get(10, TimeUnit.SECONDS);
