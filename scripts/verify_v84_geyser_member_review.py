@@ -50,21 +50,50 @@ def inventory(raw, primary):
     return {'schema': 1, 'archive_sha256': digest(raw), 'primary': primary, 'members': members}
 
 
-def verify_review(actual, receipt):
+def valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
+
+
+def preflight_review(receipt, archive_sha256, primary, primary_sha256):
+    """Reject incomplete committed reviews before builds/downloads; not a byte census."""
     require(isinstance(receipt, dict) and type(receipt.get('schema')) is int
             and receipt['schema'] == 1, 'Missing or invalid Geyser member review')
-    require(receipt.get('archive_sha256') == actual['archive_sha256']
-            and receipt.get('primary') == actual['primary'], 'Geyser review refers to another archive')
+    require(valid_digest(archive_sha256) and receipt.get('archive_sha256') == archive_sha256
+            and receipt.get('primary') == primary, 'Geyser review refers to another archive')
+    require(isinstance(primary, str) and re.fullmatch(
+        r'Geyser-Spigot/packs/SlimefunBedrockRP_\d+\.\d+\.\d+\.mcpack', primary),
+        'Missing or invalid primary pack')
     reviewed = receipt.get('members')
-    require(isinstance(reviewed, dict) and set(reviewed) == set(actual['members']),
-            'Geyser review must cover exactly every packaged file')
-    for name, identity in actual['members'].items():
-        row = reviewed[name]
-        require(isinstance(row, dict) and type(row.get('size')) is int
-                and all(row.get(k) == v for k, v in identity.items()), 'Member identity differs: ' + name)
-        require(identity['role'] != 'unknown', 'Unrecognized distribution member: ' + name)
+    require(isinstance(reviewed, dict) and primary in reviewed,
+            'Geyser review must include the primary pack')
+    seen = set()
+    for name, row in reviewed.items():
+        require(isinstance(name, str) and name and '\\' not in name and ':' not in name
+                and all(p not in ('', '.', '..') for p in name.split('/')),
+                'Unsafe reviewed member: ' + repr(name))
+        require(name.casefold() not in seen, 'Duplicate/case-colliding reviewed member: ' + name)
+        seen.add(name.casefold())
+        expected_role = role(name, primary)
+        require(expected_role != 'unknown', 'Unrecognized distribution member: ' + name)
+        require(isinstance(row, dict) and type(row.get('size')) is int and row['size'] >= 0
+                and valid_digest(row.get('sha256')) and row.get('role') == expected_role,
+                'Member identity differs: ' + name)
         require(row.get('decision') == 'approved-for-general-distribution', 'Unapproved member: ' + name)
         evidence = row.get('evidence')
         require(isinstance(evidence, str) and re.fullmatch(r'https://[^\s/]+/\S+', evidence),
                 'Missing review evidence reference: ' + name)
+    require(valid_digest(primary_sha256) and reviewed[primary]['sha256'] == primary_sha256,
+            'Reviewed primary pack digest differs from pinned mcpack')
+    return len(reviewed)
+
+
+def verify_review(actual, receipt):
+    primary = actual['primary']
+    preflight_review(receipt, actual['archive_sha256'], primary, actual['members'][primary]['sha256'])
+    reviewed = receipt['members']
+    require(set(reviewed) == set(actual['members']),
+            'Geyser review must cover exactly every packaged file')
+    for name, identity in actual['members'].items():
+        require(all(reviewed[name].get(k) == v for k, v in identity.items()),
+                'Member identity differs: ' + name)
     return len(reviewed)

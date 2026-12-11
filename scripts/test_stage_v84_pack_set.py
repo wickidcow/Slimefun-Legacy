@@ -117,6 +117,30 @@ class StagePackSetTests(unittest.TestCase):
                 api.assert_not_called()
                 download.assert_not_called()
 
+    def test_missing_or_stale_member_review_refuses_before_builds_and_downloads(self):
+        primary = "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.9.mcpack"
+        self.manifest["slimefun_mcpack"] = {"path": primary, "sha256": "a" * 64}
+        review = {"schema": 1, "archive_sha256": self.manifest["assets"]["geyser"]["sha256"],
+                  "primary": primary, "members": {
+                      primary: {"sha256": "b" * 64, "size": 1, "role": "primary-pack",
+                                "decision": "approved-for-general-distribution",
+                                "evidence": "https://example.invalid/test"}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / gate.PIN_PATH
+            path.parent.mkdir()
+            for receipt, reason in ((None, "Missing or invalid Geyser member review"),
+                                    (review, "primary pack digest differs")):
+                self.manifest["geyser_member_review"] = receipt
+                path.write_text(json.dumps(self.manifest))
+                with self.subTest(reason=reason), patch.object(gate, "api") as api, patch.object(
+                        gate, "download") as download, patch.object(gate.textures, "qualified_requirements") as texture:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        gate.preflight(root)
+                    api.assert_not_called()
+                    download.assert_not_called()
+                    texture.assert_not_called()
+
     def test_unapproved_source_and_historical_geyser_refused(self):
         for field, value in (("repository", "other/repo"), ("release_tag", "v4.0.3"),
                              ("release_tag", "v4.0.4-rc1"), ("release_id", True),

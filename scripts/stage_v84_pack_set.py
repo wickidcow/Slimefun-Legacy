@@ -87,6 +87,10 @@ def download(source, name, directory):
 def preflight(root: Path):
     manifest = packs.unique_json((root / PIN_PATH).read_bytes())
     source = approved_source(manifest)
+    primary = manifest["slimefun_mcpack"]
+    packs.member_review.preflight_review(manifest.get("geyser_member_review"),
+                                         manifest["assets"]["geyser"]["sha256"],
+                                         primary["path"], primary["sha256"])
     lock = packs.unique_json((root / TEXTURE_PATH).read_bytes())
     # Refuse before any network activity if the older, more detailed texture
     # workstream acceptance is still pending. Never waive either review.
