@@ -623,6 +623,17 @@ class ReleaseDispatchControls(unittest.TestCase):
                         self.assertNotRegex(self.steps[name], r"(?m)^        continue-on-error: true$")
         self.assertIn("scripts/stage_v84_pack_set.py --root . --preflight", self.steps[v84[0]])
         self.assertIn("scripts/stage_v84_pack_set.py --root . --dist dist", self.steps[v84[1]])
+        staging = self.steps[v84[1]]
+        publishing = self.steps["Publish exact validated Java-only core release"]
+        pair = "python3 scripts/verify_v84_staged_receipt.py"
+        for step, files in ((staging, '--core "dist/${OUTPUT_NAME}" --bundle "dist/${CANONICAL_ADDON_BUNDLE}"'),
+                            (publishing, '--core "$JAR" --bundle "$BUNDLE"')):
+            self.assertLess(step.index("scripts/stage_v84_pack_set.py"), step.index(pair))
+            self.assertIn("--runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json", step)
+            self.assertIn('--source "$GITHUB_SHA" ' + files, step)
+        self.assertLess(publishing.index(pair), publishing.index('gh release create "$TAG"'))
+        self.assertLess(self.workflow.index("      - name: " + v84[1]),
+                        self.workflow.index("      - name: Upload raw reproducible JAR artifact"))
         self.assertLess(self.workflow.index("      - name: " + v84[0]),
                         self.workflow.index("      - name: First clean release build"))
         self.assertLess(self.workflow.index("      - name: Require runtime evidence for the exact release files"),

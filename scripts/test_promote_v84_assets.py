@@ -38,6 +38,39 @@ class PromotionTests(unittest.TestCase):
         for name in self.packs:
             self.assertTrue((self.dist / name).samefile(self.stage / name))
 
+    def test_fingerprint_rejects_same_inode_edit_during_hash(self):
+        path = self.stage / self.inputs[0]
+        original = promotion.identity(path)
+        real_digest = promotion.hashlib.file_digest
+
+        def digest_then_edit(stream, algorithm):
+            digest = real_digest(stream, algorithm)
+            with path.open("ab") as writer:
+                writer.write(b"changed during hashing")
+            return digest
+
+        with patch.object(promotion.hashlib, "file_digest", side_effect=digest_then_edit):
+            with self.assertRaisesRegex(ValueError, "changed while hashing"):
+                promotion.fingerprint(path)
+        self.assertEqual(original, promotion.identity(path))
+
+    def test_fingerprint_rejects_same_size_edit_with_restored_mtime(self):
+        path = self.stage / self.inputs[0]
+        before = path.stat()
+        real_digest = promotion.hashlib.file_digest
+
+        def digest_then_edit(stream, algorithm):
+            digest = real_digest(stream, algorithm)
+            path.write_bytes(b"x" * before.st_size)
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return digest
+
+        with patch.object(promotion.hashlib, "file_digest", side_effect=digest_then_edit):
+            with self.assertRaisesRegex(ValueError, "changed while hashing"):
+                promotion.fingerprint(path)
+        self.assertEqual(before.st_mtime_ns, path.stat().st_mtime_ns)
+        self.assertEqual(before.st_size, path.stat().st_size)
+
     def test_second_link_failure_rolls_back(self):
         real_link = os.link
         def link(source, target, **kwargs):

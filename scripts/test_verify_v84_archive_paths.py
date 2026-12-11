@@ -42,6 +42,37 @@ class ArchivePathsTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'Ambiguous portable'):
                         verify_archive_paths(pack)
 
+    def test_canonical_reordering_before_casefold(self):
+        for pair in (('α\u0345\u0301/x', 'α\u0301\u0345/y'),
+                     ('α\u0345\u0301', 'α\u0301\u0345')):
+            for names in (pair, pair[::-1]):
+                with self.subTest(names=names), archive(names) as pack:
+                    with self.assertRaisesRegex(ValueError, 'Ambiguous portable'):
+                        verify_archive_paths(pack)
+        with archive(['α\u0345\u0301/x', 'α\u0345\u0301/y']) as pack:
+            self.assertEqual(2, verify_archive_paths(pack))
+
+    def test_directory_payload_and_conflicting_dos_attributes(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as output:
+            output.writestr('dir/', b'hidden')
+        with zipfile.ZipFile(data) as pack:
+            with self.assertRaisesRegex(ValueError, 'directory has payload'):
+                verify_archive_paths(pack)
+        for name, attrs in (('x', 0x10), ('x', 0x08), ('x/', 0x18)):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 0
+            entry.external_attr = attrs
+            with self.subTest(name=name, attrs=attrs), archive([entry]) as pack:
+                with self.assertRaisesRegex(ValueError, 'Conflicting DOS'):
+                    verify_archive_paths(pack)
+        for name, attrs in (('x', 0x20), ('x/', 0x10), ('x', 0x21)):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 0
+            entry.external_attr = attrs
+            with self.subTest(name=name, attrs=attrs), archive([entry]) as pack:
+                self.assertEqual(1, verify_archive_paths(pack))
+
     def test_duplicate(self):
         with archive(['a', 'a']) as pack:
             with self.assertRaisesRegex(ValueError, 'Duplicate or truncated'):

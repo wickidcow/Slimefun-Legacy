@@ -15,12 +15,24 @@ def identity(path):
     return info.st_dev, info.st_ino
 
 
+def fingerprint_state(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
 def fingerprint(path):
-    before = identity(path)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Not a regular release file: {path.name}")
+    before = fingerprint_state(info)
     with path.open("rb") as stream:
+        if fingerprint_state(os.fstat(stream.fileno())) != before:
+            raise ValueError(f"Release file changed while opening: {path.name}")
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if identity(path) != before:
-        raise ValueError(f"Release file replaced while hashing: {path.name}")
+        if fingerprint_state(os.fstat(stream.fileno())) != before:
+            raise ValueError(f"Release file changed while hashing: {path.name}")
+    if fingerprint_state(path.lstat()) != before:
+        raise ValueError(f"Release file changed while hashing: {path.name}")
     return digest
 
 

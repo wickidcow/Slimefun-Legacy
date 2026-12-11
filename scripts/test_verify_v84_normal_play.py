@@ -19,11 +19,11 @@ def fixture():
                   counters_before=dict(zero), counters_after=dict(zero),
                   repair_files_before_sha256=H, repair_files_after_sha256=H,
                   historical_stack_sha256=dict.fromkeys(gate.PATHS, H),
-                  new_item={'expected_model': 12, 'observed_model': 12, 'crafted_non_op': True,
+                  new_item={'item_id': 'TEST_ITEM', 'expected_model': 12, 'observed_model': 12, 'crafted_non_op': True,
                             'rendered_correctly': True, 'served_pack_sha256': H, 'client_evidence_sha256': E})
     for checkpoint in ('after_restart', 'after_workload'):
         normal[checkpoint] = {'live_repair': False, 'operation_pending': False}
-    return {'schema': 'v84-normal-play-1', 'isolated_clone': True, 'workload_sha256': W,
+    return {'schema': 'v84-normal-play-2', 'isolated_clone': True, 'workload_sha256': W,
             'lanes': {'baseline': base, 'candidate': normal},
             'positive_control': {'separate_isolated_clone': True, 'operator_prompt_confirmed': True,
                                  'core_sha256': C, 'raw_evidence_sha256': E,
@@ -34,13 +34,14 @@ def fixture():
 
 class NormalPlayTest(unittest.TestCase):
     def test_consistent_receipt(self):
-        result = gate.verify(fixture(), C, B, W)
+        result = gate.verify(fixture(), C, B, W, H, 'TEST_ITEM', 12)
         self.assertEqual(result['steady_p95_delta_ns'], 1)
         self.assertEqual(result['timings']['baseline']['steady_p95_ns'], 95)
         self.assertEqual(result['timings']['candidate']['cold_p95_ns'], 900)
 
     def test_refusals(self):
         changes = [
+            (('schema',), 'v84-normal-play-1'),
             (('isolated_clone',), False),
             (('lanes', 'candidate', 'core_sha256'), B),
             (('lanes', 'candidate', 'workload_sha256'), B),
@@ -56,6 +57,8 @@ class NormalPlayTest(unittest.TestCase):
             (('lanes', 'candidate', 'repair_files_after_sha256'), E),
             (('lanes', 'candidate', 'historical_stack_sha256', 'cargo'), E),
             (('lanes', 'candidate', 'historical_stack_sha256'), {'before': H}),
+            (('lanes', 'candidate', 'new_item', 'item_id'), 'WRONG_ITEM'),
+            (('lanes', 'candidate', 'new_item', 'served_pack_sha256'), E),
             (('lanes', 'candidate', 'new_item', 'observed_model'), 13),
             (('lanes', 'candidate', 'new_item', 'rendered_correctly'), False),
             (('lanes', 'candidate', 'output_sha256'), E),
@@ -71,7 +74,35 @@ class NormalPlayTest(unittest.TestCase):
                     cursor = cursor[part]
                 cursor[path[-1]] = value
                 with self.assertRaises(ValueError):
-                    gate.verify(receipt, C, B, W)
+                    gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
+
+    def test_self_consistent_wrong_model_refused(self):
+        receipt = fixture()
+        receipt['lanes']['candidate']['new_item'].update(expected_model=13, observed_model=13)
+        with self.assertRaisesRegex(ValueError, 'independently pinned model'):
+            gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
+
+    def test_bracketed_molten_item_id(self):
+        receipt = fixture()
+        item = receipt['lanes']['candidate']['new_item']
+        item.update(item_id='MOLTEN_[DIAMOND_ORE]', expected_model=2204008, observed_model=2204008)
+        gate.verify(receipt, C, B, W, H, 'MOLTEN_[DIAMOND_ORE]', 2204008)
+        for bad in ('MOLTEN_[]', 'MOLTEN_[IRON', 'MOLTEN_[IRON] '):
+            item['item_id'] = bad
+            with self.subTest(item_id=bad), self.assertRaisesRegex(ValueError, 'Invalid pinned item ID'):
+                gate.verify(receipt, C, B, W, H, bad, 2204008)
+
+    def test_same_core_comparison_refused(self):
+        receipt = fixture()
+        receipt['lanes']['baseline']['core_sha256'] = C
+        with self.assertRaisesRegex(ValueError, 'cores must differ'):
+            gate.verify(receipt, C, C, W, H, 'TEST_ITEM', 12)
+
+    def test_invalid_independent_pins_refused(self):
+        for pins in [('wrong', 'TEST_ITEM', 12), (H, '', 12), (H, 'TEST_ITEM', 0),
+                     (H, 'TEST_ITEM', True), (H, 'TEST_ITEM', 12.0)]:
+            with self.subTest(pins=pins), self.assertRaises(ValueError):
+                gate.verify(fixture(), C, B, W, *pins)
 
     def test_duplicate_json_refusal(self):
         with self.assertRaises(ValueError):

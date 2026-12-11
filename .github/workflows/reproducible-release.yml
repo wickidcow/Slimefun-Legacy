@@ -444,6 +444,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/stage_v84_pack_set.py --root . --dist dist > build/release-verification/v84-pack-set.json
+          python3 scripts/verify_v84_staged_receipt.py \
+            --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
+            --source "$GITHUB_SHA" --core "dist/${OUTPUT_NAME}" --bundle "dist/${CANONICAL_ADDON_BUNDLE}"
 
       - name: Retain reproducible Java 21 and byte-identity verification
         if: always()
@@ -528,6 +531,9 @@ jobs:
           if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
             python3 scripts/stage_v84_pack_set.py --root . --dist dist \
               --verify-receipt build/release-verification/v84-pack-set.json
+            python3 scripts/verify_v84_staged_receipt.py \
+              --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
+              --source "$GITHUB_SHA" --core "$JAR" --bundle "$BUNDLE"
             test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
             gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

@@ -25,6 +25,13 @@ def verify_archive_paths(archive):
                 "Duplicate or truncated ZIP member: " + repr(entry.orig_filename))
         seen.add(name)
         is_dir = entry.is_dir()
+        # A directory must not hide payload bytes, and a DOS directory/volume
+        # label must not masquerade as an ordinary file on another extractor.
+        require(not is_dir or entry.file_size == 0,
+                "ZIP directory has payload: " + repr(name))
+        require(not (entry.external_attr & 0x08)
+                and (is_dir or not (entry.external_attr & 0x10)),
+                "Conflicting DOS ZIP attributes: " + repr(name))
         parts = (name[:-1] if is_dir else name).split('/')
         for part in parts:
             require(part and part not in ('.', '..') and not part.endswith((' ', '.'))
@@ -40,7 +47,9 @@ def verify_archive_paths(archive):
         # even if neither directory has its own central-directory entry.
         for end in range(1, len(parts) + 1):
             path = '/'.join(parts[:end])
-            key = unicodedata.normalize('NFC', path.casefold())
+            # Decompose before folding: folding may turn a combining mark
+            # into a starter and prevent canonical reordering afterwards.
+            key = unicodedata.normalize('NFC', unicodedata.normalize('NFD', path).casefold())
             record = (path, is_dir or end < len(parts))
             prior = prefixes.setdefault(key, record)
             require(prior == record, "Ambiguous portable ZIP path: " + repr(path)

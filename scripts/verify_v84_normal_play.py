@@ -2,6 +2,8 @@
 
 Input is a normalized observation receipt, not a trusted runtime attestation.
 SHA-256 fields identify retained raw evidence for independent inspection.
+The served pack and crafted item/model pins must come from independent review,
+not from the receipt being checked.
 This does not launch a server, instrument it, or authorize a release.
 """
 import argparse
@@ -51,8 +53,12 @@ def counters(before, after):
     return result
 
 
-def verify(receipt, candidate, baseline, workload):
-    require(receipt['schema'] == 'v84-normal-play-1', 'Unexpected receipt schema')
+def verify(receipt, candidate, baseline, workload, served_pack, item_id, model):
+    require(receipt['schema'] == 'v84-normal-play-2', 'Unexpected receipt schema')
+    require(digest(candidate) != digest(baseline), 'Baseline and candidate cores must differ')
+    digest(served_pack)
+    require(isinstance(item_id, str) and re.fullmatch(r'(?:[A-Z0-9_]+|MOLTEN_\[[A-Z0-9_]+\])', item_id), 'Invalid pinned item ID')
+    require(integer(model) > 0, 'Invalid pinned model')
     require(receipt['isolated_clone'] is True, 'Clone isolation not established')
     require(digest(receipt['workload_sha256']) == digest(workload), 'Workload mismatch')
     expected = {'baseline': baseline, 'candidate': candidate}
@@ -84,11 +90,12 @@ def verify(receipt, candidate, baseline, workload):
     require(len({digest(value) for value in historical.values()}) == 1,
             'Historical stack changed during normal play')
     new = normal['new_item']
-    require(integer(new['expected_model']) > 0 and integer(new['observed_model']) == new['expected_model'],
-            'New item has incorrect model')
+    require(new['item_id'] == item_id, 'New item differs from independently pinned item ID')
+    require(integer(new['expected_model']) == model and integer(new['observed_model']) == model,
+            'New item differs from independently pinned model')
     require(new['crafted_non_op'] is True and new['rendered_correctly'] is True,
             'Missing connected-client creation/render evidence')
-    digest(new['served_pack_sha256'])
+    require(digest(new['served_pack_sha256']) == served_pack, 'Served pack differs from independent pin')
     digest(new['client_evidence_sha256'])
     require(digest(normal['output_sha256']) == digest(lanes['baseline']['output_sha256']),
             'Workload output differs from control')
@@ -114,8 +121,12 @@ def main():
     parser.add_argument('--candidate', required=True)
     parser.add_argument('--baseline', required=True)
     parser.add_argument('--workload', required=True)
+    parser.add_argument('--served-pack', required=True, help='Independently verified served pack SHA-256')
+    parser.add_argument('--item-id', required=True, help='Independently selected Slimefun item ID')
+    parser.add_argument('--model', required=True, type=int, help='Effective canonical model for that item')
     args = parser.parse_args()
-    print(json.dumps(verify(unique_json(args.receipt.read_text()), args.candidate, args.baseline, args.workload),
+    print(json.dumps(verify(unique_json(args.receipt.read_text()), args.candidate, args.baseline, args.workload,
+                            args.served_pack, args.item_id, args.model),
                      indent=2, sort_keys=True))
 
 
