@@ -41,7 +41,17 @@ Starting with v4.1.84, **genuinely fresh installations initialize the bundled nu
 
 Resource packs can instead match an item's existing `slimefun:slimefun_item` identity using modern client component predicates. Such a pack does not require model-number adoption or a saved-item conversion. This requires a compatible pack and client; it does not retroactively fix mismatched metadata already on items. The companion pack preview must pass its own client testing before a stable release.
 
-Only when deliberately adopting a pack that requires the bundled numeric model values, use `/sf doctor item-models enable-pack scan` followed by the separate confirmed adoption workflow. That workflow changes metadata and does not cover offline player inventories, unloaded physical containers or arbitrary addon-owned storage. Do not describe a clean reachable scan as a complete world conversion.
+### Do I need to update item-models.yml?
+
+**Only change the file if an enabled model number is missing or differs from the number your pack expects.** Compare a newly crafted Slimefun item with an older copy of the same item using the updated pack.
+
+- **Both look correct.** Keep the file and skip Doctor. Artwork changes with unchanged numbers only require distributing the updated pack.
+- **Only the old copy looks wrong.** Keep the file. For a server-wide repair, [sync existing inventories](#sync-existing-inventories-with-item-modelsyml-v84-development).
+- **The new copy looks wrong too.** Check that the client loaded the intended pack, including any combined ItemsAdder pack. Compare the affected entry in `plugins/Slimefun/item-models.yml` with the pack's assignment. Doctor cannot supply missing artwork.
+
+For the official v84 pack, the matching map is inside `SlimefunRP-item-models-yml.zip`. A custom pack can use different numbers. Back up your file and merge only the assignments you intend to change. Preserve deliberate zeros. Restart normally after editing the YAML, then check a new item again before running a server-wide sync.
+
+If you want Doctor to prepare the official v84 mappings for you, keep the original file and follow [numeric refresh](#v84-numeric-texture-refresh-pending-release-qualification). Refresh can enable zero mappings. Choose this path only when adopting the paired pack.
 
 ## Versioned config safety notes
 
@@ -153,11 +163,13 @@ The official client pack is published separately at:
 
 `https://github.com/wickidcow/SFL_RP_Official/releases/latest/download/SlimefunLegacyRP.zip`
 
-For numeric packs, the client ZIP and the server-side `plugins/Slimefun/item-models.yml` mapping must stay synchronized. Slimefun Legacy bundles the matching non-zero model IDs and seeds them on verified fresh installations, but existing zero mappings are preserved unless the owner explicitly adopts the pack through the guarded `enable-pack` Doctor workflow. Existing non-zero server customizations are preserved. The ID-pack preview described below uses existing item identities with mappings at zero.
+For numeric packs, match the client ZIP to the server’s `plugins/Slimefun/item-models.yml`. Fresh installations receive the bundled IDs. Existing installations keep saved mappings unless you deliberately change them. See [when to update the file](#do-i-need-to-update-item-modelsyml). The separate ID-pack preview below uses existing item identities with mappings at zero.
 
 ## Slimefun Legacy release mirror
 
-Each Slimefun Legacy GitHub release also publishes the pinned stable official pack as a **separate** `SlimefunLegacyRP.zip` asset beside the core JAR and the maintained-addon ZIP. The release workflow never rebuilds or modifies that ZIP: it downloads the exact approved release from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and the presence of resource namespaces, then uploads those exact bytes.
+The v84 release plan pairs the player pack `SlimefunLegacyRPv2.zip` with the server configuration archive `SlimefunRP-item-models-yml.zip`. Existing senders keep the `SlimefunLegacyRP.zip` download name. Give players the Java resource pack. Keep the YAML on the server.
+
+The release workflow downloads the approved pack from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and resource namespaces, then uploads the verified bytes.
 
 The auxiliary resource-pack workflow only verifies and retains the pinned ZIP as a CI artifact. It never uploads to, deletes from, or replaces assets in an already-published Slimefun Legacy release. New versions include the pinned pack during their separately gated, immutable release creation.
 

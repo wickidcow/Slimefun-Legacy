@@ -225,20 +225,26 @@ Always review the dry-run results before confirming a repair. Unknown IDs, malfo
 ---
 ## Texture upgrades in v4.1.84 (development)
 
-**New server** — Install the matching pack if you want custom textures. New supported items receive their model numbers when created. Leave live repair off.
+**Resource-Pack Doctor is optional.** Use it only for a server-wide update to model numbers saved on existing items. Fresh installations assign supported models automatically. If only the artwork changed, distribute the new pack and have players reconnect. Leave live repair off.
 
-**Existing server** — Back up the server and databases first. Keep your current model configuration so Doctor can identify custom values. Test the upgrade on an isolated copy. Changing artwork alone requires no item repair.
+With the matching pack loaded, compare a newly crafted item with an older copy.
 
-| Command | When to use it |
+| What you see | Next step |
 | --- | --- |
-| `/sf doctor rp refresh scan` | Preview eligible changes and review conflicts before maintenance. |
-| `/sf doctor rp refresh confirm` | Prepare the numeric mappings. Stop normally and restart for one repair pass. |
-| `/sf doctor rp status` | Check progress, live repair and the backup location. |
-| `/sf doctor rp resume` | Run another authorized pass after more items become available. |
-| `/sf doctor rp live confirm` | Optionally repair eligible deferred items on join or load for the current session. |
-| `/sf doctor rp off` | Stop new live repairs. Existing changes and backups remain. |
+| Both copies look right | You’re done. |
+| Only old items look wrong | Keep your `item-models.yml`. Use **sync** below. |
+| New items look wrong too | Check the client pack and compare its numbers with `plugins/Slimefun/item-models.yml`. If you change the file, restart normally and check a new item again. |
 
-A restart turns live repair off. Recheck with `refresh scan` and review any deferred storage. A successful pass cannot certify offline inventories or private shop and addon storage. See the [upgrade guide](docs/RESOURCE_PACK.md#v84-numeric-texture-refresh-pending-release-qualification).
+Back up your server and databases and test on a copy. Review the preview before confirming during maintenance. **Choose one path.**
+
+| Goal | Preview | Confirm |
+| --- | --- | --- |
+| Keep the loaded server mappings | `/sf doctor rp sync scan` | `/sf doctor rp sync confirm` starts one pass immediately. |
+| Adopt the official v84 mappings, including eligible zero entries | `/sf doctor rp refresh scan` | `/sf doctor rp refresh confirm` prepares the file. Stop normally and restart for one pass. |
+
+Follow progress with `/sf doctor rp status`. After the pass, `/sf doctor rp live confirm` temporarily catches eligible items as players and chunks return. Use `/sf doctor rp off` or restart to end live repair. Use `/sf doctor rp resume` only to repeat the saved operation with unchanged mappings.
+
+See the [server-owner checklist](docs/RESOURCE_PACK.md#do-i-need-to-update-item-modelsyml) and [coverage limits](docs/RESOURCE_PACK.md#v84-numeric-texture-refresh-pending-release-qualification). Protected shop or addon storage may need separate handling.
 
 Automatic English name and lore repair is separate. Its four event options default to off in new configurations. Upgrades preserve saved options.
 
