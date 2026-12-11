@@ -50,6 +50,7 @@ public final class ResourcePackDoctorService {
     private volatile Job job;
     private volatile boolean stopping;
     private Path refreshRestartRequired;
+    private volatile Path incompatibleCheckpoint;
     private volatile NumericPackRefreshPlan activeNumericPlan;
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
@@ -93,6 +94,11 @@ public final class ResourcePackDoctorService {
                     phase,
                     new ResourcePackDoctorBackup(backup));
             Job pending = this.job;
+            if (isNumeric(operation) && !checkpointReferencesCurrentMap(backup, operation)) {
+                incompatibleCheckpoint = backup;
+                this.plugin.getLogger().warning(checkpointAdvice(pending));
+                return;
+            }
             if (resumeOnStartup(operation, phase)) {
                 Slimefun.getSchedulerService().runLater(() -> resumeAfterStartup(pending), 40L);
             } else {
@@ -104,6 +110,29 @@ public final class ResourcePackDoctorService {
                     .getLogger()
                     .log(Level.SEVERE, "Resource-pack Doctor could not resume; stored items were preserved.", failure);
         }
+    }
+
+    static boolean checkpointReferencesCurrentMap(Path backup, String operation) {
+        Path file = backup.resolve("numeric-refresh.sha256");
+        try {
+            return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(file) <= 256
+                    && NumericPackRefreshPlan.referencesCurrentMap(operation, Files.readString(file));
+        } catch (IOException | SecurityException failure) {
+            return false;
+        }
+    }
+
+    private boolean requiresNewPreview(Job current) {
+        return current != null && incompatibleCheckpoint != null
+                && current.backup().directory().equals(incompatibleCheckpoint);
+    }
+
+    private static String checkpointAdvice(Job current) {
+        return "Live upgrade repair OFF. The saved " + current.operation()
+                + " checkpoint is missing or incompatible with this model map. Backups were preserved. "
+                + "If older items still need updating, review /sf doctor rp " + current.operation()
+                + " scan before confirming a new pass.";
     }
 
     private static boolean isNumeric(String operation) {
@@ -206,6 +235,9 @@ public final class ResourcePackDoctorService {
     public synchronized BeginResult resume(Consumer<SweepResult> completion) {
         if (this.job == null) {
             return new BeginResult(false, "No saved resource-pack operation exists.", null);
+        }
+        if (requiresNewPreview(this.job)) {
+            return new BeginResult(false, checkpointAdvice(this.job), backupPath());
         }
         if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", this.backupPath());
@@ -336,7 +368,8 @@ public final class ResourcePackDoctorService {
     }
 
     private boolean hasLiveCheckpoint(Job current) {
-        return current != null && isNumeric(current.operation()) && current.phase().equals("active")
+        return current != null && isNumeric(current.operation()) && !requiresNewPreview(current)
+                && current.phase().equals("active")
                 && !current.backup().directory().equals(this.refreshRestartRequired);
     }
 
@@ -345,6 +378,9 @@ public final class ResourcePackDoctorService {
         Job current = this.job;
         if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
+        }
+        if (requiresNewPreview(current)) {
+            return new BeginResult(false, checkpointAdvice(current), backupPath());
         }
         if (!hasLiveCheckpoint(current)) {
             return new BeginResult(false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
@@ -1182,6 +1218,8 @@ public final class ResourcePackDoctorService {
         Job current = this.job;
         if (current == null) {
             lines.add("Live upgrade repair OFF. No saved resource-pack operation.");
+        } else if (requiresNewPreview(current)) {
+            lines.add(checkpointAdvice(current));
         } else if (isNumeric(current.operation())) {
             String phase = current.phase().equals("active") ? "checkpoint ready" : current.phase();
             lines.add("Saved " + current.operation() + ": " + phase + ". " + liveStatus());

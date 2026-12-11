@@ -1104,25 +1104,43 @@ class TestResourcePackModelExecutor {
 
     @Test
     void journalCompatibilityIsLimitedToTheProvenCommentOnlyCorrection() throws Exception {
-        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        NumericPackRefreshPlan current = NumericPackRefreshPlan.load();
         String previous = "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757";
+        String corrected = "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf";
         String oldJava = "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee";
-        String javaPack = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
+        String correctedJava = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
+        String currentJava = "144f4d5dabc9fa86803cf7b1cd01a8375d1db89bfb94cf2b459ecef61b90de81";
         try (var source = Slimefun.class.getResourceAsStream("/item-models.yml")) {
-            String yaml = new String(source.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            String restored = yaml.replace("# Java pack SHA-256: " + javaPack, "# Java pack SHA-256: " + oldJava);
-            Assertions.assertNotEquals(yaml, restored);
-            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(restored.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            Assertions.assertEquals(previous, java.util.HexFormat.of().formatHex(digest));
+            String yaml = new String(source.readAllBytes(), StandardCharsets.UTF_8);
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            var hex = java.util.HexFormat.of();
+            String header = "# Java pack SHA-256: ";
+            String historical = yaml.replace(header + currentJava, header + correctedJava);
+            Assertions.assertNotEquals(yaml, historical);
+            Assertions.assertEquals(corrected, hex.formatHex(sha.digest(historical.getBytes(StandardCharsets.UTF_8))));
+            String restored = historical.replace(header + correctedJava, header + oldJava);
+            Assertions.assertNotEquals(historical, restored);
+            Assertions.assertEquals(previous, hex.formatHex(sha.digest(restored.getBytes(StandardCharsets.UTF_8))));
         }
-        String saved = previous + plan.fingerprint().substring(64);
+
+        // Only the historical comment correction accepted its predecessor's refresh journal.
+        String aliases = current.fingerprint().substring(64);
+        var plan = new NumericPackRefreshPlan(current.targets(), current.previous(), corrected + aliases);
+        String saved = previous + aliases;
         Assertions.assertTrue(plan.matchesJournal(plan.fingerprint()));
         Assertions.assertTrue(plan.matchesJournal(saved));
         Assertions.assertFalse(plan.matchesJournal(saved + "x"));
         Assertions.assertFalse(plan.matchesJournal(previous + ":" + "0".repeat(64)));
-        Assertions.assertFalse(plan.matchesJournal("0".repeat(64) + saved.substring(64)));
-        var later = new NumericPackRefreshPlan(plan.targets(), plan.previous(), "1".repeat(64) + saved.substring(64));
+        Assertions.assertFalse(plan.matchesJournal("0".repeat(64) + aliases));
+        Assertions.assertTrue(current.matchesJournal(current.fingerprint()));
+        Assertions.assertFalse(current.matchesJournal(saved));
+        Assertions.assertFalse(current.matchesJournal(plan.fingerprint()));
+        var sync = current.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
+        for (String prior : List.of(previous, corrected)) {
+            Assertions.assertFalse(sync.matchesJournal(
+                    sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior)));
+        }
+        var later = new NumericPackRefreshPlan(plan.targets(), plan.previous(), "1".repeat(64) + aliases);
         Assertions.assertFalse(later.matchesJournal(saved));
         Assertions.assertFalse(later.matchesJournal(plan.fingerprint()));
     }

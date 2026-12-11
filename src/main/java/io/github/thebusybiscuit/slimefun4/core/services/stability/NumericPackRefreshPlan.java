@@ -102,6 +102,17 @@ record NumericPackRefreshPlan(
         return new NumericPackRefreshPlan(enabled, previous, policy, targets);
     }
 
+    // Startup advice only. A successful match still needs the full alias and
+    // configured-model fingerprint check before any write or live activation.
+    static boolean referencesCurrentMap(String operation, String saved) {
+        String hash = "[0-9a-f]{64}";
+        return switch (operation) {
+            case "sync" -> saved.matches("sync-v1:" + V84_MAP_SHA256 + ":" + hash + ":" + hash);
+            case "refresh" -> saved.matches(V84_MAP_SHA256 + ":" + hash);
+            default -> false;
+        };
+    }
+
     boolean configuredOnly() {
         return !bundledSources.isEmpty();
     }

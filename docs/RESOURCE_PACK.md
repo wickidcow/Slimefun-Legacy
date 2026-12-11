@@ -291,6 +291,12 @@ same item's bundled and listed historical values. It preserves other nonzero ove
 identity, lore, charge and additional model data. Mob cards require the matching registered mob variant.
 A missing addon or mismatched template can prevent repair. Use the matching pack on the client.
 
+**Upgrading from an earlier v84 test build?** Finish any pending refresh on the matching build before replacing the JAR.
+This build updates the Java pack checksum comment in the bundled map. All 2,596 model numbers stay the same.
+Doctor keeps earlier backups and leaves live repair off. An older checkpoint cannot authorize a new pass.
+If the items already look right, no further action is needed. Otherwise, check `/sf doctor rp status` and
+preview the operation you need before confirming again.
+
 Confirmation creates a new checkpoint. `/sf doctor rp resume` repeats that authorized pass.
 Changes to the loaded positive mappings require a new scan and confirmation. Sync stays idle on
 restart. For offline players or owner-managed storage, see the temporary live repair option below.
