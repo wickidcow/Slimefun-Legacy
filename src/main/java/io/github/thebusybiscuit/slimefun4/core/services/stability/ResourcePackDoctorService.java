@@ -316,14 +316,37 @@ public final class ResourcePackDoctorService {
         return new BeginResult(true, message + liveStatus(), directory);
     }
 
+    /** Check and perform confirmed legacy changes under this service's monitor. */
+    public synchronized boolean isLegacyModelChangeBlocked() {
+        Job current = this.job;
+        return blocksLegacyChange(
+                stopping || isSweepActive() || doctor.isServerRunActive(),
+                isNumericStorageRefreshActive(),
+                current == null ? null : current.phase());
+    }
+
+    static boolean blocksLegacyChange(boolean busy, boolean live, String phase) {
+        // A completed, idle checkpoint allows future maintenance. A prepared migration still owns its map.
+        return busy || live || (phase != null && !phase.equals("active"));
+    }
+
+    /** Menu hint only. Confirmation checks the current job again, including registration and fingerprint. */
+    public synchronized boolean isLiveUpgradeReady() {
+        return hasLiveCheckpoint(this.job) && !stopping && !isSweepActive() && !doctor.isServerRunActive();
+    }
+
+    private boolean hasLiveCheckpoint(Job current) {
+        return current != null && isNumeric(current.operation()) && current.phase().equals("active")
+                && !current.backup().directory().equals(this.refreshRestartRequired);
+    }
+
     /** Explicit upgrade window. Its authorization is never written to disk. */
     public synchronized BeginResult enableLiveRefresh() {
         Job current = this.job;
         if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
         }
-        if (current == null || !isNumeric(current.operation()) || !current.phase().equals("active")
-                || current.backup().directory().equals(this.refreshRestartRequired)) {
+        if (!hasLiveCheckpoint(current)) {
             return new BeginResult(false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
         }
         if (isNumericStorageRefreshActive()) {

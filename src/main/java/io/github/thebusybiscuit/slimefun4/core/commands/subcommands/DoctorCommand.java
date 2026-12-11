@@ -336,7 +336,7 @@ final class DoctorCommand extends SubCommand {
         if (args.length > 2) {
             target = Bukkit.getPlayerExact(args[2]);
             if (target == null) {
-                send(sender, "&cThat player is not online. Offline inventories repair automatically on next join.");
+                send(sender, "&cThat player is offline. Run the inventory repair when they are online.");
                 return;
             }
         } else if (sender instanceof Player player) {
@@ -366,7 +366,7 @@ final class DoctorCommand extends SubCommand {
             int enableCandidates = Slimefun.getItemTextureService().getHostedPackEnableCandidateCount();
             if (enableCandidates > 0) {
                 send(sender, "&7Bundled resource-pack mappings available but disabled: &e" + enableCandidates);
-                send(sender, "&7Safe adoption audit: &6/sf doctor item-models enable-pack scan");
+                send(sender, "&7To adopt the bundled pack, preview &6/sf doctor rp refresh scan&7.");
             }
             int removalCandidates = Slimefun.getItemTextureService().getHostedPackRemovalCandidateCount();
             if (removalCandidates > 0) {
@@ -381,6 +381,25 @@ final class DoctorCommand extends SubCommand {
             return;
         }
 
+        if (args.length >= 4 && args[3].equalsIgnoreCase("confirm") && !action.equals("scan")) {
+            // The old adoption path writes the YAML before starting its traversal. Hold the same
+            // monitor as pack setup through both operations, including the rollback aliases.
+            var pack = service.getResourcePackDoctor();
+            synchronized (pack) {
+                if (pack.isLegacyModelChangeBlocked()) {
+                    send(sender, "&eItem models are busy. Check /sf doctor rp status and /sf doctor status.");
+                    send(sender, "&7Finish pending setup or scans first. End live repair with /sf doctor rp off.");
+                    return;
+                }
+                dispatchItemModelAction(sender, args, service, action);
+            }
+            return;
+        }
+        dispatchItemModelAction(sender, args, service, action);
+    }
+
+    private void dispatchItemModelAction(
+            CommandSender sender, String[] args, ItemDoctorService service, String action) {
         if (action.equals("remove-resourcepack-texture-ids")
                 || action.equals("rollback-v52")
                 || action.equals("recover-v52")

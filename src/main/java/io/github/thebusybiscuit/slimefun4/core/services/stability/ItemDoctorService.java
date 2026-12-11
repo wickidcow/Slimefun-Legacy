@@ -247,10 +247,21 @@ public final class ItemDoctorService implements Listener {
             @Nullable ItemDoctorTraversalExecutor traversalExecutor,
             @Nonnull Consumer<ItemDoctorReport> completion,
             @Nullable ResourcePackPassProgress pass) {
-        if (shuttingDown
-                || (!isEnabled() && !(traversalExecutor instanceof ResourcePackModelExecutor))
-                || !serverRunActive.compareAndSet(false, true)) {
+        if (shuttingDown || (!isEnabled() && !(traversalExecutor instanceof ResourcePackModelExecutor))) {
             return false;
+        }
+        // Reserve the shared traversal under the pack lock so another server run cannot slip
+        // between a legacy mapping write and its scan. Also guard direct repair API callers.
+        synchronized (resourcePackDoctor) {
+            if (repair
+                    && (traversalExecutor instanceof ItemModelRepairExecutor
+                            || traversalExecutor instanceof ItemModelEnableExecutor)
+                    && resourcePackDoctor.isLegacyModelChangeBlocked()) {
+                return false;
+            }
+            if (shuttingDown || !serverRunActive.compareAndSet(false, true)) {
+                return false;
+            }
         }
 
         ItemDoctorReport report = pass == null ? new ItemDoctorReport(repair) : pass.loaded;
