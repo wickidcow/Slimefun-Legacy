@@ -8,6 +8,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 
 import city.norain.slimefun4.timings.entry.SQLEntry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -25,7 +26,8 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.logging.Level;
 
-public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements IDataSourceAdapter<T> {
+public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
+        implements IDataSourceAdapter<T>, InventoryParentReader {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
     protected String blockRecordTable,
@@ -42,6 +44,31 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
     public void prepare(T config) {
         this.config = config;
         ds = config.createDataSource();
+    }
+
+    @Override
+    public List<RecordSet> readInventoryParents(DataScope recordScope) {
+        DataScope inventory;
+        FieldKey owner;
+        switch (recordScope) {
+            case BLOCK_RECORD -> {
+                inventory = DataScope.BLOCK_INVENTORY;
+                owner = FieldKey.LOCATION;
+            }
+            case UNIVERSAL_RECORD -> {
+                inventory = DataScope.UNIVERSAL_INVENTORY;
+                owner = FieldKey.UNIVERSAL_UUID;
+            }
+            default -> throw new IllegalArgumentException("Unsupported inventory parent scope: " + recordScope);
+        }
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        String column = SqlUtils.mapField(owner);
+        // A semijoin keeps one result per parent even when it owns many slots.
+        // DISTINCT on the outer query would mask ambiguous historical parents.
+        return executeQuery("SELECT " + column + ", " + SqlUtils.mapField(FieldKey.SLIMEFUN_ID)
+                + " FROM " + SqlUtils.mapTable(recordScope, prefix)
+                + " WHERE " + column + " IN (SELECT " + column
+                + " FROM " + SqlUtils.mapTable(inventory, prefix) + ")");
     }
 
     @Override

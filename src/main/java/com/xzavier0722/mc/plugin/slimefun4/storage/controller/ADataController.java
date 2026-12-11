@@ -3,6 +3,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
@@ -723,6 +724,21 @@ public abstract class ADataController {
                 receipt.completeExceptionally(failure);
             }
         }
+    }
+
+    /** Keep the historical projection for adapters without inventory-specific reads. */
+    final List<RecordSet> readInventoryParents(DataScope recordScope) {
+        if (dataAdapter instanceof InventoryParentReader reader) {
+            return reader.readInventoryParents(recordScope);
+        }
+        RecordKey key = new RecordKey(recordScope);
+        key.addField(switch (recordScope) {
+            case BLOCK_RECORD -> FieldKey.LOCATION;
+            case UNIVERSAL_RECORD -> FieldKey.UNIVERSAL_UUID;
+            default -> throw new IllegalArgumentException("Unsupported inventory parent scope: " + recordScope);
+        });
+        key.addField(FieldKey.SLIMEFUN_ID);
+        return getData(key);
     }
 
     protected List<RecordSet> getData(RecordKey key) {

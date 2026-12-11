@@ -379,12 +379,8 @@ public final class PersistedItemStorageMaintenance {
 
     private void readOwnerIds(
             DataScope recordScope, FieldKey ownerField, DataScope inventoryScope, Map<InventoryOwner, String> owners) {
-        RecordKey key = new RecordKey(recordScope);
-        key.addField(ownerField);
-        key.addField(FieldKey.SLIMEFUN_ID);
-
         Set<InventoryOwner> seen = new HashSet<>();
-        for (RecordSet record : controller.getData(key)) {
+        for (RecordSet record : controller.readInventoryParents(recordScope)) {
             String ownerKey = stringValue(record, ownerField);
             if (ownerKey == null || ownerKey.isBlank()) {
                 continue;
