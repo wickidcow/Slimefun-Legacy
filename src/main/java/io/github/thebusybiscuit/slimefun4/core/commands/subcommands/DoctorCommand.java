@@ -133,6 +133,12 @@ final class DoctorCommand extends SubCommand {
         ItemDoctorReport automatic = service.getAutomaticReport();
         send(sender, "&7Automatic repairs completed: &e" + automatic.getRepairedStacks());
 
+        // The pack pass can still be reading or saving rows after the inventory traversal completes.
+        var pack = service.getResourcePackDoctor();
+        if (pack.isSweepActive()) {
+            DoctorResourcePackCommand.showProgress(sender, pack);
+            return;
+        }
         ItemDoctorReport current = service.getCurrentReport();
         if (current != null) {
             send(sender, "&7Server-wide " + current.getModeName() + ": &eRunning");
@@ -1454,7 +1460,8 @@ final class DoctorCommand extends SubCommand {
                             + report.getItemModelRepairs());
             if (!report.isRepairMode() && report.getItemModelCandidates() > 0) {
                 send(sender, "&7Candidates from the last traversal are not completed repairs.");
-                send(sender, "&eUpdating textures? Preview with /sf doctor resource-pack refresh scan.");
+                send(sender, "&7For the loaded item-models.yml, use /sf doctor rp sync scan.");
+                send(sender, "&7See /sf doctor rp status for the full pass, including stored rows.");
                 send(sender, "&7Only to remove stale bundled model values: /sf doctor item-models scan.");
             }
         }

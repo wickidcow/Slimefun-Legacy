@@ -250,8 +250,9 @@ templates use those values. Test on a separate copy and make a full server and d
 1. Run `/sf doctor rp sync scan`. Review the candidates, preserved conflicts and deferred owners.
 2. During maintenance, run `/sf doctor rp sync confirm`. One pass starts immediately. Doctor backs
    up originals and leaves the YAML and pack delivery settings alone.
-3. Wait for `/sf doctor rp status` to show the pass finished. Repeat `/sf doctor rp sync scan`.
-   Check remaining deferrals before concluding that an inventory is current.
+3. Check `/sf doctor rp status`. Wait for the **Last pass** result for the sync repair. Review the
+   failure and deferral counts, then repeat `/sf doctor rp sync scan`. Check remaining deferrals
+   before concluding that an inventory is current.
 
 Only a positive integer that the model component can represent exactly qualifies. A **configured
 zero** disables sync for that ID. A **stored zero** can be filled when the ID has a positive
@@ -280,6 +281,20 @@ Keep the original `item-models.yml` so Doctor can recognize historical values an
    and the console, then repeat the read-only scan. The checkpoint and backup remain available.
 4. Run `/sf doctor rp resume` for another authorized pass if needed. An active numeric checkpoint
    from an older development build also waits for this explicit command on later boots.
+
+### Read the progress display
+
+During a pack pass, `/sf doctor status` and `/sf doctor rp status` show the operation, preview or
+repair mode and elapsed time. The starting chunk and universal entries can reveal more inventories.
+A count of zero waiting for dispatch can still leave work in flight. The backpack counter tracks
+IDs left to process, including skips. The database phase reports rows visited and remaining once
+the snapshot is ready. A busy retry starts a new attempt with a fresh snapshot.
+
+After the pass, `/sf doctor rp status` keeps the most recent summary until another pass finishes
+or the server restarts. The saved operation is separate. For example, previewing sync can leave
+a refresh checkpoint in place. Resume uses the saved operation. Previewing alone creates no
+checkpoint. A database row can contain several nested stacks, so count saved rows and verified
+model repairs separately. Deferrals count encounters and may include repeated visits.
 
 ### Temporary live repair
 

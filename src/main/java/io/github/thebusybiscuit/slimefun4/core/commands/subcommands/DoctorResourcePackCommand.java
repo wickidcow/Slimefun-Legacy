@@ -21,7 +21,7 @@ final class DoctorResourcePackCommand {
         String string = action = args.length > 2 ? args[2].toLowerCase(Locale.ROOT) : "status";
         if (action.equals("status")) {
             DoctorResourcePackCommand.send(sender, "&6Slimefun Resource-Pack Doctor");
-            DoctorResourcePackCommand.send(sender, "&7" + service.status());
+            showProgress(sender, service);
             ExternalResourcePackService delivery = new ExternalResourcePackService(plugin);
             DoctorResourcePackCommand.send(
                     sender,
@@ -37,7 +37,9 @@ final class DoctorResourcePackCommand {
             if (action.equals("off") && args.length == 3) {
                 showBegin(sender, service.disableLiveRefresh());
             } else if (action.equals("live") && args.length == 4 && args[3].equalsIgnoreCase("confirm")) {
-                showBegin(sender, service.enableLiveRefresh());
+                var live = service.enableLiveRefresh();
+                showBegin(sender, live);
+                if (!live.accepted() && service.isSweepActive()) showProgress(sender, service);
             } else if (action.equals("clear") && args.length == 4 && args[3].equalsIgnoreCase("confirm")) {
                 showBegin(sender, service.disableLiveRefresh());
             } else {
@@ -111,9 +113,16 @@ final class DoctorResourcePackCommand {
             DoctorResourcePackCommand.send(
                     sender,
                     "&eDoctor is busy, stopping, or the required model plan is unavailable. Check the log and resource-pack status.");
+            if (service.isSweepActive()) showProgress(sender, service);
         } else {
             DoctorResourcePackCommand.send(
                     sender, "&aStarted a read-only preview; pack settings and items are unchanged.");
+        }
+    }
+
+    static void showProgress(CommandSender sender, ResourcePackDoctorService service) {
+        for (String line : service.statusLines()) {
+            send(sender, (line.startsWith("Running |") || line.startsWith("Last pass |") ? "&e" : "&7") + line);
         }
     }
 

@@ -238,29 +238,40 @@ public final class ItemDoctorService implements Listener {
             boolean enableSchemaProbes,
             @Nullable ItemDoctorTraversalExecutor traversalExecutor,
             @Nonnull Consumer<ItemDoctorReport> completion) {
+        return startServerRun(repair, enableSchemaProbes, traversalExecutor, completion, null);
+    }
+
+    private boolean startServerRun(
+            boolean repair,
+            boolean enableSchemaProbes,
+            @Nullable ItemDoctorTraversalExecutor traversalExecutor,
+            @Nonnull Consumer<ItemDoctorReport> completion,
+            @Nullable ResourcePackPassProgress pass) {
         if (shuttingDown
                 || (!isEnabled() && !(traversalExecutor instanceof ResourcePackModelExecutor))
                 || !serverRunActive.compareAndSet(false, true)) {
             return false;
         }
 
-        ItemDoctorReport report = new ItemDoctorReport(repair);
+        ItemDoctorReport report = pass == null ? new ItemDoctorReport(repair) : pass.loaded;
         if (enableSchemaProbes) {
             LegacyItemSchemaProbeService.Session probes =
                     new LegacyItemSchemaProbeService(plugin).createSession(report);
             report.enableSchemaProbeSession(probes);
         }
         currentReport = report;
-        ServerRun run = new ServerRun(report, completion, traversalExecutor);
+        ServerRun run = new ServerRun(report, completion, traversalExecutor, pass);
         activeRun = run;
         try {
             run.collectLoadedInventories();
             run.startInventoryTask();
             run.startBackpackTask();
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | LinkageError ex) {
             report.failure();
             run.abort();
             plugin.getLogger().log(Level.SEVERE, "The Slimefun item doctor could not start safely.", ex);
+            // Its completion callback would otherwise start an unloaded storage pass after an aborted startup.
+            if (pass != null) return false;
             try {
                 completion.accept(report);
             } catch (RuntimeException callbackError) {
@@ -566,7 +577,8 @@ public final class ItemDoctorService implements Listener {
         private final Queue<SlimefunUniversalData> universalData = new ConcurrentLinkedQueue<>();
         private final Queue<Chunk> physicalChunks = new ConcurrentLinkedQueue<>();
         private final Map<Inventory, InventoryTarget> inventoryTargets = new IdentityHashMap<>();
-        private final AtomicInteger pendingOwnedWork = new AtomicInteger();
+        private final @Nullable ResourcePackPassProgress pass;
+        private final AtomicInteger pendingOwnedWork;
         private volatile boolean inventoriesDone;
         private volatile boolean backpacksDone;
         private volatile boolean aborted;
@@ -576,7 +588,10 @@ public final class ItemDoctorService implements Listener {
         private ServerRun(
                 ItemDoctorReport report,
                 Consumer<ItemDoctorReport> completion,
-                @Nullable ItemDoctorTraversalExecutor traversalExecutor) {
+                @Nullable ItemDoctorTraversalExecutor traversalExecutor,
+                @Nullable ResourcePackPassProgress pass) {
+            this.pass = pass;
+            this.pendingOwnedWork = pass == null ? new AtomicInteger() : pass.pending;
             this.report = report;
             this.completion = completion;
             this.traversalExecutor = traversalExecutor;
@@ -590,12 +605,17 @@ public final class ItemDoctorService implements Listener {
             // Queue database-backed and physical storage for incremental collection. This keeps
             // the command responsive even when a server has thousands of loaded machines/chunks.
             BlockDataController controller = Slimefun.getDatabaseManager().getBlockDataController();
-            slimefunChunks.addAll(controller.getAllLoadedChunkData());
-            universalData.addAll(controller.getAllLoadedUniversalData());
-
+            var chunks = controller.getAllLoadedChunkData();
+            var universal = controller.getAllLoadedUniversalData();
+            slimefunChunks.addAll(chunks);
+            universalData.addAll(universal);
+            int sources = chunks.size() + universal.size();
             for (World world : Bukkit.getWorlds()) {
-                Collections.addAll(physicalChunks, world.getLoadedChunks());
+                Chunk[] loaded = world.getLoadedChunks();
+                Collections.addAll(physicalChunks, loaded);
+                sources += loaded.length;
             }
+            if (pass != null) pass.sourcesRemaining = sources;
         }
 
         private void collectChunk(Chunk chunk) {
@@ -863,6 +883,7 @@ public final class ItemDoctorService implements Listener {
 
                 SlimefunChunkData slimefunChunk = slimefunChunks.poll();
                 if (slimefunChunk != null) {
+                    if (pass != null) pass.sourcesRemaining--;
                     Location owner = slimefunChunk.getChunk().getBlock(0, 0, 0).getLocation();
                     dispatchAt(owner, () -> collectSlimefunChunk(slimefunChunk));
                     continue;
@@ -870,12 +891,14 @@ public final class ItemDoctorService implements Listener {
 
                 SlimefunUniversalData data = universalData.poll();
                 if (data != null) {
+                    if (pass != null) pass.sourcesRemaining--;
                     dispatchGlobal(() -> collectUniversalData(data));
                     continue;
                 }
 
                 Chunk physicalChunk = physicalChunks.poll();
                 if (physicalChunk != null) {
+                    if (pass != null) pass.sourcesRemaining--;
                     Location owner = physicalChunk.getBlock(0, 0, 0).getLocation();
                     dispatchAt(owner, () -> {
                         if (physicalChunk.isLoaded()) {
@@ -971,6 +994,7 @@ public final class ItemDoctorService implements Listener {
             }
 
             inventoriesDone = true;
+            if (pass != null) pass.inventoriesDone = true;
             cancelInventoryTask();
             finishIfReady();
         }
@@ -1186,10 +1210,12 @@ public final class ItemDoctorService implements Listener {
                         plugin.getLogger()
                                 .log(Level.WARNING, "Item doctor could not enumerate stored backpacks.", error);
                         backpacksDone = true;
+                        if (pass != null) pass.backpacksDone = true;
                         finishIfReady();
                         return;
                     }
 
+                    if (pass != null) pass.backpackIdsRemaining = ids.size();
                     backpackIds = ids.iterator();
                     processNextBackpack();
                 });
@@ -1202,6 +1228,7 @@ public final class ItemDoctorService implements Listener {
             }
             if (!this.backpackIds.hasNext()) {
                 this.backpacksDone = true;
+                if (pass != null) pass.backpacksDone = true;
                 this.finishIfReady();
                 return;
             }
@@ -1248,6 +1275,7 @@ public final class ItemDoctorService implements Listener {
                                     controller, loadedBackpack.backpack(), loadedBackpack.maintenanceOwned());
                         }
                     }
+                    if (pass != null) pass.backpackIdsRemaining--;
                     this.processNextBackpack();
                 });
                 if (scheduled.isCancelled() && !ItemDoctorService.this.plugin.isEnabled()) {
@@ -1484,7 +1512,7 @@ public final class ItemDoctorService implements Listener {
     }
 
     boolean startResourcePackRun(
-            ResourcePackModelExecutor executor, boolean repair, Consumer<ItemDoctorReport> completion) {
-        return this.startServerRun(repair, false, executor, completion);
+            ResourcePackModelExecutor executor, ResourcePackPassProgress pass, Consumer<ItemDoctorReport> completion) {
+        return this.startServerRun(pass.loaded.isRepairMode(), false, executor, completion, pass);
     }
 }

@@ -171,7 +171,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     case "sync-live", "sync-off" -> {
                         idle();
                         var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
-                        require(doctor.status().contains("sync: checkpoint ready")
+                        String status = doctor.status();
+                        verifySyncStatus(args[0], status);
+                        require(status.contains("sync: checkpoint ready")
                                         && doctor.isNumericStorageRefreshActive() == args[0].equals("sync-live"),
                                 "Configured sync live window did not follow explicit authorization");
                     }
@@ -976,7 +978,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         boolean preview = phase.equals("sync-preview");
         var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
         require(!doctor.isNumericStorageRefreshActive(), "Sync enabled listeners without authorization");
-        require(doctor.status().contains((preview ? "refresh" : "sync") + ": checkpoint ready"),
+        String status = doctor.status();
+        verifySyncStatus(phase, status);
+        require(status.contains((preview ? "refresh" : "sync") + ": checkpoint ready"),
                 "Unexpected checkpoint after " + phase);
         require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123
                         && !CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
@@ -1002,6 +1006,23 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             verifyNumericModelLanes(actual, reference.getItemMeta().getCustomModelDataComponent().getFloats(), phase);
         }
         verifyNumericModelLanes(near.getItem(15), List.of(99123F, 42.25F, -7F), "Cross-ID control");
+    }
+
+    private static void verifySyncStatus(String phase, String status) {
+        boolean preview = phase.equals("sync-preview");
+        boolean applied = phase.equals("sync-applied");
+        String kind = preview ? "preview" : "repair";
+        int candidates = preview || applied ? 3 : 0;
+        int repairs = applied ? 3 : 0;
+        require(status.contains("Last pass | sync " + kind + " | Complete"),
+                "Missing completed inventory sync after " + phase);
+        require(status.contains("Live models | candidates " + candidates + " | repairs " + repairs),
+                "Incorrect inventory sync counts after " + phase);
+        require(status.contains("Database rows | visited ") && status.contains(" | saved 0 | deferred ")
+                        && status.contains(" | failures 0"),
+                "Missing database results or unexpected writes or failures after " + phase);
+        require(!status.contains("Resource-pack Doctor pass:"),
+                "Reading status repeated the completion marker after " + phase);
     }
 
     private void verifyNumericCheckpoint(boolean confirmed) throws Exception {

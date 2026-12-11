@@ -79,7 +79,7 @@ texture metadata**.
 | Command | Changes data? | What it does |
 | --- | --- | --- |
 
-| `/sf doctor resource-pack status` | No | Shows saved install/uninstall progress, sender ownership and backup location. |
+| `/sf doctor resource-pack status` | No | Shows the current pass or last result since startup, elapsed time, inventory and database counts, deferrals, live mode, saved operation, sender ownership and backup location. |
 | `/sf doctor rp sync scan` | No | Previews inventory changes using the loaded positive values in `item-models.yml`. Restart first if you edited the file. |
 | `/sf doctor rp sync confirm` | **Yes** | Starts one backed-up inventory pass immediately. Fills missing or zero stored models and replaces recognized older values for the same item. Leaves disabled mappings and other custom values alone. |
 | `/sf doctor rp refresh scan` | No | Previews adoption of the bundled v84 mappings, including disabled entries. |

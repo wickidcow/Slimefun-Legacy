@@ -7,6 +7,7 @@ import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
 import io.github.thebusybiscuit.slimefun4.core.services.ExternalResourcePackService;
 import io.github.thebusybiscuit.slimefun4.core.services.ResourcePackOwnershipMode;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -18,8 +19,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.logging.Level;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
@@ -37,7 +40,8 @@ public final class ResourcePackDoctorService {
     public static final String ID_PACK_SHA1 = "0d667fe74db4a9456aa5a603d71921bfc5a0d6fe";
     private final Slimefun plugin;
     private final ItemDoctorService doctor;
-    private final AtomicBoolean sweepActive = new AtomicBoolean();
+    private final AtomicReference<ResourcePackPassProgress> activePass = new AtomicReference<>();
+    private volatile List<String> lastPass = List.of();
     private final ItemDoctorReport numericPostLoadReport = new ItemDoctorReport(true);
     private final ItemDoctorReport numericOpens = new ItemDoctorReport(true);
     private final ItemDoctorReport numericPlayers = new ItemDoctorReport(true);
@@ -144,7 +148,7 @@ public final class ResourcePackDoctorService {
         if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
             return new BeginResult(false, "Unknown resource-pack operation.", null);
         }
-        if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
+        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", null);
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -203,7 +207,7 @@ public final class ResourcePackDoctorService {
         if (this.job == null) {
             return new BeginResult(false, "No saved resource-pack operation exists.", null);
         }
-        if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
+        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", this.backupPath());
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -264,7 +268,7 @@ public final class ResourcePackDoctorService {
             sender.refreshDelivery();
         }
         this.deferredExecutor = new ResourcePackModelExecutor(true, this.job.backup()::item);
-        if (!this.startSweep(true, completion)) {
+        if (!this.startSweep(this.job.operation(), true, this.deferredExecutor, completion)) {
             return new BeginResult(
                     false,
                     "Setup is saved; cleanup is deferred. Use resource-pack resume when Doctor is idle.",
@@ -303,7 +307,7 @@ public final class ResourcePackDoctorService {
         // join, pickup, chunk, frame, or addon ticker work, even while it runs.
         ResourcePackModelExecutor pass = new ResourcePackModelExecutor(
                 this.job.backup(), new ItemModelEnableExecutor(true, plan));
-        if (!this.startSweep(true, pass, completion)) {
+        if (!this.startSweep(this.job.operation(), true, pass, completion)) {
             return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }
         String message = this.job.operation().equals("sync")
@@ -315,7 +319,7 @@ public final class ResourcePackDoctorService {
     /** Explicit upgrade window. Its authorization is never written to disk. */
     public synchronized BeginResult enableLiveRefresh() {
         Job current = this.job;
-        if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
+        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
         }
         if (current == null || !isNumeric(current.operation()) || !current.phase().equals("active")
@@ -355,9 +359,10 @@ public final class ResourcePackDoctorService {
     }
 
     private String liveStatus() {
-        return isNumericStorageRefreshActive()
-                ? "Live upgrade repair ON until /sf doctor rp off or restart."
-                : "Live upgrade repair OFF. Use /sf doctor rp live confirm only for deferred upgrade items.";
+        if (isNumericStorageRefreshActive()) return "Live upgrade repair ON until /sf doctor rp off or restart.";
+        if (isSweepActive()) return "Live upgrade repair OFF. Wait for this pass to finish.";
+        if (job == null || !job.phase().equals("active")) return "Live upgrade repair OFF.";
+        return "Live upgrade repair OFF. Use /sf doctor rp live confirm only for deferred upgrade items.";
     }
 
     /**
@@ -830,15 +835,16 @@ public final class ResourcePackDoctorService {
     }
 
     public boolean scan(String operation, Consumer<SweepResult> completion) {
-        if (!isNumeric(operation)) {
-            return scan(completion);
-        }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             return false;
         }
+        if (!isNumeric(operation)) {
+            String label = "install".equals(operation) || "uninstall".equals(operation) ? operation : "cleanup";
+            return startSweep(label, false, new ResourcePackModelExecutor(false, (id, item) -> {}), completion);
+        }
         try {
             NumericPackRefreshPlan plan = numericPlan(operation);
-            return this.startSweep(false, new ResourcePackModelExecutor(false, (id, item) -> {},
+            return this.startSweep(operation, false, new ResourcePackModelExecutor(false, (id, item) -> {},
                     new ItemModelEnableExecutor(false, plan)), completion);
         } catch (IOException | RuntimeException failure) {
             this.plugin.getLogger().log(Level.WARNING, "Numeric pack scan unavailable", failure);
@@ -847,40 +853,59 @@ public final class ResourcePackDoctorService {
     }
 
     public boolean scan(Consumer<SweepResult> completion) {
-        if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
-            return false;
-        }
-        return this.startSweep(false, completion);
+        return scan("cleanup", completion);
     }
 
-    private boolean startSweep(boolean repair, Consumer<SweepResult> completion) {
-        ResourcePackModelExecutor executor =
-                repair ? this.deferredExecutor : new ResourcePackModelExecutor(false, (id, item) -> {});
-        return startSweep(repair, executor, completion);
+    private synchronized boolean startSweep(
+            String operation, boolean repair, ResourcePackModelExecutor executor, Consumer<SweepResult> completion) {
+        if (executor == null || this.stopping || isSweepActive()) return false;
+        var pass = new ResourcePackPassProgress(operation, repair, System.nanoTime());
+        if (!activePass.compareAndSet(null, pass)) return false;
+        boolean started = false;
+        try {
+            started = this.doctor.startResourcePackRun(
+                    executor, pass, loaded -> scanPersisted(executor, pass, completion, 0));
+            return started;
+        } finally {
+            if (!started) activePass.compareAndSet(pass, null);
+        }
     }
 
-    private boolean startSweep(boolean repair, ResourcePackModelExecutor executor, Consumer<SweepResult> completion) {
-        if (executor == null || this.stopping || !this.sweepActive.compareAndSet(false, true)) {
-            return false;
+    private boolean finishPass(ResourcePackPassProgress pass, List<String> summary) {
+        synchronized (pass) {
+            if (activePass.get() != pass) return false;
+            lastPass = summary;
+            return activePass.compareAndSet(pass, null);
         }
-        boolean started = this.doctor.startResourcePackRun(
-                executor,
-                repair,
-                loaded -> this.scanPersisted(executor, (ItemDoctorReport) loaded, repair, completion, 0));
-        if (!started) {
-            this.sweepActive.set(false);
+    }
+
+    // Claim each handoff once. A rejected submission cannot leave status stuck or
+    // let a late callback start an old database task after the next pass begins.
+    private void scheduleStep(ResourcePackPassProgress pass, Function<Runnable, TaskHandle> scheduler, Runnable work) {
+        var claimed = new AtomicBoolean();
+        try {
+            TaskHandle handle = scheduler.apply(() -> {
+                if (claimed.compareAndSet(false, true) && activePass.get() == pass) work.run();
+            });
+            if (!handle.isCancelled()) return;
+        } catch (RuntimeException | LinkageError failure) {
+            plugin.getLogger().log(Level.WARNING, "Doctor pass scheduling failed.", failure);
         }
-        return started;
+        if (claimed.compareAndSet(false, true) && finishPass(pass, pass.interrupted(System.nanoTime()))) {
+            plugin.getLogger().warning("Doctor pass interrupted. Check /sf doctor rp status before retrying.");
+        }
     }
 
     private void scanPersisted(
             ResourcePackModelExecutor executor,
-            ItemDoctorReport loaded,
-            boolean repair,
+            ResourcePackPassProgress pass,
             Consumer<SweepResult> completion,
             int attempt) {
-        Slimefun.getSchedulerService().runAsync(() -> {
-            ItemDoctorReport persisted = new ItemDoctorReport(repair);
+        var database = pass.beginDatabase(attempt);
+        var loaded = pass.loaded;
+        boolean repair = loaded.isRepairMode();
+        scheduleStep(pass, task -> Slimefun.getSchedulerService().runAsync(task), () -> {
+            ItemDoctorReport persisted = database.report;
             long scanned = 0L;
             long rewritten = 0L;
             long deferred = 0L;
@@ -913,12 +938,13 @@ public final class ResourcePackDoctorService {
                             .toList();
                 }
                 if (!busy) {
+                    database.total = records.size();
                     var requests = new ArrayList<PersistedItemStorageMaintenance.RewriteRequest>();
                     var ownedRequests = new ArrayList<PersistedItemStorageMaintenance.OwnedRewriteRequest>();
                     var preparedReports = new LinkedHashMap<String, PreparedRepairCounts>();
                     for (PersistedItemStorageMaintenance.OwnedItemRecord owned : records) {
                         var record = owned.record();
-                        ++scanned;
+                        database.visited = ++scanned;
                         if (this.stopping) {
                             throw new IOException("Server is stopping");
                         }
@@ -1005,6 +1031,7 @@ public final class ResourcePackDoctorService {
                         }
                     }
                     if (repair && (!requests.isEmpty() || !ownedRequests.isEmpty())) {
+                        database.saving = true;
                         PersistedItemStorageMaintenance.RewriteSummary result;
                         if (numeric) {
                             var receipt = maintenance.rewriteOwnedWithReceipt(ownedRequests);
@@ -1031,8 +1058,9 @@ public final class ResourcePackDoctorService {
                                 failure);
             }
             if (busy && attempt < 3 && !this.stopping) {
-                Slimefun.getSchedulerService()
-                        .runLater(() -> this.scanPersisted(executor, loaded, repair, completion, attempt + 1), 20L);
+                database.retrying = true;
+                scheduleStep(pass, task -> Slimefun.getSchedulerService().runLater(task, 20L),
+                        () -> scanPersisted(executor, pass, completion, attempt + 1));
                 return;
             }
             if (busy) {
@@ -1046,9 +1074,10 @@ public final class ResourcePackDoctorService {
             persisted.markComplete();
             SweepResult result = new SweepResult(loaded, persisted, scanned, rewritten, deferred, busy,
                     coldCachedRows, coldCachedOwners);
-            Slimefun.getSchedulerService().run(() -> {
-                this.sweepActive.set(false);
-                completion.accept(result);
+            scheduleStep(pass, task -> Slimefun.getSchedulerService().run(task), () -> {
+                if (finishPass(pass, pass.finished(result, System.nanoTime()))) {
+                    completion.accept(result);
+                }
             });
         });
     }
@@ -1119,18 +1148,26 @@ public final class ResourcePackDoctorService {
     }
 
     public String status() {
+        return String.join(" ", statusLines());
+    }
+
+    /** Keep the active preview or repair separate from the saved authorization and session totals. */
+    public List<String> statusLines() {
+        var lines = new ArrayList<String>();
+        var pass = activePass.get();
+        lines.addAll(pass == null ? lastPass : pass.running(System.nanoTime()));
         Job current = this.job;
         if (current == null) {
-            return "Live upgrade repair OFF. No saved resource-pack operation."
-                    + (this.sweepActive.get() ? " (scan running)" : "");
-        }
-        if (isNumeric(current.operation())) {
+            lines.add("Live upgrade repair OFF. No saved resource-pack operation.");
+        } else if (isNumeric(current.operation())) {
             String phase = current.phase().equals("active") ? "checkpoint ready" : current.phase();
-            return current.operation() + ": " + phase + (this.sweepActive.get() ? " (pass running). " : ". ") + liveStatus()
-                    + numericOpenStatus();
+            lines.add("Saved " + current.operation() + ": " + phase + ". " + liveStatus());
+            lines.add(numericOpenStatus().strip());
+        } else {
+            lines.add("Saved " + current.operation() + ": " + current.phase()
+                    + (this.deferredExecutor == null ? " (join/load cleanup paused)" : " (join/load cleanup active)"));
         }
-        return current.operation() + ": " + current.phase() + (this.sweepActive.get() ? " (scan running)" : "")
-                + (this.deferredExecutor == null ? " (join/load cleanup paused)" : " (join/load cleanup active)");
+        return List.copyOf(lines);
     }
 
     public Path backupPath() {
@@ -1138,7 +1175,7 @@ public final class ResourcePackDoctorService {
     }
 
     public boolean isSweepActive() {
-        return this.sweepActive.get();
+        return activePass.get() != null;
     }
 
     ResourcePackModelExecutor deferredExecutor() {
