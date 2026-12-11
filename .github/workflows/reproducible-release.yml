@@ -526,6 +526,9 @@ jobs:
             }
           fi
           if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            python3 scripts/stage_v84_pack_set.py --root . --dist dist \
+              --verify-receipt build/release-verification/v84-pack-set.json
+            test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
             gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --notes-file "$NOTES_FILE" --title "$TITLE"

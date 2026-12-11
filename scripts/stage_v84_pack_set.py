@@ -17,10 +17,12 @@ import tempfile
 
 if __package__:
     from . import promote_v84_assets as promotion
+    from . import verify_v84_staged_receipt as staged_receipt
     from . import verify_v84_pack_set as packs
     from . import verify_v84_texture_bundle as textures
 else:
     import promote_v84_assets as promotion
+    import verify_v84_staged_receipt as staged_receipt
     import verify_v84_pack_set as packs
     import verify_v84_texture_bundle as textures
 
@@ -134,7 +136,15 @@ def stage(root: Path, dist: Path):
         # Refuse input drift, verify actual final digests, and roll back only
         # our own newly linked files if local promotion fails.
         promotion.promote(staged, dist, (CORE, BUNDLE), packs.NAMES.values(), expected)
-        return {"source": source, "assets": before, "verification": result}
+        return {"source": source, "assets": before, "verification": result, "file_sha256": expected}
+
+
+def verify_staged_receipt(root: Path, dist: Path, receipt_path: Path):
+    manifest, source, _ = preflight(root)
+    receipt = packs.unique_json(receipt_path.read_bytes())
+    pins = {pin["name"]: pin["sha256"] for pin in manifest["assets"].values()}
+    staged_receipt.verify(dist, receipt, source, pins, (CORE, BUNDLE),
+                          lambda: remote_receipt(manifest, source))
 
 
 def main():
@@ -143,8 +153,14 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dist", type=Path)
     mode.add_argument("--preflight", action="store_true")
+    parser.add_argument("--verify-receipt", type=Path, help="Recheck the successful staging receipt before publishing")
     args = parser.parse_args()
-    if args.preflight:
+    if args.verify_receipt is not None:
+        if args.dist is None:
+            parser.error("--verify-receipt requires --dist")
+        verify_staged_receipt(args.root, args.dist, args.verify_receipt)
+        print("All five staged release assets and official source still match.")
+    elif args.preflight:
         preflight(args.root)
         print("Exact v84 pack acceptance records are qualified; native release gates remain required.")
     else:

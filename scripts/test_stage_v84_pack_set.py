@@ -200,6 +200,16 @@ class StagePackSetTests(unittest.TestCase):
                     packs, "verify", return_value={"synthetic": True}), patch.object(gate.textures, "verify"):
                 receipt = gate.stage(root, dist)
             self.assertEqual({"synthetic": True}, receipt["verification"])
+            self.assertEqual({p.name: gate.promotion.fingerprint(p) for p in dist.iterdir()},
+                             receipt["file_sha256"])
+            receipt_path = root / "receipt.json"
+            receipt_path.write_text(json.dumps(receipt))
+            with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
+                    gate, "remote_receipt", return_value={"state": "same"}):
+                gate.verify_staged_receipt(root, dist, receipt_path)
+                (dist / gate.CORE).write_bytes(b"changed core")
+                with self.assertRaisesRegex(ValueError, "bytes changed before publication"):
+                    gate.verify_staged_receipt(root, dist, receipt_path)
             self.assertEqual({gate.CORE, gate.BUNDLE, *packs.NAMES.values()}, {p.name for p in dist.iterdir()})
             for name in packs.NAMES.values():
                 self.assertEqual(name.encode(), (dist / name).read_bytes())
