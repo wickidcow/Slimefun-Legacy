@@ -646,8 +646,8 @@ def main() -> None:
             raise RuntimeError(f"Server exited with {process.returncode}")
         output = Path(log.name).read_text()
         if (args.numeric_refresh_only or args.quickshop_numeric_only) and Path(log.name).name == "console-3.log":
-            # Both numeric fixtures request two explicit passes on their final boot.
-            require_manual_pass_count(output, 2)
+            # Two refresh passes, plus scan, confirm and resume in the inventory sync fixture.
+            require_manual_pass_count(output, 5 if args.numeric_refresh_only else 2)
         require_completed_probe_log(
             output, log.name, strict=args.numeric_refresh_only or args.quickshop_numeric_only
             or args.quickshop_transaction_only or args.fresh_model_defaults_only)
@@ -842,8 +842,24 @@ def main() -> None:
             probe(process, 3, "upgrade-live")
             command(process, "sf doctor rp off")
             probe(process, 3, "upgrade-off")
+            mappings = root / "plugins/Slimefun/item-models.yml"
+            original_mappings = mappings.read_bytes()
+            probe(process, 3, "sync-seed")
+            sweep(process, 3, "sync scan")
+            probe(process, 3, "sync-preview")
+            sweep(process, 3, "sync confirm")
+            probe(process, 3, "sync-applied")
+            sweep(process, 3, "resume")
+            probe(process, 3, "sync-repeated")
+            command(process, "sf doctor rp live confirm")
+            probe(process, 3, "sync-live")
+            command(process, "sf doctor rp off")
+            probe(process, 3, "sync-off")
+            if mappings.read_bytes() != original_mappings:
+                raise RuntimeError("Configured inventory sync rewrote item-models.yml")
             stop(process, log)
             evidence = {
+                "configured_sync": {p.stem: p.read_text().strip() for p in sorted(proof.glob("sync-*.pass"))},
                 "result": "PASS", "mode": "numeric-refresh", "boots": 3,
                 "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                 "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),

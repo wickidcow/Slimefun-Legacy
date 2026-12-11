@@ -61,7 +61,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
     private static final String HELD_BACKPACK = "dddddddd-eeee-ffff-1111-222222222222";
     private static final String VIRTUAL_MENU = "eeeeeeee-ffff-1111-2222-333333333333";
     private static final float MODEL = 2200080F;
-    private static final int NUMERIC_FIXTURE_SLOTS = 14;
+    private static final int NUMERIC_FIXTURE_SLOTS = 16;
     private static final int FAR_CHUNK = 512;
     private static final int FAR_BLOCK = FAR_CHUNK << 4;
     private PlayerBackpack heldBackpack;
@@ -166,6 +166,15 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                                 "Explicit live upgrade authorization missing");
                     }
                     case "numeric-verified" -> verifyNumericRefresh();
+                    case "sync-seed" -> seedConfiguredSync();
+                    case "sync-preview", "sync-applied", "sync-repeated" -> verifyConfiguredSync(args[0]);
+                    case "sync-live", "sync-off" -> {
+                        idle();
+                        var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+                        require(doctor.status().contains("sync: checkpoint ready")
+                                        && doctor.isNumericStorageRefreshActive() == args[0].equals("sync-live"),
+                                "Configured sync live window did not follow explicit authorization");
+                    }
                     case "numeric-lazy" -> {
                         // Simulate a delayed normal loader in the disposable
                         // fixture, using two real registered machine menus.
@@ -640,7 +649,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             privateNumericRecord(clean, "danktech2:dank_instance", true),
             privateNumericRecord(clean, "betterchests:drawer_portable_item_v2", false),
             bundle(privateNumericRecord(clean, "danktech2:trash_instance", true)),
-            privateNumericRecord(clean, "external:dank_instance", true)
+            privateNumericRecord(clean, "external:dank_instance", true),
+            modeled(clean, List.of(0F, 42.25F, -7F), true),
+            modeled(clean, List.of(99123F, 42.25F, -7F), true)
         };
         ItemStack[] after = {
             updated,
@@ -656,7 +667,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             before[10],
             before[11],
             before[12],
-            modeled(before[13], List.of(MODEL), true)
+            modeled(before[13], List.of(MODEL), true),
+            modeled(clean, List.of(MODEL, 42.25F, -7F), true),
+            before[15]
         };
         require(
                 before.length == NUMERIC_FIXTURE_SLOTS && after.length == before.length,
@@ -936,6 +949,60 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         }
     }
 
+    // After the independent refresh checks, exercise a positive server-specific mapping.
+    // Use a different item's assigned number as an untrusted first float.
+    private void seedConfiguredSync() throws Exception {
+        idle();
+        var definition = SlimefunItem.getById("BRONZE_INGOT");
+        require(definition != null, "Missing bronze template");
+        var template = definition.getItem();
+        require(template.getItemMeta().getCustomModelDataComponent().getFloats().getFirst() == 99123F,
+                "Custom model was not applied to the newly registered template");
+        ItemStack bronze = new ItemStack(template.getType(), 32);
+        require(bronze.setItemMeta(item("BRONZE_INGOT").getItemMeta()), "Cannot seed custom model fixture");
+        var near = chest(8, 8).getBlockInventory();
+        var sources = List.of(List.<Float>of(), List.of(0F, 42.25F), List.of(2200081F, -7F), List.of(MODEL, 1F));
+        var targets = List.of(List.of(99123F), List.of(99123F, 42.25F), List.of(99123F, -7F), sources.get(3));
+        for (int index = 0; index < sources.size(); index++) {
+            ItemStack original = modeled(bronze, sources.get(index), true);
+            near.setItem(16 + index, original.clone());
+            save("sync-before-" + index, original);
+            save("sync-after-" + index, modeled(bronze, targets.get(index), true));
+        }
+    }
+
+    private void verifyConfiguredSync(String phase) throws Exception {
+        idle();
+        boolean preview = phase.equals("sync-preview");
+        var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+        require(!doctor.isNumericStorageRefreshActive(), "Sync enabled listeners without authorization");
+        require(doctor.status().contains((preview ? "refresh" : "sync") + ": checkpoint ready"),
+                "Unexpected checkpoint after " + phase);
+        require(Slimefun.getItemTextureService().getModelData("BRONZE_INGOT") == 99123
+                        && !CuriositiesConfig.getConfig().getBoolean("resource-pack.enabled")
+                        && "external".equals(CuriositiesConfig.getConfig().getString("resource-pack.ownership-mode")),
+                "Sync changed the pack settings or model configuration");
+        var report = Slimefun.getItemDoctorService().getLastReport();
+        if (preview) {
+            require(report.getItemModelCandidates() >= 3 && report.getItemModelRepairs() == 0,
+                    "Configured scan missed candidates or changed stacks");
+        } else {
+            require(Files.readString(doctor.backupPath().resolve("numeric-refresh.sha256")).startsWith("sync-v1:")
+                            && Files.isRegularFile(doctor.backupPath().resolve("items.tsv")),
+                    "Configured sync lost its policy fingerprint or original stacks");
+            require(phase.equals("sync-applied") ? report.getItemModelRepairs() >= 3 : report.getItemModelRepairs() == 0,
+                    "Configured sync did not converge");
+        }
+        var near = chest(8, 8).getBlockInventory();
+        for (int index = 0; index < 4; index++) {
+            ItemStack reference = expected((preview ? "sync-before-" : "sync-after-") + index);
+            ItemStack actual = near.getItem(16 + index);
+            require(reference.equals(actual), "Sync changed unrelated metadata or quantity at " + index);
+            verifyNumericModelLanes(actual, reference.getItemMeta().getCustomModelDataComponent().getFloats(), phase);
+        }
+        verifyNumericModelLanes(near.getItem(15), List.of(99123F, 42.25F, -7F), "Cross-ID control");
+    }
+
     private void verifyNumericCheckpoint(boolean confirmed) throws Exception {
         idle();
         require(
@@ -950,6 +1017,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     expected("numeric-before-" + slot).equals(near.getItem(slot)),
                     "Numeric scan or pre-restart confirmation changed slot " + slot);
         }
+        verifyNumericModelLanes(near.getItem(14), List.of(0F, 42.25F, -7F), "Zero model before restart");
+        verifyNumericModelLanes(near.getItem(15), List.of(99123F, 42.25F, -7F), "Foreign model before restart");
         verifyNumericFrame("near", false, false);
         verifyNumericFrame("glow", true, false);
         verifyNumericFrame("custom", false, false);
@@ -973,7 +1042,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     !Files.exists(Slimefun.instance().getDataFolder().toPath().resolve("resource-pack-doctor.yml")),
                     "Read-only numeric scan saved authorization");
             var report = Slimefun.getItemDoctorService().getLastReport();
-            require(report.getItemModelCandidates() >= 6, "Numeric scan did not identify the known live candidates");
+            require(report.getItemModelCandidates() >= 7, "Numeric scan did not identify the known live candidates");
             require(
                     report.getItemModelReadinessDeferralCounts().getOrDefault("nested storage depth limit reached", 0L)
                             >= 1L,
@@ -1017,6 +1086,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                     expected("numeric-after-" + slot).equals(near.getItem(slot)),
                     "Numeric refresh failed exact metadata/quantity check at slot " + slot);
         }
+        verifyNumericModelLanes(near.getItem(14), List.of(MODEL, 42.25F, -7F), "Repaired zero model");
+        verifyNumericModelLanes(near.getItem(15), List.of(99123F, 42.25F, -7F), "Preserved foreign model");
         verifyNumericNestedChildren(near.getItem(3), near.getItem(4));
         verifyNestedBundleLeaf(near.getItem(8), 4, List.of(MODEL));
         verifyNestedBundleLeaf(near.getItem(9), 5, List.of());
@@ -2282,6 +2353,17 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         return item;
     }
 
+    private void verifyNumericModelLanes(ItemStack item, List<Float> floats, String label) {
+        require(item != null && item.getAmount() == 32, label + " quantity changed");
+        var model = item.getItemMeta().getCustomModelDataComponent();
+        require(
+                model.getFloats().equals(floats)
+                        && model.getFlags().equals(List.of(true, false))
+                        && model.getStrings().equals(List.of("itemsadder:custom"))
+                        && model.getColors().equals(List.of(Color.RED)),
+                label + " model lanes differ from expected values");
+    }
+
     private void verifyNumericNestedChildren(ItemStack bundle, ItemStack shulker) {
         var bundleItems = ((BundleMeta) bundle.getItemMeta()).getItems();
         require(bundleItems.size() == 1, "Numeric bundle size changed");
@@ -2292,14 +2374,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 preserved != null && preserved.equals(modeled(item("STEEL_INGOT"), List.of(99123F), true)),
                 "Numeric nested custom neighbor was altered");
         for (ItemStack child : List.of(bundleItems.getFirst(), inventory.getItem(0))) {
-            require(child != null && child.getAmount() == 32, "Numeric nested quantity changed");
-            var model = child.getItemMeta().getCustomModelDataComponent();
-            require(
-                    model.getFloats().equals(List.of(MODEL))
-                            && model.getFlags().equals(List.of(true, false))
-                            && model.getStrings().equals(List.of("itemsadder:custom"))
-                            && model.getColors().equals(List.of(Color.RED)),
-                    "Numeric nested model lanes were not preserved");
+            verifyNumericModelLanes(child, List.of(MODEL), "Numeric nested item");
         }
         for (int slot = 0; slot < inventory.getSize(); slot++) {
             if (slot != 0 && slot != 7) {

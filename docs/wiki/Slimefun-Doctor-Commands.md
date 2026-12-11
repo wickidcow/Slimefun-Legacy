@@ -80,6 +80,12 @@ texture metadata**.
 | --- | --- | --- |
 
 | `/sf doctor resource-pack status` | No | Shows saved install/uninstall progress, sender ownership and backup location. |
+| `/sf doctor rp sync scan` | No | Previews inventory changes using the loaded positive values in `item-models.yml`. Restart first if you edited the file. |
+| `/sf doctor rp sync confirm` | **Yes** | Starts one backed-up inventory pass immediately. Fills missing or zero stored models and replaces recognized older values for the same item. Leaves disabled mappings and other custom values alone. |
+| `/sf doctor rp refresh scan` | No | Previews adoption of the bundled v84 mappings, including disabled entries. |
+| `/sf doctor rp refresh confirm` | **Yes** | Prepares the bundled mapping upgrade. Restart normally to run the upgrade pass. |
+| `/sf doctor rp live confirm` | **Yes** | After a confirmed sync or refresh pass, temporarily enables eligible repairs when players and inventories return. |
+| `/sf doctor rp off` | **Yes** | Stops admitting new live repairs. Restart also turns them off. |
 | `/sf doctor resource-pack install scan` | No | Previews ID-pack installation and known numeric-model cleanup. |
 | `/sf doctor resource-pack install confirm` | **Yes** | Backs up settings/items, resets matching Legacy mappings, pins the ID-pack preview and resumes cleanup after any required restart. |
 | `/sf doctor resource-pack uninstall scan` | No | Previews sender removal and known numeric-model cleanup. |

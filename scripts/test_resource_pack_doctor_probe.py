@@ -589,9 +589,11 @@ class CompletedProbeLogTest(unittest.TestCase):
     def test_third_boot_rejects_a_late_extra_sweep_even_at_shutdown(self):
         line = "[INFO] Resource-pack Doctor pass: 3 stacks scanned\n"
         for shop in (False, True):
-            self.run_actual_stop(not shop, False, line * 2, shop_numeric=shop, third=True)
-            with self.assertRaisesRegex(RuntimeError, "manual Doctor passes"):
-                self.run_actual_stop(not shop, False, line * 3, shop_numeric=shop, third=True)
+            expected = 2 if shop else 5
+            self.run_actual_stop(not shop, False, line * expected, shop_numeric=shop, third=True)
+            for unexpected in (expected - 1, expected + 1):
+                with self.assertRaisesRegex(RuntimeError, "manual Doctor passes"):
+                    self.run_actual_stop(not shop, False, line * unexpected, shop_numeric=shop, third=True)
 
     def test_actual_stop_rejects_late_watchdog_and_poi_for_every_mode(self):
         failures = (

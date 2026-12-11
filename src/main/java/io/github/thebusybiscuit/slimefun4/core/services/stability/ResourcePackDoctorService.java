@@ -67,7 +67,7 @@ public final class ResourcePackDoctorService {
                 throw new IOException("Unsupported Doctor operation state");
             }
             String operation = yaml.getString("operation", "");
-            if (!operation.equals("install") && !operation.equals("uninstall") && !operation.equals("refresh")) {
+            if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
                 throw new IOException("Invalid Doctor operation");
             }
             String phase = yaml.getString("phase", "prepared");
@@ -102,6 +102,19 @@ public final class ResourcePackDoctorService {
         }
     }
 
+    private static boolean isNumeric(String operation) {
+        return operation.equals("refresh") || operation.equals("sync");
+    }
+
+    private static NumericPackRefreshPlan numericPlan(String operation) throws IOException {
+        var bundled = NumericPackRefreshPlan.load();
+        return switch (operation) {
+            case "refresh" -> bundled;
+            case "sync" -> bundled.forConfiguredModels(Slimefun.getItemTextureService().snapshotConfiguredModels());
+            default -> throw new IOException("Unknown numeric model operation.");
+        };
+    }
+
     // A prepared upgrade needs the restart barrier exactly once. An old "active"
     // refresh journal is a manual checkpoint, never consent to scan every boot.
     static boolean resumeOnStartup(String operation, String phase) {
@@ -128,7 +141,7 @@ public final class ResourcePackDoctorService {
     }
 
     public synchronized BeginResult begin(String operation, Consumer<SweepResult> completion) {
-        if (!operation.equals("install") && !operation.equals("uninstall") && !operation.equals("refresh")) {
+        if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
             return new BeginResult(false, "Unknown resource-pack operation.", null);
         }
         if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
@@ -137,12 +150,16 @@ public final class ResourcePackDoctorService {
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             return new BeginResult(false, "Wait until Slimefun item registration has finished.", null);
         }
+        if (operation.equals("sync") && this.job != null
+                && !this.job.operation().equals("sync") && !this.job.phase().equals("active")) {
+            return new BeginResult(false, "Finish the pending pack setup before syncing inventories.", backupPath());
+        }
         Job previousJob = this.job;
         ResourcePackModelExecutor previousExecutor = this.deferredExecutor;
         boolean authorizationSaved = false;
         this.deferredExecutor = null;
         try {
-            NumericPackRefreshPlan refresh = operation.equals("refresh") ? NumericPackRefreshPlan.load() : null;
+            NumericPackRefreshPlan refresh = isNumeric(operation) ? numericPlan(operation) : null;
             CuriositiesConfig.getConfig();
             ResourcePackDoctorBackup backup =
                     ResourcePackDoctorBackup.create(this.plugin.getDataFolder().toPath(), operation);
@@ -197,7 +214,7 @@ public final class ResourcePackDoctorService {
     }
 
     private BeginResult finishSetup(Consumer<SweepResult> completion) throws IOException {
-        if (this.job.operation().equals("refresh")) {
+        if (isNumeric(this.job.operation())) {
             return finishRefreshSetup(completion);
         }
         int mismatches;
@@ -254,12 +271,13 @@ public final class ResourcePackDoctorService {
     }
 
     private BeginResult finishRefreshSetup(Consumer<SweepResult> completion) throws IOException {
-        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        NumericPackRefreshPlan plan = numericPlan(this.job.operation());
         Path directory = this.job.backup().directory();
         if (!plan.matchesJournal(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
-            throw new IOException("Numeric refresh policy changed; review and confirm a new scan.");
+            throw new IOException("Numeric mappings changed. Review and confirm a new scan.");
         }
-        if (this.job.phase().equals("prepared")) {
+        // Sync uses the already registered templates and never writes item-models.yml.
+        if (this.job.operation().equals("refresh") && this.job.phase().equals("prepared")) {
             int changed = Slimefun.getItemTextureService()
                     .refreshHostedPackMappingsChecked(directory, plan.targets(), plan.previous());
             this.refreshRestartRequired = directory;
@@ -282,7 +300,10 @@ public final class ResourcePackDoctorService {
         if (!this.startSweep(true, pass, completion)) {
             return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }
-        return new BeginResult(true, "One numeric upgrade pass started. " + liveStatus(), directory);
+        String message = this.job.operation().equals("sync")
+                ? "One inventory sync started using the loaded item-models.yml. "
+                : "One numeric upgrade pass started. ";
+        return new BeginResult(true, message + liveStatus(), directory);
     }
 
     /** Explicit upgrade window. Its authorization is never written to disk. */
@@ -291,9 +312,9 @@ public final class ResourcePackDoctorService {
         if (this.stopping || this.sweepActive.get() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
         }
-        if (current == null || !current.operation().equals("refresh") || !current.phase().equals("active")
+        if (current == null || !isNumeric(current.operation()) || !current.phase().equals("active")
                 || current.backup().directory().equals(this.refreshRestartRequired)) {
-            return new BeginResult(false, "Complete refresh scan, confirmation and restart before live repair.", backupPath());
+            return new BeginResult(false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
         }
         if (isNumericStorageRefreshActive()) {
             return new BeginResult(true, liveStatus(), backupPath());
@@ -302,10 +323,10 @@ public final class ResourcePackDoctorService {
             return new BeginResult(false, "Wait until Slimefun item registration has finished.", backupPath());
         }
         try {
-            var plan = NumericPackRefreshPlan.load();
+            var plan = numericPlan(current.operation());
             Path directory = current.backup().directory();
             if (!plan.matchesJournal(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
-                return new BeginResult(false, "Numeric refresh policy changed. Review a new scan first.", directory);
+                return new BeginResult(false, "Numeric mappings changed. Review a new scan first.", directory);
             }
             var executor = new ResourcePackModelExecutor(current.backup(), new ItemModelEnableExecutor(true, plan));
             this.activeNumericPlan = plan;
@@ -318,7 +339,7 @@ public final class ResourcePackDoctorService {
     }
 
     public synchronized BeginResult disableLiveRefresh() {
-        if (this.job != null && !this.job.operation().equals("refresh")) {
+        if (this.job != null && !isNumeric(this.job.operation())) {
             return new BeginResult(false, "This switch controls numeric upgrades only. Pack delivery is unchanged.", backupPath());
         }
         this.deferredExecutor = null;
@@ -400,7 +421,7 @@ public final class ResourcePackDoctorService {
     /** Cheap authorization check for owning storage tickers. No item reads or world access. */
     public boolean isNumericStorageRefreshActive() {
         Job current = this.job;
-        return !this.stopping && current != null && current.operation().equals("refresh")
+        return !this.stopping && current != null && isNumeric(current.operation())
                 && current.phase().equals("active") && this.deferredExecutor != null && this.activeNumericPlan != null;
     }
 
@@ -803,14 +824,14 @@ public final class ResourcePackDoctorService {
     }
 
     public boolean scan(String operation, Consumer<SweepResult> completion) {
-        if (!operation.equals("refresh")) {
+        if (!isNumeric(operation)) {
             return scan(completion);
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             return false;
         }
         try {
-            NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+            NumericPackRefreshPlan plan = numericPlan(operation);
             return this.startSweep(false, new ResourcePackModelExecutor(false, (id, item) -> {},
                     new ItemModelEnableExecutor(false, plan)), completion);
         } catch (IOException | RuntimeException failure) {
@@ -1097,9 +1118,9 @@ public final class ResourcePackDoctorService {
             return "Live upgrade repair OFF. No saved resource-pack operation."
                     + (this.sweepActive.get() ? " (scan running)" : "");
         }
-        if (current.operation().equals("refresh")) {
+        if (isNumeric(current.operation())) {
             String phase = current.phase().equals("active") ? "checkpoint ready" : current.phase();
-            return "refresh: " + phase + (this.sweepActive.get() ? " (pass running). " : ". ") + liveStatus()
+            return current.operation() + ": " + phase + (this.sweepActive.get() ? " (pass running). " : ". ") + liveStatus()
                     + numericOpenStatus();
         }
         return current.operation() + ": " + current.phase() + (this.sweepActive.get() ? " (scan running)" : "")

@@ -11,11 +11,16 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 /** Exact, immutable numeric migration policy; never infer an old ID from a numeric range. */
-record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer> previous, String fingerprint) {
+record NumericPackRefreshPlan(
+        Map<String, Integer> targets,
+        Map<String, Integer> previous,
+        String fingerprint,
+        Map<String, Integer> bundledSources) {
     // Advance only together with the approved release pack/reference map.
     static final String V84_MAP_SHA256 = "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf";
     private static final String COMMENT_CORRECTION_MAP =
@@ -23,9 +28,14 @@ record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer>
     private static final String BEFORE_COMMENT_CORRECTION =
             "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757";
 
+    NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer> previous, String fingerprint) {
+        this(targets, previous, fingerprint, Map.of());
+    }
+
     NumericPackRefreshPlan {
         targets = Map.copyOf(targets);
         previous = Map.copyOf(previous);
+        bundledSources = Map.copyOf(bundledSources);
     }
 
     static NumericPackRefreshPlan load() throws IOException {
@@ -73,6 +83,36 @@ record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer>
         return new NumericPackRefreshPlan(targets, previous, mapHash + ":" + digest(aliases));
     }
 
+    // A sync targets exactly the effective positive mappings. Pin those choices separately
+    // from the bundled map so a refresh journal cannot authorize a custom assignment.
+    NumericPackRefreshPlan forConfiguredModels(Map<String, Integer> configured) throws IOException {
+        var enabled = new TreeMap<String, Integer>();
+        configured.forEach((id, value) -> {
+            if (!id.isBlank() && value > 0 && (float) value == (double) value) {
+                enabled.put(id, value);
+            }
+        });
+        if (enabled.isEmpty()) {
+            throw new IOException("No enabled numeric models in the loaded item-models.yml.");
+        }
+        StringBuilder entries = new StringBuilder();
+        enabled.forEach((id, value) ->
+                entries.append(id.length()).append(':').append(id).append('=').append(value).append('\n'));
+        String policy = "sync-v1:" + fingerprint + ":" + digest(entries.toString().getBytes(StandardCharsets.UTF_8));
+        return new NumericPackRefreshPlan(enabled, previous, policy, targets);
+    }
+
+    boolean configuredOnly() {
+        return !bundledSources.isEmpty();
+    }
+
+    /** Only exact same-ID sources qualify. A stored zero is empty, a configured zero opts out. */
+    boolean replaceable(String id, float value) {
+        int bundled = bundledSources.getOrDefault(id, 0);
+        return targets.containsKey(id)
+                && (value == 0F || isPrevious(id, value) || (bundled > 0 && Float.compare(value, (float) bundled) == 0));
+    }
+
     /**
      * The checksum comment correction changed no numeric row. Bind this exception
      * to both exact map digests and the unchanged alias bytes. Future map revisions
@@ -93,7 +133,9 @@ record NumericPackRefreshPlan(Map<String, Integer> targets, Map<String, Integer>
         int target = targets.getOrDefault(id, 0);
         return target > 0
                 && (configured == target
-                        || (!repair && (configured == 0 || previous.getOrDefault(id, -1) == configured)));
+                        || (!configuredOnly()
+                                && !repair
+                                && (configured == 0 || previous.getOrDefault(id, -1) == configured)));
     }
 
     private static byte[] resource(String path) throws IOException {

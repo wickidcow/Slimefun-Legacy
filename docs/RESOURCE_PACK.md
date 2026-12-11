@@ -241,12 +241,37 @@ charge, identity, quantities and unrelated model-component lanes. This does not 
 ItemsAdder installation, historical production-world data, or the Folia/Purpur/minimum-version runtime matrix.
 
 
+## Sync existing inventories with item-models.yml (v84 development)
+
+Use this when new items already look right and saved stacks still show older models.
+Doctor uses the **loaded** mappings. If you edited the YAML, restart normally so the registered
+templates use those values. Test on a separate copy and make a full server and database backup.
+
+1. Run `/sf doctor rp sync scan`. Review the candidates, preserved conflicts and deferred owners.
+2. During maintenance, run `/sf doctor rp sync confirm`. One pass starts immediately. Doctor backs
+   up originals and leaves the YAML and pack delivery settings alone.
+3. Wait for `/sf doctor rp status` to show the pass finished. Repeat `/sf doctor rp sync scan`.
+   Check remaining deferrals before concluding that an inventory is current.
+
+Only a positive integer that the model component can represent exactly qualifies. A **configured
+zero** disables sync for that ID. A **stored zero** can be filled when the ID has a positive
+mapping and the registered template agrees. Doctor also fills missing values and recognizes the
+same item's bundled and listed historical values. It preserves other nonzero overrides, quantities,
+identity, lore, charge and additional model data. Mob cards require the matching registered mob variant.
+A missing addon or mismatched template can prevent repair. Use the matching pack on the client.
+
+Confirmation creates a new checkpoint. `/sf doctor rp resume` repeats that authorized pass.
+Changes to the loaded positive mappings require a new scan and confirmation. Sync stays idle on
+restart. For offline players or owner-managed storage, see the temporary live repair option below.
+The same ownership checks, coverage limits and tick budget apply to sync and refresh.
+
 ## v84 numeric texture refresh (pending release qualification)
 
 On a new server, leave live repair off. Slimefun assigns supported numeric models when it creates items.
 If you only changed the artwork, update the pack and reconnect before considering a repair.
 
-For an existing server, make a complete backup of the server and databases. Use an isolated copy first.
+Use refresh when adopting the paired v84 pack and its bundled numeric mappings. Refresh can enable
+zero mappings. To keep your current assignments, use sync above. Make a complete backup of the server and databases. Use an isolated copy first.
 Keep the original `item-models.yml` so Doctor can recognize historical values and preserve custom mappings.
 
 1. Run `/sf doctor rp refresh scan` to preview eligible changes. Check conflicts and deferred owners.
@@ -291,7 +316,7 @@ costs. Monitor tick times during upgrades and keep a large sweep in maintenance.
 The separate English repair settings under `stability.item-doctor` retain operator choices on upgrade.
 
 This operation is distinct from install/uninstall (which remove legacy numeric overrides).
-It preserves resource-pack delivery settings, changes only missing/recognized first numeric model
+It preserves resource-pack delivery settings, changes only missing, zero or recognized first numeric model
 values, and does not replace items, reset quantities, change material, or remove other metadata.
 The same registered Slimefun ID, correct material, current canonical template, and exact paired
 mapping must match. Unknown custom nonzero values are preserved and reported. The historical

@@ -34,11 +34,9 @@ import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
 /**
- * Safely adopts Slimefun Legacy's bundled resource-pack model map on existing ItemStacks.
- *
- * <p>The executor adds the bundled value only when the first model-float lane is empty. A different
- * existing first float is treated as a conflict and left untouched. Other modern CustomModelData
- * lanes are preserved. This traversal is explicit-only and is never called by automatic Doctor repair.</p>
+ * Applies the selected model map to existing ItemStacks. Basic adoption fills only an empty lane.
+ * Numeric upgrades also recognize stored zeros and exact historical values for the same ID.
+ * Configured sync also checks the registered template during preview. All modes preserve other lanes.
  */
 final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
@@ -227,7 +225,10 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             ItemStack template = definition == null ? guideTemplate(guide) : definition.getItem();
             if (template == null
                     || template.getType() != item.getType()
-                    || (repair && !hasModel(template, bundledModel))) {
+                    || (refresh.configuredOnly()
+                            && definition != null
+                            && (definition.getState() != ItemState.ENABLED || !modelId.equals(definition.getId())))
+                    || ((repair || refresh.configuredOnly()) && !hasModel(template, bundledModel))) {
                 report.itemModelConflictFound(slimefunId);
                 return false;
             }
@@ -244,9 +245,11 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                 // Older crafted cards can carry the official generic icon even
                 // though their mob PDC identifies a registered per-mob template.
                 int genericModel = bundledModels.getOrDefault(MOB_CARD, 0);
-                boolean knownGeneric =
-                        genericCard && genericModel > 0 && Float.compare(floats.get(0), (float) genericModel) == 0;
-                if (refresh == null || (!refresh.isPrevious(modelId, floats.get(0)) && !knownGeneric)) {
+                float first = floats.get(0);
+                boolean knownGeneric = genericCard
+                        && genericModel > 0
+                        && (Float.compare(first, (float) genericModel) == 0 || refresh.replaceable(MOB_CARD, first));
+                if (refresh == null || (!refresh.replaceable(modelId, first) && !knownGeneric)) {
                     report.itemModelConflictFound(slimefunId);
                     return false;
                 }
@@ -305,7 +308,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             Slimefun.logger()
                     .log(
                             Level.WARNING,
-                            "Hosted-pack Doctor could not safely add the bundled model value to " + slimefunId + '.',
+                            "Doctor could not safely apply the numeric model to " + slimefunId + '.',
                             exception);
             return false;
         }

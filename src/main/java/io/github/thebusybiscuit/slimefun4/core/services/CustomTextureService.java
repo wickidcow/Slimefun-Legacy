@@ -23,6 +23,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -460,6 +461,17 @@ public class CustomTextureService {
         Validate.notNull(id, "Cannot get the ModelData for 'null'");
 
         return config.getInt(id);
+    }
+
+    /** Snapshot for an explicit inventory sync. Never coerce fractional or string configuration values. */
+    public @Nonnull Map<String, Integer> snapshotConfiguredModels() {
+        Map<String, Integer> models = new HashMap<>();
+        config.getConfiguration().getValues(true).forEach((id, value) -> {
+            if (value instanceof Integer model && model > 0 && (float) model == (double) model) {
+                models.put(id, model);
+            }
+        });
+        return Map.copyOf(models);
     }
 
     /**

@@ -1203,6 +1203,134 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void configuredSyncUsesOnlyExactEnabledIntegerSettings() {
+        this.mappings.setValue(ID, 730001);
+        this.mappings.setValue("STRING_MODEL", "12345");
+        this.mappings.setValue("FRACTIONAL_MODEL", 12.75);
+        this.mappings.setValue("LOSSY_MODEL", 16777217);
+        this.mappings.setValue("NEGATIVE_MODEL", -1);
+        this.mappings.setValue("ZERO_MODEL", 0);
+        var snapshot = Slimefun.getItemTextureService().snapshotConfiguredModels();
+        this.mappings.setValue(ID, 0);
+        Assertions.assertEquals(Map.of(ID, 730001), snapshot);
+    }
+
+    @Test
+    void configuredSyncPreviewsAndJournalsOnlyRecognizedSourcesForTheSameItem() throws Exception {
+        var bundled = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var plan = bundled.forConfiguredModels(Map.of(ID, 730001));
+        this.mappings.setValue(ID, 730001);
+        this.registerTemplate(ID, modeled(this.item(), 730001F));
+        setDefinitionState(SlimefunItem.getById(ID), ItemState.ENABLED);
+        var preview = new ResourcePackModelExecutor(
+                false, (key, before) -> Assertions.fail("Preview created a backup"), new ItemModelEnableExecutor(false, plan));
+        for (ItemStack stack : List.of(
+                new ModernMetaStack(this.item()), modeled(this.item(), 0F), modeled(this.item(), MODEL),
+                modeled(this.item(), 2305060F))) {
+            ItemStack original = stack.clone();
+            var scan = new ItemDoctorReport(false);
+            Assertions.assertFalse(preview.inspectItem(stack, scan));
+            Assertions.assertEquals(1L, scan.getItemModelCandidates());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
+
+            var backups = new AtomicInteger();
+            var repair = new ResourcePackModelExecutor(true, (key, before) -> {
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, before));
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
+                backups.incrementAndGet();
+            }, new ItemModelEnableExecutor(true, plan));
+            var report = new ItemDoctorReport(true);
+            Assertions.assertTrue(repair.inspectItem(stack, report));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(modeled(original, 730001F), stack));
+            Assertions.assertFalse(repair.inspectItem(stack, report));
+            Assertions.assertEquals(1, backups.get());
+            Assertions.assertEquals(1L, report.getItemModelRepairs());
+            Assertions.assertEquals(0L, report.getFailures());
+        }
+    }
+
+    @Test
+    void configuredSyncSkipsForeignModelsAndRejectsStaleRegistrationInBothModes() throws Exception {
+        var bundled = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080, "OTHER_ITEM", 2200081), Map.of(ID, 2305060, "OTHER_ITEM", 2305061), "test");
+        var plan = bundled.forConfiguredModels(Map.of(ID, 730001, "OTHER_ITEM", 730002));
+        this.mappings.setValue(ID, 730001);
+        this.mappings.setValue("OTHER_ITEM", 730002);
+        this.registerTemplate(ID, modeled(this.item(), 730001F));
+        SlimefunItem definition = SlimefunItem.getById(ID);
+        setDefinitionState(definition, ItemState.ENABLED);
+        for (float foreign : List.of(99123F, 2200081F, 2305061F, 730002F)) {
+            assertConfiguredSyncRefused(plan, modeled(this.item(), foreign));
+        }
+        ItemStack source = modeled(this.item(), MODEL);
+        for (int changedMapping : List.of(0, 2305060, 730003)) {
+            this.mappings.setValue(ID, changedMapping);
+            assertConfiguredSyncRefused(plan, source);
+        }
+        this.mappings.setValue(ID, 730001);
+        for (ItemState state : List.of(ItemState.DISABLED, ItemState.UNREGISTERED)) {
+            setDefinitionState(definition, state);
+            assertConfiguredSyncRefused(plan, source);
+        }
+        this.registerTemplate(true);
+        setDefinitionState(SlimefunItem.getById(ID), ItemState.ENABLED);
+        assertConfiguredSyncRefused(plan, source);
+    }
+
+    private static void assertConfiguredSyncRefused(NumericPackRefreshPlan plan, ItemStack source) {
+        ItemStack original = source.clone();
+        for (boolean repair : List.of(false, true)) {
+            var report = new ItemDoctorReport(repair);
+            var executor = new ResourcePackModelExecutor(
+                    repair,
+                    (key, before) -> Assertions.fail("Refused item created a backup"),
+                    new ItemModelEnableExecutor(repair, plan));
+            Assertions.assertFalse(executor.inspectItem(source, report));
+            Assertions.assertEquals(0L, report.getItemModelCandidates());
+            Assertions.assertEquals(0L, report.getItemModelRepairs());
+            Assertions.assertEquals(0L, report.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, source));
+        }
+    }
+
+    @Test
+    void configuredSyncSupportsAnEnabledAddonIdOutsideTheBundledMap() throws Exception {
+        String id = "UNBUNDLED_ADDON_ITEM";
+        var bundled = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var plan = bundled.forConfiguredModels(Map.of(id, 730001));
+        this.mappings.setValue(id, 730001);
+        ItemStack stack = new ModernMetaStack(this.item());
+        ItemMeta meta = stack.getItemMeta();
+        Slimefun.getItemDataService().setItemData(meta, id);
+        stack.setItemMeta(meta);
+        ItemStack expected = modeled(stack, 730001F);
+        this.registerTemplate(id, expected);
+        setDefinitionState(SlimefunItem.getById(id), ItemState.ENABLED);
+        var repair = new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        Assertions.assertTrue(repair.inspectItem(stack, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, stack));
+        assertConfiguredSyncRefused(plan, modeled(stack, MODEL));
+    }
+
+    @Test
+    void configuredSyncUsesVerifiedMobVariantAndPreservesTheGenericCardIdentity() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = "IE_MOB_DATA_CARD_COW";
+        var bundled = new NumericPackRefreshPlan(
+                Map.of(generic, 2303000, cow, 2302106), Map.of(cow, 2305210), "test");
+        var plan = bundled.forConfiguredModels(Map.of(generic, 2303000, cow, 730002));
+        this.mappings.setValue(generic, 2303000);
+        this.mappings.setValue(cow, 730002);
+        this.registerCardTemplate(generic, null, 2303000F);
+        this.registerCardTemplate(cow, "cow", 730002F);
+        ItemStack stack = card(generic, "cow", 2303000F);
+        var repair = new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        Assertions.assertTrue(repair.inspectItem(stack, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(card(generic, "cow", 730002F), stack));
+        assertConfiguredSyncRefused(plan, card(cow, "sheep", 2305210F));
+    }
+
+    @Test
     void numericRefreshMappingUpdatePreservesUnrecognizedCustomValue() throws IOException {
         this.mappings.setValue(ID, (Object) 2305060);
         this.mappings.setValue("MY_ADDON_ITEM", (Object) 654321);
@@ -2277,9 +2405,11 @@ class TestResourcePackModelExecutor {
     }
 
     private void registerTemplate(boolean oldModel) {
-        final ItemStack template =
-                oldModel ? TestResourcePackModelExecutor.modeled(this.item(), 2200080.0f) : this.item();
-        SlimefunItemStack stack = new SlimefunItemStack(ID, template);
+        this.registerTemplate(ID, oldModel ? modeled(this.item(), MODEL) : this.item());
+    }
+
+    private void registerTemplate(String id, ItemStack template) {
+        SlimefunItemStack stack = new SlimefunItemStack(id, template);
         SlimefunItem definition =
                 new SlimefunItem(
                         new ItemGroup(
@@ -2293,7 +2423,7 @@ class TestResourcePackModelExecutor {
                         return template;
                     }
                 };
-        Slimefun.getRegistry().getSlimefunItemIds().put(ID, definition);
+        Slimefun.getRegistry().getSlimefunItemIds().put(id, definition);
     }
 
     private ItemStack item() {

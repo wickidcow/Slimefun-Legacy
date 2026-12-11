@@ -57,7 +57,8 @@ final class DoctorResourcePackCommand {
                     sender, service.resume(result -> DoctorResourcePackCommand.showResult(sender, result)));
             return;
         }
-        if (!action.equals("install") && !action.equals("uninstall") && !action.equals("refresh")) {
+        if (!action.equals("install") && !action.equals("uninstall") && !action.equals("refresh")
+                && !action.equals("sync")) {
             DoctorResourcePackCommand.usage(sender);
             return;
         }
@@ -67,12 +68,13 @@ final class DoctorResourcePackCommand {
             return;
         }
         DoctorResourcePackCommand.send(sender, "&6Resource-pack " + action + " using existing Slimefun IDs");
-        DoctorResourcePackCommand.send(
-                sender,
-                action.equals("refresh")
-                        ? "&7Missing and explicitly recognized older numeric models are updated to the paired v84 map."
-                        : "&7Exact bundled numeric mappings are reset to 0; known stale first model floats are removed.");
-        if (action.equals("refresh")) {
+        if (action.equals("sync")) {
+            send(sender, "&7Uses the loaded item-models.yml. Restart first if you edited the file.");
+            send(sender, "&7Only enabled mappings with matching templates qualify. Disabled mappings stay off.");
+            send(sender, "&7Updates missing, zero or recognized older values. Other nonzero values are preserved.");
+            send(sender, "&eConfirmation starts one pass immediately. Back up first. Pack delivery stays unchanged.");
+        } else if (action.equals("refresh")) {
+            send(sender, "&7Missing, zero and recognized older models are updated to the paired v84 map.");
             DoctorResourcePackCommand.send(
                     sender,
                     "&eUnknown custom mappings and models are not overwritten. Confirm prepares mappings; restart before migration.");
@@ -80,9 +82,10 @@ final class DoctorResourcePackCommand {
             send(
                     sender,
                     "&7New servers need no repair. Live repair is a separate upgrade option and expires on restart.");
+        } else {
+            send(sender, "&7Exact bundled mappings reset to 0 and known stale first model floats are removed.");
         }
-        DoctorResourcePackCommand.send(
-                sender, "&7Custom models, IDs, charge, backpack identities, names and lore are preserved.");
+        send(sender, "&7IDs, quantities, charge, backpack identities, names and lore are preserved.");
         if (action.equals("install")) {
             DoctorResourcePackCommand.send(
                     sender,
@@ -100,6 +103,9 @@ final class DoctorResourcePackCommand {
             DoctorResourcePackCommand.showResult(sender, result);
             DoctorResourcePackCommand.send(
                     sender, "&7Review the results and make a full server backup before confirming this operation.");
+            if (action.equals("sync")) {
+                send(sender, "&7During maintenance, use /sf doctor rp sync confirm for one pass.");
+            }
         })) {
             DoctorResourcePackCommand.send(
                     sender,
@@ -212,7 +218,7 @@ final class DoctorResourcePackCommand {
     private static void usage(CommandSender sender) {
         DoctorResourcePackCommand.send(
                 sender,
-                "&e/sf doctor resource-pack <status|install [scan|confirm]|uninstall [scan|confirm]|refresh [scan|confirm]|resume|live confirm|off>");
+                "&e/sf doctor resource-pack <status|install [scan|confirm]|uninstall [scan|confirm]|refresh [scan|confirm]|sync [scan|confirm]|resume|live confirm|off>");
     }
 
     private static void send(CommandSender sender, String message) {
