@@ -66,6 +66,19 @@ class PersistedItemStorageMaintenanceTest {
     }
 
     @Test
+    void malformedSlotCannotSelectOtherRows() {
+        var fixture = new Fixture();
+        fixture.values.put("%", "invalid slot");
+        fixture.values.put("2", "preserved");
+        fixture.universalParents = List.of("MACHINE");
+        var receipt = fixture.maintenance.rewriteOwnedWithReceipt(fixture.ownedRequests());
+        assertEquals(1, receipt.summary().failures());
+        assertTrue(receipt.verifiedIdentities().isEmpty());
+        assertEquals(0, fixture.writes);
+        assertEquals("preserved", fixture.values.get("2"));
+    }
+
+    @Test
     void refusesBusyStorageWithoutReadingOrWritingRows() {
         var fixture = new Fixture();
         fixture.values.put("0", "original");

@@ -258,6 +258,14 @@ public final class PersistedItemStorageMaintenance {
                     continue;
                 }
 
+                // A wildcard in an invalid UUID or slot must never widen an update.
+                // Refuse the row before recording it as an attempted write.
+                if (current.ownerKey().indexOf('\0') >= 0
+                        || (current.scope() == DataScope.UNIVERSAL_INVENTORY && current.ownerKey().contains("%"))
+                        || current.slotKey().contains("%")
+                        || current.slotKey().indexOf('\0') >= 0) {
+                    throw new IllegalArgumentException("Unsafe persisted inventory selector");
+                }
                 applied.add(current);
                 // An adapter may commit before its acknowledgement throws.
                 if (expectedOwners != null) {
@@ -450,7 +458,14 @@ public final class PersistedItemStorageMaintenance {
             throw new IllegalArgumentException(
                     "Unsupported persisted item scope: " + String.valueOf((Object) record.scope()));
         }
-        key.addCondition(ownerField, record.ownerKey());
+        // A world name may contain a literal percent. Legacy conditions turn
+        // that into LIKE, so a single-slot write could modify a second world.
+        // Use the same literal selector for publication and restoration.
+        if (ownerField == FieldKey.LOCATION && record.ownerKey().contains("%")) {
+            key.addExactCondition(ownerField, record.ownerKey());
+        } else {
+            key.addCondition(ownerField, record.ownerKey());
+        }
         key.addCondition(FieldKey.INVENTORY_SLOT, record.slotKey());
         key.addField(FieldKey.INVENTORY_ITEM);
         data.put(ownerField, record.ownerKey());
