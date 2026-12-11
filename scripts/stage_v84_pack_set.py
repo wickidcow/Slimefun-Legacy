@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 from contextlib import redirect_stdout
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,9 +16,11 @@ import sys
 import tempfile
 
 if __package__:
+    from . import promote_v84_assets as promotion
     from . import verify_v84_pack_set as packs
     from . import verify_v84_texture_bundle as textures
 else:
+    import promote_v84_assets as promotion
     import verify_v84_pack_set as packs
     import verify_v84_texture_bundle as textures
 
@@ -113,6 +114,8 @@ def stage(root: Path, dist: Path):
         staged = Path(temporary)
         for name in (CORE, BUNDLE):
             shutil.copyfile(dist / name, staged / name)
+        expected = {name: promotion.fingerprint(staged / name) for name in (CORE, BUNDLE)}
+        expected.update({pin["name"]: pin["sha256"] for pin in manifest["assets"].values()})
         for name in packs.NAMES.values():
             download(source, name, staged)
         paths = {key: staged / name for key, name in packs.NAMES.items()}
@@ -128,15 +131,9 @@ def stage(root: Path, dist: Path):
         with redirect_stdout(sys.stderr):
             textures.verify(root, lock, java_pin, staged / CORE, paths["java"])
         require(remote_receipt(manifest, source) == before, "Official pack release changed during download")
-        for name in (CORE, BUNDLE):
-            require(packs.sha((staged / name).read_bytes()) == packs.sha((dist / name).read_bytes()),
-                    "Release input changed during pack verification")
-        # Link exact validated bytes without overwrite. Failure aborts the
-        # release workflow; no existing asset is ever edited or replaced.
-        for name in packs.NAMES.values():
-            os.link(staged / name, dist / name)
-        require({p.name for p in dist.iterdir()} == {CORE, BUNDLE, *packs.NAMES.values()},
-                "Final v84 asset set differs")
+        # Refuse input drift, verify actual final digests, and roll back only
+        # our own newly linked files if local promotion fails.
+        promotion.promote(staged, dist, (CORE, BUNDLE), packs.NAMES.values(), expected)
         return {"source": source, "assets": before, "verification": result}
 
 

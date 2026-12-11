@@ -21,8 +21,9 @@ class StagePackSetTests(unittest.TestCase):
                                 "release_id": 17, "source_commit": "a" * 40,
                                 "asset_ids": {"java": 11, "models": 12, "geyser": 13, "hosted_alias": 14}},
         }
-        raw = packs.NAMES["java"].encode()
-        self.manifest["assets"]["java"].update(size=len(raw), sha256=packs.sha(raw))
+        for key, name in packs.NAMES.items():
+            raw = name.encode()
+            self.manifest["assets"][key].update(size=len(raw), sha256=packs.sha(raw))
         self.source = self.manifest["official_source"]
         self.release = {"id": 17, "tag_name": "v4.0.4", "draft": False, "prerelease": False,
                         "assets": [dict(pin, id=self.source["asset_ids"][key], state="uploaded",
