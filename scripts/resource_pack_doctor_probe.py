@@ -520,18 +520,26 @@ def require_adjacent_hopper_guard_marker(output: str, phase: str) -> None:
 def confirmed_retirement_reset(exit_code: int, client_output: str, server_output: str, proof_text: str) -> bool:
     """Only accept a TCP reset when a specific server-side Doctor retirement is proven.
 
-    The server forcibly disconnects the retired fixture player. Some pinned client
-    transports surface the resulting TCP close as ECONNRESET rather than normal end.
+    During an intentional kick the pinned client can observe the reset on a
+    read or on its next tick write. The write case needs a Node socket trace.
     Never forgive a failed login, unknown kick, other client error, or missing proof.
     """
     if exit_code != 1:
         return False
-    if not re.search(r"(?m)^Doctor client reached play: SFLDoctorBot [0-9a-f-]{36}$", client_output):
+    login = "Doctor client reached play: SFLDoctorBot 015cac31-2c45-3f43-86e1-6e94914a0e79"
+    lines = client_output.splitlines()
+    if len(lines) < 2 or lines[0] != login:
         return False
-    if re.findall(r"(?m)^Error: .+$", client_output) != ["Error: read ECONNRESET"]:
+    if lines[1] not in ("Error: read ECONNRESET", "Error: write ECONNRESET"):
         return False
-    if "Unexpected client disconnect:" in client_output or "Doctor client failed" in client_output:
+    if any(not line.startswith("    at ") for line in lines[2:]):
         return False
+    if lines[1] == "Error: write ECONNRESET":
+        if len(lines) < 3 or not re.fullmatch(
+                r"    at afterWriteDispatched \(node:internal/stream_base_commons:\d+:\d+\)", lines[2]):
+            return False
+        if not any(line.startswith("    at Socket._writeGeneric (node:net:") for line in lines[3:]):
+            return False
     kick = "SFLDoctorBot lost connection: Doctor retirement probe"
     retired = "RESOURCE_PACK_DOCTOR_PROBE_PASS player-retire | "
     if "RESOURCE_PACK_DOCTOR_PROBE_FAIL" in server_output:
@@ -546,11 +554,14 @@ def confirmed_retirement_reset(exit_code: int, client_output: str, server_output
     matches = [index for index, line in enumerate(server_lines) if line.endswith(proof_line)]
     if len(matches) != 1:
         return False
-    proof_index = matches[0]
-    kicks = [index for index, line in enumerate(server_lines[:proof_index]) if kick in line]
-    leaves = [index for index, line in enumerate(server_lines[:proof_index])
-              if "SFLDoctorBot left the game" in line]
-    return any(kick_index < leave_index < proof_index for kick_index in kicks for leave_index in leaves)
+    # The next connection is started only after this check. A mixed session
+    # or an unrelated disconnect must not satisfy the retirement proof.
+    joins = [i for i, line in enumerate(server_lines) if line.endswith("SFLDoctorBot joined the game")]
+    kicks = [i for i, line in enumerate(server_lines) if "SFLDoctorBot lost connection:" in line]
+    leaves = [i for i, line in enumerate(server_lines) if line.endswith("SFLDoctorBot left the game")]
+    return (len(joins) == len(kicks) == len(leaves) == 1
+            and server_lines[kicks[0]].endswith(kick)
+            and joins[0] < kicks[0] < leaves[0] < matches[0])
 
 
 def main() -> None:
