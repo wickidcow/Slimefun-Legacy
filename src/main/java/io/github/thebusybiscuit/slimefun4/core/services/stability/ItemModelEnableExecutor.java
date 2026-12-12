@@ -4,6 +4,8 @@ import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.items.tools.DeepcoreTunnelTool;
+import io.github.thebusybiscuit.slimefun4.implementation.items.tools.Paxel;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -160,6 +162,32 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         return bundled > 0 && (configured == 0 || configured == bundled);
     }
 
+    // Core Paxels retain their saved ID while mining or smithing changes the vanilla tool.
+    // The bundled route covers these forms. A custom route may cover only the registered form.
+    static boolean matchesNumericMaterial(
+            @Nullable SlimefunItem definition, String id, Material template, Material actual, int target) {
+        if (template == actual) return true;
+        if (target != 2201302
+                || definition == null
+                || definition.getState() != ItemState.ENABLED
+                || !id.equals(definition.getId())
+                || definition.getAddon() != Slimefun.instance()) {
+            return false;
+        }
+        boolean netherite = actual == Material.NETHERITE_PICKAXE
+                || actual == Material.NETHERITE_AXE
+                || actual == Material.NETHERITE_SHOVEL;
+        return switch (id) {
+            case "ADVENTURERS_PAXEL" ->
+                definition instanceof Paxel
+                        && template == Material.DIAMOND_PICKAXE
+                        && (netherite || actual == Material.DIAMOND_AXE || actual == Material.DIAMOND_SHOVEL);
+            case "ADVENTURERS_DEEPCORE_PAXEL_3X3", "ADVENTURERS_DEEPCORE_PAXEL_5X5", "ADVENTURERS_DEEPCORE_PAXEL_9X9" ->
+                definition instanceof DeepcoreTunnelTool && template == Material.NETHERITE_PICKAXE && netherite;
+            default -> false;
+        };
+    }
+
     private boolean inspectCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
         SlimefunItem definition = SlimefunItem.getById(slimefunId);
         String guide = refresh != null && "SLIMEFUN_GUIDE".equals(slimefunId) ? guideMode(item) : null;
@@ -202,7 +230,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         if (refresh != null) {
             ItemStack template = definition == null ? guideTemplate(guide) : definition.getItem();
             if (template == null
-                    || template.getType() != item.getType()
+                    || !matchesNumericMaterial(definition, modelId, template.getType(), item.getType(), bundledModel)
                     || ((repair || refresh.configuredOnly()) && !hasModel(template, bundledModel))) {
                 report.itemModelConflictFound(slimefunId);
                 return false;
