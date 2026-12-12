@@ -127,14 +127,15 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
     def test_exact_build_retry_paths_and_commands(self):
         full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
         wrapper = "scripts/run_gradle_with_repository_retry.py"
-        # A PR full-stack run waits for its own matching addon bundle.
+        # Both full-stack and Folia admission wait for their matching addon bundle.
         for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
-            for workflow in (LIVE_MONITOR, full_stack, BUNDLE):
+            for workflow in (LIVE_MONITOR, full_stack, FOLIA_ADMISSION, BUNDLE):
                 for event in (("pull_request",) if workflow == full_stack else ("pull_request", "push")):
                     with self.subTest(path=path, workflow=workflow.name, event=event):
                         self.assertTrue(covered_by(event_paths(workflow.read_text(), event), path))
         for workflow, label, api in ((LIVE_MONITOR, "monitor", ""),
-                                     (full_stack, "full-stack", ' -PpaperApiVersion="$PAPER_API_VERSION"')):
+                                     (full_stack, "full-stack", ' -PpaperApiVersion="$PAPER_API_VERSION"'),
+                                     (FOLIA_ADMISSION, "folia-admission", ' -PpaperApiVersion="$PAPER_API_VERSION"')):
             command = (f'python3 {wrapper} --log "$RUNNER_TEMP/{label}-core.log" -- '
                        f'./gradlew clean shadowJar{api} --no-daemon --no-build-cache --no-configuration-cache')
             source = workflow.read_text()
@@ -195,6 +196,14 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 with self.subTest(event=event, item=item):
                     self.assertTrue(covered_by(paths, item),
                                     f"Folia admission {event} does not cover {item}")
+
+    def test_each_folia_admission_trigger_starts_its_matching_bundle(self):
+        for event in ("pull_request", "push"):
+            bundle_paths = event_paths(BUNDLE.read_text(encoding="utf-8"), event)
+            for item in event_paths(FOLIA_ADMISSION.read_text(encoding="utf-8"), event):
+                with self.subTest(event=event, item=item):
+                    self.assertTrue(covered_by(bundle_paths, item),
+                                    f"Folia admission would wait for a missing {event} bundle for {item}")
 
     def test_api_source_build_and_baseline_changes_run_on_final_master(self):
         paths = event_paths(API.read_text(encoding="utf-8"), "push")
