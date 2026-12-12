@@ -45,6 +45,10 @@ SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.6.1/maven-su
 SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test"
 ENFORCER_PLUGIN = "org/apache/maven/plugins/maven-enforcer-plugin/3.6.2/maven-enforcer-plugin-3.6.2"
 ENFORCER_GOAL = "org.apache.maven.plugins:maven-enforcer-plugin:3.6.2:enforce"
+HOTBAR_SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.5.4/maven-surefire-plugin-3.5.4"
+HOTBAR_SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test"
+CRYSTAMAE_ENFORCER_PLUGIN = "org/apache/maven/plugins/maven-enforcer-plugin/3.5.0/maven-enforcer-plugin-3.5.0"
+CRYSTAMAE_ENFORCER_GOAL = "org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce"
 ENFORCER_REJECTION = "SFL Enforcer rejected invalid seed proof"
 SHADE_PLUGIN = "org/apache/maven/plugins/maven-shade-plugin/3.6.2/maven-shade-plugin-3.6.2"
 SHADE_GOAL = "org.apache.maven.plugins:maven-shade-plugin:3.6.2:shade"
@@ -126,6 +130,10 @@ def inventory(repo):
             "Pinned Maven Surefire plugin not in seed")
     require(ENFORCER_PLUGIN + ".jar" in entries and ENFORCER_PLUGIN + ".pom" in entries,
             "Pinned Maven Enforcer plugin not in seed")
+    require(HOTBAR_SUREFIRE_PLUGIN + ".jar" in entries and HOTBAR_SUREFIRE_PLUGIN + ".pom" in entries,
+            "Pinned Maven HotbarPets Surefire plugin not in seed")
+    require(CRYSTAMAE_ENFORCER_PLUGIN + ".jar" in entries and CRYSTAMAE_ENFORCER_PLUGIN + ".pom" in entries,
+            "Pinned Maven CrystamaeHistoria Enforcer plugin not in seed")
     require(SHADE_PLUGIN + ".jar" in entries and SHADE_PLUGIN + ".pom" in entries,
             "Pinned Maven Shade plugin not in seed")
     require(JACOCO_PLUGIN + ".jar" in entries and JACOCO_PLUGIN + ".pom" in entries,
@@ -331,6 +339,49 @@ def prove_addon_compilers(install_command, output):
                 f"Maven {goal} failed to produce Java 21 bytecode during {phase}")
 
 
+def write_enforcer_pom(path, original_pom, goal):
+    version = goal.split(":")[2]
+    path.write_text(original_pom.replace("</project>",
+        '<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>'
+        f'<artifactId>maven-enforcer-plugin</artifactId><version>{version}</version>'
+        '<configuration><fail>true</fail><rules><requireProperty>'
+        '<property>slimefun.seed.proof</property><regex>verified</regex>'
+        f'<regexMessage>{ENFORCER_REJECTION}</regexMessage>'
+        '</requireProperty></rules></configuration></plugin></plugins></build></project>'),
+        encoding="utf-8")
+
+
+def prove_addon_test_plugins(install_command, output, original_pom):
+    """Exercise the versions pinned by HotbarPets and CrystamaeHistoria in fresh projects."""
+    base = install_command[:install_command.index(MAVEN_INSTALL_GOAL)]
+    pom_index = base.index("-f") + 1
+    pom = Path(base[pom_index])
+    offline = "-o" in base
+    phase = "offline" if offline else "bootstrap"
+
+    # Keep the existing Surefire fixture intact for the default plugin and JaCoCo.
+    hotbar = pom.parent / f"hotbar-surefire-{phase}"
+    source = Path("src/test/java/SurefireBootstrapTest.java")
+    (hotbar / source.parent).mkdir(parents=True)
+    shutil.copyfile(pom.parent / source, hotbar / source)
+    shutil.copyfile(pom, hotbar / "pom.xml")
+    command = base + ["-Dmaven.compiler.release=21", "-DfailIfNoTests=true",
+                      TEST_COMPILER_GOAL, HOTBAR_SUREFIRE_GOAL]
+    command[pom_index] = str(hotbar / "pom.xml")
+    options = {"max_attempts": 1} if offline else {}
+    with (output / f"hotbar-surefire-{phase}.log").open("w+", encoding="utf-8") as log:
+        code = stream_maven_command(command, cwd=hotbar, env=dict(os.environ), log=log, **options)
+    require(code == 0, f"HotbarPets Surefire plugin failed during {phase}")
+    verify_surefire_run(hotbar)
+
+    crystamae = pom.parent / f"crystamae-enforcer-{phase}"
+    crystamae.mkdir()
+    write_enforcer_pom(crystamae / "pom.xml", original_pom, CRYSTAMAE_ENFORCER_GOAL)
+    command = base + ["-Dslimefun.seed.proof=verified", CRYSTAMAE_ENFORCER_GOAL]
+    command[pom_index] = str(crystamae / "pom.xml")
+    run_enforcer_proof(command, crystamae, output, f"crystamae-{phase}", offline=offline)
+
+
 def prime(output):
     output.mkdir(parents=True, exist_ok=False)
     repo = output / "repository"
@@ -443,14 +494,7 @@ def prime(output):
         enforcer_work = work / "enforcer"
         enforcer_work.mkdir()
         enforcer_pom = enforcer_work / "pom.xml"
-        enforcer_pom.write_text(original_pom.replace("</project>",
-            '<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId>'
-            '<artifactId>maven-enforcer-plugin</artifactId><version>3.6.2</version>'
-            '<configuration><fail>true</fail><rules><requireProperty>'
-            '<property>slimefun.seed.proof</property><regex>verified</regex>'
-            f'<regexMessage>{ENFORCER_REJECTION}</regexMessage>'
-            '</requireProperty></rules></configuration></plugin></plugins></build></project>'),
-            encoding="utf-8")
+        write_enforcer_pom(enforcer_pom, original_pom, ENFORCER_GOAL)
         enforcer_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
             "-Dslimefun.seed.proof=verified", ENFORCER_GOAL]
         enforcer_command[enforcer_command.index("-f") + 1] = str(enforcer_pom)
@@ -510,6 +554,7 @@ def prime(output):
         require(code == 0, "Pinned Maven JaCoCo plugin bootstrap failed")
         verify_surefire_run(jacoco_work)
         verify_jacoco_run(jacoco_work)
+        prove_addon_test_plugins(command, output, original_pom)
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -597,12 +642,15 @@ def prime(output):
         require(code == 0, "Maven JaCoCo plugin seed does not work offline")
         verify_surefire_run(jacoco_work)
         verify_jacoco_run(jacoco_work)
+        prove_addon_test_plugins(offline, output, original_pom)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 9, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+        json.dumps({"schema": 10, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
                     "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
                     "alchimia_compiler_goal": ALCHIMIA_COMPILER_GOAL,
                     "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
                     "surefire_goal": SUREFIRE_GOAL, "enforcer_goal": ENFORCER_GOAL,
+                    "hotbar_surefire_goal": HOTBAR_SUREFIRE_GOAL,
+                    "crystamae_enforcer_goal": CRYSTAMAE_ENFORCER_GOAL,
                     "shade_goal": SHADE_GOAL, "jacoco_agent_goal": JACOCO_AGENT_GOAL,
                     "jacoco_report_goal": JACOCO_REPORT_GOAL,
                     "test_dependency": TEST_DEPENDENCY, "files": entries},
@@ -615,7 +663,7 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 9 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 10 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
             and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
@@ -624,6 +672,8 @@ def restore(seed, destination):
             and manifest.get("antrun_goal") == ANTRUN_GOAL
             and manifest.get("surefire_goal") == SUREFIRE_GOAL
             and manifest.get("enforcer_goal") == ENFORCER_GOAL
+            and manifest.get("hotbar_surefire_goal") == HOTBAR_SUREFIRE_GOAL
+            and manifest.get("crystamae_enforcer_goal") == CRYSTAMAE_ENFORCER_GOAL
             and manifest.get("shade_goal") == SHADE_GOAL
             and manifest.get("jacoco_agent_goal") == JACOCO_AGENT_GOAL
             and manifest.get("jacoco_report_goal") == JACOCO_REPORT_GOAL

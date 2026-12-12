@@ -141,32 +141,8 @@ jobs:
       PAPER_MINECRAFT_VERSION: ${{ needs.prepare.outputs.minecraft }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: gradle
-      - uses: actions/download-artifact@v8
-        with:
-          name: slimefun-required-addon-runtime-candidate
-          path: build/candidate
-      - uses: actions/download-artifact@v8
-        with:
-          name: runtime-maven-install-seed
-          path: ${{ runner.temp }}/runtime-maven-install-seed
-      - name: Install the same checksum-pinned Maven 3.10.2 used to prepare the seed
-        run: bash scripts/install_maven_3_10.sh
-      - name: Verify and restore same-run Maven plugin dependencies
-        run: python3 scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/runtime-maven-install-seed" "$HOME/.m2/repository"
-      - name: Resolve candidate Slimefun JAR
-        id: candidate
-        shell: bash
-        run: |
-          JAR="$(find build/candidate -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
-          test -n "$JAR"
-          test -s "$JAR"
-          echo "jar=$JAR" >> "$GITHUB_OUTPUT"
       - name: Clone exact addon source
+        id: addon_source
         env:
           GIT_TERMINAL_PROMPT: '0'
           ADDON_REPOSITORY: ${{ matrix.repository }}
@@ -188,6 +164,39 @@ jobs:
             echo "Expected pinned commit $EXPECTED_COMMIT but resolved $ACTUAL_COMMIT" >&2
             exit 1
           fi
+          # The core cache key is immutable. Use the actual addon revision so
+          # a successful Gradle run can save its own plugin dependencies.
+          if [[ -f "$RUNNER_TEMP/addon/build.gradle" || -f "$RUNNER_TEMP/addon/build.gradle.kts" ]]; then
+            mkdir -p build
+            printf 'runtime-addon-jdk25\n%s\n%s\n' "$ADDON_REPOSITORY" "$ACTUAL_COMMIT" > build/runtime-gradle-source.txt
+            echo "cache=gradle" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: ${{ steps.addon_source.outputs.cache }}
+          cache-dependency-path: build/runtime-gradle-source.txt
+      - uses: actions/download-artifact@v8
+        with:
+          name: slimefun-required-addon-runtime-candidate
+          path: build/candidate
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-maven-install-seed
+          path: ${{ runner.temp }}/runtime-maven-install-seed
+      - name: Install the same checksum-pinned Maven 3.10.2 used to prepare the seed
+        run: bash scripts/install_maven_3_10.sh
+      - name: Verify and restore same-run Maven plugin dependencies
+        run: python3 scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/runtime-maven-install-seed" "$HOME/.m2/repository"
+      - name: Resolve candidate Slimefun JAR
+        id: candidate
+        shell: bash
+        run: |
+          JAR="$(find build/candidate -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          test -n "$JAR"
+          test -s "$JAR"
+          echo "jar=$JAR" >> "$GITHUB_OUTPUT"
       - name: Build addon against exact candidate JAR
         id: addon_build
         run: |

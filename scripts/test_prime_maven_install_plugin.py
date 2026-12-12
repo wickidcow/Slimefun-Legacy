@@ -53,7 +53,8 @@ class MavenSeedTests(unittest.TestCase):
             encoding="utf-8")
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
                            seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
-                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN):
+                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
+                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
             pom = self.repo / (coordinate + ".pom")
             jar.parent.mkdir(parents=True)
@@ -66,11 +67,13 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 9, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 10, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
             "alchimia_compiler_goal": seed.ALCHIMIA_COMPILER_GOAL,
             "jar_goal": seed.JAR_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
             "surefire_goal": seed.SUREFIRE_GOAL, "enforcer_goal": seed.ENFORCER_GOAL,
+            "hotbar_surefire_goal": seed.HOTBAR_SUREFIRE_GOAL,
+            "crystamae_enforcer_goal": seed.CRYSTAMAE_ENFORCER_GOAL,
             "shade_goal": seed.SHADE_GOAL, "jacoco_agent_goal": seed.JACOCO_AGENT_GOAL,
             "jacoco_report_goal": seed.JACOCO_REPORT_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
@@ -82,7 +85,8 @@ class MavenSeedTests(unittest.TestCase):
                          (self.destination / self.jar.relative_to(self.repo)).read_bytes())
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
                            seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
-                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN):
+                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
+                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN):
             for suffix in (".jar", ".pom"):
                 self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
                                  (self.destination / (coordinate + suffix)).read_bytes())
@@ -130,6 +134,10 @@ class MavenSeedTests(unittest.TestCase):
     def test_missing_surefire_plugin_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.SUREFIRE_PLUGIN, "Surefire plugin not in seed")
 
+    def test_addon_plugins_require_both_pinned_jar_and_pom(self):
+        self.assert_missing_pinned_artifact_rejected(seed.HOTBAR_SUREFIRE_PLUGIN, "HotbarPets Surefire plugin")
+        self.assert_missing_pinned_artifact_rejected(seed.CRYSTAMAE_ENFORCER_PLUGIN, "CrystamaeHistoria Enforcer plugin")
+
     def test_missing_junit_dependency_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.TEST_ARTIFACT, "JUnit test dependency not in seed")
 
@@ -170,7 +178,7 @@ class MavenSeedTests(unittest.TestCase):
 
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        for schema in (4, 5, 6, 7, 8):
+        for schema in (4, 5, 6, 7, 8, 9):
             with self.subTest(schema=schema):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -210,6 +218,8 @@ class MavenSeedTests(unittest.TestCase):
     def test_wrong_or_missing_test_runtime_pin_rejected(self):
         manifest = self.seed / "manifest.json"
         for key, value in (("surefire_goal", "org.apache.maven.plugins:maven-surefire-plugin:3.6.0:test"),
+                           ("hotbar_surefire_goal", seed.SUREFIRE_GOAL), ("hotbar_surefire_goal", None),
+                           ("crystamae_enforcer_goal", seed.ENFORCER_GOAL), ("crystamae_enforcer_goal", None),
                            ("surefire_goal", None), ("test_dependency", "junit:junit:4.13.1"),
                            ("test_dependency", None)):
             with self.subTest(key=key, value=value):
@@ -398,6 +408,75 @@ class MavenSeedTests(unittest.TestCase):
         self.assertEqual(seed.inventory(self.repo), entries)
         self.assertFalse((rebuilt / "sfl").exists())
         self.assertFalse((rebuilt / "failed.lastUpdated").exists())
+
+
+class AddonPluginProofTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.pom = self.root / "pom.xml"
+        self.pom.write_text("<project/>", encoding="utf-8")
+        source = self.root / "src/test/java/SurefireBootstrapTest.java"
+        source.parent.mkdir(parents=True)
+        source.write_text("class SurefireBootstrapTest {}", encoding="utf-8")
+        self.command = ["mvn", "-B", "-C", "-f", str(self.pom),
+                        "-Dmaven.repo.local=raw", seed.MAVEN_INSTALL_GOAL, "-Dfile=probe.jar"]
+
+    def test_both_phases_rebuild_and_check_all_addon_plugin_outputs(self):
+        calls = []
+        def execute(command, *, cwd, env, log, max_attempts=5):
+            self.assertEqual(str(cwd / "pom.xml"), command[command.index("-f") + 1])
+            self.assertIn("-C", command)
+            self.assertNotIn("-Dfile=probe.jar", command)
+            offline = "-o" in command
+            self.assertIn("-Dmaven.repo.local=" + ("validation" if offline else "raw"), command)
+            rejected = "-Dslimefun.seed.proof=rejected" in command
+            self.assertEqual(1 if offline or rejected else 5, max_attempts)
+            calls.append((cwd, command[-1], offline))
+            if command[-1] == "org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test":
+                self.assertTrue((cwd / "src/test/java/SurefireBootstrapTest.java").is_file())
+                self.assertIn("-DfailIfNoTests=true", command)
+                self.assertEqual(seed.TEST_COMPILER_GOAL, command[-2])
+                self.assertFalse((cwd / "target").exists())
+                target = cwd / "target"
+                (target / "test-classes").mkdir(parents=True)
+                (target / "test-classes/SurefireBootstrapTest.class").write_bytes(b"\xca\xfe\xba\xbe")
+                (target / "surefire-proof.txt").write_text("SFL Surefire seed proof\n", encoding="utf-8")
+                (target / "surefire-reports").mkdir()
+                (target / "surefire-reports/TEST-SurefireBootstrapTest.xml").write_text(
+                    '<testsuite name="SurefireBootstrapTest" tests="1" failures="0" errors="0" skipped="0">'
+                    '<testcase classname="SurefireBootstrapTest" name="runsPinnedProvider"/>'
+                    '</testsuite>', encoding="utf-8")
+                return 0
+            self.assertEqual("org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce", command[-1])
+            pom = (cwd / "pom.xml").read_text()
+            self.assertIn("<version>3.5.0</version>", pom)
+            self.assertIn("<requireProperty>", pom)
+            log.write("Rule 0: org.apache.maven.enforcer.rules.property.RequireProperty ")
+            if rejected:
+                log.write(f"failed with message:\n{seed.ENFORCER_REJECTION}\nBUILD FAILURE\n")
+                return 1
+            self.assertIn("-Dslimefun.seed.proof=verified", command)
+            log.write("passed\nBUILD SUCCESS\n")
+            return 0
+
+        offline = ["mvn", "-o", *self.command[1:]]
+        offline[offline.index("-Dmaven.repo.local=raw")] = "-Dmaven.repo.local=validation"
+        with patch.object(seed, "stream_maven_command", side_effect=execute):
+            for command in (self.command, offline):
+                seed.prove_addon_test_plugins(command, self.root, "<project></project>")
+        self.assertEqual(4, len({row[0] for row in calls}))
+        self.assertEqual([(goal, mode) for mode in (False, True) for goal in
+                          (seed.HOTBAR_SUREFIRE_GOAL, seed.CRYSTAMAE_ENFORCER_GOAL, seed.CRYSTAMAE_ENFORCER_GOAL)],
+                         [row[1:] for row in calls])
+
+    def test_missing_outputs_and_failed_download_are_terminal(self):
+        for code, reason in ((0, "not compiled"), (1, "HotbarPets Surefire")):
+            with self.subTest(code=code), patch.object(seed, "stream_maven_command", return_value=code):
+                command = self.command if code else ["mvn", "-o", *self.command[1:]]
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    seed.prove_addon_test_plugins(command, self.root, "<project></project>")
 
 
 class AddonCompilerProofTests(unittest.TestCase):
