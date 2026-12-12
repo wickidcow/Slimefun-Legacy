@@ -22,7 +22,7 @@ record NumericPackRefreshPlan(
         String fingerprint,
         Map<String, Integer> bundledSources) {
     // Advance only together with the approved release pack/reference map.
-    static final String V84_MAP_SHA256 = "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805";
+    static final String V84_MAP_SHA256 = "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c";
     private static final String COMMENT_CORRECTION_MAP =
             "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf";
     private static final String BEFORE_COMMENT_CORRECTION =

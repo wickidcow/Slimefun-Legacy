@@ -1306,7 +1306,8 @@ class TestResourcePackModelExecutor {
         String beforeFallbacks = "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f";
         String oldJava = "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee";
         String correctedJava = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
-        String currentJava = "bf19a092f57776296d294a269ba10b67a36fdf04db2ab949ecdf04e0a3b2465b";
+        String beforeParticles = "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805";
+        String currentJava = "a7cfeb06c4aac8764c34f4db9a522daa5c0a5b111873745c7d967ef00ccbc242";
         try (var source = Slimefun.class.getResourceAsStream("/item-models.yml")) {
             String yaml = new String(source.readAllBytes(), StandardCharsets.UTF_8);
             var sha = java.security.MessageDigest.getInstance("SHA-256");
@@ -1333,7 +1334,7 @@ class TestResourcePackModelExecutor {
         Assertions.assertFalse(current.matchesJournal(saved));
         Assertions.assertFalse(current.matchesJournal(plan.fingerprint()));
         var sync = current.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
-        for (String prior : List.of(previous, corrected, beforeFallbacks)) {
+        for (String prior : List.of(previous, corrected, beforeFallbacks, beforeParticles)) {
             Assertions.assertFalse(current.matchesJournal(prior + aliases));
             Assertions.assertFalse(
                     sync.matchesJournal(sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior)));

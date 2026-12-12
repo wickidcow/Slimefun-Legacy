@@ -5,21 +5,21 @@
   "assets": {
     "java": {
       "name": "SlimefunLegacyRPv2.zip",
-      "size": 10219296,
-      "sha256": "bf19a092f57776296d294a269ba10b67a36fdf04db2ab949ecdf04e0a3b2465b"
+      "size": 10219526,
+      "sha256": "a7cfeb06c4aac8764c34f4db9a522daa5c0a5b111873745c7d967ef00ccbc242"
     },
     "models": {
       "name": "SlimefunRP-item-models-yml.zip",
-      "size": 21360,
-      "sha256": "37a18da7c25788bbc8350474f74761e7e96c9d1c7cbcd7cd9b5d8c8d1c80f574"
+      "size": 21364,
+      "sha256": "ba74a44352c49cb22bcf6963b8851294522ff4697b1e9755f6703a7573d6801a"
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 2463014,
-      "sha256": "b9942f4bc8b2fc1415b192f5926d6bbf45fa69a3d3d0dcd141aa484802b62690"
+      "size": 2463265,
+      "sha256": "31a19d5a5554b9a9b194754133662c5b0593c9df25749221758ca2af66a05ae4"
     }
   },
-  "model_map_sha256": "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805",
+  "model_map_sha256": "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c",
   "mapping_count": 2596,
   "geyser_mapping_count": 2580,
   "slimefun_mcpack": {
@@ -29,5 +29,5 @@
   "official_source": null,
   "review_evidence": {},
   "geyser_member_review": null,
-  "notes": "Java player head and copper chestplate fallback review. All 29 Geyser runtime files match the 1.0.9 review archive 696bef7b. Official source, rights, per-file distribution, runtime and client review remain pending. All 2596 assignments and 106 aliases are unchanged. 2247 assignments have a matching Geyser number and 349 still need review. Protected storage, shop and owner recovery checks remain open."
+  "notes": "Java head and copper trim fallbacks plus 21 model particle aliases. All 2596 assignments, 106 migration aliases and 29 Geyser runtime files are unchanged. 349 assignments lack matching Geyser numbers. Official source, rights, per-file distribution, runtime, gameplay, storage and coordinated shop migration reviews remain open."
 }
