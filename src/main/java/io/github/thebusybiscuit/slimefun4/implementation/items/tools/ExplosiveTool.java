@@ -22,10 +22,13 @@ import io.github.thebusybiscuit.slimefun4.utils.tags.SlimefunTag;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Bukkit;
@@ -86,22 +89,24 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
             Bukkit.getServer().getPluginManager().callEvent(blockExplodeEvent);
 
             if (!blockExplodeEvent.isCancelled()) {
-                for (Block block : blockExplodeEvent.blockList()) {
-                    if (canBreak(p, block)) {
-                        blocksToDestroy.add(block);
-                    }
-                }
+                blocksToDestroy.addAll(selectAdditionalBlocks(
+                        b, blockExplodeEvent.blockList(), block -> canBreakAdditionalBlock(p, b, block)));
             }
         } else {
-            for (Block block : blocks) {
-                if (canBreak(p, block)) {
-                    blocksToDestroy.add(block);
-                }
-            }
+            blocksToDestroy.addAll(
+                    selectAdditionalBlocks(b, blocks, block -> canBreakAdditionalBlock(p, b, block)));
         }
 
         ExplosiveToolBreakBlocksEvent event = new ExplosiveToolBreakBlocksEvent(p, b, blocksToDestroy, item, this);
         Bukkit.getServer().getPluginManager().callEvent(event);
+        if (event.isCancelled()) {
+            return;
+        }
+
+        // Event listeners can add, duplicate or replace candidates. Revalidate before reading
+        // their block state for sorting, and detach the iteration from the mutable event list.
+        List<Block> admitted = selectAdditionalBlocks(
+                b, blocksToDestroy, block -> canBreakAdditionalBlock(p, b, block));
 
         /*
          * 修复: https://github.com/SlimefunGuguProject/Slimefun4/issues/853
@@ -109,26 +114,72 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
          * 为了修复该问题应该对该列表进行排序，确保头颅先被处理，具体为什么可以看下方 breakBlock 方法。
          */
         if (Bukkit.getPluginManager().isPluginEnabled("ExoticGarden")) {
-            blocksToDestroy.sort((block1, block2) -> Boolean.compare(
+            admitted.sort((block1, block2) -> Boolean.compare(
                     block2.getType().equals(Material.PLAYER_HEAD),
                     block1.getType().equals(Material.PLAYER_HEAD)));
         }
 
-        if (!event.isCancelled()) {
-            for (Block block : blocksToDestroy) {
-                // Event listeners may have changed the candidate list or storage state.
-                if (block.equals(b) || isInventoryMutationBlocked(block)) {
-                    continue;
-                }
+        for (Block block : admitted) {
+            // An earlier block's handler may have changed this block or its admission state.
+            if (!canBreakAdditionalBlock(p, b, block)) {
+                continue;
+            }
 
-                if (Slimefun.getIntegrations().isCustomBlock(block)) {
-                    drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());
-                    CustomBlock.remove(block.getLocation());
-                }
+            if (Slimefun.getIntegrations().isCustomBlock(block)) {
+                drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());
+                CustomBlock.remove(block.getLocation());
+            }
 
-                breakBlock(e, p, item, block, drops);
+            breakBlock(e, p, item, block, drops);
+        }
+    }
+
+    static List<Block> selectAdditionalBlocks(Block center, Collection<Block> candidates, Predicate<Block> admission) {
+        List<Block> selected = new ArrayList<>();
+        Set<Block> seen = new HashSet<>();
+        for (Block block : candidates) {
+            if (block != null && !block.equals(center) && seen.add(block) && admission.test(block)) {
+                selected.add(block);
             }
         }
+        return selected;
+    }
+
+    private boolean canBreakAdditionalBlock(Player player, Block center, Block block) {
+        // Keep these constraints independent of overridable material/tool filters.
+        Location location = block.getLocation();
+        var world = block.getWorld();
+        if (!world.equals(center.getWorld())
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                || block.getY() < world.getMinHeight()
+                || block.getY() >= world.getMaxHeight()
+                || !world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
+            return false;
+        }
+        if (isInventoryMutationBlocked(block)
+                || block.isEmpty()
+                || block.isLiquid()
+                || SlimefunTag.UNBREAKABLE_MATERIALS.isTagged(block.getType())
+                || !world.getWorldBorder().isInside(location)
+                || !Slimefun.getProtectionManager().hasPermission(player, location, Interaction.BREAK_BLOCK)) {
+            return false;
+        }
+
+        var owner = StorageCacheUtils.getDataContainer(location);
+        if (owner != null) {
+            if (owner.isPendingRemove()) {
+                return false;
+            }
+            if (!owner.isDataLoaded()) {
+                StorageCacheUtils.requestLoad(owner);
+                return false;
+            }
+            if (SlimefunItem.getById(owner.getSfId()) == null) {
+                // Do not fall through to vanilla breaking for an unavailable addon.
+                return false;
+            }
+        }
+        return canBreak(player, block);
     }
 
     @Nonnull
@@ -286,7 +337,8 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                                         }),
                                 blockDrops -> {
                                     blockDrops.addAll(sfItem.getDrops(player));
-                                    if (isInventoryMutationBlocked(block)
+                                    if (dummyEvent.isCancelled()
+                                            || isInventoryMutationBlocked(block)
                                             || StorageCacheUtils.getDataContainer(blockLocation) != owner
                                             || owner.isPendingRemove()
                                             || !owner.isDataLoaded()) {

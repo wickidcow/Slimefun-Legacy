@@ -6,12 +6,54 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import org.bukkit.block.Block;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
 
 class ExplosiveToolDropsTest {
+
+    @Test
+    void mutableEventCandidatesAreDeduplicatedAndRechecked() {
+        Block center = mock(Block.class);
+        Block first = mock(Block.class);
+        Block second = mock(Block.class);
+        Block denied = mock(Block.class);
+        List<Block> candidates = new ArrayList<>(Arrays.asList(null, center, first, first, denied, second));
+        Set<Block> permitted = new HashSet<>(List.of(first, second));
+        List<Block> checked = new ArrayList<>();
+
+        List<Block> selected = ExplosiveTool.selectAdditionalBlocks(center, candidates, block -> {
+            checked.add(block);
+            return permitted.contains(block);
+        });
+        assertEquals(List.of(first, second), selected);
+        assertEquals(List.of(first, denied, second), checked);
+        assertEquals(6, candidates.size());
+
+        permitted.remove(first);
+        permitted.add(denied);
+        assertEquals(
+                List.of(denied, second),
+                ExplosiveTool.selectAdditionalBlocks(center, candidates, permitted::contains));
+        candidates.clear();
+        assertEquals(List.of(first, second), selected);
+    }
+
+    @Test
+    void centerAndEmptyListsNeverInvokeAdmission() {
+        Block center = mock(Block.class);
+        assertEquals(List.of(), ExplosiveTool.selectAdditionalBlocks(center, List.of(center), block -> {
+            throw new AssertionError("Center was admitted");
+        }));
+        assertEquals(List.of(), ExplosiveTool.selectAdditionalBlocks(center, List.of(), block -> {
+            throw new AssertionError("Empty list invoked admission");
+        }));
+    }
 
     @Test
     void cancelledHandlerCannotPublishTentativeDropsOrRemoveBlock() {
