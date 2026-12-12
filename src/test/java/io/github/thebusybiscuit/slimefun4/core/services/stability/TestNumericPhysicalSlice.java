@@ -10,15 +10,26 @@ import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import city.norain.slimefun4.api.menu.UniversalMenu;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunUniversalData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.SlimefunRegistry;
 import io.github.thebusybiscuit.slimefun4.core.config.SlimefunDatabaseManager;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.items.cargo.CargoInputNode;
+import java.util.Map;
+import java.util.UUID;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -38,6 +49,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockito.MockedStatic;
 
@@ -375,6 +387,149 @@ class TestNumericPhysicalSlice {
         verify(menu).locked();
         verify(inventory, never()).getItem(anyInt());
         verify(data, never()).getSfId();
+    }
+
+    // A saved menu can adopt an externally supplied inventory. The database owner and the
+    // physical backing are independent constraints, even when the database key itself is valid.
+    private String bindStoredInventory(Inventory backing, boolean universal, boolean cargo) {
+        String id = cargo ? "CARGO_NODE_INPUT" : "ORDINARY_MACHINE";
+        SlimefunItem owner = cargo ? mock(CargoInputNode.class) : mock(SlimefunItem.class);
+        when(owner.getId()).thenReturn(id);
+        when(owner.getState()).thenReturn(ItemState.ENABLED);
+        if (owner instanceof CargoInputNode input) when(input.hasItemFilter()).thenReturn(true);
+        var registry = mock(SlimefunRegistry.class);
+        when(registry.getSlimefunItemIds()).thenReturn(Map.of(id, owner));
+        slimefun.when(Slimefun::getRegistry).thenReturn(registry);
+        if (universal) {
+            var uuid = UUID.randomUUID();
+            var data = mock(SlimefunUniversalData.class);
+            var menu = mock(UniversalMenu.class);
+            when(blocks.getUniversalDataFromCache(uuid)).thenReturn(data);
+            when(data.isDataLoaded()).thenReturn(true);
+            when(data.getSfId()).thenReturn(id);
+            when(data.getMenu()).thenReturn(menu);
+            when(menu.getUuid()).thenReturn(uuid);
+            when(menu.toInventory()).thenReturn(backing);
+            return "UNIVERSAL_INVENTORY:" + uuid;
+        }
+
+        var stored = new Location(Bukkit.getWorld("slice"), 8, 60, 8);
+        stored.getChunk().load();
+        String key = LocationUtils.getLocKey(stored);
+        var data = mock(SlimefunBlockData.class);
+        var menu = mock(BlockMenu.class);
+        when(scheduler.isOwnedByCurrentRegion(stored)).thenReturn(true);
+        when(blocks.getBlockDataFromCache(stored)).thenReturn(data);
+        when(data.isDataLoaded()).thenReturn(true);
+        when(data.getSfId()).thenReturn(id);
+        when(data.getKey()).thenReturn(key);
+        when(data.getBlockMenu()).thenReturn(menu);
+        when(menu.getLocation()).thenReturn(stored);
+        when(menu.toInventory()).thenReturn(backing);
+        return "BLOCK_INVENTORY:" + key;
+    }
+
+    private ResourcePackModelExecutor numericExecutor(boolean repair) {
+        var plan = new NumericPackRefreshPlan(Map.of("STEEL_INGOT", 2200080), Map.of(), "test");
+        return new ResourcePackModelExecutor(
+                repair,
+                (identity, original) -> {
+                    throw new AssertionError("Protected stock reached the numeric journal");
+                },
+                new ItemModelEnableExecutor(repair, plan));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void numericMenuIdentityCannotAuthorizeMarkedPhysicalStock(boolean universal, boolean repair) {
+        when(inventory.getHolder()).thenReturn(chest);
+        when(inventory.getSize()).thenReturn(27);
+        var key = new NamespacedKey("quickshop-hikari", "chest_shop_owner");
+        when(markers.has(key)).thenReturn(true);
+        var identity = bindStoredInventory(inventory, universal, false);
+        var result = new ItemDoctorReport(repair);
+        assertFalse(numericExecutor(repair).inspectInventory(inventory, result, identity));
+        verify(inventory, never()).getItem(anyInt());
+        assertEquals(0, result.getInventories());
+        assertEquals(0, result.getItemModelRepairs());
+        assertEquals(0, result.getFailures());
+        assertEquals(1, result.getItemModelReadinessDeferrals() + result.getItemModelUnresolvedOwnerDeferrals());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unownedBackingDefersBeforeResolvingTheTileOrReadingSlots(boolean universal) {
+        var identity = bindStoredInventory(inventory, universal, false);
+        when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(false);
+        assertFalse(numericExecutor(true).inspectInventory(inventory, report, identity));
+        assertFalse(ResourcePackModelExecutor.inspectStandaloneInventory(
+                new ItemModelEnableExecutor(true), inventory, report, null, identity));
+        verify(inventory, never()).getHolder();
+        verify(inventory, never()).getHolder(false);
+        verify(inventory, never()).getItem(anyInt());
+        assertEquals(2, report.getItemModelUnresolvedOwnerDeferrals());
+        assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void adoptedPhysicalMenuCannotContinueAfterShopMarkerAppears(boolean universal) {
+        when(inventory.getHolder()).thenReturn(chest);
+        when(inventory.getSize()).thenReturn(2);
+        var key = new NamespacedKey("quickshop-hikari", "chest_shop_owner");
+        when(inventory.getItem(0)).thenAnswer(call -> {
+            when(markers.has(key)).thenReturn(true, false);
+            return null;
+        });
+        var identity = bindStoredInventory(inventory, universal, false);
+        assertFalse(numericExecutor(true).inspectInventory(inventory, report, identity));
+        verify(inventory).getItem(0);
+        verify(inventory, never()).getItem(1);
+        assertEquals(1, report.getItemModelReadinessDeferrals() + report.getItemModelUnresolvedOwnerDeferrals());
+        assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void ordinaryVirtualMenuRemainsEligibleWithItsStoredIdentity(boolean universal) {
+        var virtual = mock(Inventory.class);
+        when(virtual.getSize()).thenReturn(1);
+        var identity = bindStoredInventory(virtual, universal, false);
+        assertFalse(numericExecutor(true).inspectInventory(virtual, report, identity));
+        verify(virtual).getItem(0);
+        assertEquals(1, report.getInventories());
+        assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cargoShortcutCannotClaimCombinedOrPhysicalStock(boolean combined) {
+        var backing = combined ? mock(DoubleChestInventory.class) : inventory;
+        if (!combined) {
+            when(backing.getHolder()).thenReturn(chest);
+            when(markers.has(new NamespacedKey("quickshop-hikari", "chest_shop")))
+                    .thenReturn(true);
+        }
+        when(backing.getSize()).thenReturn(54);
+        var identity = bindStoredInventory(backing, false, true);
+        assertFalse(numericExecutor(true).inspectInventory(backing, report, identity));
+        verify(backing, never()).getItem(anyInt());
+        assertEquals(0, report.getInventories());
+        assertEquals(0, report.getFailures());
+    }
+
+    @Test
+    void genuineVirtualCargoFilterStillInspectsOnlyItsNineSlots() {
+        var virtual = mock(Inventory.class);
+        when(virtual.getSize()).thenReturn(54);
+        var identity = bindStoredInventory(virtual, false, true);
+        assertFalse(numericExecutor(true).inspectInventory(virtual, report, identity));
+        for (int slot : new int[] {19, 20, 21, 28, 29, 30, 37, 38, 39}) {
+            verify(virtual).getItem(slot);
+        }
+        verify(virtual, times(9)).getItem(anyInt());
+        assertEquals(1, report.getInventories());
+        assertEquals(0, report.getFailures());
     }
 
     @Test

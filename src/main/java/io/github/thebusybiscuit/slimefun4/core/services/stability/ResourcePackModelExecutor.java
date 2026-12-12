@@ -141,7 +141,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             report.itemModelOwnerDeferred(false);
             return false;
         }
-        boolean tile = physical != null || inventory.getHolder(false) instanceof Container;
+        // A stored owner rechecks its own physical backing in allowsInventory. Avoid both
+        // resolving its holder before the region check and probing the shop twice per slot.
+        boolean tile = physical != null || (storedIdentity == null && inventory.getHolder(false) instanceof Container);
         if (!tile && storedIdentity == null) {
             // Preserve the standalone commands' existing player, entity and backpack traversal.
             report.inventoryScanned();
