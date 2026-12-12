@@ -7,17 +7,36 @@ MAVEN_SHA512=57d2db6b37e7582119137ade544557bba741b29e62109ef81539a2bdfd6d0e641fd
 : "${RUNNER_TEMP:?This installer must run on GitHub Actions}"
 : "${GITHUB_PATH:?GitHub Actions PATH file is required}"
 
-archive="${RUNNER_TEMP}/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
-# The live Apache mirror may rotate versions shortly after a newer Maven release.
-# Retain the exact pinned 3.10.2 binary and SHA-512 check; never silently upgrade.
-if ! curl --fail --location --silent --show-error --retry 3 \
-  "https://downloads.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
-  --output "$archive"; then
-  curl --fail --location --silent --show-error --retry 3 \
-    "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
-    --output "$archive"
+filename="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+archive="${RUNNER_TEMP}/$filename"
+partial=$(mktemp "${archive}.XXXXXX")
+trap 'rm -f -- "$partial"' EXIT
+
+# Apache rotates releases off its live mirror. Bound connection stalls on
+# the archive host and try the identical published binary from Central last.
+download_maven_distribution() {
+  local base
+  for base in \
+    "https://downloads.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries" \
+    "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries" \
+    "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}"; do
+    if curl --fail --location --proto '=https' --silent --show-error \
+      --connect-timeout 10 --max-time 60 --retry 1 --retry-max-time 30 \
+      --output "$partial" "$base/$filename"; then
+      return 0
+    fi
+  done
+  echo "Could not download Apache Maven ${MAVEN_VERSION} from any pinned source." >&2
+  return 1
+}
+
+download_maven_distribution
+# Only transport failures can select another mirror. Never retry a digest mismatch.
+if ! printf '%s  %s\n' "$MAVEN_SHA512" "$partial" | sha512sum --check --status; then
+  echo "Apache Maven ${MAVEN_VERSION} failed SHA-512 verification." >&2
+  exit 1
 fi
-printf '%s  %s\n' "$MAVEN_SHA512" "$archive" | sha512sum --check --status
+mv -- "$partial" "$archive"
 tar -xzf "$archive" -C "$RUNNER_TEMP"
 maven_bin="${RUNNER_TEMP}/apache-maven-${MAVEN_VERSION}/bin"
 "$maven_bin/mvn" --version | grep -F "Apache Maven ${MAVEN_VERSION}"
