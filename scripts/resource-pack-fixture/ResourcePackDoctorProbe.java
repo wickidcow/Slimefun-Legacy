@@ -108,9 +108,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 Files.createDirectories(getDataFolder().toPath());
                 switch (args[0]) {
                     case "fresh-defaults-first", "fresh-defaults-restart" ->
-                        verifyFreshModelDefaults(2200080, 2200001, 2200003, 2300000);
-                    case "fresh-defaults-custom" -> verifyFreshModelDefaults(0, 2200001, 73421, 2300000);
-                    case "fresh-defaults-missing" -> verifyFreshModelDefaults(0, 0, 0, 0);
+                        verifyFreshModelDefaults(2200080, 2200001, 2200003, 2300000, false);
+                    case "fresh-defaults-custom" -> verifyFreshModelDefaults(0, 2200001, 73421, 2300000, false);
+                    case "fresh-defaults-missing" -> verifyFreshModelDefaults(0, 0, 0, 0, true);
                     case "quickshop-api" -> verifyQuickShopPublicRuntime();
                     case "quickshop-db-prepare", "quickshop-numeric-prepare", "quickshop-pair-prepare" -> {
                         if (args[0].startsWith("quickshop-pair-")) QuickShopPairProbe.requireIsolation(this);
@@ -497,7 +497,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         identityRuns.start(owner.run, 20L);
     }
 
-    private void verifyFreshModelDefaults(int steel, int guide, int back, int banana) {
+    private void verifyFreshModelDefaults(int steel, int guide, int back, int banana, boolean missingOnUpgrade)
+            throws Exception {
         var service = Slimefun.getItemTextureService();
         var file = Slimefun.instance().getDataFolder().toPath().resolve("item-models.yml");
         require(Files.isRegularFile(file), "Model mapping file not created");
@@ -510,6 +511,18 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             require(
                     service.getModelData(entry.getKey()) == entry.getValue(),
                     "Runtime model mapping mismatch: " + entry.getKey());
+        }
+        // Compare every assigned ID, including optional addons that are absent from this core-only server.
+        // A missing file on an established server must still produce zeros, never a fresh installation.
+        try (var reader = new java.io.InputStreamReader(
+                Slimefun.instance().getResource("item-models.yml"), java.nio.charset.StandardCharsets.UTF_8)) {
+            var bundled = YamlConfiguration.loadConfiguration(reader);
+            require(bundled.isInt("ADVENTURERS_DEEPCORE_PAXEL_3X3"), "Missing bundled Deepcore mapping");
+            for (String id : bundled.getKeys(false)) {
+                int model = expected.getOrDefault(id, missingOnUpgrade ? 0 : bundled.getInt(id));
+                require(saved.isInt(id) && saved.getInt(id) == model, "Saved bundled model mismatch: " + id);
+                require(service.getModelData(id) == model, "Runtime bundled model mismatch: " + id);
+            }
         }
         var definition = SlimefunItem.getById("STEEL_INGOT");
         require(definition != null, "Missing registered steel item");

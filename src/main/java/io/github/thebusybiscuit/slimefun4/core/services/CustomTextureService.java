@@ -187,12 +187,16 @@ public class CustomTextureService {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
             FileConfiguration cfg = YamlConfiguration.loadConfiguration(reader);
 
+            // Check the supplied keys before filling gaps. The v84 pack intentionally routes
+            // all three Deepcore sizes through the netherite forms of the shared Paxel model.
+            boolean completeMap = true;
             Map<String, Integer> cardModels = new HashMap<>();
             for (String key : cfg.getKeys(false)) {
                 if ((key.equals(MOB_CARD) || key.startsWith(MOB_CARD + "_")) && cfg.isInt(key) && cfg.getInt(key) > 0) {
                     cardModels.put(key, cfg.getInt(key));
                 }
                 if (!config.contains(key)) {
+                    completeMap = false;
                     int model = seedBundledModels ? cfg.getInt(key) : 0;
                     config.setValue(key, model);
                     if (model != 0) {
@@ -208,6 +212,12 @@ public class CustomTextureService {
             // Never rewrite an existing zero mapping here again. Servers affected by that historical
             // migration can use /sf doctor item-models rollback-v52, which is explicit and reversible
             // through the server owner's normal config backup instead of silently changing item identity.
+
+            // A new installation or a complete replacement map has no old Paxel mistake to repair.
+            // Retain the marker across restarts, including later partial edits by the operator.
+            if (seedBundledModels || (completeMap && !cfg.getKeys(false).isEmpty())) {
+                config.getConfiguration().set(DEEPCORE_PAXEL_VISUAL_MIGRATION, true);
+            }
 
             bundledCardModels = Map.copyOf(cardModels);
             defaultsLoaded = true;
