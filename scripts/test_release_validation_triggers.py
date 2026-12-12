@@ -290,6 +290,29 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertEqual("", result.stderr)
         self.assertIn('--notes-file "$NOTES_FILE" --title "$TITLE"', source)
 
+    def test_bundle_and_native_builds_use_the_bounded_repository_retry(self):
+        energy = ROOT / ".github/workflows/native-energy-location-capacity.yml"
+        wrapper = "scripts/run_gradle_with_repository_retry.py"
+        pin = " -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}'"
+        for workflow, label, api in ((NATIVE, "retirement", ""), (energy, "energy", ""), (BUNDLE, "bundle", pin)):
+            with self.subTest(workflow=workflow.name):
+                source = workflow.read_text()
+                for trigger in ("pull_request", "push"):
+                    paths = event_paths(source, trigger)
+                    for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+                        self.assertTrue(covered_by(paths, path), (trigger, path))
+                # -B avoids writing Python bytecode in the pristine energy checkout.
+                command = (f'python3 -B {wrapper} --log "$RUNNER_TEMP/{label}-core-retry.log" -- '
+                           f'./gradlew clean shadowJar{api} --no-daemon --no-build-cache --no-configuration-cache')
+                self.assertEqual(1, source.count(command))
+                self.assertLess(source.index("SOURCE_COMMIT="), source.index(command))
+                self.assertLess(source.index(command), source.index("python3 scripts/verify_release_artifact.py"))
+                if workflow == energy:
+                    clean = 'test -z "$(git status --porcelain --untracked-files=all)"'
+                    self.assertIn(clean, source[:source.index(command)])
+                    self.assertIn(clean, source[source.index(command):])
+                    self.assertIn('tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build.log"', source)
+
 
 if __name__ == "__main__":
     unittest.main()
