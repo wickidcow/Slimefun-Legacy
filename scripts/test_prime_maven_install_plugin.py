@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -54,7 +56,9 @@ class MavenSeedTests(unittest.TestCase):
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
                            seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
                            seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
-                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN):
+                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN,
+                           seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN,
+                           seed.RELICS_SHADE_PLUGIN, seed.EXOTIC_EXEC_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
             pom = self.repo / (coordinate + ".pom")
             jar.parent.mkdir(parents=True)
@@ -67,9 +71,13 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 10, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 11, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
             "alchimia_compiler_goal": seed.ALCHIMIA_COMPILER_GOAL,
+            "hotbar_jar_goal": seed.HOTBAR_JAR_GOAL,
+            "relics_compiler_goal": seed.RELICS_COMPILER_GOAL,
+            "relics_shade_goal": seed.RELICS_SHADE_GOAL,
+            "exotic_exec_goal": seed.EXOTIC_EXEC_GOAL,
             "jar_goal": seed.JAR_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
             "surefire_goal": seed.SUREFIRE_GOAL, "enforcer_goal": seed.ENFORCER_GOAL,
             "hotbar_surefire_goal": seed.HOTBAR_SUREFIRE_GOAL,
@@ -86,7 +94,9 @@ class MavenSeedTests(unittest.TestCase):
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
                            seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
                            seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
-                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN):
+                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN,
+                           seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN,
+                           seed.RELICS_SHADE_PLUGIN, seed.EXOTIC_EXEC_PLUGIN):
             for suffix in (".jar", ".pom"):
                 self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
                                  (self.destination / (coordinate + suffix)).read_bytes())
@@ -137,6 +147,10 @@ class MavenSeedTests(unittest.TestCase):
     def test_addon_plugins_require_both_pinned_jar_and_pom(self):
         self.assert_missing_pinned_artifact_rejected(seed.HOTBAR_SUREFIRE_PLUGIN, "HotbarPets Surefire plugin")
         self.assert_missing_pinned_artifact_rejected(seed.CRYSTAMAE_ENFORCER_PLUGIN, "CrystamaeHistoria Enforcer plugin")
+        self.assert_missing_pinned_artifact_rejected(seed.HOTBAR_JAR_PLUGIN, "HotbarPets JAR plugin")
+        self.assert_missing_pinned_artifact_rejected(seed.RELICS_COMPILER_PLUGIN, "RelicsOfCthonia compiler plugin")
+        self.assert_missing_pinned_artifact_rejected(seed.RELICS_SHADE_PLUGIN, "RelicsOfCthonia Shade plugin")
+        self.assert_missing_pinned_artifact_rejected(seed.EXOTIC_EXEC_PLUGIN, "ExoticGarden Exec plugin")
 
     def test_missing_junit_dependency_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.TEST_ARTIFACT, "JUnit test dependency not in seed")
@@ -178,7 +192,7 @@ class MavenSeedTests(unittest.TestCase):
 
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        for schema in (4, 5, 6, 7, 8, 9):
+        for schema in (4, 5, 6, 7, 8, 9, 10):
             with self.subTest(schema=schema):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -202,7 +216,11 @@ class MavenSeedTests(unittest.TestCase):
         for key, value in (("addon_compiler_goal", seed.COMPILER_GOAL), ("addon_compiler_goal", None),
                            ("alchimia_compiler_goal", seed.ADDON_COMPILER_GOAL), ("alchimia_compiler_goal", None),
                            ("jar_goal", "org.apache.maven.plugins:maven-jar-plugin:3.5.0:jar"),
-                           ("jar_goal", None)):
+                           ("hotbar_jar_goal", seed.JAR_GOAL), ("hotbar_jar_goal", None),
+                           ("relics_compiler_goal", seed.ALCHIMIA_COMPILER_GOAL), ("relics_compiler_goal", None),
+                           ("relics_shade_goal", seed.SHADE_GOAL), ("relics_shade_goal", None),
+                           ("exotic_exec_goal", "org.codehaus.mojo:exec-maven-plugin:3.6.2:java"),
+                           ("exotic_exec_goal", None), ("jar_goal", None)):
             with self.subTest(key=key, value=value):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -540,6 +558,71 @@ class AddonCompilerProofTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "3.14.1:compile"):
                         seed.prove_addon_compilers(["mvn", "-o", "-f", str(pom), seed.MAVEN_INSTALL_GOAL],
                                                    project)
+
+
+class AddonPackageProofTests(unittest.TestCase):
+    def check_build(self, fault=None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        original_pom = ("<project><artifactId>bootstrap</artifactId><version>1</version></project>")
+        calls = []
+
+        def build(command, *, cwd, env, log, max_attempts=5):
+            offline = "-o" in command
+            self.assertNotIn(cwd, calls)
+            calls.append(cwd)
+            self.assertEqual(1 if offline else 5, max_attempts)
+            self.assertIn("-C", command)
+            self.assertNotIn(seed.MAVEN_INSTALL_GOAL, command)
+            self.assertEqual(command[-5:], ["org.codehaus.mojo:exec-maven-plugin:3.6.2:exec",
+                                            seed.RESOURCES_GOAL,
+                                            "org.apache.maven.plugins:maven-compiler-plugin:3.14.0:compile",
+                                            "org.apache.maven.plugins:maven-jar-plugin:3.5.0:jar",
+                                            "org.apache.maven.plugins:maven-shade-plugin:3.6.0:shade"])
+            self.assertIn("-Dmaven.compiler.release=21", command)
+            self.assertIn("-Dmaven.repo.local=" + str(root / ("verified" if offline else "raw")), command)
+            self.assertEqual(str(cwd / "pom.xml"), command[command.index("-f") + 1])
+            pom = ET.parse(cwd / "pom.xml").getroot()
+            plugins = {p.findtext("artifactId"): p for p in pom.findall("./build/plugins/plugin")}
+            self.assertEqual("3.6.0", plugins["maven-shade-plugin"].findtext("version"))
+            plugin = plugins["exec-maven-plugin"]
+            self.assertEqual("3.6.2", plugin.findtext("version"))
+            self.assertEqual("python3", plugin.findtext("configuration/executable"))
+            arguments = [arg.text.replace("${project.basedir}", str(cwd))
+                         for arg in plugin.findall("configuration/arguments/argument")]
+            self.assertFalse((cwd / "target").exists())
+            self.assertFalse((cwd / "src/main/java/Bootstrap.java").exists())
+            if fault != "no-exec":
+                subprocess.run([sys.executable, *arguments], cwd=cwd, check=True)
+            if fault == "wrong-source":
+                (cwd / "src/main/java/Bootstrap.java").write_text("class Other {}")
+            classes = cwd / "target/classes"
+            classes.mkdir(parents=True)
+            major = 64 if fault == "wrong-version" else 65
+            if fault != "no-class":
+                (classes / "Bootstrap.class").write_bytes(bytes.fromhex("cafebabe0000") + major.to_bytes(2, "big"))
+            return 1 if fault == "failed" else 0
+
+        with patch.object(seed, "stream_maven_command", side_effect=build), \
+                patch.object(seed, "verify_shade_run") as verify:
+            for offline in (False, True):
+                repo = root / ("verified" if offline else "raw")
+                command = ["mvn", "-C", "-f", str(root / "pom.xml"),
+                           "-Dmaven.repo.local=" + str(repo), seed.MAVEN_INSTALL_GOAL]
+                if offline:
+                    command.insert(1, "-o")
+                seed.prove_addon_package(command, root, original_pom, repo)
+                verify.assert_called_with(calls[-1], repo)
+            self.assertEqual(2, verify.call_count)
+
+    def test_exec_generates_fresh_source_on_each_invocation(self):
+        self.check_build()
+
+    def test_download_or_missing_or_invalid_outputs_rejected(self):
+        for fault in ("failed", "no-exec", "wrong-source", "wrong-version", "no-class"):
+            with self.subTest(fault=fault), self.assertRaises(RuntimeError):
+                self.check_build(fault)
 
 
 class JarProofTests(unittest.TestCase):

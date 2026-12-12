@@ -39,6 +39,14 @@ ALCHIMIA_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.14.
 ALCHIMIA_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.14.1:compile"
 JAR_PLUGIN = "org/apache/maven/plugins/maven-jar-plugin/3.5.1/maven-jar-plugin-3.5.1"
 JAR_GOAL = "org.apache.maven.plugins:maven-jar-plugin:3.5.1:jar"
+HOTBAR_JAR_PLUGIN = "org/apache/maven/plugins/maven-jar-plugin/3.5.0/maven-jar-plugin-3.5.0"
+HOTBAR_JAR_GOAL = "org.apache.maven.plugins:maven-jar-plugin:3.5.0:jar"
+RELICS_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.14.0/maven-compiler-plugin-3.14.0"
+RELICS_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.14.0:compile"
+RELICS_SHADE_PLUGIN = "org/apache/maven/plugins/maven-shade-plugin/3.6.0/maven-shade-plugin-3.6.0"
+RELICS_SHADE_GOAL = "org.apache.maven.plugins:maven-shade-plugin:3.6.0:shade"
+EXOTIC_EXEC_PLUGIN = "org/codehaus/mojo/exec-maven-plugin/3.6.2/exec-maven-plugin-3.6.2"
+EXOTIC_EXEC_GOAL = "org.codehaus.mojo:exec-maven-plugin:3.6.2:exec"
 ANTRUN_PLUGIN = "org/apache/maven/plugins/maven-antrun-plugin/3.1.0/maven-antrun-plugin-3.1.0"
 ANTRUN_GOAL = "org.apache.maven.plugins:maven-antrun-plugin:3.1.0:run"
 SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.6.1/maven-surefire-plugin-3.6.1"
@@ -124,6 +132,12 @@ def inventory(repo):
             "Pinned Maven AlchimiaVitae compiler plugin not in seed")
     require(JAR_PLUGIN + ".jar" in entries and JAR_PLUGIN + ".pom" in entries,
             "Pinned Maven JAR plugin not in seed")
+    for plugin, label in ((HOTBAR_JAR_PLUGIN, "HotbarPets JAR"),
+                          (RELICS_COMPILER_PLUGIN, "RelicsOfCthonia compiler"),
+                          (RELICS_SHADE_PLUGIN, "RelicsOfCthonia Shade"),
+                          (EXOTIC_EXEC_PLUGIN, "ExoticGarden Exec")):
+        require(plugin + ".jar" in entries and plugin + ".pom" in entries,
+                f"Pinned Maven {label} plugin not in seed")
     require(ANTRUN_PLUGIN + ".jar" in entries and ANTRUN_PLUGIN + ".pom" in entries,
             "Pinned Maven antrun plugin not in seed")
     require(SUREFIRE_PLUGIN + ".jar" in entries and SUREFIRE_PLUGIN + ".pom" in entries,
@@ -382,6 +396,61 @@ def prove_addon_test_plugins(install_command, output, original_pom):
     run_enforcer_proof(command, crystamae, output, f"crystamae-{phase}", offline=offline)
 
 
+def write_shade_pom(path, original_pom, shade_goal, extra_plugin=""):
+    test_group, test_artifact, test_version = TEST_DEPENDENCY.split(":")
+    version = shade_goal.split(":")[2]
+    path.write_text(original_pom.replace("</project>",
+        f'<dependencies><dependency><groupId>{test_group}</groupId>'
+        f'<artifactId>{test_artifact}</artifactId><version>{test_version}</version>'
+        f'</dependency></dependencies><build><plugins>{extra_plugin}<plugin>'
+        '<groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId>'
+        f'<version>{version}</version><configuration>'
+        '<outputFile>${project.build.directory}/bootstrap-shaded.jar</outputFile>'
+        '</configuration></plugin></plugins></build></project>'), encoding="utf-8")
+
+
+def prove_addon_package(install_command, output, original_pom, repo):
+    """Run the missing ExoticGarden, RelicsOfCthonia and HotbarPets goals on synthetic files only."""
+    base = install_command[:install_command.index(MAVEN_INSTALL_GOAL)]
+    pom_index = base.index("-f") + 1
+    offline = "-o" in base
+    phase = "offline" if offline else "bootstrap"
+    project = Path(base[pom_index]).parent / f"addon-package-{phase}"
+    project.mkdir()
+    pom = project / "pom.xml"
+    version = EXOTIC_EXEC_GOAL.split(":")[2]
+    exec_plugin = (
+        '<plugin><groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId>'
+        f'<version>{version}</version><configuration><executable>python3</executable><arguments>'
+        '<argument>-I</argument><argument>${project.basedir}/generate.py</argument>'
+        '</arguments></configuration></plugin>')
+    write_shade_pom(pom, original_pom, RELICS_SHADE_GOAL, exec_plugin)
+    # A metadata-only fetch or a skipped exec goal must fail even if a JAR is produced.
+    java = project / "src/main/java/Bootstrap.java"
+    java.parent.mkdir(parents=True)
+    content = f'final class Bootstrap {{ static final String PHASE = "{phase}"; }}\n'
+    (project / "generate.py").write_text(
+        'from pathlib import Path\n'
+        f'Path("src/main/java/Bootstrap.java").write_text({content!r}, encoding="utf-8")\n',
+        encoding="utf-8")
+    resource = project / "src/main/resources/bootstrap.txt"
+    resource.parent.mkdir(parents=True)
+    resource.write_text(phase + "\n", encoding="utf-8")
+    command = base + ["-Dmaven.compiler.release=21", EXOTIC_EXEC_GOAL, RESOURCES_GOAL,
+                      RELICS_COMPILER_GOAL, HOTBAR_JAR_GOAL, RELICS_SHADE_GOAL]
+    command[pom_index] = str(pom)
+    options = {"max_attempts": 1} if offline else {}
+    with (output / f"addon-package-{phase}.log").open("w+", encoding="utf-8") as log:
+        code = stream_maven_command(command, cwd=project, env=dict(os.environ), log=log, **options)
+    require(code == 0, f"Addon packaging failed during {phase}")
+    require(java.is_file() and java.read_text(encoding="utf-8") == content,
+            f"ExoticGarden Exec did not generate the expected source during {phase}")
+    compiled = project / "target/classes/Bootstrap.class"
+    require(compiled.is_file() and compiled.read_bytes()[:8] == b"\xca\xfe\xba\xbe\x00\x00\x00\x41",
+            f"RelicsOfCthonia compiler did not produce Java 21 bytecode during {phase}")
+    verify_shade_run(project, repo)
+
+
 def prime(output):
     output.mkdir(parents=True, exist_ok=False)
     repo = output / "repository"
@@ -505,14 +574,7 @@ def prime(output):
         shade_work = work / "shade"
         shade_work.mkdir()
         shade_pom = shade_work / "pom.xml"
-        shade_pom.write_text(original_pom.replace("</project>",
-            f'<dependencies><dependency><groupId>{test_group}</groupId>'
-            f'<artifactId>{test_artifact}</artifactId><version>{test_version}</version>'
-            '</dependency></dependencies><build><plugins><plugin>'
-            '<groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId>'
-            '<version>3.6.2</version><configuration>'
-            '<outputFile>${project.build.directory}/bootstrap-shaded.jar</outputFile>'
-            '</configuration></plugin></plugins></build></project>'), encoding="utf-8")
+        write_shade_pom(shade_pom, original_pom, SHADE_GOAL)
         shade_java = shade_work / "src/main/java/Bootstrap.java"
         shade_java.parent.mkdir(parents=True)
         shade_java.write_bytes(java.read_bytes())
@@ -555,6 +617,7 @@ def prime(output):
         verify_surefire_run(jacoco_work)
         verify_jacoco_run(jacoco_work)
         prove_addon_test_plugins(command, output, original_pom)
+        prove_addon_package(command, output, original_pom, local)
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -643,10 +706,13 @@ def prime(output):
         verify_surefire_run(jacoco_work)
         verify_jacoco_run(jacoco_work)
         prove_addon_test_plugins(offline, output, original_pom)
+        prove_addon_package(offline, output, original_pom, validation)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 10, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+        json.dumps({"schema": 11, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
                     "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
                     "alchimia_compiler_goal": ALCHIMIA_COMPILER_GOAL,
+                    "hotbar_jar_goal": HOTBAR_JAR_GOAL, "exotic_exec_goal": EXOTIC_EXEC_GOAL,
+                    "relics_compiler_goal": RELICS_COMPILER_GOAL, "relics_shade_goal": RELICS_SHADE_GOAL,
                     "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
                     "surefire_goal": SUREFIRE_GOAL, "enforcer_goal": ENFORCER_GOAL,
                     "hotbar_surefire_goal": HOTBAR_SUREFIRE_GOAL,
@@ -663,11 +729,15 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 10 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 11 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
             and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
             and manifest.get("alchimia_compiler_goal") == ALCHIMIA_COMPILER_GOAL
+            and manifest.get("hotbar_jar_goal") == HOTBAR_JAR_GOAL
+            and manifest.get("exotic_exec_goal") == EXOTIC_EXEC_GOAL
+            and manifest.get("relics_compiler_goal") == RELICS_COMPILER_GOAL
+            and manifest.get("relics_shade_goal") == RELICS_SHADE_GOAL
             and manifest.get("jar_goal") == JAR_GOAL
             and manifest.get("antrun_goal") == ANTRUN_GOAL
             and manifest.get("surefire_goal") == SUREFIRE_GOAL
