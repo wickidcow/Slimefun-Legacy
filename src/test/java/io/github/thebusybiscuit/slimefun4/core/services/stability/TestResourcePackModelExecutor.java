@@ -1249,6 +1249,54 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"owner-lost", "owner-error", "readback-mismatch", "readback-error"})
+    void failedVerificationCannotRollBackALaterMatchingReplacement(String mode) {
+        mappings.setValue(ID, 2200080);
+        registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var executor = new ResourcePackModelExecutor(
+                true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        var report = new ItemDoctorReport(true);
+        var original = modeled(item(), 2305060F);
+        var replacement = modeled(original, MODEL);
+        var live = new AtomicReference<>(original);
+        var writes = new AtomicInteger();
+        var interrupted = new AtomicBoolean();
+
+        boolean applied = executor.inspectOwnedNumericStack(
+                () -> {
+                    if (writes.get() == 1 && mode.startsWith("owner") && interrupted.compareAndSet(false, true)) {
+                        live.set(replacement);
+                        if (mode.equals("owner-error")) throw new IllegalStateException("owner unavailable");
+                        return false;
+                    }
+                    return true;
+                },
+                () -> {
+                    if (writes.get() == 1 && mode.startsWith("readback") && interrupted.compareAndSet(false, true)) {
+                        live.set(replacement);
+                        if (mode.equals("readback-error")) throw new IllegalStateException("slot unavailable");
+                        return new ItemStack(Material.DIAMOND, 7);
+                    }
+                    return live.get();
+                },
+                candidate -> {
+                    writes.incrementAndGet();
+                    live.set(candidate);
+                },
+                report,
+                "owned-test");
+
+        Assertions.assertTrue(interrupted.get());
+        Assertions.assertFalse(applied);
+        Assertions.assertEquals(1, writes.get());
+        Assertions.assertSame(replacement, live.get());
+        Assertions.assertEquals(1L, report.getFailures());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+        Assertions.assertEquals(0L, report.getRepairedStacks());
+    }
+
     @Test
     void numericSlotVerificationRejectsChangesInEveryModelLane() {
         ItemStack original = modeled(this.item(), 2305060.0f);
