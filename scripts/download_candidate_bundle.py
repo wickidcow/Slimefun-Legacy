@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import subprocess
 import time
 import zipfile
@@ -88,6 +89,11 @@ def verify_bundle(path: Path, matrix: dict, source: str) -> dict:
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip() is not None:
             raise ValueError('Duplicate entries or corrupt bundle')
+        for member in archive.infolist():
+            kind = stat.S_IFMT(member.external_attr >> 16)
+            if (member.orig_filename != member.filename or member.is_dir()
+                    or member.external_attr & 0x10 or kind not in (0, stat.S_IFREG)):
+                raise ValueError(f'Non-regular or ambiguous candidate member: {member.filename!r}')
         manifest = json.loads(archive.read('SF_ADDON_MANIFEST.json'))
         if manifest.get('core_source_commit') != source:
             raise ValueError('Candidate bundle was built from a different core checkout')
@@ -109,6 +115,10 @@ def verify_bundle(path: Path, matrix: dict, source: str) -> dict:
                 raise ValueError(f'Addon checksum mismatch: {name}')
         if {name for name in names if name.lower().endswith('.jar')} != jars:
             raise ValueError('Unlisted plugin JAR in candidate bundle')
+        # The producer emits a flat archive: pinned JARs and these metadata files only.
+        # Do not accept path aliases, arbitrary files, or Windows-normalized collisions.
+        if set(names) - jars - {'SF_ADDON_MANIFEST.json', 'COMPATIBILITY.txt', 'SHA256SUMS.txt'}:
+            raise ValueError('Unexpected candidate bundle member')
     return manifest
 
 

@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -340,6 +341,68 @@ class CandidatePortableIdentityTest(unittest.TestCase):
         self.write(extra=('Unexpected.JAR',))
         with self.assertRaisesRegex(ValueError, 'Unlisted plugin JAR'):
             verify_bundle(self.path, self.matrix, self.source)
+
+
+class CandidateMemberTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / 'bundle.zip'
+        self.pin, self.source = '1' * 40, '2' * 40
+        self.matrix = {'addons': [{'repository': 'wickidcow/SF_Test', 'source_commit': self.pin}]}
+        self.payload = b'fixture bytes'
+        self.manifest = {'core_source_commit': self.source, 'addons': [{
+            'repository': 'wickidcow/SF_Test', 'commit': self.pin,
+            'jar': 'SF_Test1.0.jar', 'sha256': hashlib.sha256(self.payload).hexdigest()}]}
+
+    def write(self, extra=(), jar_info='SF_Test1.0.jar'):
+        with zipfile.ZipFile(self.path, 'w') as archive:
+            archive.writestr('SF_ADDON_MANIFEST.json', json.dumps(self.manifest))
+            archive.writestr(jar_info, self.payload)
+            for name in extra:
+                archive.writestr(name, self.payload)
+
+    def check(self):
+        return verify_bundle(self.path, self.matrix, self.source)
+
+    def test_canonical_metadata(self):
+        for extras in ((), ('COMPATIBILITY.txt', 'SHA256SUMS.txt')):
+            with self.subTest(extras=extras):
+                self.write(extras)
+                before = self.path.read_bytes()
+                self.assertEqual(self.manifest, self.check())
+                self.assertEqual(before, self.path.read_bytes())
+
+    def test_unknown_members(self):
+        for name in ('../escape.txt', 'nested/file.txt', '/absolute.txt', 'C:\\escape.txt',
+                     'SF_ADDON_MANIFEST.JSON', 'SF_ADDON_MANIFEST.json.', 'SF_Test1.0.jar ',
+                     'unexpected.txt', 'unexpected.JAR', 'SF_Test1.0.jar/child', 'nested/'):
+            with self.subTest(name=name):
+                self.write((name,))
+                with self.assertRaises(ValueError):
+                    self.check()
+
+    def test_special_file_types(self):
+        for mode in (stat.S_IFLNK, stat.S_IFIFO, stat.S_IFDIR, stat.S_IFCHR, stat.S_IFSOCK):
+            for name in ('SF_Test1.0.jar', 'COMPATIBILITY.txt'):
+                with self.subTest(mode=mode, name=name):
+                    member = zipfile.ZipInfo(name)
+                    member.create_system = 3
+                    member.external_attr = (mode | 0o600) << 16
+                    if name.endswith('.jar'):
+                        self.write(jar_info=member)
+                    else:
+                        self.write((member,))
+                    with self.assertRaisesRegex(ValueError, 'Non-regular'):
+                        self.check()
+
+    def test_dos_directory_bit(self):
+        member = zipfile.ZipInfo('COMPATIBILITY.txt')
+        member.create_system = 0
+        member.external_attr = 0x10
+        self.write((member,))
+        with self.assertRaisesRegex(ValueError, 'Non-regular'):
+            self.check()
 
 
 if __name__ == '__main__':
