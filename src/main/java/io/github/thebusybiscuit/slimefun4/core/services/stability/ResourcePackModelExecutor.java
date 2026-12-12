@@ -106,9 +106,15 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
      */
     private boolean inspectNumericInventory(
             Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
+        return inspectOwnedInventory(
+                inventory, report, identity, inventoryOwner(inventory, report, identity, authorized));
+    }
+
+    private static BooleanSupplier inventoryOwner(
+            Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
         // Latch the first observed loss of owner authorization for this inventory
         // visit. A later positive check must not resume a retired traversal.
-        BooleanSupplier owner = new BooleanSupplier() {
+        return new BooleanSupplier() {
             private boolean lost;
 
             @Override
@@ -121,11 +127,55 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 return !lost;
             }
         };
-        return inspectOwnedInventory(inventory, report, identity, owner);
+    }
+
+    // The standalone item-models commands do not create an rp journal. They still need the same
+    // detached slot, owner and readback checks. A stored menu can also wrap a physical shop chest.
+    static boolean inspectStandaloneInventory(
+            ItemDoctorTraversalExecutor models,
+            Inventory inventory,
+            ItemDoctorReport report,
+            @Nullable Location physical,
+            @Nullable String storedIdentity) {
+        if (inventory instanceof DoubleChestInventory) {
+            report.itemModelOwnerDeferred(false);
+            return false;
+        }
+        boolean tile = physical != null || inventory.getHolder(false) instanceof Container;
+        if (!tile && storedIdentity == null) {
+            // Preserve the standalone commands' existing player, entity and backpack traversal.
+            report.inventoryScanned();
+            boolean changed = false;
+            for (int slot = 0; slot < inventory.getSize(); slot++) {
+                ItemStack item = inventory.getItem(slot);
+                if (models.inspectItem(item, report)) {
+                    inventory.setItem(slot, item);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+        BooleanSupplier authorized =
+                storedIdentity == null ? () -> true : inventoryOwner(inventory, report, storedIdentity, () -> true);
+        BooleanSupplier owner = tile
+                ? physicalOwner(inventory, physical == null ? inventory.getLocation() : physical, report, authorized)
+                : authorized;
+        return inspectOwnedInventory(
+                inventory, report, "item-models", owner, (stack, staged, key) -> models.inspectItem(stack, staged));
+    }
+
+    @FunctionalInterface
+    private interface OwnedVisit {
+        boolean inspect(ItemStack stack, ItemDoctorReport report, String identity);
     }
 
     private boolean inspectOwnedInventory(
             Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier owner) {
+        return inspectOwnedInventory(inventory, report, identity, owner, this::inspectItem);
+    }
+
+    private static boolean inspectOwnedInventory(
+            Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier owner, OwnedVisit visit) {
         if (!owner.getAsBoolean()) return false;
         report.inventoryScanned();
         int size = inventory.getSize();
@@ -137,7 +187,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     () -> inventory.getItem(index),
                     item -> inventory.setItem(index, item),
                     report,
-                    identity + ":" + index);
+                    identity + ":" + index,
+                    visit);
         }
         return changed;
     }
@@ -501,6 +552,16 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             Consumer<ItemStack> write,
             ItemDoctorReport report,
             String identity) {
+        return inspectOwnedStack(owner, read, write, report, identity, this::inspectItem);
+    }
+
+    private static boolean inspectOwnedStack(
+            BooleanSupplier owner,
+            Supplier<ItemStack> read,
+            Consumer<ItemStack> write,
+            ItemDoctorReport report,
+            String identity,
+            OwnedVisit visit) {
         ItemDoctorReport staged = null;
         ItemStack original = null;
         ItemStack candidate = null;
@@ -510,10 +571,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             if (!owner.getAsBoolean()) return false;
             ItemStack live = read.get();
             if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
-            staged = new ItemDoctorReport(repair);
+            staged = new ItemDoctorReport(report.isRepairMode());
             original = live.clone();
             candidate = original.clone();
-            if (!inspectItem(candidate, staged, identity)) return false;
+            if (!visit.inspect(candidate, staged, identity)) return false;
             if (original.getType() != candidate.getType()
                     || original.getAmount() != candidate.getAmount()
                     || sameNumericSlot(original, candidate)

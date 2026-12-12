@@ -59,16 +59,7 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
 
     @Override
     boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report) {
-        report.inventoryScanned();
-        boolean changed = false;
-        for (int slot = 0; slot < inventory.getSize(); slot++) {
-            ItemStack item = inventory.getItem(slot);
-            if (inspectItem(item, report)) {
-                inventory.setItem(slot, item);
-                changed = true;
-            }
-        }
-        return changed;
+        return ResourcePackModelExecutor.inspectStandaloneInventory(this, inventory, report, null, null);
     }
 
     @Override

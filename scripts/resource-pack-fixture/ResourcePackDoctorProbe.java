@@ -14,6 +14,7 @@ import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.networks.cargo.CargoNet;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
@@ -45,6 +46,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.GlowItemFrame;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
@@ -1247,6 +1249,32 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Native frame before-image was not journaled");
     }
 
+    // Exercise the same standalone executors on a persisted marker without a provider and on
+    // native Hikari SQL stock. Never install the fixture on a server with real inventories.
+    private void verifyStandaloneShopGuards(Chest chest) throws Exception {
+        var stock = chest.getBlockInventory();
+        for (String name : List.of("ItemModelEnableExecutor", "ItemModelRepairExecutor")) {
+            var type = Class.forName(
+                    ItemDoctorReport.class.getPackageName() + "." + name, true, Slimefun.class.getClassLoader());
+            var constructor = type.getDeclaredConstructor(boolean.class);
+            var inspect = type.getDeclaredMethod("inspectInventory", Inventory.class, ItemDoctorReport.class);
+            constructor.setAccessible(true);
+            inspect.setAccessible(true);
+            for (boolean confirm : List.of(false, true)) {
+                var report = new ItemDoctorReport(confirm);
+                var changed = inspect.invoke(constructor.newInstance(confirm), stock, report);
+                require(
+                        Boolean.FALSE.equals(changed)
+                                && report.getInventories() == 0
+                                && report.getFailures() == 0
+                                && report.getItemModelReadinessDeferralCounts().equals(
+                                        Map.of("QuickShop managed stock: coordinated sale-template migration required", 1L)),
+                        name + " did not defer shop stock before reading slots (confirm=" + confirm + "): "
+                                + report.getItemModelReadinessDeferralCounts());
+            }
+        }
+    }
+
     private void verifyMarkedStock() throws Exception {
         var state = Bukkit.getWorlds().getFirst().getBlockAt(14, 180, 14).getState();
         require(state instanceof Chest, "Protected chest disappeared");
@@ -1257,6 +1285,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "Protected stock lost its marker");
         var data = (org.bukkit.block.data.type.Chest) chest.getBlockData();
         require(data.getType() == org.bukkit.block.data.type.Chest.Type.SINGLE, "Protected chest changed shape");
+        verifyStandaloneShopGuards(chest);
         var slots = chest.getBlockInventory().getContents();
         require(slots.length == 27, "Protected chest size changed");
         // NBT field order can differ across a save and reload. Compare the decoded original
@@ -2330,6 +2359,10 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                             && ((Number) shopType.getMethod("getShopId").invoke(managed)).longValue() == sqlId
                             && direct.invoke(manager, control, true) == null,
                     "QuickShop owner or control lookup changed");
+            var stockChest = (Chest) loc.getBlock().getState();
+            verifyStandaloneShopGuards(stockChest);
+            require(Arrays.equals(slots, verifyQuickShopStock(stockChest, physical)),
+                    "Standalone item-models commands changed managed shop stock");
             observation.put("numeric", verifyQuickShopNumericControl(phase, control));
         }
         Files.writeString(

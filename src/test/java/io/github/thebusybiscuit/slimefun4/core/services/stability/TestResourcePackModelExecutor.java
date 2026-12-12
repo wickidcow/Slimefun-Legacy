@@ -859,6 +859,48 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void standaloneCommandsLeaveProtectedStockIntactAndStillRepairOrdinaryStock(boolean adopt) {
+        mappings.setValue(ID, adopt ? (int) MODEL : 0);
+        var inventory = Mockito.mock(Inventory.class);
+        var location = new Location(null, 1, 2, 3);
+        var holder = Mockito.mock(org.bukkit.block.Chest.class);
+        Mockito.when(inventory.getHolder(false)).thenReturn(holder);
+        Mockito.when(inventory.getLocation()).thenReturn(location);
+        Mockito.when(inventory.getSize()).thenReturn(1);
+        ItemStack input = adopt ? new ModernMetaStack(item()) : modeled(item(), MODEL);
+        ItemStack before = input.clone();
+        AtomicReference<ItemStack> live = new AtomicReference<>(input);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> live.get());
+        Mockito.doAnswer(call -> {
+                    live.set(call.getArgument(1));
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var models = adopt ? new ItemModelEnableExecutor(true) : new ItemModelRepairExecutor(true);
+        var result = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, result))
+                    .thenReturn(false);
+            Assertions.assertFalse(models.inspectInventory(inventory, result));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, live.get()));
+            Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            Assertions.assertEquals(0, result.getItemModelRepairs());
+
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, result))
+                    .thenReturn(true);
+            Assertions.assertTrue(models.inspectInventory(inventory, result));
+            Mockito.verify(inventory).setItem(Mockito.eq(0), Mockito.any());
+            Assertions.assertEquals(1, result.getItemModelRepairs());
+            Assertions.assertEquals(0, result.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, input));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(
+                    adopt ? modeled(item(), MODEL) : new ModernMetaStack(item()), live.get()));
+        }
+    }
+
     @Test
     void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
         this.mappings.setValue(ID, 2200080);
