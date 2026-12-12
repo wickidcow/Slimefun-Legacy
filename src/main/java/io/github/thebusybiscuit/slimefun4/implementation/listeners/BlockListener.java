@@ -218,6 +218,9 @@ public class BlockListener implements Listener {
                 e.setCancelled(true);
                 return;
             }
+            if (!retainsBreakAdmission(e, blockData, controller)) {
+                return;
+            }
         }
 
         List<ItemStack> drops = new ArrayList<>();
@@ -227,7 +230,9 @@ public class BlockListener implements Listener {
             callToolHandler(e, heldItem, fortune, drops);
         }
 
-        if (e.isCancelled()) {
+        // Tool callbacks can install, replace or quarantine a center owner, even on
+        // a previously ordinary block or a Slimefun item using vanilla breaking.
+        if (!retainsBreakAdmission(e, blockData, controller)) {
             return;
         }
 
@@ -240,6 +245,21 @@ public class BlockListener implements Listener {
         dropItems(e, heldItem, block, sfItem, drops);
         // A veto also preserves any sensitive block supported by the block being broken.
         checkForSensitiveBlockAbove(e.getPlayer(), block, heldItem);
+    }
+
+    @ParametersAreNonnullByDefault
+    static boolean retainsBreakAdmission(
+            BlockBreakEvent event, @Nullable ASlimefunDataContainer expected, BlockDataController controller) {
+        if (event.isCancelled()) {
+            return false;
+        }
+        var location = event.getBlock().getLocation();
+        if (StorageCacheUtils.getDataContainer(location) != expected
+                || controller.isInventoryMutationBlocked(location)) {
+            event.setCancelled(true);
+            return false;
+        }
+        return expected == null || readyToBreak(event, expected);
     }
 
     @ParametersAreNonnullByDefault

@@ -81,6 +81,61 @@ class TestBlockBreakCancellation {
     }
 
     @Test
+    void formerlyOrdinaryCenterCannotBreakANewOwner() {
+        when(block.getLocation()).thenReturn(location);
+        try (var cache = mockStatic(StorageCacheUtils.class)) {
+            cache.when(() -> StorageCacheUtils.getDataContainer(location)).thenReturn(data);
+            assertFalse(BlockListener.retainsBreakAdmission(event, null, controller));
+            assertTrue(event.isCancelled());
+            verifyNoInteractions(data, controller);
+        }
+    }
+
+    @Test
+    void removedOrReplacedCenterCannotContinue() {
+        when(block.getLocation()).thenReturn(location);
+        try (var cache = mockStatic(StorageCacheUtils.class)) {
+            assertFalse(BlockListener.retainsBreakAdmission(event, data, controller));
+            assertTrue(event.isCancelled());
+            verifyNoInteractions(data, controller);
+        }
+    }
+
+    @Test
+    void ordinaryCenterCannotBypassNewMutationBarrier() {
+        when(block.getLocation()).thenReturn(location);
+        when(controller.isInventoryMutationBlocked(location)).thenReturn(true);
+        try (var cache = mockStatic(StorageCacheUtils.class)) {
+            assertFalse(BlockListener.retainsBreakAdmission(event, null, controller));
+            assertTrue(event.isCancelled());
+        }
+    }
+
+    @Test
+    void unchangedCenterRemainsEligibleUnlessColdOrPending() {
+        when(block.getLocation()).thenReturn(location);
+        when(data.isDataLoaded()).thenReturn(true, false);
+        try (var cache = mockStatic(StorageCacheUtils.class)) {
+            assertTrue(BlockListener.retainsBreakAdmission(event, null, controller));
+            cache.when(() -> StorageCacheUtils.getDataContainer(location)).thenReturn(data);
+            assertTrue(BlockListener.retainsBreakAdmission(event, data, controller));
+            assertFalse(BlockListener.retainsBreakAdmission(event, data, controller));
+            assertTrue(event.isCancelled());
+            cache.verify(() -> StorageCacheUtils.requestLoad(data));
+        }
+    }
+
+    @Test
+    void cancelledCenterDoesNotProbeStorageAgain() {
+        event.setCancelled(true);
+        try (var cache = mockStatic(StorageCacheUtils.class)) {
+            assertFalse(BlockListener.retainsBreakAdmission(event, data, controller));
+            cache.verifyNoInteractions();
+            verifyNoInteractions(data, controller);
+        }
+    }
+
+    @Test
     void genericPrefetchDoesNotRecurseForLoadedUniversalOwners() {
         ASlimefunDataContainer universal = mock(SlimefunUniversalData.class);
         ASlimefunDataContainer placed = mock(SlimefunUniversalBlockData.class);
