@@ -165,6 +165,16 @@ does not open the addon database or prove migration of existing drawers.
    Review failures and use an explicit resume of the same operation for
    recovery with a new grant. A digest alone never permits replay. Only verified
    completion retires the marker and consumes the registration.
+8. Hold the exclusive lease until `grant.isRetirementAcknowledged()` returns
+   true. Check asynchronously with a bounded wait. Then independently verify
+   the addon lifecycle, lease and receipts before admitting gameplay. This
+   process-local signal never grants write authority or survives a restart.
+   If the owner unregisters or shutdown wins after marker deletion, core
+   attempts to restore the original pending receipt without replacing any
+   other marker. If acknowledgement is missing, keep storage sealed and
+   review the original receipt and checkpoint, even if no marker is present.
+   A crash or I/O failure can interrupt recovery. Never infer permission to
+   retry a transaction from the state of the marker.
 
 The receipt ID is SHA-256 of UTF-8 text consisting of the domain
 `slimefun:networks:drawers:v1`, canonical backup UUID, operation, and full

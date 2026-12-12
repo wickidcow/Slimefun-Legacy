@@ -79,7 +79,10 @@ class TestNetworksDrawerResume {
         POLICY_CHANGED,
         REGISTRY_UNAVAILABLE,
         MARKER_CHANGED,
-        CHANGED_AFTER_COMPLETION
+        CHANGED_AFTER_COMPLETION,
+        UNREGISTER_AFTER_DELETE,
+        SHUTDOWN_AFTER_DELETE,
+        FOREIGN_MARKER_AFTER_DELETE
     }
 
     @ParameterizedTest
@@ -129,7 +132,28 @@ class TestNetworksDrawerResume {
             assertTrue(service.registerNetworksDrawerMaintenance(plugin, grant -> fail("Duplicate dispatch")));
             assertTrue(service.resume(completed::set).accepted());
             var pass = captured.get();
-            var session = pass.drawers;
+            var session = spy(pass.drawers);
+            pass.drawers = session;
+            boolean lostDuringRetirement = outcome == Outcome.UNREGISTER_AFTER_DELETE
+                    || outcome == Outcome.SHUTDOWN_AFTER_DELETE
+                    || outcome == Outcome.FOREIGN_MARKER_AFTER_DELETE;
+            if (lostDuringRetirement) {
+                doAnswer(call -> {
+                            call.callRealMethod();
+                            assertFalse(Files.exists(marker));
+                            if (outcome == Outcome.SHUTDOWN_AFTER_DELETE) {
+                                service.shutdown();
+                            } else {
+                                service.unregisterNetworksDrawerMaintenance(plugin);
+                            }
+                            if (outcome == Outcome.FOREIGN_MARKER_AFTER_DELETE) {
+                                Files.writeString(marker, "another-owner");
+                            }
+                            return null;
+                        })
+                        .when(session)
+                        .retire();
+            }
             session.arm();
             var now = new AtomicLong();
             var grant = new NetworksDrawerGrant(Files.readString(marker), () -> true, now::get);
@@ -157,7 +181,7 @@ class TestNetworksDrawerResume {
                 default -> {}
             }
             queue.remove().run(); // Primary thread validation or completion of a failed journal check.
-            if (outcome == Outcome.VERIFIED || outcome == Outcome.CHANGED_AFTER_COMPLETION) {
+            if (outcome == Outcome.VERIFIED || outcome == Outcome.CHANGED_AFTER_COMPLETION || lostDuringRetirement) {
                 now.set(TimeUnit.SECONDS.toNanos(141));
                 assertTrue(grant.complete());
                 assertTrue(Files.exists(marker));
@@ -171,6 +195,19 @@ class TestNetworksDrawerResume {
             assertEquals(outcome == Outcome.VERIFIED ? 0 : 1, result.persisted().getFailures());
             assertEquals(outcome != Outcome.VERIFIED, Files.exists(marker));
             assertFalse(grant.getAsBoolean());
+            assertEquals(outcome == Outcome.VERIFIED, grant.isRetirementAcknowledged());
+            if (lostDuringRetirement) {
+                var restarted = new ResourcePackDoctorService(plugin, doctor);
+                restarted.register();
+                assertTrue(restarted.isNetworksMaintenancePending(plugin));
+                if (outcome == Outcome.FOREIGN_MARKER_AFTER_DELETE) {
+                    assertEquals("another-owner", Files.readString(marker));
+                    assertThrows(java.io.IOException.class, session::requireRecovery);
+                } else {
+                    assertEquals(grant.authorization(), Files.readString(marker));
+                    session.requireRecovery();
+                }
+            }
         }
     }
 }

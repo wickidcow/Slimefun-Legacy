@@ -1418,12 +1418,11 @@ public final class ResourcePackDoctorService {
                 pass.drawers.retire();
                 // Publish retirement only after successful marker I/O, and serialize the final
                 // owner release with shutdown and unregister. Do not hold the monitor during I/O.
-                synchronized (this) {
-                    if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed during retirement");
-                    // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
-                    drawerOwner = null;
-                    drawersPending = false;
-                    pass.drawers.grant.acknowledgeRetirement();
+                if (!publishDrawerRetirement(pass)) {
+                    // Unregister or shutdown won after deletion. Keep the original recovery signal
+                    // for this process and the next startup, without granting any further writes.
+                    pass.drawers.ensurePending();
+                    throw new IOException("Networks owner changed during retirement");
                 }
                 pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
                 completeSweep(pass, result, completion);
@@ -1431,6 +1430,15 @@ public final class ResourcePackDoctorService {
                 deferDrawers(pass, result, completion, failure);
             }
         });
+    }
+
+    private synchronized boolean publishDrawerRetirement(ResourcePackPassProgress pass) {
+        if (!currentDrawerOwner(pass)) return false;
+        // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
+        drawerOwner = null;
+        drawersPending = false;
+        pass.drawers.grant.acknowledgeRetirement();
+        return true;
     }
 
     private void deferDrawers(
