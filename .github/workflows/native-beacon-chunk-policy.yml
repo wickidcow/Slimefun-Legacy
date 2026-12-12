@@ -4,6 +4,9 @@ on:
   pull_request:
     branches: [master]
     paths:
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/test_beacon_preflight_retry.py'
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/curios/BeaconPlus*.java'
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/config/CuriositiesConfig.java'
       - 'src/main/resources/configSFLAddons.yml'
@@ -40,6 +43,9 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Check native Gradle retry boundaries
+        run: python3 -B -m unittest scripts.test_beacon_preflight_retry
+
       - name: Validate and build exact current Slimefun source
         shell: bash
         run: |
@@ -47,7 +53,7 @@ jobs:
           # Formatting is enforced by the regular build workflow; this
           # isolated native test must not be blocked by unrelated baseline
           # formatting issues elsewhere in the repository.
-          ./gradlew --no-daemon test shadowJar writeCompatibilityCompileClasspath
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/beacon-core.log" -- ./gradlew --no-daemon test shadowJar writeCompatibilityCompileClasspath
 
       - name: Verify test probe syntax and Paper 1.21.11 API
         shell: bash
