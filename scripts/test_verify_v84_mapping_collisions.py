@@ -20,11 +20,11 @@ def definition(number=3500001, bedrock='other:one', **kwargs):
     return {'type': 'definition', 'bedrock_identifier': bedrock, 'predicate': [predicate]}
 
 
-def verify(a, b):
+def verify(a, b, carrier='minecraft:stick'):
     raw = io.BytesIO()
     with zipfile.ZipFile(raw, 'w') as z:
         for name, rows in ((MAPPING_DIR + 'legacy.json', a), (EXTERNAL, b)):
-            z.writestr(name, json.dumps({'format_version': 2, 'items': {'minecraft:stick': rows}}))
+            z.writestr(name, json.dumps({'format_version': 2, 'items': {carrier: rows}}))
     with zipfile.ZipFile(raw) as z:
         return verify_mapping_collisions(z)
 
@@ -61,6 +61,25 @@ class MappingCollisionTest(unittest.TestCase):
     def test_priorities_can_increase_or_stay_equal_as_thresholds_rise(self):
         low, high = dict(legacy(), priority=10), dict(legacy(2200002, 'sfl:two'), priority=10)
         self.assertEqual(verify([high, low], [definition(1800000)])['legacy_pairs'], 2)
+
+    def test_unknown_legacy_fields_cannot_disable_priority_checks(self):
+        for field, value in [('metadata', 'test'), ('predicate', []), ('prioritiy', 10)]:
+            lower = {**legacy(), 'priority': 10, field: value}
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'Unsupported legacy.*' + field):
+                verify([lower, legacy(2200002, 'sfl:two')], [])
+
+    def test_legacy_display_fields_do_not_make_a_selector_conditional(self):
+        lower = dict(legacy(), priority=10, display_name='One', bedrock_options={'icon': 'one'})
+        with self.assertRaisesRegex(ValueError, 'priority.*2200001.*3500001'):
+            verify([lower], [definition()])
+
+    def test_staged_crossbow_conditions_can_share_a_threshold(self):
+        rows = []
+        for charge in ('arrow', 'rocket'):
+            row = dict(definition(1981900, 'other:' + charge), priority=10)
+            row['predicate'].append({'type': 'match', 'property': 'charge_type', 'value': charge})
+            rows.append(row)
+        self.assertEqual(verify([legacy()], rows, 'minecraft:crossbow')['external_definition_rows'], 2)
 
     def test_conditional_lower_definition_is_not_a_blanket_override(self):
         conditional = dict(definition(1800000), priority=10)

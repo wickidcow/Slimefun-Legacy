@@ -99,10 +99,15 @@ def verify_mapping_collisions(archive):
                     number = row.get('custom_model_data')
                     require(row.get('type') == 'legacy' and type(number) is int and 0 < number < 2**24,
                             'Invalid legacy numeric selector')
+                    # The staged legacy format has only a numeric lower bound.
+                    # An unfamiliar field cannot establish a conditional match.
+                    unknown = row.keys() - NUMERIC_LEGACY_FIELDS
+                    if unknown:
+                        raise ValueError(f'Unsupported legacy fields for {bedrock}: {sorted(unknown)}')
                     pair = (carrier, number)
                     require(pair not in legacy, 'Duplicate legacy carrier/model pair: ' + repr(pair))
                     legacy.add(pair)
-                    unconditional = row.keys() <= NUMERIC_LEGACY_FIELDS
+                    unconditional = True
                 selectors.setdefault(carrier, []).append((number, priority, unconditional))
     overlap = legacy & external
     require(not overlap, 'External definition competes with legacy exact selector: ' + repr(sorted(overlap)[:5]))
