@@ -17,7 +17,7 @@ class NumericDoctorRuntimes(unittest.TestCase):
         expression = lines[0].split("jq -c '", 1)[1].split("'", 1)[0]
         included = json.loads(subprocess.check_output(["jq", "-c", expression, MATRIX]))["include"]
         expected = ["paper-26.3-145", "folia-26.3-30", "paper-26.3-273",
-                    "paper-26.4-64-alpha", "purpur-26.4-2663-experimental"]
+                    "paper-26.4-64-alpha", "purpur-26.4-2664-experimental"]
         self.assertEqual(expected, [row["label"] for row in included])
         for row in included:
             self.assertEqual("25", row["java"])
@@ -37,9 +37,9 @@ class NumericDoctorRuntimes(unittest.TestCase):
             self.assertTrue(any(fnmatchcase(pin_path, pattern) for pattern in patterns), event)
         self.assertEqual((pin["sha256"], pin["url"], pin["launcher_bytes"]),
                          (paper["sha256"], paper["url"], paper["size"]))
-        self.assertEqual("https://api.purpurmc.org/v2/purpur/26.4/2663/download", purpur["url"])
-        self.assertEqual("f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6", purpur["sha256"])
-        self.assertEqual(58414833, purpur["size"])
+        self.assertEqual("https://api.purpurmc.org/v2/purpur/26.4/2664/download", purpur["url"])
+        self.assertEqual("82932239474549b82a0df2ecdee7239c232c35c6fbd5f0393a7436f0b0049528", purpur["sha256"])
+        self.assertEqual(58578766, purpur["size"])
         self.assertEqual("2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364", included[2]["sha256"])
         self.assertEqual(f"https://fill-data.papermc.io/v1/objects/{included[2]['sha256']}/paper-26.3-273.jar",
                          included[2]["url"])
