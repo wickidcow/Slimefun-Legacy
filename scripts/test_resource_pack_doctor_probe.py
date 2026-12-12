@@ -1244,6 +1244,13 @@ CLIENT = (
     "Error: read ECONNRESET\n"
     "    at TCP.onStreamRead (node:internal/stream_base_commons:221:20)\n"
 )
+WRITE_CLIENT = (
+    "Doctor client reached play: SFLDoctorBot 015cac31-2c45-3f43-86e1-6e94914a0e79\n"
+    "Error: write ECONNRESET\n"
+    "    at afterWriteDispatched (node:internal/stream_base_commons:138:10)\n"
+    "    at writeGeneric (node:internal/stream_base_commons:126:10)\n"
+    "    at Socket._writeGeneric (node:net:1324:11)\n"
+)
 PROOF = "RESOURCE_PACK_DOCTOR_PROBE_PASS player-retire | 26.2-7-14b7fee (MC: 26.2)\n"
 SERVER = (
     "[INFO]: SFLDoctorBot joined the game\n"
@@ -1259,6 +1266,35 @@ class RetirementResetProofTest(unittest.TestCase):
 
     def test_exact_server_confirmed_retirement_reset_is_accepted(self):
         self.assertTrue(confirmed_retirement_reset(1, CLIENT, SERVER, PROOF))
+
+    def test_only_one_confirmed_socket_write_reset_after_play_is_accepted(self):
+        self.assertTrue(confirmed_retirement_reset(1, WRITE_CLIENT, SERVER, PROOF))
+        for client in (
+                WRITE_CLIENT.replace("write ECONNRESET", "write EPIPE"),
+                WRITE_CLIENT.replace("write ECONNRESET", "connect ECONNRESET"),
+                WRITE_CLIENT.replace("015cac31", "deadbeef"),
+                WRITE_CLIENT.replace("afterWriteDispatched", "otherFailure"),
+                WRITE_CLIENT + "TypeError: unexpected packet\n",
+                WRITE_CLIENT + "Error: read ECONNRESET\n",
+                WRITE_CLIENT + "Unexpected client disconnect: socket closed\n",
+                WRITE_CLIENT + WRITE_CLIENT,
+                "\n".join(WRITE_CLIENT.splitlines()[::-1])):
+            with self.subTest(client=client):
+                self.assert_rejected(client=client)
+
+    def test_write_reset_requires_one_exact_ordered_server_disconnect(self):
+        for server in (
+                SERVER.replace("SFLDoctorBot joined the game", "Somebody joined the game"),
+                SERVER.replace("retirement probe", "retirement probe timed out"),
+                SERVER.replace("left the game", "is still online"),
+                SERVER.replace(PROOF, ""),
+                SERVER + "RESOURCE_PACK_DOCTOR_PROBE_FAIL ownership\n",
+                "[INFO]: SFLDoctorBot lost connection: Timed out\n" + SERVER,
+                SERVER + SERVER):
+            with self.subTest(server=server):
+                self.assert_rejected(client=WRITE_CLIENT, server=server)
+        self.assert_rejected(client=WRITE_CLIENT, proof=PROOF.replace("26.2-7", "26.3-30"))
+        self.assert_rejected(client=WRITE_CLIENT, exit_code=2)
 
     def test_normal_exit_is_not_a_reset(self):
         self.assert_rejected(exit_code=0)
