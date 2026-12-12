@@ -64,12 +64,12 @@
       "size": 55684716
     },
     {
-      "label": "purpur-26.4-2663-experimental",
+      "label": "purpur-26.4-2664-experimental",
       "java": "25",
       "experimental": true,
-      "url": "https://api.purpurmc.org/v2/purpur/26.4/2663/download",
-      "sha256": "f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6",
-      "size": 58414833
+      "url": "https://api.purpurmc.org/v2/purpur/26.4/2664/download",
+      "sha256": "82932239474549b82a0df2ecdee7239c232c35c6fbd5f0393a7436f0b0049528",
+      "size": 58578766
     }
   ]
 }

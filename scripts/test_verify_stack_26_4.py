@@ -24,6 +24,19 @@ class ExperimentalStackTest(unittest.TestCase):
                 with self.subTest(software=software, rows=rows), self.assertRaises(ValueError):
                     stack.pin(software, path)
 
+    def test_previous_purpur_pin_cannot_substitute_for_current_build(self):
+        previous = dict(stack.pin("purpur"), label="purpur-26.4-2663-experimental",
+                        url="https://api.purpurmc.org/v2/purpur/26.4/2663/download", size=58414833,
+                        sha256="f5eb2580139bdf37a5060e3d21e57261156d12bc67b591578117dbb2cd8015f6")
+        current = stack.pin("purpur")
+        path = self.root / "pins.json"
+        for rows in ([previous], [dict(previous, label=current["label"])], [dict(current, url=previous["url"])]):
+            path.write_text(json.dumps({"additional_numeric_runtimes": rows}))
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                stack.pin("purpur", path)
+        path.write_text(json.dumps({"additional_numeric_runtimes": [previous, current]}))
+        self.assertEqual(current, stack.pin("purpur", path))
+
     def test_all_45_installed_files_are_checked(self):
         root = self.root
         plugins = root / "plugins"
@@ -68,7 +81,9 @@ class ExperimentalStackTest(unittest.TestCase):
                 "Previous clean shutdown: Yes", "Stopping server", "[Addon] Disabling Addon v1"]
         log = "".join(stamp + line + "\n" for line in body)
         stack.verify_boot(log, "paper", ["Addon"], True)
-        stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2663"), "purpur", ["Addon"], True)
+        stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2664"), "purpur", ["Addon"], True)
+        with self.assertRaisesRegex(ValueError, "Wrong runtime"):
+            stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2663"), "purpur", ["Addon"], True)
         for wrong in [log + log, log.replace("-64-", "-640-"), log.replace("Yes", "No"),
                       log.replace("Addon v1", "Another v1"), log.replace("Stopping server", "Crash"),
                       log.replace("Done (18s)!", "[Addon] Disabling Addon v1\n" + stamp + "Done (18s)!"),

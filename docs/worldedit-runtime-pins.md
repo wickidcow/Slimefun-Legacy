@@ -80,8 +80,15 @@ source. No original failed run is retroactively called green.
 
 The Paper 26.4 Integrated Preflight workflow uses its PR baseline JAR and the addon archive
 built for the same PR head and test merge. It checks the installed bytes before startup and
-after each of two boots on Paper 26.4 build 64 and Purpur 26.4 build 2663. The existing
+after each of two boots on Paper 26.4 build 64 and Purpur 26.4 build 2664. The existing
 26.3 full-stack release checks keep their original inputs and required job set.
+
+Both the numeric Doctor checks and the full-stack tests use the same
+[launcher pins](../compatibility/resource-pack-doctor-runtimes.json). The
+[numbered Purpur build](https://api.purpurmc.org/v2/purpur/26.4/2664) is experimental.
+Its 58,578,766-byte launcher matches the published MD5. Its locally computed SHA-256 is
+`82932239474549b82a0df2ecdee7239c232c35c6fbd5f0393a7436f0b0049528`.
+The tests use the numbered download because the latest alias can point to a different build.
 
 This separate test uses [EngineHub build 7748](https://builds.enginehub.org/job/worldedit/30836)
 from [WorldEdit revision 1eb4453](https://github.com/EngineHub/WorldEdit/commit/1eb44536c08f6a6aec23c46882bbf43bff2e025f).
