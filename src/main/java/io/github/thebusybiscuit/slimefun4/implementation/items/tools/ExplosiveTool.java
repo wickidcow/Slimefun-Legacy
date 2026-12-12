@@ -25,6 +25,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Bukkit;
@@ -115,6 +116,11 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
 
         if (!event.isCancelled()) {
             for (Block block : blocksToDestroy) {
+                // Event listeners may have changed the candidate list or storage state.
+                if (isInventoryMutationBlocked(block)) {
+                    continue;
+                }
+
                 if (Slimefun.getIntegrations().isCustomBlock(block)) {
                     drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());
                     CustomBlock.remove(block.getLocation());
@@ -151,7 +157,7 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
     }
 
     protected boolean canBreak(@Nonnull Player p, @Nonnull Block b) {
-        if (b.isEmpty() || b.isLiquid()) {
+        if (isInventoryMutationBlocked(b) || b.isEmpty() || b.isLiquid()) {
             return false;
         } else if (SlimefunTag.UNBREAKABLE_MATERIALS.isTagged(b.getType())) {
             return false;
@@ -159,6 +165,27 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
             return false;
         } else {
             return Slimefun.getProtectionManager().hasPermission(p, b.getLocation(), Interaction.BREAK_BLOCK);
+        }
+    }
+
+    private boolean isInventoryMutationBlocked(Block block) {
+        return Slimefun.getDatabaseManager()
+                .getBlockDataController()
+                .isInventoryMutationBlocked(block.getLocation());
+    }
+
+    @ParametersAreNonnullByDefault
+    static void collectAcceptedBlockDrops(
+            BlockBreakEvent event,
+            List<ItemStack> drops,
+            Consumer<List<ItemStack>> handler,
+            Consumer<List<ItemStack>> accepted) {
+        // Keep tentative drops private until this individual block has been accepted.
+        List<ItemStack> blockDrops = new ArrayList<>();
+        handler.accept(blockDrops);
+        if (!event.isCancelled()) {
+            accepted.accept(blockDrops);
+            drops.addAll(blockDrops);
         }
     }
 
@@ -230,17 +257,19 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                          * Fixes #3036 and handling in general.
                          * Call the BlockBreakHandler if the block has one to allow for proper handling.
                          */
-                        sfItem.callItemHandler(
-                                BlockBreakHandler.class, handler -> handler.onPlayerBreak(dummyEvent, item, drops));
-
-                        // Make sure the event wasn't cancelled by the BlockBreakHandler.
-                        if (!dummyEvent.isCancelled()) {
-                            drops.addAll(sfItem.getDrops(player));
-                            block.setType(Material.AIR);
-                            Slimefun.getDatabaseManager()
-                                    .getBlockDataController()
-                                    .removeBlock(blockLocation);
-                        }
+                        collectAcceptedBlockDrops(
+                                dummyEvent,
+                                drops,
+                                blockDrops -> sfItem.callItemHandler(
+                                        BlockBreakHandler.class,
+                                        handler -> handler.onPlayerBreak(dummyEvent, item, blockDrops)),
+                                blockDrops -> {
+                                    blockDrops.addAll(sfItem.getDrops(player));
+                                    block.setType(Material.AIR);
+                                    Slimefun.getDatabaseManager()
+                                            .getBlockDataController()
+                                            .removeBlock(blockLocation);
+                                });
                     }
                 },
                 () -> block.breakNaturally(item));
