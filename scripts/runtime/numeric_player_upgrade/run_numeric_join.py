@@ -1,4 +1,6 @@
-"""Disposable Paper 26.3 numeric join test. Never points at an existing world.
+"""Disposable numeric join test. Never points at an existing world.
+For native 26.4 use --native-26-4, a pinned Paper or Purpur template and native_26_4.py.
+The default 26.3 test uses the bridged clients below.
 Prerequisites: Paper #273 template (server.jar + cache + libraries + versions produced by --version), JDK 25,
 reviewed live_identity_monitor/client directory copied here with npm ci --ignore-scripts --no-audit --no-fund,
 and ViaVersion and ViaBackwards 5.12.3 in bridges/. Only operates on the loopback host.
@@ -28,6 +30,7 @@ parser.add_argument("core", type=Path)
 parser.add_argument("template", type=Path)
 parser.add_argument("trial", type=Path)
 parser.add_argument("--mid-flight", action="store_true", help="Rotate after the first slot changes commit")
+parser.add_argument("--native-26-4", action="store_true", help="Use native loopback protocol 778 without Via")
 args = parser.parse_args()
 REPO, JAVA, SOURCE, CORE, SERVER, ROOT = (
     args.repo,
@@ -38,6 +41,7 @@ REPO, JAVA, SOURCE, CORE, SERVER, ROOT = (
     args.trial,
 )
 MID_FLIGHT = args.mid_flight
+NATIVE = args.native_26_4
 JAVA, CORE, SERVER, ROOT = [p.resolve() for p in (JAVA, CORE, SERVER, ROOT)]
 HELPERS = REPO / "scripts/runtime/live_identity_monitor"
 sys.path.insert(0, str(HELPERS))
@@ -71,12 +75,27 @@ def setup():
             if key == "git.source.commit":
                 source_values.append(value)
         require(source_values == [SOURCE], "Expected exactly one matching git.source.commit")
-    require(
-        sha(SERVER / "server.jar") == "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364",
-        "Paper mismatch",
-    )
-    for name in ("clients.js", "package.json", "package-lock.json"):
-        require(sha(HERE / "client" / name) == sha(HELPERS / "client" / name), "Unexpected client " + name)
+    if NATIVE:
+        matrix = json.loads((REPO / "compatibility/resource-pack-doctor-runtimes.json").read_text())
+        launcher = SERVER / "server.jar"
+        digest = sha(launcher)
+        matches = [
+            row for row in matrix["additional_numeric_runtimes"]
+            if re.fullmatch(r"(paper-26[.]4-[0-9]+-alpha|purpur-26[.]4-[0-9]+-experimental)", row["label"])
+            and row.get("experimental") is True and row["sha256"] == digest and row["size"] == launcher.stat().st_size
+        ]
+        require(len(matches) == 1, "Missing or ambiguous 26.4 launcher pin")
+        evidence["runtime"] = matches[0]["label"]
+        require(sha(HERE / "native_26_4.py") == sha(REPO / "scripts/runtime/numeric_player_upgrade/native_26_4.py"),
+                "Unexpected native client")
+    else:
+        evidence["runtime"] = "Paper 26.3 build 273"
+        require(
+            sha(SERVER / "server.jar") == "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364",
+            "Paper mismatch",
+        )
+        for name in ("clients.js", "package.json", "package-lock.json"):
+            require(sha(HERE / "client" / name) == sha(HELPERS / "client" / name), "Unexpected client " + name)
     ROOT.mkdir(exist_ok=False)
     for name in ("server.jar", "libraries", "versions", "cache"):
         src, dst = SERVER / name, ROOT / name
@@ -92,7 +111,10 @@ def setup():
     plugins = ROOT / "plugins"
     sf = plugins / "Slimefun"
     sf.mkdir(parents=True)
-    evidence["test_only_bridges"] = monitor.stage_bridges(plugins, HERE / "bridges")
+    evidence["test_only_bridges"] = [] if NATIVE else monitor.stage_bridges(plugins, HERE / "bridges")
+    if NATIVE:
+        (plugins / "bStats").mkdir()
+        (plugins / "bStats/config.yml").write_text("enabled: false\n")
     shutil.copy2(CORE, plugins / "Slimefun.jar")
     require(sha(plugins / "Slimefun.jar") == evidence["core_sha256"], "Core changed during setup")
     (sf / "config.yml").write_text(
@@ -121,11 +143,16 @@ def setup():
         ],
         check=True,
     )
-    shutil.copy2(HERE / "plugin.yml", classes / "plugin.yml")
+    if NATIVE:
+        descriptor = (HERE / "plugin.yml").read_text()
+        dependencies = "depend: [Slimefun, ViaVersion, ViaBackwards]"
+        require(descriptor.count(dependencies) == 1, "Unexpected probe dependencies")
+        (classes / "plugin.yml").write_text(descriptor.replace(dependencies, "depend: [Slimefun]"))
+    else:
+        shutil.copy2(HERE / "plugin.yml", classes / "plugin.yml")
     subprocess.run([JAVA / "bin/jar", "cf", plugins / "NumericJoinProbe.jar", "-C", classes, "."], check=True)
     evidence["server_sha256"] = sha(SERVER / "server.jar")
     evidence["probe_sha256"] = sha(plugins / "NumericJoinProbe.jar")
-    evidence["runtime"] = "Paper 26.3 build 273"
     return port
 
 
@@ -201,6 +228,12 @@ def boot(index):
         ),
         "Server failure",
     )
+    if NATIVE:
+        software, version, build, _ = evidence["runtime"].split("-")
+        require("moved too quickly!" not in output and "DecoderException" not in output,
+                "Native position or protocol error")
+        require(f"This server is running {software.title()} version {version}-{build}-" in output,
+                "Unexpected running 26.4 server")
     errors = [line for line in output.splitlines() if " ERROR]" in line]
     for line in errors:
         require(
@@ -229,8 +262,9 @@ def check(p, stage):
     wait(p, "NUMERIC_JOIN_ARMED " + stage, timeout=20)
     path = ROOT / (stage + ".client.log")
     with path.open("w") as out:
+        executable = [sys.executable, "-B", HERE / "native_26_4.py"] if NATIVE else ["node", HERE / "client/clients.js"]
         client = subprocess.Popen(
-            ["node", HERE / "client/clients.js", str(port)], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT
+            [*executable, str(port)], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT
         )
         try:
             wait(p, "NUMERIC_JOIN_PASS " + stage + " ", timeout=60, client=client)
@@ -249,6 +283,8 @@ def check(p, stage):
     for name in monitor.PLAYERS:
         wait(p, "QUIT_NATIVE " + stage + " " + name, timeout=15)
         require(clientlog.count("LIVE_MONITOR_CLIENT_LOGIN " + name) == 1, "Client login absent")
+        if NATIVE:
+            require(clientlog.count("NATIVE_POSITION " + name) == 1, "Native position acknowledgement absent")
     output = log.read_text(errors="replace")
     joins = [int(v) for v in re.findall(r"JOIN_NATIVE " + stage + r" DoctorProbe[AB] tick=(\d+)", output)]
     require(len(joins) == 2, "Missing server login")
@@ -322,15 +358,14 @@ evidence = {
     "core_sha256": sha(CORE),
     "boots": [],
     "checks": [],
-    "client": "26.1 via ViaVersion and ViaBackwards 5.12.3",
+    "client": "26.4 native protocol 778, loopback only" if NATIVE else "26.1 via ViaVersion and ViaBackwards 5.12.3",
     "files": {
         name: sha(HERE / name)
         for name in (
             "NumericJoinProbe.java",
             "plugin.yml",
             "run_numeric_join.py",
-            "client/clients.js",
-            "client/package-lock.json",
+            *(("native_26_4.py",) if NATIVE else ("client/clients.js", "client/package-lock.json")),
         )
     },
 }
