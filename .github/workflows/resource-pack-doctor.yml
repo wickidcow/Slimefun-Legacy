@@ -14,6 +14,8 @@ on:
       - 'compatibility/r160-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/verify_v84_normal_play*.py'
+      - 'scripts/test_verify_v84_normal_play*.py'
       - 'scripts/test_identity_probe_runner.py'
       - 'scripts/identity-probe-tests/**'
       - 'scripts/identity_coverage.py'
@@ -45,6 +47,8 @@ on:
       - 'compatibility/r160-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/verify_v84_normal_play*.py'
+      - 'scripts/test_verify_v84_normal_play*.py'
       - 'scripts/test_identity_probe_runner.py'
       - 'scripts/identity-probe-tests/**'
       - 'scripts/identity_coverage.py'
@@ -87,6 +91,10 @@ jobs:
           cache: gradle
       - name: Verify Doctor and coverage report rejection controls
         run: python3 -m unittest scripts.test_numeric_doctor_runtimes scripts.test_resource_pack_doctor_probe scripts.test_identity_probe_runner scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
+      - name: Check normal play evidence with synthetic receipts and private file fixtures
+        run: |
+          python3 -B -m unittest scripts.test_verify_v84_normal_play scripts.test_verify_v84_normal_play_files
+          python3 -O -B -m unittest scripts.test_verify_v84_normal_play scripts.test_verify_v84_normal_play_files
       - name: Read pinned runtime matrix
         id: matrix
         run: |

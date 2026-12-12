@@ -18,6 +18,7 @@ on:
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/verify_release_artifact.py'
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemDoctorService.java'
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackModelExecutor.java'
       - '.github/workflows/quickshop-hikari-abi.yml'
@@ -39,6 +40,7 @@ on:
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/verify_release_artifact.py'
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemDoctorService.java'
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackModelExecutor.java'
       - '.github/workflows/quickshop-hikari-abi.yml'
@@ -149,10 +151,15 @@ jobs:
       - name: Build exact child-PR Slimefun JAR
         run: |
           set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          test "$SOURCE_COMMIT" = "$GITHUB_SHA"
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]
           python3 scripts/run_gradle_with_repository_retry.py \
             --log "$RUNNER_TEMP/quickshop-build.log" -- ./gradlew shadowJar --no-daemon
           mkdir -p candidate
           cp "$(find build/libs -maxdepth 1 -name 'Slimefun-*.jar' ! -name '*-sources.jar' -print -quit)" candidate/Slimefun-Legacy-doctor.jar
+          python3 scripts/verify_release_artifact.py candidate/Slimefun-Legacy-doctor.jar --root .
       - name: Download pinned Paper and QuickShop-Hikari JARs
         shell: bash
         run: |

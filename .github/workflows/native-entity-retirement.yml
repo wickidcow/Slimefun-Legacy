@@ -11,6 +11,7 @@ on:
       - 'scripts/test_collect_release_runtime_evidence.py'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
       - 'scripts/test_release_validation_triggers.py'
@@ -68,6 +69,7 @@ on:
       - 'scripts/test_collect_release_runtime_evidence.py'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
       - 'scripts/test_release_validation_triggers.py'
@@ -150,7 +152,7 @@ jobs:
           set -euo pipefail
           export SOURCE_COMMIT="$(git rev-parse HEAD)"
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
-          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          python3 -B scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/retirement-core-retry.log" -- ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -s "$JAR"
           python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21

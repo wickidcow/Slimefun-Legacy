@@ -14,10 +14,13 @@ on:
       - 'scripts/build_addon_against_slimefun.py'
       - 'scripts/compare_addon_slimefun_compatibility*.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/check_addon_binary_linkage.py'
       - 'scripts/check_bytecode_target.py'
       - 'scripts/verify_release_artifact.py'
       - 'scripts/runtime_download.sh'
+      - 'scripts/install_maven_3_10.sh'
+      - 'scripts/test_install_maven_3_10.py'
       - '.github/workflows/native-energy-location-capacity.yml'
   push:
     branches: [master]
@@ -33,10 +36,13 @@ on:
       - 'scripts/build_addon_against_slimefun.py'
       - 'scripts/compare_addon_slimefun_compatibility*.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/check_addon_binary_linkage.py'
       - 'scripts/check_bytecode_target.py'
       - 'scripts/verify_release_artifact.py'
       - 'scripts/runtime_download.sh'
+      - 'scripts/install_maven_3_10.sh'
+      - 'scripts/test_install_maven_3_10.py'
       - '.github/workflows/native-energy-location-capacity.yml'
   workflow_dispatch:
 
@@ -112,7 +118,7 @@ jobs:
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           test "$SOURCE_COMMIT" = "$GITHUB_SHA"
           java -version 2>&1 | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build-java.log"
-          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache 2>&1 \
+          python3 -B scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/energy-core-retry.log" -- ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache 2>&1 \
             | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build.log"
           test -z "$(git status --porcelain --untracked-files=all)"
           python3 -B - <<'PY'
@@ -178,10 +184,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Install the paired addon's checksum-verified Maven 3.10.2
+      - name: Install the checksum-verified Maven 3.10.2 for both paired addons
         run: |
           set -euo pipefail
-          bash "$GITHUB_WORKSPACE/addon-candidate/scripts/install_maven_3_10.sh" 2>&1 \
+          python3 -B -m unittest scripts.test_install_maven_3_10 -v
+          python3 -B -O -m unittest scripts.test_install_maven_3_10 -v
+          bash scripts/install_maven_3_10.sh 2>&1 \
             | tee "$ENERGY_BUILD_ROOT/artifact/logs/maven-install.log"
       - name: Build and test each patched addon before replacing its exact local core
         run: |

@@ -23,6 +23,259 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class TestNetworksDrawerResume {
     @Test
+    void readOnlyObservationRequiresTheCorrectGlobalThread() {
+        var scheduler = mock(SlimefunScheduler.class);
+        try (var bukkit = mockStatic(Bukkit.class);
+                var core = mockStatic(Slimefun.class)) {
+            core.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            for (boolean folia : new boolean[] {false, true}) {
+                when(scheduler.isFolia()).thenReturn(folia);
+                for (boolean primary : new boolean[] {false, true}) {
+                    bukkit.when(Bukkit::isPrimaryThread).thenReturn(primary);
+                    for (boolean global : new boolean[] {false, true}) {
+                        bukkit.when(Bukkit::isGlobalTickThread).thenReturn(global);
+                        assertEquals(
+                                folia ? global : primary,
+                                NetworksDrawerSession.Registration.observationThread());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void readOnlyObservationDoesNotAuthorizeMutation(@TempDir Path root) {
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            service.register();
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+            assertFalse(service.isNetworksMaintenancePending(plugin));
+            assertFalse(service.registerNetworksDrawerMaintenance(plugin, grant -> fail()));
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true, false);
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+        }
+    }
+
+    @Test
+    void startupObservationDistinguishesAbsentPendingAndUnavailable(@TempDir Path root) throws Exception {
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        var marker = root.resolve("networks-drawers.pending");
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            service.register();
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+            when(doctor.isServerRunActive()).thenReturn(true);
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            when(doctor.isServerRunActive()).thenReturn(false);
+            Files.writeString(marker, "unresolved");
+            assertEquals(NetworksMaintenanceStatus.PENDING, service.getNetworksMaintenanceStatus(plugin));
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(false);
+            assertFalse(service.isNetworksMaintenancePending(plugin));
+            assertEquals(NetworksMaintenanceStatus.PENDING, service.getNetworksMaintenanceStatus(plugin));
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(false);
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            service.shutdown();
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            assertEquals("unresolved", Files.readString(marker));
+        }
+    }
+
+    @Test
+    void startupObservationDoesNotTreatMalformedCheckpointAsAbsent(@TempDir Path root) throws Exception {
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        var state = root.resolve("resource-pack-doctor.yml");
+        Files.writeString(state, "schema: 99\n");
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            service.register();
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            assertTrue(service.status().contains("could not read resource-pack-doctor.yml"));
+            assertTrue(service.isLegacyModelChangeBlocked());
+            assertFalse(service.isLiveUpgradeReady());
+            assertFalse(service.enableLiveRefresh().accepted());
+            assertFalse(service.resume(result -> fail()).accepted());
+            for (String operation : java.util.List.of("sync", "refresh", "install", "uninstall")) {
+                var refusal = service.begin(operation, result -> fail());
+                assertFalse(refusal.accepted());
+                assertTrue(refusal.message().contains("could not read resource-pack-doctor.yml"));
+            }
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+            assertFalse(Files.exists(root.resolve("backups")));
+            assertEquals("schema: 99\n", Files.readString(state));
+        }
+    }
+
+    @Test
+    void incompleteOrCoercedCheckpointNeverSchedulesCleanup(@TempDir Path root) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(root, "install").directory();
+        var valid = "schema: 1\noperation: install\nownership: external\nphase: prepared\nbackup: "
+                + backup.getFileName() + "\n";
+        for (String malformed : java.util.List.of(
+                valid.replace("schema: 1", "schema: 1.5"),
+                valid.replace("schema: 1", "schema: 4294967297"),
+                valid.replace("operation: install\n", ""),
+                valid.replace("phase: prepared\n", ""),
+                valid.replace("phase: prepared", "phase: unknown"),
+                valid.replace("ownership: external", "ownership: unknown"),
+                valid.replace("backup: " + backup.getFileName(), "backup: 1"),
+                valid.substring(0, valid.indexOf("backup: ")),
+                valid.replace("backup: ", "backup: ./"))) {
+            assertRejectedCheckpoint(root, malformed);
+        }
+    }
+
+    @Test
+    void linkedBackupDirectoryCannotAuthorizeCleanup(@TempDir Path root) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(root, "uninstall").directory();
+        var link = backup.resolveSibling("linked");
+        try {
+            Files.createSymbolicLink(link, backup);
+        } catch (UnsupportedOperationException | java.io.IOException denied) {
+            org.junit.jupiter.api.Assumptions.abort("Symlinks unavailable in this test environment");
+        }
+        assertRejectedCheckpoint(root, "schema: 1\noperation: uninstall\nphase: active\nbackup: linked\n");
+        assertEquals(backup, Files.readSymbolicLink(link));
+    }
+
+    private static void assertRejectedCheckpoint(Path root, String checkpoint) throws Exception {
+        var state = root.resolve("resource-pack-doctor.yml");
+        Files.writeString(state, checkpoint);
+        var plugin = mock(Slimefun.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var core = mockStatic(Slimefun.class, RETURNS_DEEP_STUBS)) {
+            var service = new ResourcePackDoctorService(plugin, mock(ItemDoctorService.class));
+            service.register();
+            core.verify(Slimefun::getSchedulerService, never());
+            assertTrue(service.status().contains("could not read resource-pack-doctor.yml"), checkpoint);
+            assertTrue(service.isLegacyModelChangeBlocked());
+            assertFalse(service.isLiveUpgradeReady());
+            assertFalse(service.enableLiveRefresh().accepted());
+            assertNull(service.backupPath());
+            assertFalse(service.resume(result -> fail()).accepted());
+            assertFalse(service.begin("sync", result -> fail()).accepted());
+            assertEquals(checkpoint, Files.readString(state));
+        }
+    }
+
+    @Test
+    void danglingCheckpointCannotBeMistakenForAnEmptyInstall(@TempDir Path root) throws Exception {
+        var state = root.resolve("resource-pack-doctor.yml");
+        var missing = root.resolve("not-present");
+        try {
+            Files.createSymbolicLink(state, missing);
+        } catch (UnsupportedOperationException | java.io.IOException denied) {
+            org.junit.jupiter.api.Assumptions.abort("Symlinks unavailable in this test environment");
+        }
+        var plugin = mock(Slimefun.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS)) {
+            var service = new ResourcePackDoctorService(plugin, mock(ItemDoctorService.class));
+            service.register();
+            assertFalse(service.begin("sync", result -> fail()).accepted());
+            assertTrue(service.isLegacyModelChangeBlocked());
+            assertTrue(Files.isSymbolicLink(state));
+            assertEquals(missing, Files.readSymbolicLink(state));
+            assertFalse(Files.exists(missing));
+        }
+    }
+
+    @Test
+    void freshDrawerMarkerBlocksOperatorChangesWithoutStartingRepair(@TempDir Path root) throws Exception {
+        var plan = NumericPackRefreshPlan.load();
+        var backup = ResourcePackDoctorBackup.create(root, "refresh").directory();
+        Files.writeString(backup.resolve("numeric-refresh.sha256"), plan.fingerprint());
+        Files.writeString(
+                root.resolve("resource-pack-doctor.yml"),
+                "schema: 1\noperation: refresh\nphase: active\nbackup: " + backup.getFileName() + "\n");
+        var marker = root.resolve("networks-drawers.pending");
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var core = mockStatic(Slimefun.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            when(Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized())
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            service.register();
+            assertTrue(service.isLiveUpgradeReady());
+            assertFalse(service.isLegacyModelChangeBlocked());
+
+            Files.writeString(marker, "unresolved");
+            assertTrue(service.isNetworksMaintenancePending(plugin));
+            assertTrue(service.isLegacyModelChangeBlocked());
+            assertFalse(service.isLiveUpgradeReady());
+            assertFalse(service.enableLiveRefresh().accepted());
+            assertFalse(service.isNumericStorageRefreshActive());
+            assertTrue(service.status().contains("Networks drawer verification pending"));
+            assertEquals("unresolved", Files.readString(marker));
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+
+            // Recovery observation alone does not latch a new in-memory recovery operation.
+            // Only the actual resume path claims the original marker.
+            Files.delete(marker);
+            assertFalse(service.isNetworksMaintenancePending(plugin));
+            assertTrue(service.isLiveUpgradeReady());
+            assertFalse(service.isLegacyModelChangeBlocked());
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+            assertTrue(service.enableLiveRefresh().accepted());
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            assertTrue(service.disableLiveRefresh().accepted());
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+        }
+    }
+
+    @Test
+    void markerMustBeProvenAbsent(@TempDir Path root) throws Exception {
+        var marker = root.resolve("networks-drawers.pending");
+        assertFalse(ResourcePackDoctorService.drawerMarkerNotProvenAbsent(marker));
+        Files.writeString(marker, "unresolved");
+        assertTrue(ResourcePackDoctorService.drawerMarkerNotProvenAbsent(marker));
+        Files.delete(marker);
+        Files.createDirectory(marker);
+        assertTrue(ResourcePackDoctorService.drawerMarkerNotProvenAbsent(marker));
+    }
+
+    @Test
     void recoveryRequiresAnIsolatedOwnerAndTheOriginalMarkerBeforeLoadingInventories(@TempDir Path root)
             throws Exception {
         var plan = NumericPackRefreshPlan.load();

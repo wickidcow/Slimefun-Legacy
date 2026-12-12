@@ -10,6 +10,26 @@ MATRIX = ROOT / "compatibility/resource-pack-doctor-runtimes.json"
 
 
 class NumericDoctorRuntimes(unittest.TestCase):
+    def test_shop_and_doctor_build_from_the_same_checkout_metadata(self):
+        workflows = ROOT / ".github/workflows"
+        for name in ("resource-pack-doctor.yml", "quickshop-hikari-abi.yml"):
+            body = (workflows / name).read_text()
+            build = body.index("./gradlew shadowJar --no-daemon")
+            for line in ('export SOURCE_COMMIT="$(git rev-parse HEAD)"',
+                         'export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"'):
+                self.assertIn(line, body[:build], name)
+            self.assertIn("python3 scripts/verify_release_artifact.py", body[build:], name)
+        self.assertIn('test "$SOURCE_COMMIT" = "$GITHUB_SHA"', body[:build])
+
+    def test_normal_play_checker_runs_with_synthetic_controls(self):
+        body = (ROOT / ".github/workflows/resource-pack-doctor.yml").read_text()
+        for mode in ("", "-O "):
+            command = (f"python3 {mode}-B -m unittest scripts.test_verify_v84_normal_play "
+                       "scripts.test_verify_v84_normal_play_files")
+            self.assertEqual(body.count(command), 1)
+        for pattern in ("verify_v84_normal_play*.py", "test_verify_v84_normal_play*.py"):
+            self.assertEqual(body.count("      - 'scripts/" + pattern + "'"), 2)
+
     def test_exact_workflow_matrix_and_build_identities(self):
         workflow = (ROOT / ".github/workflows/resource-pack-doctor.yml").read_text()
         lines = [line for line in workflow.splitlines() if 'echo "numeric_value=' in line]

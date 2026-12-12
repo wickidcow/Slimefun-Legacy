@@ -466,9 +466,17 @@ final class ResourcePackDoctorListener implements Listener {
                                         || data.isPendingRemove()
                                         || controller.isInventoryMutationBlocked(data.getLocation())) continue;
                                 if (this.service.deferredExecutor() != active) return;
-                                this.inventory(active, menu.toInventory(), "BLOCK_INVENTORY:" + data.getKey());
+                                // The backpack helper resolves the holder before the executor can check
+                                // the backing region. A saved menu already has an explicit identity.
+                                boolean changed = active.inspectInventory(
+                                        menu.toInventory(),
+                                        this.report,
+                                        "BLOCK_INVENTORY:" + data.getKey(),
+                                        () -> this.service.deferredExecutor() == active);
                                 if (this.service.deferredExecutor() != active) return;
-                                controller.saveBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
+                                // A save reads every slot synchronously, including protected shop stock.
+                                if (!changed) continue;
+                                controller.saveCurrentBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
                                     if (failure != null) {
                                         this.plugin
                                                 .getLogger()

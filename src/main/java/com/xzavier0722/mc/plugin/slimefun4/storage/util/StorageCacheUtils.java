@@ -293,7 +293,7 @@ public class StorageCacheUtils {
         if (data instanceof SlimefunBlockData blockData) {
             requestLoad(blockData);
         } else if (data instanceof SlimefunUniversalData uniData) {
-            requestLoad(uniData);
+            requestUniversalLoad(uniData);
         }
     }
 
@@ -327,6 +327,12 @@ public class StorageCacheUtils {
     }
 
     public static void requestLoad(SlimefunUniversalBlockData data) {
+        requestUniversalLoad(data);
+    }
+
+    // The generic entry point may hold the universal base type. Calling requestLoad with
+    // that static type would resolve back to the generic overload and recurse forever.
+    private static void requestUniversalLoad(SlimefunUniversalData data) {
         if (data.isDataLoaded()) {
             return;
         }

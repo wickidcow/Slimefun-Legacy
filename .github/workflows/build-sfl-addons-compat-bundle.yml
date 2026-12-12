@@ -119,9 +119,14 @@ on:
 permissions:
   contents: read
 
+# A new PR head supersedes the previous bundle on that PR's merge ref.
+# Keep retries and non-PR events from interrupting an active build.
 concurrency:
   group: sf-addons-1.21.11-26.3-bundle-v2-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' &&
+        github.event.action == 'synchronize' &&
+        github.run_attempt == '1' }}
 
 env:
   BUNDLE_NAME: SF_Addons_1.21.11-26.3.zip
@@ -140,7 +145,9 @@ jobs:
         run: |
           python3 -m unittest scripts/test_stage_published_pair.py scripts/test_stage_unpublished_pair_candidate.py -v
       - name: Validate isolated Maven bootstrap artifact controls
-        run: python3 -m unittest scripts.test_prime_maven_install_plugin -v
+        run: |
+          python3 -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
+          python3 -O -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
       - name: Validate retired addon exclusion
         run: python3 scripts/test_retired_addon_exclusion.py
       - name: Guard low-noise CI triggers without weakening release evidence
@@ -268,7 +275,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew clean shadowJar -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}' --no-daemon --no-build-cache --no-configuration-cache
+          python3 -B scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/bundle-core-retry.log" -- ./gradlew clean shadowJar -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}' --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -n "$JAR"
           test -s "$JAR"

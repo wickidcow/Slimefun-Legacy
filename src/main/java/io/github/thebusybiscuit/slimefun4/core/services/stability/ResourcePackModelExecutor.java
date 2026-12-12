@@ -85,6 +85,12 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             report.itemModelOwnerDeferred(false);
             return false;
         }
+        // A saved menu can point to stock in a different region. Check its location before
+        // resolving a tile holder, even if the holder disappeared after collection.
+        if (NumericRefreshInventoryOwners.isStoredInventory(identity) && inventory.getLocation() != null) {
+            var owner = inventoryOwner(inventory, report, identity, authorized);
+            return inspectOwnedInventory(inventory, report, identity, owner);
+        }
         if (inventory.getHolder(false) instanceof Container) {
             var owner = physicalOwner(inventory, inventory.getLocation(), report, authorized);
             return inspectOwnedInventory(inventory, report, identity, owner);
@@ -192,7 +198,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     identity + ":" + index,
                     visit);
         }
-        return changed;
+        // A save snapshots the whole inventory. An earlier change cannot authorize that
+        // read after a later slot loses the owner, even if ownership appears to return.
+        return changed && owner.getAsBoolean();
     }
 
     // Only ordinary physical containers and player slots are split. A menu or backpack requiring
@@ -465,7 +473,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     report,
                     identity + ":" + slot);
         }
-        return changed;
+        // A persisted menu save snapshots more than the filter slots. A retired filter
+        // cannot authorize that snapshot even after an earlier verified replacement.
+        return changed && visit.getAsBoolean();
     }
 
     @Override
@@ -567,7 +577,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport staged = null;
         ItemStack original = null;
         ItemStack candidate = null;
-        boolean attempted = false;
+        boolean writing = false;
         boolean applied = false;
         try {
             if (!owner.getAsBoolean()) return false;
@@ -577,6 +587,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             original = live.clone();
             candidate = original.clone();
             if (!visit.inspect(candidate, staged, identity)) return false;
+            ItemStack replacement = candidate.clone();
             if (original.getType() != candidate.getType()
                     || original.getAmount() != candidate.getAmount()
                     || sameNumericSlot(original, candidate)
@@ -585,15 +596,18 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     || !owner.getAsBoolean()) {
                 throw new IOException("Owned item changed before numeric metadata publication");
             }
-            attempted = true;
-            write.accept(candidate.clone());
+            writing = true;
+            write.accept(replacement);
+            writing = false;
             if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
                 throw new IOException("Owned item rejected the prepared numeric metadata");
             }
             applied = true;
         } catch (IOException | RuntimeException | LinkageError failure) {
             try {
-                if (attempted
+                // Only an interrupted setter can need compensation. After it returns, lost ownership
+                // or a failed readback ends this visit. A later matching stack may belong to someone else.
+                if (writing
                         && owner.getAsBoolean()
                         && sameNumericSlot(candidate, read.get())
                         && owner.getAsBoolean()) {
