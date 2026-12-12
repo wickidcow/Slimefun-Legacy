@@ -85,6 +85,30 @@ class TestNetworksDrawerGrant {
     }
 
     @Test
+    void completionIsNotRetirementAndAcknowledgementCannotReauthorizeWrites() {
+        var owned = new AtomicBoolean(true);
+        var grant = new NetworksDrawerGrant("receipt", owned::get, System::nanoTime);
+        assertFalse(grant.isRetirementAcknowledged());
+        assertThrows(IllegalStateException.class, grant::acknowledgeRetirement);
+        assertTrue(grant.complete());
+        assertFalse(grant.isRetirementAcknowledged());
+        assertFalse(grant.getAsBoolean());
+        owned.set(false);
+        grant.acknowledgeRetirement();
+        assertTrue(grant.isRetirementAcknowledged());
+        assertFalse(grant.getAsBoolean());
+        assertFalse(grant.complete());
+        assertFalse(grant.reportProgress(1));
+        assertThrows(IllegalStateException.class, grant::acknowledgeRetirement);
+
+        var resumed = new NetworksDrawerGrant("receipt", () -> true, System::nanoTime);
+        assertFalse(resumed.isRetirementAcknowledged());
+        resumed.close();
+        assertThrows(IllegalStateException.class, resumed::acknowledgeRetirement);
+        assertFalse(resumed.isRetirementAcknowledged());
+    }
+
+    @Test
     void noOwnerOrLiveCheckpointCanIssueOrUseAGrant() {
         var service = new ResourcePackDoctorService(null, null);
         assertFalse(service.registerNetworksDrawerMaintenance(null, grant -> fail()));
@@ -132,8 +156,13 @@ class TestNetworksDrawerGrant {
         assertThrows(IOException.class, resume::retire);
         assertEquals("foreign", Files.readString(marker));
         Files.writeString(marker, id);
+        assertFalse(resume.grant.isRetirementAcknowledged());
         resume.retire();
         assertFalse(Files.exists(marker));
+        // Session marker retirement alone does not publish service-level owner release.
+        assertFalse(resume.grant.isRetirementAcknowledged());
+        resume.grant.acknowledgeRetirement();
+        assertTrue(resume.grant.isRetirementAcknowledged());
         assertThrows(IOException.class, resume::retire);
     }
 

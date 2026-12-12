@@ -1416,9 +1416,15 @@ public final class ResourcePackDoctorService {
             try {
                 if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before verification");
                 pass.drawers.retire();
-                // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
-                drawerOwner = null;
-                drawersPending = false;
+                // Publish retirement only after successful marker I/O, and serialize the final
+                // owner release with shutdown and unregister. Do not hold the monitor during I/O.
+                synchronized (this) {
+                    if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed during retirement");
+                    // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
+                    drawerOwner = null;
+                    drawersPending = false;
+                    pass.drawers.grant.acknowledgeRetirement();
+                }
                 pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
                 completeSweep(pass, result, completion);
             } catch (IOException | RuntimeException | LinkageError failure) {
@@ -1547,7 +1553,7 @@ public final class ResourcePackDoctorService {
         return this.stopping ? null : this.deferredExecutor;
     }
 
-    void shutdown() {
+    synchronized void shutdown() {
         this.stopping = true;
         this.drawerOwner = null;
         this.deferredExecutor = null;
