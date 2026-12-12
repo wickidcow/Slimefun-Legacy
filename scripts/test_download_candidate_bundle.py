@@ -243,5 +243,104 @@ class CandidateBundleTest(unittest.TestCase):
         self.assertIn('export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"', core)
 
 
+class CandidatePortableIdentityTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / 'bundle.zip'
+        self.source = '2' * 40
+        self.pin = '1' * 40
+        self.payload = b'fixture bytes'
+        self.matrix = {'addons': [{'repository': 'wickidcow/SF_Test', 'source_commit': self.pin}]}
+        self.row = {'repository': 'wickidcow/SF_Test', 'commit': self.pin,
+                    'jar': 'SF_Test1.0.jar', 'sha256': hashlib.sha256(self.payload).hexdigest()}
+
+    def write(self, rows=None, extra=()):
+        rows = [self.row] if rows is None else rows
+        with zipfile.ZipFile(self.path, 'w') as archive:
+            archive.writestr('SF_ADDON_MANIFEST.json', json.dumps({'core_source_commit': self.source, 'addons': rows}))
+            for row in rows:
+                archive.writestr(row['jar'], self.payload)
+            for name in extra:
+                archive.writestr(name, self.payload)
+
+    def test_valid_pinned_bundle_preserves_bytes(self):
+        self.write()
+        before = self.path.read_bytes()
+        self.assertEqual([self.row], verify_bundle(self.path, self.matrix, self.source)['addons'])
+        self.assertEqual(before, self.path.read_bytes())
+
+    def worldedit_fixture(self):
+        self.matrix['compatibility'] = {'minecraft_versions': {'minimum': '1.21.11', 'primary': '26.3'}}
+        self.matrix['addons'][0]['repository'] = 'wickidcow/WorldEditSlimefun'
+        self.row.update(repository='wickidcow/WorldEditSlimefun', version='1.0.7',
+                        jar='SF_SFWorldEdit1.0.7_(1.21.11-26.3).jar')
+
+    def test_published_worldedit_range_passes_with_other_plugins(self):
+        from verify_published_addon_bundle import valid_public_name
+        other = dict(self.row)
+        self.worldedit_fixture()
+        self.assertTrue(valid_public_name(self.row['jar'], '1.21.11', '26.3'))
+        self.matrix['addons'].append({'repository': other['repository'], 'source_commit': self.pin})
+        self.write([other, self.row])
+        before = self.path.read_bytes()
+        self.assertEqual([other, self.row], verify_bundle(self.path, self.matrix, self.source)['addons'])
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_worldedit_range_is_bound_to_matrix_and_version(self):
+        self.worldedit_fixture()
+        for name in ('SF_SFWorldEdit1.0.7.jar', 'SF_SFWorldEdit1.0.7_1.21.11-26.3.jar',
+                     'SF_SFWorldEdit1.0.7_(1.21.11-26.2).jar', 'SF_SFWorldEdit1.0.7_(1.21.1-26.3).jar',
+                     'SF_SFWorldEdit1.0.8_(1.21.11-26.3).jar', 'SF_SFWorldEdit1.0.7_(1.21.11-26.3).JAR',
+                     'sub/SF_SFWorldEdit1.0.7_(1.21.11-26.3).jar'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Invalid or duplicate'):
+                self.row['jar'] = name
+                self.write()
+                verify_bundle(self.path, self.matrix, self.source)
+        self.worldedit_fixture()
+        del self.matrix['compatibility']
+        self.write()
+        with self.assertRaisesRegex(ValueError, 'Invalid or duplicate'):
+            verify_bundle(self.path, self.matrix, self.source)
+
+    def test_worldedit_exception_cannot_be_used_by_other_addons(self):
+        for name in ('SF_SFWorldEdit1.0.7_(1.21.11-26.3).jar', 'SF_Test1.0_(1.21.11-26.3).jar',
+                     'SF_SFWorldEdit1.0.7.jar'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Invalid or duplicate'):
+                self.row['jar'] = name
+                self.write()
+                verify_bundle(self.path, self.matrix, self.source)
+
+    def test_missing_or_invalid_pins_fail_closed(self):
+        self.write()
+        for pin in (None, '', 'master', '1' * 39, 'G' * 40, 'A' * 40, 123):
+            with self.subTest(pin=pin), self.assertRaisesRegex(ValueError, 'invalid addon source pin'):
+                self.matrix['addons'][0]['source_commit'] = pin
+                verify_bundle(self.path, self.matrix, self.source)
+        del self.matrix['addons'][0]['source_commit']
+        with self.assertRaisesRegex(ValueError, 'invalid addon source pin'):
+            verify_bundle(self.path, self.matrix, self.source)
+
+    def test_nonportable_jar_names_fail_closed(self):
+        for name in ('../escape.jar', '..\\escape.jar', 'C:escape.jar', 'CON.jar', 'NUL.jar',
+                     'SF_Test?.jar', 'SF_Test .jar', 'SF_Test\n.jar', 'SF_Test.JAR'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Invalid or duplicate plugin JAR name'):
+                self.row['jar'] = name
+                self.write()
+                verify_bundle(self.path, self.matrix, self.source)
+
+    def test_case_insensitive_name_collision_is_rejected(self):
+        self.matrix['addons'].append({'repository': 'wickidcow/SF_Other', 'source_commit': self.pin})
+        other = dict(self.row, repository='wickidcow/SF_Other', jar=self.row['jar'].lower())
+        self.write([self.row, other])
+        with self.assertRaisesRegex(ValueError, 'Invalid or duplicate plugin JAR name'):
+            verify_bundle(self.path, self.matrix, self.source)
+
+    def test_unlisted_uppercase_jar_is_rejected(self):
+        self.write(extra=('Unexpected.JAR',))
+        with self.assertRaisesRegex(ValueError, 'Unlisted plugin JAR'):
+            verify_bundle(self.path, self.matrix, self.source)
+
+
 if __name__ == '__main__':
     unittest.main(argv=[__file__])
