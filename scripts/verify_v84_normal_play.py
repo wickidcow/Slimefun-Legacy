@@ -2,6 +2,8 @@
 
 Input is a normalized observation receipt, not a trusted runtime attestation.
 SHA-256 fields identify retained raw evidence for independent inspection.
+Use separate raw evidence for each workload lane and the positive control;
+the positive control must start with the same serialized historical stack.
 The served pack and crafted item/model pins must come from independent review,
 not from the receipt being checked.
 This does not launch a server, instrument it, or authorize a release.
@@ -103,7 +105,11 @@ def verify(receipt, candidate, baseline, workload, served_pack, item_id, model):
     require(control['separate_isolated_clone'] is True and control['operator_prompt_confirmed'] is True,
             'Missing isolated positive repair control')
     require(digest(control['core_sha256']) == candidate, 'Positive control core mismatch')
-    digest(control['raw_evidence_sha256'])
+    evidence = {digest(lane['raw_evidence_sha256']) for lane in lanes.values()}
+    evidence.add(digest(control['raw_evidence_sha256']))
+    require(len(evidence) == 3, 'Reused raw evidence across workload or control lanes')
+    require(digest(control['historical_before_sha256']) == historical['before'],
+            'Positive control started with a different historical stack')
     positive = counters(control['counters_before'], control['counters_after'])
     require(all(value > 0 for value in positive.values()), 'Positive control did not exercise all counters')
     require(digest(control['historical_before_sha256']) != digest(control['historical_after_sha256']),

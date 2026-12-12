@@ -15,7 +15,7 @@ def fixture():
     common = {'workload_sha256': W, 'connected_non_op': True, 'raw_evidence_sha256': E,
               'steady_tick_ns': list(range(1, 101)), 'cold_tick_ns': [900], 'output_sha256': H}
     base = dict(common, core_sha256=B)
-    normal = dict(common, core_sha256=C, steady_tick_ns=list(range(2, 102)),
+    normal = dict(common, core_sha256=C, raw_evidence_sha256='f' * 64, steady_tick_ns=list(range(2, 102)),
                   counters_before=dict(zero), counters_after=dict(zero),
                   repair_files_before_sha256=H, repair_files_after_sha256=H,
                   historical_stack_sha256=dict.fromkeys(gate.PATHS, H),
@@ -26,7 +26,7 @@ def fixture():
     return {'schema': 'v84-normal-play-2', 'isolated_clone': True, 'workload_sha256': W,
             'lanes': {'baseline': base, 'candidate': normal},
             'positive_control': {'separate_isolated_clone': True, 'operator_prompt_confirmed': True,
-                                 'core_sha256': C, 'raw_evidence_sha256': E,
+                                 'core_sha256': C, 'raw_evidence_sha256': '1' * 64,
                                  'counters_before': dict(zero), 'counters_after': dict.fromkeys(gate.COUNTERS, 1),
                                  'historical_before_sha256': H, 'historical_after_sha256': E,
                                  'numeric_only_conservation_verified': True}}
@@ -103,6 +103,21 @@ class NormalPlayTest(unittest.TestCase):
                      (H, 'TEST_ITEM', True), (H, 'TEST_ITEM', 12.0)]:
             with self.subTest(pins=pins), self.assertRaises(ValueError):
                 gate.verify(fixture(), C, B, W, *pins)
+
+    def test_reused_evidence_refused(self):
+        for lane, value in [('candidate', E), ('positive_control', E), ('positive_control', 'f' * 64)]:
+            with self.subTest(lane=lane, value=value):
+                receipt = fixture()
+                row = receipt['positive_control'] if lane == 'positive_control' else receipt['lanes'][lane]
+                row['raw_evidence_sha256'] = value
+                with self.assertRaisesRegex(ValueError, 'Reused raw evidence'):
+                    gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
+
+    def test_unrelated_control_stack_refused(self):
+        receipt = fixture()
+        receipt['positive_control']['historical_before_sha256'] = 'f' * 64
+        with self.assertRaisesRegex(ValueError, 'different historical stack'):
+            gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
 
     def test_duplicate_json_refusal(self):
         with self.assertRaises(ValueError):
