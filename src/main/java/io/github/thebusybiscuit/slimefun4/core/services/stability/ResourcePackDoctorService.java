@@ -81,31 +81,38 @@ public final class ResourcePackDoctorService {
             }
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.load(state.toFile());
-            if (yaml.getInt("schema") != 1) {
+            // A checkpoint authorizes writes on startup. Never coerce a schema or infer a missing phase.
+            if (!Integer.valueOf(1).equals(yaml.get("schema"))) {
                 throw new IOException("Unsupported Doctor operation state");
             }
-            String operation = yaml.getString("operation", "");
-            if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
+            if (!(yaml.get("operation") instanceof String operation)
+                    || (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation))) {
                 throw new IOException("Invalid Doctor operation");
             }
-            String phase = yaml.getString("phase", "prepared");
-            if (!List.of("prepared", "awaiting-restart", "active").contains(phase)) {
+            if (!(yaml.get("phase") instanceof String phase)
+                    || !List.of("prepared", "awaiting-restart", "active").contains(phase)) {
                 throw new IOException("Invalid Doctor operation phase");
+            }
+            if (!(yaml.get("backup") instanceof String backupName) || backupName.isBlank()) {
+                throw new IOException("Invalid Doctor operation backup");
+            }
+            var ownership = yaml.getString("ownership");
+            var mode = ResourcePackOwnershipMode.parse(ownership);
+            if (ownership != null && !mode.configValue().equalsIgnoreCase(ownership)) {
+                throw new IOException("Invalid Doctor operation ownership");
             }
             Path root = this.plugin
                     .getDataFolder()
                     .toPath()
                     .resolve("backups/resource-pack-doctor")
                     .toAbsolutePath();
-            Path backup = root.resolve(yaml.getString("backup", "")).normalize();
-            if (!backup.getParent().equals(root) || !Files.isDirectory(backup, new LinkOption[0])) {
+            Path backup = root.resolve(backupName).normalize();
+            if (!root.equals(backup.getParent())
+                    || !backupName.equals(backup.getFileName().toString())
+                    || !Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Doctor operation backup is missing or outside its backup directory");
             }
-            this.job = new Job(
-                    operation,
-                    ResourcePackOwnershipMode.parse(yaml.getString("ownership")),
-                    phase,
-                    new ResourcePackDoctorBackup(backup));
+            this.job = new Job(operation, mode, phase, new ResourcePackDoctorBackup(backup));
             Job pending = this.job;
             if (isNumeric(operation) && !checkpointReferencesCurrentMap(backup, operation)) {
                 incompatibleCheckpoint = backup;
@@ -1287,16 +1294,21 @@ public final class ResourcePackDoctorService {
      * unavailable authority or unreadable state cannot be mistaken for an absent checkpoint.
      * NO_PENDING_CHECKPOINT is not a grant, an admission decision or proof of completed migration.
      * The owner must still reconcile its own receipts, lifecycle and exclusive database lease.
+     * Call on the primary thread on Paper, or the global tick thread on Folia. Folia
+     * observation does not enable drawer registration, grants or migration on Folia.
      */
     public synchronized NetworksMaintenanceStatus getNetworksMaintenanceStatus(Plugin owner) {
         try {
-            if (stopping || !NetworksDrawerSession.Registration.eligible(owner)) {
+            if (stopping || !NetworksDrawerSession.Registration.observationEligible(owner)) {
                 return NetworksMaintenanceStatus.UNAVAILABLE;
             }
             if (hasPendingDrawerRecovery()) {
                 return NetworksMaintenanceStatus.PENDING;
             }
-            if (!checkpointRead || isSweepActive() || doctor.isServerRunActive()) {
+            if (!checkpointRead
+                    || isSweepActive()
+                    || doctor.isServerRunActive()
+                    || isNumericStorageRefreshActive()) {
                 return NetworksMaintenanceStatus.UNAVAILABLE;
             }
             var current = job;
@@ -1310,7 +1322,9 @@ public final class ResourcePackDoctorService {
                     return NetworksMaintenanceStatus.PENDING;
                 }
             }
-            return NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT;
+            return NetworksDrawerSession.Registration.observationEligible(owner)
+                    ? NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT
+                    : NetworksMaintenanceStatus.UNAVAILABLE;
         } catch (RuntimeException | LinkageError failure) {
             return NetworksMaintenanceStatus.UNAVAILABLE;
         }
