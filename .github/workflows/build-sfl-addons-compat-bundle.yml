@@ -136,7 +136,9 @@ jobs:
         run: |
           python3 -m unittest scripts/test_stage_published_pair.py scripts/test_stage_unpublished_pair_candidate.py -v
       - name: Validate isolated Maven bootstrap artifact controls
-        run: python3 -m unittest scripts.test_prime_maven_install_plugin -v
+        run: |
+          python3 -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
+          python3 -O -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
       - name: Validate retired addon exclusion
         run: python3 scripts/test_retired_addon_exclusion.py
       - name: Guard low-noise CI triggers without weakening release evidence

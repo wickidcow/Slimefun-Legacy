@@ -50,6 +50,22 @@ class RuntimeRetryTest(unittest.TestCase):
             self.assertEqual(expected_attempts - 1, (output / "report/runtime.log").read_text().count(
                 "Transient Gradle repository resolution failure"))
 
+    def test_runtime_consumers_use_the_seed_producers_maven_version(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/addon-runtime-smoke.yml").read_text(encoding="utf-8")
+        triggers, jobs = workflow.split("jobs:\n", 1)
+        for path in ("install_maven_3_10.sh", "test_install_maven_3_10.py",
+                     "prime_maven_install_plugin.py", "test_prime_maven_install_plugin.py",
+                     "maven_jacoco_seed.py", "test_maven_jacoco_seed.py"):
+            self.assertIn(f"      - 'scripts/{path}'\n", triggers)
+        producer, consumer = jobs.split("  build-slimefun:\n", 1)[1].split("  addons:\n", 1)
+        install = "        run: bash scripts/install_maven_3_10.sh\n"
+        for job, goal in ((producer, "prepare"), (consumer, "restore")):
+            self.assertEqual(1, job.count(install))
+            self.assertLess(job.index(install), job.index(f"scripts/prime_maven_install_plugin.py {goal} "))
+        self.assertLess(consumer.index("scripts/prime_maven_install_plugin.py restore "),
+                        consumer.index("scripts/build_addon_against_slimefun.py"))
+
     def test_transient_retry_repeats_the_same_build(self):
         self.run_case([UNAVAILABLE], 2, True)
         self.run_case([UNAVAILABLE] * 3, 3, False)

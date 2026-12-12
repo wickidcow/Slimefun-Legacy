@@ -19,6 +19,9 @@ on:
       - 'scripts/prime_maven_install_plugin.py'
       - 'scripts/test_prime_maven_install_plugin.py'
       - 'scripts/install_maven_3_10.sh'
+      - 'scripts/test_install_maven_3_10.py'
+      - 'scripts/maven_jacoco_seed.py'
+      - 'scripts/test_maven_jacoco_seed.py'
       - 'scripts/compare_addon_slimefun_compatibility.py'
       - 'scripts/compare_addon_slimefun_compatibility_base.py'
       - 'scripts/generate_addon_runtime_matrix.py'
@@ -75,8 +78,8 @@ jobs:
           cache: gradle
       - name: Validate Maven seed inventory and rejection controls
         run: |
-          python3 -m unittest scripts.test_prime_maven_install_plugin -v
-          python3 -O -m unittest scripts.test_prime_maven_install_plugin -v
+          python3 -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
+          python3 -O -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
       - name: Verify bounded addon retry and compiler failures
         run: |
           python3 -B -m unittest discover -s scripts -p test_addon_runtime_retry.py
@@ -151,6 +154,8 @@ jobs:
         with:
           name: runtime-maven-install-seed
           path: ${{ runner.temp }}/runtime-maven-install-seed
+      - name: Install the same checksum-pinned Maven 3.10.2 used to prepare the seed
+        run: bash scripts/install_maven_3_10.sh
       - name: Verify and restore same-run Maven plugin dependencies
         run: python3 scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/runtime-maven-install-seed" "$HOME/.m2/repository"
       - name: Resolve candidate Slimefun JAR
