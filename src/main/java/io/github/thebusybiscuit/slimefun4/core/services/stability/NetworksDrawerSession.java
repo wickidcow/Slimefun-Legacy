@@ -27,6 +27,21 @@ final class NetworksDrawerSession {
                     && !Slimefun.getSchedulerService().isFolia()
                     && Bukkit.getPluginManager().getPlugin("Networks") == owner;
         }
+
+        // Read-only core observation is independent of mutation eligibility. Region and async
+        // threads cannot substitute for the global tick thread on Folia.
+        static boolean observationEligible(Plugin owner) {
+            return owner != null
+                    && owner.isEnabled()
+                    && "io.github.sefiraat.networks.Networks"
+                            .equals(owner.getClass().getName())
+                    && observationThread()
+                    && Bukkit.getPluginManager().getPlugin("Networks") == owner;
+        }
+
+        static boolean observationThread() {
+            return Slimefun.getSchedulerService().isFolia() ? Bukkit.isGlobalTickThread() : Bukkit.isPrimaryThread();
+        }
     }
 
     final Registration registration;

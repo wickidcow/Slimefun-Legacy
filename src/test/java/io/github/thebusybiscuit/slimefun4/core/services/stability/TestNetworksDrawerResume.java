@@ -23,6 +23,46 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class TestNetworksDrawerResume {
     @Test
+    void readOnlyObservationRequiresTheCorrectGlobalThread() {
+        var scheduler = mock(SlimefunScheduler.class);
+        try (var bukkit = mockStatic(Bukkit.class);
+                var core = mockStatic(Slimefun.class)) {
+            core.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            for (boolean folia : new boolean[] {false, true}) {
+                when(scheduler.isFolia()).thenReturn(folia);
+                for (boolean primary : new boolean[] {false, true}) {
+                    bukkit.when(Bukkit::isPrimaryThread).thenReturn(primary);
+                    for (boolean global : new boolean[] {false, true}) {
+                        bukkit.when(Bukkit::isGlobalTickThread).thenReturn(global);
+                        assertEquals(folia ? global : primary, NetworksDrawerSession.Registration.observationThread());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void readOnlyObservationDoesNotAuthorizeMutation(@TempDir Path root) {
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            service.register();
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+            assertFalse(service.isNetworksMaintenancePending(plugin));
+            assertFalse(service.registerNetworksDrawerMaintenance(plugin, grant -> fail()));
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true, false);
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+        }
+    }
+
+    @Test
     void startupObservationDistinguishesAbsentPendingAndUnavailable(@TempDir Path root) throws Exception {
         var plugin = mock(Slimefun.class);
         var doctor = mock(ItemDoctorService.class);
@@ -32,6 +72,8 @@ class TestNetworksDrawerResume {
         try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
                 var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
             owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
                     .thenReturn(true);
             var service = new ResourcePackDoctorService(plugin, doctor);
             assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
@@ -45,8 +87,13 @@ class TestNetworksDrawerResume {
             owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
                     .thenReturn(false);
             assertFalse(service.isNetworksMaintenancePending(plugin));
+            assertEquals(NetworksMaintenanceStatus.PENDING, service.getNetworksMaintenanceStatus(plugin));
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(false);
             assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
             owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
                     .thenReturn(true);
             service.shutdown();
             assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
@@ -65,6 +112,8 @@ class TestNetworksDrawerResume {
         try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
                 var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
             owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
                     .thenReturn(true);
             var service = new ResourcePackDoctorService(plugin, doctor);
             service.register();
@@ -128,6 +177,8 @@ class TestNetworksDrawerResume {
                     .thenReturn(true);
             owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
                     .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
             var service = new ResourcePackDoctorService(plugin, doctor);
             service.register();
             assertTrue(service.isLiveUpgradeReady());
@@ -149,6 +200,11 @@ class TestNetworksDrawerResume {
             assertFalse(service.isNetworksMaintenancePending(plugin));
             assertTrue(service.isLiveUpgradeReady());
             assertFalse(service.isLegacyModelChangeBlocked());
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+            assertTrue(service.enableLiveRefresh().accepted());
+            assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            assertTrue(service.disableLiveRefresh().accepted());
+            assertEquals(NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
         }
     }
 

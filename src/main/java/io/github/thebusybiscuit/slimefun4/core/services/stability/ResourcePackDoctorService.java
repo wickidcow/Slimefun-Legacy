@@ -1287,16 +1287,18 @@ public final class ResourcePackDoctorService {
      * unavailable authority or unreadable state cannot be mistaken for an absent checkpoint.
      * NO_PENDING_CHECKPOINT is not a grant, an admission decision or proof of completed migration.
      * The owner must still reconcile its own receipts, lifecycle and exclusive database lease.
+     * Call on the primary thread on Paper, or the global tick thread on Folia. Folia
+     * observation does not enable drawer registration, grants or migration on Folia.
      */
     public synchronized NetworksMaintenanceStatus getNetworksMaintenanceStatus(Plugin owner) {
         try {
-            if (stopping || !NetworksDrawerSession.Registration.eligible(owner)) {
+            if (stopping || !NetworksDrawerSession.Registration.observationEligible(owner)) {
                 return NetworksMaintenanceStatus.UNAVAILABLE;
             }
             if (hasPendingDrawerRecovery()) {
                 return NetworksMaintenanceStatus.PENDING;
             }
-            if (!checkpointRead || isSweepActive() || doctor.isServerRunActive()) {
+            if (!checkpointRead || isSweepActive() || doctor.isServerRunActive() || isNumericStorageRefreshActive()) {
                 return NetworksMaintenanceStatus.UNAVAILABLE;
             }
             var current = job;
@@ -1310,7 +1312,9 @@ public final class ResourcePackDoctorService {
                     return NetworksMaintenanceStatus.PENDING;
                 }
             }
-            return NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT;
+            return NetworksDrawerSession.Registration.observationEligible(owner)
+                    ? NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT
+                    : NetworksMaintenanceStatus.UNAVAILABLE;
         } catch (RuntimeException | LinkageError failure) {
             return NetworksMaintenanceStatus.UNAVAILABLE;
         }
