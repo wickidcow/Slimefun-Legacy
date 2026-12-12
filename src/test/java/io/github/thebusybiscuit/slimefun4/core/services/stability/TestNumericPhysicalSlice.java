@@ -289,6 +289,94 @@ class TestNumericPhysicalSlice {
         verifyNoInteractions(models);
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void standaloneAdoptionAndCleanupRespectLiveShopOwners(boolean adopt, boolean repair) {
+        ItemDoctorTraversalExecutor models =
+                adopt ? new ItemModelEnableExecutor(repair) : new ItemModelRepairExecutor(repair);
+        var result = new ItemDoctorReport(repair);
+        var key = new NamespacedKey("quickshop-hikari", "chest_shop");
+        when(markers.has(key)).thenReturn(true);
+        when(inventory.getSize()).thenReturn(1);
+        assertFalse(models.inspectInventory(inventory, result));
+        verify(inventory, never()).getItem(anyInt());
+        verifyNoInteractions(blocks);
+        assertEquals(0, result.getInventories());
+        assertEquals(0, result.getScannedStacks());
+        assertEquals(0, result.getItemModelCandidates());
+        assertEquals(0, result.getItemModelRepairs());
+        assertEquals(1, result.getItemModelReadinessDeferrals());
+        assertEquals(
+                1L,
+                result.getItemModelReadinessDeferralCounts()
+                        .get("QuickShop managed stock: coordinated sale-template migration required"));
+        var combined = mock(DoubleChestInventory.class);
+        assertFalse(models.inspectInventory(combined, result));
+        verifyNoInteractions(combined);
+        assertEquals(1, result.getItemModelUnresolvedOwnerDeferrals());
+
+        when(markers.has(key)).thenReturn(false);
+        assertFalse(models.inspectInventory(inventory, result));
+        verify(inventory).getItem(0);
+        assertEquals(1, result.getInventories());
+        assertEquals(0, result.getFailures());
+    }
+
+    @Test
+    void queuedStandaloneTraversalCannotTreatMissingHolderOrPartnerMarkerAsOrdinaryStock() {
+        when(inventory.getSize()).thenReturn(1);
+        var models = new ItemModelRepairExecutor(true);
+        when(inventory.getHolder(false)).thenReturn(null);
+        assertFalse(ResourcePackModelExecutor.inspectStandaloneInventory(models, inventory, report, location, null));
+        assertEquals(1, report.getItemModelUnresolvedOwnerDeferrals());
+        when(inventory.getHolder(false)).thenReturn(chest);
+        var other = pair(BlockFace.NORTH, Type.LEFT, BlockFace.EAST);
+        when(other.getPersistentDataContainer().has(new NamespacedKey("quickshop", "chest_shop_owner")))
+                .thenReturn(true);
+        assertFalse(ResourcePackModelExecutor.inspectStandaloneInventory(models, inventory, report, location, null));
+        assertEquals(1, report.getItemModelReadinessDeferrals());
+        verify(inventory, never()).getItem(anyInt());
+        verifyNoInteractions(blocks);
+    }
+
+    @Test
+    void standaloneTraversalLatchesOwnerLossBeforeReadingAnotherSlot() {
+        var key = new NamespacedKey("quickshop", "chest_shop");
+        when(inventory.getSize()).thenReturn(2);
+        when(inventory.getItem(0)).thenAnswer(invocation -> {
+            when(markers.has(key)).thenReturn(true, false);
+            return null;
+        });
+        assertFalse(new ItemModelEnableExecutor(true).inspectInventory(inventory, report));
+        verify(inventory).getItem(0);
+        verify(inventory, never()).getItem(1);
+        assertEquals(1, report.getItemModelReadinessDeferrals());
+        assertEquals(0, report.getItemModelRepairs());
+    }
+
+    @Test
+    void queuedStandaloneTraversalRespectsStoredMenuLocksBeforeReadingSlots() {
+        var data = mock(SlimefunBlockData.class);
+        var menu = mock(me.mrCookieSlime.Slimefun.api.inventory.BlockMenu.class);
+        when(world.getName()).thenReturn("slice");
+        when(blocks.getBlockDataFromCache(location)).thenReturn(data);
+        when(data.isDataLoaded()).thenReturn(true);
+        when(data.getBlockMenu()).thenReturn(menu);
+        when(menu.getLocation()).thenReturn(location);
+        when(menu.toInventory()).thenReturn(inventory);
+        when(menu.locked()).thenReturn(true);
+        when(inventory.getHolder()).thenReturn(menu);
+        when(inventory.getHolder(false)).thenReturn(menu);
+        var identity =
+                "BLOCK_INVENTORY:" + com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils.getLocKey(location);
+        assertFalse(ResourcePackModelExecutor.inspectStandaloneInventory(
+                new ItemModelEnableExecutor(true), inventory, report, null, identity));
+        assertEquals(1, report.getItemModelUnresolvedOwnerDeferrals());
+        verify(menu).locked();
+        verify(inventory, never()).getItem(anyInt());
+        verify(data, never()).getSfId();
+    }
+
     @Test
     void primaryThreadAloneCannotAuthorizeQuickShopOnFolia() {
         Plugin provider = mock(Plugin.class, RETURNS_DEEP_STUBS);

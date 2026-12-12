@@ -859,6 +859,48 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void standaloneCommandsLeaveProtectedStockIntactAndStillRepairOrdinaryStock(boolean adopt) {
+        mappings.setValue(ID, adopt ? (int) MODEL : 0);
+        var inventory = Mockito.mock(Inventory.class);
+        var location = new Location(null, 1, 2, 3);
+        var holder = Mockito.mock(org.bukkit.block.Chest.class);
+        Mockito.when(inventory.getHolder(false)).thenReturn(holder);
+        Mockito.when(inventory.getLocation()).thenReturn(location);
+        Mockito.when(inventory.getSize()).thenReturn(1);
+        ItemStack input = adopt ? new ModernMetaStack(item()) : modeled(item(), MODEL);
+        ItemStack before = input.clone();
+        AtomicReference<ItemStack> live = new AtomicReference<>(input);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> live.get());
+        Mockito.doAnswer(call -> {
+                    live.set(call.getArgument(1));
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var models = adopt ? new ItemModelEnableExecutor(true) : new ItemModelRepairExecutor(true);
+        var result = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, result))
+                    .thenReturn(false);
+            Assertions.assertFalse(models.inspectInventory(inventory, result));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, live.get()));
+            Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            Assertions.assertEquals(0, result.getItemModelRepairs());
+
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, result))
+                    .thenReturn(true);
+            Assertions.assertTrue(models.inspectInventory(inventory, result));
+            Mockito.verify(inventory).setItem(Mockito.eq(0), Mockito.any());
+            Assertions.assertEquals(1, result.getItemModelRepairs());
+            Assertions.assertEquals(0, result.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, input));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(
+                    adopt ? modeled(item(), MODEL) : new ModernMetaStack(item()), live.get()));
+        }
+    }
+
     @Test
     void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
         this.mappings.setValue(ID, 2200080);
@@ -1264,7 +1306,8 @@ class TestResourcePackModelExecutor {
         String beforeFallbacks = "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f";
         String oldJava = "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee";
         String correctedJava = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
-        String currentJava = "bf19a092f57776296d294a269ba10b67a36fdf04db2ab949ecdf04e0a3b2465b";
+        String beforeParticles = "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805";
+        String currentJava = "a7cfeb06c4aac8764c34f4db9a522daa5c0a5b111873745c7d967ef00ccbc242";
         try (var source = Slimefun.class.getResourceAsStream("/item-models.yml")) {
             String yaml = new String(source.readAllBytes(), StandardCharsets.UTF_8);
             var sha = java.security.MessageDigest.getInstance("SHA-256");
@@ -1291,7 +1334,7 @@ class TestResourcePackModelExecutor {
         Assertions.assertFalse(current.matchesJournal(saved));
         Assertions.assertFalse(current.matchesJournal(plan.fingerprint()));
         var sync = current.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
-        for (String prior : List.of(previous, corrected, beforeFallbacks)) {
+        for (String prior : List.of(previous, corrected, beforeFallbacks, beforeParticles)) {
             Assertions.assertFalse(current.matchesJournal(prior + aliases));
             Assertions.assertFalse(
                     sync.matchesJournal(sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior)));

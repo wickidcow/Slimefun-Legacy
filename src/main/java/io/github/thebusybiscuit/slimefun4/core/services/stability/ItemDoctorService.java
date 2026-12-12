@@ -1111,6 +1111,18 @@ public final class ItemDoctorService implements Listener {
                         return;
                     }
                 }
+                if (traversalExecutor instanceof ItemModelEnableExecutor
+                        || traversalExecutor instanceof ItemModelRepairExecutor) {
+                    boolean changed = ResourcePackModelExecutor.inspectStandaloneInventory(
+                            traversalExecutor,
+                            target.inventory(),
+                            report,
+                            target.saveAction() == null ? owner : null,
+                            target.identity);
+                    if (changed && target.saveAction() != null)
+                        awaitSave(target.saveAction().get(), () -> {});
+                    return;
+                }
                 // Physical tile inventories can wait in the bounded queue.
                 // Recheck loot metadata on the owning region before reading
                 // slots; do not load a chunk to complete an old scan target.
@@ -1430,7 +1442,7 @@ public final class ItemDoctorService implements Listener {
 
         if (report.getItemModelReadinessDeferrals() != 0L) {
             plugin.getLogger()
-                    .info("Numeric texture refresh deferred "
+                    .info("Item-model traversal deferred "
                             + report.getItemModelReadinessDeferrals() + " inventory targets: "
                             + report.getItemModelReadinessDeferralCounts()
                             + ". These are not item failures. Unready cached data remains protected.");

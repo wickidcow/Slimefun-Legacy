@@ -100,7 +100,8 @@ final class NumericRefreshInventoryOwners {
             var data = controller.getBlockDataFromCache(location);
             if (data == null || !data.isDataLoaded() || data.isPendingRemove()) return null;
             var menu = data.getBlockMenu();
-            if (menu == null || menu.toInventory() != inventory || inventory.getSize() <= 39) return null;
+            if (menu == null || menu.locked() || menu.toInventory() != inventory || inventory.getSize() <= 39)
+                return null;
             if (holder instanceof BlockMenu held && held != menu) return null;
             SlimefunItem owner = SlimefunItem.getById(data.getSfId());
             if (owner == null
@@ -253,7 +254,8 @@ final class NumericRefreshInventoryOwners {
         if (!data.isDataLoaded() || data.isPendingRemove()) {
             return report(Decision.UNRESOLVED, report);
         }
-        if (explicitMenu && (data.getBlockMenu() == null || data.getBlockMenu().toInventory() != inventory)) {
+        var menu = data.getBlockMenu();
+        if ((menu != null && menu.locked()) || (explicitMenu && (menu == null || menu.toInventory() != inventory))) {
             return report(Decision.UNRESOLVED, report);
         }
         return allowsOwner(data.getSfId(), report);
@@ -269,6 +271,7 @@ final class NumericRefreshInventoryOwners {
                 || !data.isDataLoaded()
                 || data.isPendingRemove()
                 || data.getMenu() == null
+                || data.getMenu().locked()
                 || data.getMenu().toInventory() != inventory) {
             return report(Decision.UNRESOLVED, report);
         }

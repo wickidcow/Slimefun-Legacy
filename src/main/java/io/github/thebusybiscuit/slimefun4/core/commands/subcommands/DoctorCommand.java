@@ -523,6 +523,24 @@ final class DoctorCommand extends SubCommand {
                 "&7Items with a different existing first model float are reported as conflicts and never overwritten.");
     }
 
+    private boolean sendModelDeferrals(CommandSender sender, ItemDoctorReport report) {
+        if (report.getItemModelReadinessDeferrals() != 0L) {
+            send(
+                    sender,
+                    "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals() + " | "
+                            + report.getItemModelReadinessDeferralCounts());
+        }
+        long managed = report.getItemModelManagedOwnerDeferrals();
+        long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
+        if (managed != 0L || unresolved != 0L) {
+            send(
+                    sender,
+                    "&eModel migration owner deferrals: managed " + managed + " | unresolved " + unresolved
+                            + " (inventory/row encounters, not item counts)");
+        }
+        return managed != 0L || unresolved != 0L || report.getItemModelReadinessDeferrals() != 0L;
+    }
+
     private void sendHostedPackProgress(CommandSender sender, ItemDoctorReport report) {
         send(sender, "&7Inventories: &e" + report.getInventories() + " &8| &7Backpacks: &e" + report.getBackpacks());
         send(
@@ -549,7 +567,11 @@ final class DoctorCommand extends SubCommand {
             send(sender, "&8... " + omitted + " more conflicting item ID(s)");
         }
 
-        if (report.getItemModelCandidates() == 0 && report.getItemModelConflicts() == 0) {
+        boolean deferred = sendModelDeferrals(sender, report);
+        if (!deferred
+                && report.getFailures() == 0
+                && report.getItemModelCandidates() == 0
+                && report.getItemModelConflicts() == 0) {
             send(sender, "&aNo stored Slimefun ItemStacks need hosted-pack adoption in the reachable traversal.");
         }
         if (report.getItemModelConflicts() > 0) {
@@ -628,7 +650,8 @@ final class DoctorCommand extends SubCommand {
             send(sender, "&8... " + omitted + " more candidate item ID(s)");
         }
 
-        if (report.getItemModelCandidates() == 0) {
+        boolean deferred = sendModelDeferrals(sender, report);
+        if (!deferred && report.getFailures() == 0 && report.getItemModelCandidates() == 0) {
             send(sender, "&7No eligible stale Slimefun bundled model values were found.");
             send(sender, "&8IDs still configured to a non-zero item model are intentionally ignored.");
         }
@@ -1484,20 +1507,7 @@ final class DoctorCommand extends SubCommand {
                 send(sender, "&7Only to remove stale bundled model values: /sf doctor item-models scan.");
             }
         }
-        if (report.getItemModelReadinessDeferrals() != 0L) {
-            send(
-                    sender,
-                    "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals() + " | "
-                            + report.getItemModelReadinessDeferralCounts());
-        }
-        long managed = report.getItemModelManagedOwnerDeferrals();
-        long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
-        if (managed != 0L || unresolved != 0L) {
-            send(
-                    sender,
-                    "&eModel migration owner deferrals: managed " + managed + " | unresolved " + unresolved
-                            + " (inventory/row encounters, not item counts)");
-        }
+        sendModelDeferrals(sender, report);
         if (report.getFailures() > 0) {
             send(sender, "&eScan failures are failed operations, not a count of corrupted items.");
             send(sender, "&7Review /sf doctor report and the console exceptions before confirming repair.");
