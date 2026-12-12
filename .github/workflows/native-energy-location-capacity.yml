@@ -14,6 +14,7 @@ on:
       - 'scripts/build_addon_against_slimefun.py'
       - 'scripts/compare_addon_slimefun_compatibility*.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/check_addon_binary_linkage.py'
       - 'scripts/check_bytecode_target.py'
       - 'scripts/verify_release_artifact.py'
@@ -33,6 +34,7 @@ on:
       - 'scripts/build_addon_against_slimefun.py'
       - 'scripts/compare_addon_slimefun_compatibility*.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/check_addon_binary_linkage.py'
       - 'scripts/check_bytecode_target.py'
       - 'scripts/verify_release_artifact.py'
@@ -112,7 +114,7 @@ jobs:
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
           test "$SOURCE_COMMIT" = "$GITHUB_SHA"
           java -version 2>&1 | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build-java.log"
-          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache 2>&1 \
+          python3 -B scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/energy-core-retry.log" -- ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache 2>&1 \
             | tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build.log"
           test -z "$(git status --porcelain --untracked-files=all)"
           python3 -B - <<'PY'

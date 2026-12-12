@@ -264,7 +264,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew clean shadowJar -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}' --no-daemon --no-build-cache --no-configuration-cache
+          python3 -B scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/bundle-core-retry.log" -- ./gradlew clean shadowJar -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}' --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -n "$JAR"
           test -s "$JAR"
