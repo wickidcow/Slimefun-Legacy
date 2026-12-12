@@ -210,6 +210,131 @@ class QuickShopEconomyTest(unittest.TestCase):
                 self.assertEqual(set(pins), {p.name for p in plugins.iterdir()})
 
 
+class QuickShopCiTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.plugins = self.root / "plugins"
+        self.plugins.mkdir()
+
+    def test_26_4_requires_explicit_mode_correct_hikari_and_server_before_setup(self):
+        import contextlib
+        import io
+        from scripts import resource_pack_doctor_probe as probe
+
+        server = self.root / "server.jar"
+        hikari = self.root / "hikari.jar"
+        server.write_bytes(b"26.4")
+        hikari.write_bytes(b"164ae744")
+        args = ["probe", "--core", "unused", "--java-home", "unused", "--work-dir", "unused",
+                "--server-jar", str(server), "--quickshop-jar", str(hikari)]
+        ci = ["--quickshop-26-4-ci"]
+        with patch.object(probe, "HIKARI_26_4_CI", hashlib.sha256(b"164ae744").hexdigest()), \
+                patch.object(probe, "PAPER_26_4_CI", hashlib.sha256(b"26.4").hexdigest()), \
+                contextlib.redirect_stderr(io.StringIO()), patch("pathlib.Path.mkdir", side_effect=RuntimeError("setup")):
+            for flags in (ci, ci + ["--quickshop-api-only"]):
+                with patch("sys.argv", args + flags), self.assertRaises(SystemExit):
+                    probe.main()
+            for mode in ("numeric", "transaction", "commerce"):
+                shop = [f"--quickshop-{mode}-only", "--quickshop-economy-dir", str(self.root)]
+                with self.subTest(mode=mode), patch("sys.argv", args + shop), self.assertRaises(SystemExit):
+                    probe.main()
+                with patch("sys.argv", args + shop + ci):
+                    with self.assertRaisesRegex(RuntimeError, "setup"):
+                        probe.main()
+                    for path in (server, hikari):
+                        saved = path.read_bytes()
+                        path.write_bytes(b"wrong")
+                        with self.assertRaises(SystemExit):
+                            probe.main()
+                        path.write_bytes(saved)
+
+    def test_26_4_economy_and_every_boot_require_exact_inputs(self):
+        from scripts import resource_pack_doctor_probe as probe
+
+        self.assertEqual({"VaultUnlocked.jar", "MeowEco.jar"}, set(probe.QUICKSHOP_26_4_ECONOMY))
+        pins = {name: hashlib.sha256(name.encode()).hexdigest() for name in probe.QUICKSHOP_26_4_ECONOMY}
+        for name in (*pins, "banco.jar"):
+            (self.root / name).write_bytes(name.encode())
+        with patch.object(probe, "QUICKSHOP_26_4_ECONOMY", pins), \
+                patch.object(probe, "PAPER_26_4_CI", hashlib.sha256(b"26.4").hexdigest()), \
+                patch.object(probe, "HIKARI_26_4_CI", hashlib.sha256(b"164ae744").hexdigest()):
+            self.assertEqual(pins, probe.install_quickshop_economy(self.root, self.plugins, ci_26_4=True))
+            self.assertEqual(set(pins), {p.name for p in self.plugins.iterdir()})
+            (self.root / "server.jar").write_bytes(b"26.4")
+            (self.plugins / "QuickShop-Hikari.jar").write_bytes(b"164ae744")
+            probe.require_quickshop_ci_inputs(self.root)
+            for path in (self.root / "server.jar", *self.plugins.iterdir()):
+                saved = path.read_bytes()
+                path.write_bytes(b"stale")
+                with self.subTest(name=path.name), self.assertRaisesRegex(RuntimeError, path.name):
+                    probe.require_quickshop_ci_inputs(self.root)
+                path.write_bytes(saved)
+
+    def test_26_4_ledger_seed_requires_one_reviewed_default(self):
+        import zipfile
+        from scripts import resource_pack_doctor_probe as probe
+
+        with zipfile.ZipFile(self.plugins / "QuickShop-Hikari.jar", "w") as jar:
+            jar.writestr("config.yml", "tax:\n  account: tax\n    rate: 0.05\nuse-crowdin-ota: true\n")
+        for count in (0, 2, 1):
+            with zipfile.ZipFile(self.plugins / "MeowEco.jar", "w") as jar:
+                jar.writestr("config.yml", "currencies:\n  coins:\n" + "    initial-balance: 100.0\n" * count)
+            if count != 1:
+                with self.assertRaisesRegex(RuntimeError, "starting balance"):
+                    probe.configure_quickshop_commerce(self.plugins, ci_26_4=True)
+                continue
+            probe.configure_quickshop_commerce(self.plugins, ci_26_4=True)
+            self.assertEqual("currencies:\n  coins:\n    initial-balance: 0.0\n",
+                             (self.plugins / "MeowEco/config.yml").read_text())
+
+    def test_pinned_economy_must_be_active(self):
+        from scripts import resource_pack_doctor_probe as probe
+
+        log = self.root / "console.log"
+        bridge = "[QuickShop-Hikari] Selected economy bridge: BuiltIn-VaultUnlocked\n"
+        for ci, provider in ((True, "MeowEco"), (False, "banco")):
+            active = f"[QuickShop-Hikari] Using economy system: {provider}\n"
+            log.write_text(active + bridge)
+            probe.require_quickshop_provider(log, ci_26_4=ci)
+            with self.assertRaises(RuntimeError):
+                probe.require_quickshop_provider(log, ci_26_4=not ci)
+            log.write_text(active)
+            with self.assertRaises(RuntimeError):
+                probe.require_quickshop_provider(log, ci_26_4=ci)
+
+    def test_loopback_protocol_login_compression_and_play_ids(self):
+        import io
+        import struct
+        import uuid
+        from unittest.mock import MagicMock
+        from scripts import quickshop_client as client
+
+        name = "SFLShopBot"
+        login = b"\x02" + uuid.UUID("d447f2c9-cf79-3b6a-963e-22de4f71fe2e").bytes + client.string(name)
+        position = client.varint(7) + struct.pack(">ddd24xffI", 2.5, -60, -3.5, 0, 0, 0)
+        for protocol, prefix, join, teleport in ((777, b"\0", 50, 73), (778, b"", 51, 74)):
+            # The login acknowledgement is still uncompressed in 778. Both compress configuration.
+            packets = (b"\x03" + client.varint(256), prefix + login, b"\0\x03",
+                       bytes([0, join]), bytes([0, teleport]) + position)
+            stream = io.BytesIO(b"".join(map(client.sized, packets)))
+            sock = MagicMock()
+            sock.__enter__.return_value = sock
+            sock.makefile.return_value = stream
+            sock.recv.side_effect = stream.read
+            ready = [([sock], [], [])] * len(packets) + [([client.sys.stdin], [], [])]
+            with self.subTest(protocol=protocol), patch.object(client.socket, "create_connection", return_value=sock), \
+                    patch.object(client.select, "select", side_effect=ready), patch.object(client.time, "sleep"), \
+                    patch.object(client.os, "read", return_value=b"quit\n"), patch("builtins.print"), \
+                    patch.object(client.sys.stdin, "fileno", return_value=0):
+                self.assertEqual(0, client.run(25565, name, protocol))
+            frames = [call.args[0] for call in sock.sendall.call_args_list]
+            self.assertEqual(client.sized(prefix + b"\x03"), frames[2])
+            self.assertEqual(client.sized(b"\0\x03"), frames[4])
+            self.assertIn(client.sized(b"\0\x2c"), frames)
+
+
 class QuickShopNumericTest(unittest.TestCase):
     phases = ("prepare", "preview", "checkpoint", "active", "resume", "restart", "idempotent")
 

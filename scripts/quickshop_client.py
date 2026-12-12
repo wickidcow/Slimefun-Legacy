@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One loopback-only offline probe player for Paper 26.3 (protocol 777).
+"""One loopback-only offline probe player for Paper 26.3 and 26.4 (protocol 777 or 778).
 
 Only accepts 'quit' over stdin. No commands or chat.
 The server controls operator status. The client requests no permissions.
@@ -93,7 +93,10 @@ class Wire:
         return read_int(packet), packet
 
 
-def run(port, name):
+def run(port, name, protocol=PROTOCOL):
+    # The play packets used here moved by one in 778. Serverbound IDs did not change.
+    offset = 1 if protocol == 778 else 0
+    threshold = None
     offline = uuid.UUID(bytes=hashlib.md5(('OfflinePlayer:' + name).encode()).digest(), version=3)
     info = string('en_us') + bytes([4, 0, 1, 127, 1, 0, 1, 0])
     pos = [0.] * 5
@@ -103,7 +106,7 @@ def run(port, name):
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         wire = Wire(sock)
         send = wire.send
-        send(0, varint(PROTOCOL) + string(HOST) + struct.pack('>H', port) + varint(2))
+        send(0, varint(protocol) + string(HOST) + struct.pack('>H', port) + varint(2))
         send(0, string(name) + offline.bytes)
         inputs, pending = [sock, sys.stdin], b''
         deadline = time.monotonic() + 60
@@ -128,9 +131,9 @@ def run(port, name):
             if sock not in ready:
                 continue
             pid, pkt = wire.receive()
-            if pid == {'login': 0, 'config': 2, 'play': 0x20}[state]:
+            if pid == {'login': 0, 'config': 2, 'play': 0x20 + offset}[state]:
                 raise ConnectionError(f'disconnected in {state}: {pkt.read(1024)!r}')
-            if pid == {'login': 5, 'config': 0, 'play': 0x15}[state]:
+            if pid == {'login': 5, 'config': 0, 'play': 0x15 + offset}[state]:
                 send({'login': 4, 'config': 1, 'play': 0x15}[state], pkt.read() + b'\0')
                 continue
             if state == 'login':
@@ -141,10 +144,18 @@ def run(port, name):
                     if actual != offline or read_string(pkt) != name:
                         raise ValueError('unexpected server login identity')
                     send(3)
+                    # Protocol 778 activates compression after the login acknowledgement.
+                    if protocol == 778:
+                        wire.threshold = threshold
                     state = 'config'
                     send(0, info)
                 elif pid == 3:
-                    wire.threshold = read_int(pkt)
+                    if protocol == 777:
+                        wire.threshold = read_int(pkt)
+                    elif threshold is not None or pkt.read() != varint(256):
+                        raise ValueError('unexpected 778 compression threshold')
+                    else:
+                        threshold = 256
                 elif pid == 4:
                     send(2, varint(read_int(pkt)) + b'\0')
             elif state == 'config':
@@ -155,10 +166,10 @@ def run(port, name):
                 elif pid == 3:
                     send(3)
                     state = 'play'
-            elif pid == 0x32:
+            elif pid == 0x32 + offset:
                 joined = True
                 print('CONNECTED', flush=True)
-            elif pid == 0x49:
+            elif pid == 0x49 + offset:
                 teleport = read_int(pkt)
                 x, y, z, yaw, pitch, relative = struct.unpack('>ddd24xffI', pkt.read())
                 pos = [value + (pos[i] if relative & 1 << i else 0.)
@@ -171,22 +182,23 @@ def run(port, name):
                     send(0x2C)
                     loaded = True
                 print('POSITION', *pos, flush=True)
-            elif pid == 0x0B:
+            elif pid == 0x0B + offset:
                 send(0x0B, struct.pack('>f', 6.0))
-            elif pid == 0x2D:
+            elif pid == 0x2D + offset:
                 send(0x1C, pkt.read())
-            elif pid == 0x3E:
+            elif pid == 0x3E + offset:
                 send(0x2D, pkt.read())
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('port', type=int)
+    parser.add_argument('--protocol', type=int, choices=(777, 778), default=PROTOCOL)
     args = parser.parse_args()
     if not 0 < args.port < 65536:
         parser.error('invalid local port')
     try:
-        sys.exit(run(args.port, 'SFLShopBot'))
+        sys.exit(run(args.port, 'SFLShopBot', args.protocol))
     except (EOFError, OSError, ValueError, zlib.error, struct.error) as exc:
         print(f'ERROR {exc}', file=sys.stderr, flush=True)
         sys.exit(1)

@@ -53,6 +53,27 @@ clicks, displays, tax collection, double chests, concurrent trades, interrupted 
 automated production migration. The paired write is confined to the test plugin. Production
 Doctor must continue to defer managed stock.
 
+### Opt-in Paper 26.4 fixture
+
+Add `--quickshop-26-4-ci` to exactly one of `--quickshop-numeric-only`,
+`--quickshop-transaction-only` or `--quickshop-commerce-only` in
+`scripts/resource_pack_doctor_probe.py`. Use a fresh work directory for each mode and shop side.
+The default 26.3 checks still use the published Hikari release and Banco.
+
+The runner pins Paper 26.4 build 64 and the Hikari JAR from
+[upstream run 47932897852](https://github.com/QuickShop-Community/QuickShop-Hikari/actions/runs/47932897852)
+at commit [164ae744](https://github.com/QuickShop-Community/QuickShop-Hikari/commit/164ae744ce692387f49d97057bdec1fdd253e611).
+Extract `quickshop-bukkit/build/libs/QuickShop-Hikari-6.3.0.4.jar` from artifact `16109598456`
+for `--quickshop-jar`. This CI artifact expires March 7, 2027. The release JAR has the same version
+label and a different digest. Supply [VaultUnlocked 2.21.0](https://github.com/TheNewEconomy/VaultUnlocked/releases/tag/2.21.0)
+as `VaultUnlocked.jar` and [MeowEco 26.11.1](https://modrinth.com/plugin/meoweco/version/FQMlFyid)
+as `MeowEco.jar` under `--quickshop-economy-dir`. The runner verifies all four SHA-256 digests before
+every boot and records the upstream commit in `evidence.json`.
+
+Connected commerce uses protocol 778. Both accounts start at zero before the fixture funds the buyer.
+It checks both balances through Hikari and directly through MeowEco's public API, and checks every
+inventory slot. Results apply only to this disposable combination. Production Doctor still defers shop stock.
+
 ### Locationless virtual inventory admission (staged)
 
 The numeric inventory owner policy also defers unknown locationless third-party and holderless inventories before slot inspection, preview or journal writes. Recognized entity and Slimefun backpack owners and explicit authoritative block/universal menus retain their existing admission paths. A caller-supplied identity string is not proof of virtual-storage ownership. This narrow guard is not an adapter for private bags, arbitrary third-party inventories with physical locations, or spoofed entity holders. The ordinary slot-publication proxy tests now explicitly represent an entity-owned inventory, and a negative test covers both foreign and null holders in preview/repair. Require exact-head compilation and native connected-player inventory/ender-chest, physical storage, portable nested and backpack restart tests before integration. Keep offline player files, unqualified bag serializers and shops explicitly deferred until their own persistence contracts are qualified.
