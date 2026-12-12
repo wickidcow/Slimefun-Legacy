@@ -1416,15 +1416,29 @@ public final class ResourcePackDoctorService {
             try {
                 if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before verification");
                 pass.drawers.retire();
-                // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
-                drawerOwner = null;
-                drawersPending = false;
+                // Publish retirement only after successful marker I/O, and serialize the final
+                // owner release with shutdown and unregister. Do not hold the monitor during I/O.
+                if (!publishDrawerRetirement(pass)) {
+                    // Unregister or shutdown won after deletion. Keep the original recovery signal
+                    // for this process and the next startup, without granting any further writes.
+                    pass.drawers.ensurePending();
+                    throw new IOException("Networks owner changed during retirement");
+                }
                 pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
                 completeSweep(pass, result, completion);
             } catch (IOException | RuntimeException | LinkageError failure) {
                 deferDrawers(pass, result, completion, failure);
             }
         });
+    }
+
+    private synchronized boolean publishDrawerRetirement(ResourcePackPassProgress pass) {
+        if (!currentDrawerOwner(pass)) return false;
+        // Never reuse a pre-hydration callback once the owner may have admitted gameplay.
+        drawerOwner = null;
+        drawersPending = false;
+        pass.drawers.grant.acknowledgeRetirement();
+        return true;
     }
 
     private void deferDrawers(
@@ -1547,7 +1561,7 @@ public final class ResourcePackDoctorService {
         return this.stopping ? null : this.deferredExecutor;
     }
 
-    void shutdown() {
+    synchronized void shutdown() {
         this.stopping = true;
         this.drawerOwner = null;
         this.deferredExecutor = null;

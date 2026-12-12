@@ -32,6 +32,7 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
     private final LongSupplier clock;
     private final long started;
     private State state = State.OPEN;
+    private boolean retirementAcknowledged;
 
     NetworksDrawerGrant(String authorization, BooleanSupplier current, LongSupplier clock) {
         this.authorization = authorization;
@@ -109,6 +110,24 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
         if (!getAsBoolean()) return false;
         state = State.VERIFIED;
         return true;
+    }
+
+    /**
+     * Read-only, process-local acknowledgement that core retired this grant's pending marker and owner.
+     * Completion alone is not retirement. Keep the exclusive owner lease until acknowledgement, and
+     * independently check addon lifecycle and receipt state before admitting gameplay. Never use this
+     * flag as write authority, or persist it as proof for another startup.
+     */
+    public synchronized boolean isRetirementAcknowledged() {
+        return retirementAcknowledged;
+    }
+
+    // Called only after core has retired the marker and released its registration.
+    synchronized void acknowledgeRetirement() {
+        if (state != State.VERIFIED || retirementAcknowledged) {
+            throw new IllegalStateException("Networks drawer grant is not awaiting retirement");
+        }
+        retirementAcknowledged = true;
     }
 
     @Override

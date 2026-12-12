@@ -71,6 +71,12 @@ final class NetworksDrawerSession {
     // Database receipts, exact before-images and admission remain exclusively Networks' responsibility.
     void arm() throws IOException {
         directoryKey = checkpointKey();
+        ensurePending();
+    }
+
+    // Also used after a lost retirement race. Restore only the original receipt identifier.
+    // Never adopt a new backup identity, replace a competing marker or dispatch a callback.
+    void ensurePending() throws IOException {
         if (Files.notExists(pending, LinkOption.NOFOLLOW_LINKS)) {
             try (var out = FileChannel.open(pending, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 var bytes = StandardCharsets.US_ASCII.encode(id);
