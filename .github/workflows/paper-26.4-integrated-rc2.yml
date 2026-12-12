@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - '.github/workflows/build-sfl-addons-compat-bundle.yml'
+      - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/paper-26.4-integrated-rc2.json'
       - 'compatibility/paper-26.4-experimental-runtime.json'
       - 'compatibility/paper-26.4-final-build53.json'
@@ -11,6 +13,15 @@ on:
       - 'compatibility/paper-26.4-final-build61.json'
       - 'compatibility/paper-26.4-final-build63.json'
       - 'compatibility/paper-26.4-final-build64.json'
+      - 'compatibility/resource-pack-doctor-runtimes.json'
+      - 'scripts/prepare_worldedit_26_4.py'
+      - 'scripts/test_prepare_worldedit_26_4.py'
+      - 'scripts/prepare_worldedit_runtime.py'
+      - 'scripts/verify_stack_26_4.py'
+      - 'scripts/test_verify_stack_26_4.py'
+      - 'scripts/verify_runtime_configuration.py'
+      - 'scripts/full_stack_runtime_smoke.sh'
+      - 'scripts/download_candidate_bundle.py'
       - 'scripts/runtime_download.sh'
       - 'scripts/verify_paper_26_4_final_pin.py'
       - 'scripts/test_verify_paper_26_4_final_pin.py'
@@ -65,6 +76,16 @@ jobs:
           cp "${jars[0]}" candidate/Slimefun.jar
           printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
           sha256sum candidate/Slimefun.jar > candidate/core.sha256
+      - name: Pass this baseline core to the experimental addon tests
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: experimental-stack-core-264
+          path: |
+            candidate/Slimefun.jar
+            candidate/core.sha256
+            candidate/source.txt
+          if-no-files-found: error
       - name: Compile against the published RC2 API and verify version recognition
         run: |
           set -euo pipefail
@@ -147,4 +168,68 @@ jobs:
             compatibility/paper-26.4-final-build64.json
             ${{ runner.temp }}/paper264-final-build64/*.log
             ${{ runner.temp }}/paper264-final-build64/evidence.json
+          if-no-files-found: warn
+
+  experimental-stack:
+    name: Experimental ${{ matrix.software }} 26.4 with the PR addon bundle
+    if: github.event_name == 'pull_request'
+    needs: rc2
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        software: [paper, purpur]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: experimental-stack-core-264
+          path: candidate
+      - name: Verify inputs and test rejection cases
+        run: |
+          set -euo pipefail
+          test "$(cat candidate/source.txt)" = "$GITHUB_SHA"
+          sha256sum --check --strict candidate/core.sha256
+          for mode in -B -OB; do
+            PYTHONPATH=scripts python3 "$mode" -m unittest test_verify_stack_26_4 test_prepare_worldedit_26_4
+          done
+      - name: Resolve the exact PR bundle without a release fallback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p bundle
+          python3 scripts/download_candidate_bundle.py --repository "$GITHUB_REPOSITORY" \
+            --head "$PR_HEAD_SHA" --source "$GITHUB_SHA" --output bundle --timeout 3600
+      - name: Start twice with every manifest addon and the pinned 26.4 WorldEdit snapshot
+        env:
+          SERVER_SOFTWARE: ${{ matrix.software }}
+          SERVER_MINECRAFT_VERSION: '26.4'
+          SFL_EXPERIMENTAL_26_4: 'true'
+        run: |
+          bash scripts/full_stack_runtime_smoke.sh candidate/Slimefun.jar \
+            bundle/SF_Addons_1.21.11-26.3.zip "$RUNNER_TEMP/stack264"
+      - name: Keep experimental boot evidence separate from release qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: experimental-stack-264-${{ matrix.software }}
+          path: |
+            bundle/bundle-source.txt
+            candidate/source.txt
+            candidate/core.sha256
+            ${{ runner.temp }}/stack264/*.log
+            ${{ runner.temp }}/stack264/*.txt
+            ${{ runner.temp }}/stack264/plugins/worldedit-runtime.json
+            ${{ runner.temp }}/stack264/stack-inputs.json
           if-no-files-found: warn

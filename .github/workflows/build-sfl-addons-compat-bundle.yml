@@ -52,6 +52,16 @@ on:
       - 'compatibility/v84-pack-set.json'
   pull_request:
     paths:
+      - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - 'compatibility/paper-26.4-integrated-rc2.json'
+      - 'compatibility/paper-26.4-experimental-runtime.json'
+      - 'compatibility/paper-26.4-final-build53.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'compatibility/paper-26.4-final-build59.json'
+      - 'compatibility/paper-26.4-final-build61.json'
+      - 'compatibility/paper-26.4-final-build63.json'
+      - 'compatibility/paper-26.4-final-build64.json'
+      - 'compatibility/resource-pack-doctor-runtimes.json'
       - '.github/workflows/native-live-identity-monitor.yml'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
