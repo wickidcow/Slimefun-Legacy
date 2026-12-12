@@ -6,12 +6,18 @@ Use separate raw evidence for each workload lane and the positive control;
 the positive control must start with the same serialized historical stack.
 The served pack and crafted item/model pins must come from independent review,
 not from the receipt being checked.
+Use --evidence-dir on a stopped private copy to verify actual retained bytes.
 This does not launch a server, instrument it, or authorize a release.
 """
 import argparse
 import json
 import re
 from pathlib import Path
+
+try:
+    from .verify_v84_normal_play_files import verify_files
+except ImportError:
+    from verify_v84_normal_play_files import verify_files
 
 COUNTERS = ('repair_visits', 'repair_jobs', 'repair_queue_entries', 'backup_writes', 'journal_writes')
 PATHS = {'before', 'after_join', 'chest', 'backpack', 'hopper', 'cargo'}
@@ -130,10 +136,18 @@ def main():
     parser.add_argument('--served-pack', required=True, help='Independently verified served pack SHA-256')
     parser.add_argument('--item-id', required=True, help='Independently selected Slimefun item ID')
     parser.add_argument('--model', required=True, type=int, help='Effective canonical model for that item')
+    parser.add_argument('--evidence-dir', type=Path,
+                        help='Private directory with baseline.jar, candidate.jar, workload, served-pack.zip, '
+                             'baseline-evidence, candidate-evidence, positive-control-evidence, client-evidence')
     args = parser.parse_args()
-    print(json.dumps(verify(unique_json(args.receipt.read_text()), args.candidate, args.baseline, args.workload,
-                            args.served_pack, args.item_id, args.model),
-                     indent=2, sort_keys=True))
+    receipt = unique_json(args.receipt.read_text())
+    result = verify(receipt, args.candidate, args.baseline, args.workload,
+                    args.served_pack, args.item_id, args.model)
+    result['local_evidence_bytes_verified'] = args.evidence_dir is not None
+    if args.evidence_dir is not None:
+        result['local_evidence_files'] = verify_files(args.evidence_dir, receipt, args.candidate,
+                                                     args.baseline, args.workload, args.served_pack)
+    print(json.dumps(result, indent=2, sort_keys=True))
 
 
 if __name__ == '__main__':
