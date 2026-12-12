@@ -130,6 +130,12 @@ public final class NativeGeyserMappingProbe {
     }
 
     private void run(Path pack) throws Exception {
+        String hash = sha(pack);
+        int expected = switch (hash) {
+            case "8f3b7a894d9bc5fc8a0812a22572ae95ea788f7d20e8cd9d473fbee07921da12" -> 2601;
+            case "0dbd26a736320787b17c6687ac1dd304dea3b0b7f4eb7af0fe1cd5dfd9bc5458" -> 2607;
+            default -> throw new IllegalStateException("Unreviewed Geyser ZIP " + hash);
+        };
         try (var zip = new ZipFile(pack.toFile())) {
             for (var entry : Collections.list(zip.entries())) {
                 String file = entry.getName();
@@ -163,7 +169,8 @@ public final class NativeGeyserMappingProbe {
         System.out.println("legacy=" + legacy + " mismatches=" + lostLegacy);
         System.out.println("external=" + external + " mismatches=" + lostExternal);
         System.out.println("higher_ranked=" + shadows);
-        require(legacy == 2601 && external == 507, "Incomplete candidate");
+        require(sha(pack).equals(hash), "Candidate changed during verification");
+        require(legacy == expected && external == 507, "Incomplete candidate");
         require(shadows.isEmpty(), "Declared mappings do not all win at their own thresholds");
     }
 

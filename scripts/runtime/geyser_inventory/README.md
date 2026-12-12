@@ -9,6 +9,8 @@ javac -proc:none -cp geyser.jar NativeGeyserMappingProbe.java
 java -Xmx240m -cp geyser.jar:. NativeGeyserMappingProbe "$PACK"
 ```
 
+The probe pins each review ZIP by SHA-256. It expects 2,601 Slimefun definitions in the cube review (8f3b7a89) and 2,607 in the Infinity inventory review (0dbd26a7). Both require all 507 Valhalla definitions. Check future candidates separately before adding a new digest and count.
+
 The process fails if any declared item definition loses at its own threshold. It also fails if the item reader discards a row, changes the advertised icon or priority, or returns an unexpected numeric predicate. Check the printed ZIP digest and counts against the matching staging manifest. Run the pack verifier separately for archive contents, carrier coverage, asset identity and review status.
 
 ## Scope
