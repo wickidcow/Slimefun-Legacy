@@ -1581,6 +1581,118 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(original, encoded);
     }
 
+    private SlimefunItem infuserCow() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(cow, 2302106);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        var item = SlimefunItem.getById(cow);
+        item.setRecipeType(new RecipeType(
+                NamespacedKey.fromString("infinityexpansion2:mob_data_infuser"), new ItemStack(Material.LODESTONE)));
+        item.setRecipeOutput(card(generic, "cow", 2303000F));
+        return item;
+    }
+
+    @Test
+    void infuserCopiesVariantModelWithoutReidentifyingTheGenericRecipeOutput() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        var cow = infuserCow();
+        var source = card(generic, "cow", 2303000F);
+        var output = source.getItemMeta();
+        var component = output.getCustomModelDataComponent();
+        component.setFloats(List.of(2303000F, 42.5F));
+        component.setStrings(List.of("opaque"));
+        component.setFlags(List.of(true));
+        component.setColors(List.of(Color.RED));
+        output.setCustomModelDataComponent(component);
+        output.getPersistentDataContainer().set(NamespacedKey.fromString("addon:owner"), PersistentDataType.LONG, 91L);
+        source.setItemMeta(output);
+        cow.setRecipeOutput(source);
+
+        // MockBukkit drops modern model lanes when attaching to a plain stack. Inspect the detached
+        // metadata directly here and verify native stack clones on the full server.
+        var template = cow.getItem().getItemMeta();
+        var textures = Slimefun.getItemTextureService();
+        Assertions.assertTrue(textures.applyMobCardRecipeModel(cow.getId(), template, output));
+        var applied = output.getCustomModelDataComponent();
+        Assertions.assertEquals(List.of(2302106F, 42.5F), applied.getFloats());
+        Assertions.assertEquals(List.of("opaque"), applied.getStrings());
+        Assertions.assertEquals(List.of(true), applied.getFlags());
+        Assertions.assertEquals(List.of(Color.RED), applied.getColors());
+        Assertions.assertFalse(textures.applyMobCardRecipeModel(cow.getId(), template, output));
+
+        var actual = cow.getRecipeOutput();
+        Assertions.assertFalse(actual instanceof ModernMetaStack);
+        Assertions.assertEquals(16, actual.getAmount());
+        Assertions.assertEquals(source.getType(), actual.getType());
+        Assertions.assertEquals(
+                generic,
+                Slimefun.getItemDataService().getItemData(actual.clone()).orElseThrow());
+        Assertions.assertEquals(
+                source.getItemMeta().getPersistentDataContainer(),
+                actual.getItemMeta().getPersistentDataContainer());
+        Assertions.assertEquals(
+                List.of(2303000F, 42.5F),
+                source.getItemMeta().getCustomModelDataComponent().getFloats());
+        Assertions.assertEquals(
+                List.of(2302106F), template.getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void infuserLeavesCustomAndUnverifiedOutputsOnTheirOriginalClonePath() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        var cow = infuserCow();
+        var registry = Slimefun.getRegistry().getSlimefunItemIds();
+        var placeholder = registry.get(generic);
+        for (String key : List.of(generic, cow.getId())) {
+            var previous = mappings.getConfiguration().get(key);
+            for (Object custom : new Object[] {null, 0, 730002, previous.toString(), ((Integer) previous) + 0.5}) {
+                mappings.getConfiguration().set(key, custom);
+                Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+            }
+            mappings.getConfiguration().set(key, previous);
+        }
+        for (var definition : List.of(placeholder, cow)) {
+            setDefinitionState(definition, ItemState.DISABLED);
+            Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+            setDefinitionState(definition, ItemState.ENABLED);
+        }
+        registry.put(generic, cow);
+        Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+        registry.put(generic, placeholder);
+        registry.put(cow.getId(), placeholder);
+        Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+        registry.put(cow.getId(), cow);
+        var wrongType = card(generic, "cow", 2303000F);
+        var meta = wrongType.getItemMeta();
+        meta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.INTEGER, 1);
+        wrongType.setItemMeta(meta);
+        var artwork = card(generic, "cow", 2303000F);
+        meta = artwork.getItemMeta();
+        meta.setItemModel(NamespacedKey.fromString("addon:custom"));
+        artwork.setItemMeta(meta);
+        Assertions.assertTrue(artwork.getItemMeta().hasItemModel());
+        for (var source : List.of(
+                wrongType,
+                artwork,
+                card(generic, "cow", 99123F),
+                card(generic, null, 2303000F),
+                card(generic, "sheep", 2303000F),
+                card(generic, "Cow", 2303000F),
+                card("COW_DATA_CARD", "cow", 2303000F))) {
+            cow.setRecipeOutput(source);
+            Assertions.assertInstanceOf(
+                    ModernMetaStack.class,
+                    cow.getRecipeOutput(),
+                    () -> "Unexpected conversion of " + source.getItemMeta().getAsString());
+        }
+        cow.setRecipeOutput(card(generic, "cow", 2303000F));
+        cow.setRecipeType(RecipeType.NULL);
+        Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+    }
+
     @Test
     void numericRefreshUsesMobPdcNotGenericCardTexture() throws Exception {
         String generic = "IE_MOB_DATA_CARD";
@@ -2568,6 +2680,9 @@ class TestResourcePackModelExecutor {
                 return null;
             }
             ItemMeta copy = source.clone();
+            if (source.hasItemModel()) {
+                copy.setItemModel(source.getItemModel());
+            }
             if (source.hasCustomModelDataComponent()) {
                 CustomModelDataComponent original = source.getCustomModelDataComponent();
                 CustomModelDataComponent component = copy.getCustomModelDataComponent();

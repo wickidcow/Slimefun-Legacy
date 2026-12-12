@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services;
 
 import io.github.bakedlibs.dough.config.Config;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
@@ -25,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
@@ -32,11 +34,13 @@ import java.util.logging.Logger;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.apache.commons.lang.Validate;
+import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
+import org.bukkit.persistence.PersistentDataType;
 
 /**
  * This Service is responsible for applying custom model data to any {@link SlimefunItemStack}
@@ -49,6 +53,10 @@ import org.bukkit.inventory.meta.components.CustomModelDataComponent;
  *
  */
 public class CustomTextureService {
+
+    private static final String MOB_CARD = "IE_MOB_DATA_CARD";
+    private static final NamespacedKey MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
+    private Map<String, Integer> bundledCardModels = Map.of();
 
     private static final int SHARED_PAXEL_MODEL_DATA = 2201302;
     private static final String DEEPCORE_PAXEL_VISUAL_MIGRATION =
@@ -179,7 +187,11 @@ public class CustomTextureService {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
             FileConfiguration cfg = YamlConfiguration.loadConfiguration(reader);
 
+            Map<String, Integer> cardModels = new HashMap<>();
             for (String key : cfg.getKeys(false)) {
+                if ((key.equals(MOB_CARD) || key.startsWith(MOB_CARD + "_")) && cfg.isInt(key) && cfg.getInt(key) > 0) {
+                    cardModels.put(key, cfg.getInt(key));
+                }
                 if (!config.contains(key)) {
                     int model = seedBundledModels ? cfg.getInt(key) : 0;
                     config.setValue(key, model);
@@ -197,6 +209,7 @@ public class CustomTextureService {
             // migration can use /sf doctor item-models rollback-v52, which is explicit and reversible
             // through the server owner's normal config backup instead of silently changing item identity.
 
+            bundledCardModels = Map.copyOf(cardModels);
             defaultsLoaded = true;
         } catch (Exception e) {
             Logger logger = Slimefun.instance() == null
@@ -461,6 +474,55 @@ public class CustomTextureService {
         Validate.notNull(id, "Cannot get the ModelData for 'null'");
 
         return config.getInt(id);
+    }
+
+    /**
+     * Adjust only the detached result metadata of an enabled IE2 infuser recipe. The generic card
+     * remains the crafted identity. Both configured models must still be the exact bundled integers.
+     */
+    public boolean applyMobCardRecipeModel(
+            @Nonnull String variant, @Nonnull ItemMeta template, @Nonnull ItemMeta output) {
+        Integer genericModel = bundledCardModels.get(MOB_CARD);
+        Integer variantModel = bundledCardModels.get(variant);
+        if (genericModel == null
+                || variantModel == null
+                || variant.equals(MOB_CARD + "_EMPTY")
+                || !genericModel.equals(config.getConfiguration().get(MOB_CARD))
+                || !variantModel.equals(config.getConfiguration().get(variant))
+                || template.hasItemModel()
+                || output.hasItemModel()) {
+            return false;
+        }
+        SlimefunItem generic = SlimefunItem.getById(MOB_CARD);
+        if (generic == null || !MOB_CARD.equals(generic.getId()) || generic.getState() != ItemState.ENABLED) {
+            return false;
+        }
+        var data = output.getPersistentDataContainer();
+        if (!data.has(MOB_ID, PersistentDataType.STRING)) {
+            return false;
+        }
+        String mob = data.get(MOB_ID, PersistentDataType.STRING);
+        if (mob == null
+                || !mob.matches("[a-z0-9_]+")
+                || !variant.equals(MOB_CARD + "_" + mob.toUpperCase(Locale.ROOT))
+                || !matchesCard(template, variant, mob, variantModel)
+                || !matchesCard(output, MOB_CARD, mob, genericModel)) {
+            return false;
+        }
+        setTexture(output, variant);
+        return true;
+    }
+
+    private static boolean matchesCard(ItemMeta meta, String id, String mob, int model) {
+        var data = meta.getPersistentDataContainer();
+        var key = Slimefun.getItemDataService().getKey();
+        var floats = meta.getCustomModelDataComponent().getFloats();
+        return data.has(key, PersistentDataType.STRING)
+                && id.equals(data.get(key, PersistentDataType.STRING))
+                && data.has(MOB_ID, PersistentDataType.STRING)
+                && mob.equals(data.get(MOB_ID, PersistentDataType.STRING))
+                && !floats.isEmpty()
+                && Float.compare(floats.getFirst(), (float) model) == 0;
     }
 
     /** Snapshot for an explicit inventory sync. Never coerce fractional or string configuration values. */
