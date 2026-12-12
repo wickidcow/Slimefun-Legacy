@@ -122,7 +122,7 @@ class TestCustomTextureDefaults {
     }
 
     @Test
-    void partialLegacyMapRunsTheHistoricalCorrectionOnlyOnce() {
+    void partialMapKeepsEnabledDisabledAndCustomDeepcoreValues() {
         Config config = configuration();
         String three = "ADVENTURERS_DEEPCORE_PAXEL_3X3";
         String five = "ADVENTURERS_DEEPCORE_PAXEL_5X5";
@@ -131,13 +131,48 @@ class TestCustomTextureDefaults {
         config.setValue(five, 0);
         config.setValue(nine, 99123);
         var service = new CustomTextureService(config);
-        assertEquals(0, service.getModelData(three));
+        assertEquals(2201302, service.getModelData(three));
         assertEquals(0, service.getModelData(five));
         assertEquals(99123, service.getModelData(nine));
-        config.setValue(three, 2201302);
-        config.getConfiguration().set("STEEL_INGOT", null);
+        assertFalse(config.contains("_SLIMEFUN_LEGACY_MIGRATIONS"));
         config.save();
         assertEquals(2201302, new CustomTextureService(new Config(config.getFile())).getModelData(three));
+    }
+
+    @Test
+    void oneUnrelatedMissingMappingDoesNotInvalidateTheWholePack() throws Exception {
+        var bundled = bundledModels();
+        assertTrue(bundled.isInt("PIGLIN_ATTRACTOR"));
+        bundled.set("PIGLIN_ATTRACTOR", null);
+        var file = directory.resolve("item-models.yml").toFile();
+        bundled.save(file);
+        var config = new Config(file);
+        var service = new CustomTextureService(config);
+        config.save();
+        var restarted = new CustomTextureService(new Config(file));
+        assertEquals(0, restarted.getModelData("PIGLIN_ATTRACTOR"));
+        for (String id : bundled.getKeys(false)) {
+            assertEquals(bundled.getInt(id), service.getModelData(id), id);
+            assertEquals(bundled.getInt(id), restarted.getModelData(id), id);
+        }
+    }
+
+    @Test
+    void preserveExistingMigrationMarkersAndTheirTypes() {
+        String root = "_SLIMEFUN_LEGACY_MIGRATIONS";
+        String marker = root + ".DEEPCORE_PAXEL_VISUAL_SEPARATION";
+        for (Object value : List.of(true, false, "true", "external")) {
+            var config = configuration();
+            config.setValue(marker, value);
+            config.setValue(root + ".HOSTED_PACK_MODEL_MAP_2026_09", true);
+            var service = new CustomTextureService(config);
+            assertTrue(service.wasHostedPackModelMigrationApplied());
+            assertEquals(value, config.getConfiguration().get(marker));
+        }
+        var config = configuration();
+        config.setValue(root, "existing metadata");
+        new CustomTextureService(config);
+        assertEquals("existing metadata", config.getConfiguration().get(root));
     }
 
     @Test
