@@ -22,6 +22,25 @@ migration, after reopening the changed listing and after restoring the original.
 28 items to 4 and back to 28. A buying shop goes from 28 to 52 and back to 28. The counterparty is a
 detached inventory. The connected test below runs independently of this rollback test.
 
+### Partial write and recovery on clean restarts
+
+The isolated transaction test now uses six boots per shop direction. Once the original
+round trip passes, it deliberately changes the sale template and the 23 items in slot 0.
+The five items in slot 18 retain their old model. The test stops the server cleanly,
+opens it again, and checks that only slot 0 matches the updated listing. The SQL row,
+owner, price, settings, original backup and all 27 inventory slots must match the
+previously observed values for this specific intermediate state.
+
+The test restores the original template and slot 0 through Hikari. It leaves the other
+26 slots alone. The final boot repeats the transfer and rollback checks against the
+recovered shop. Both shop directions require the same checks. A missing or changed
+backup, an unexpected slot or an inconsistent template stops the test.
+
+Partial writes require a separate marker in the disposable transaction fixture.
+The commerce fixture and production servers have no access to this test procedure.
+A clean restart with a deliberately split listing does not simulate a power failure,
+a live trader or a concurrent edit. Doctor continues to defer managed stock.
+
 ### Connected commerce on cold copies
 
 The optional `--quickshop-commerce-only` fixture runs on Paper 26.3 build 273 with QuickShop-Hikari

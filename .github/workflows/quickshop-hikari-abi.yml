@@ -197,10 +197,15 @@ jobs:
               --arg side "$SIDE" --arg mode "$mode" --argjson boots "$boots" \
               '.result == "PASS" and .mode == $mode and .boots == $boots and .side == $side
                and .core_sha256 == $core and .server_sha256 == $server and .quickshop_sha256 == $shop
-               and (.phases | length) == 7' "$work/evidence.json"
+               and (if $mode == "quickshop-paired-round-trip" then
+                        (.phases | length) == 11 and .phases.partial.pair.matching_slots == [0]
+                        and .phases.mixed.slots == .phases.partial.slots
+                        and .phases.recovered.slots == .phases.prepare.slots
+                        and .phases.recovered.pair == .phases.prepare.pair
+                    else (.phases | length) == 7 end)' "$work/evidence.json"
           }
           run_shop_fixture quickshop-disposable-native --quickshop-numeric-only quickshop-numeric-deferral 3
-          run_shop_fixture quickshop-disposable-pair --quickshop-transaction-only quickshop-paired-round-trip 4
+          run_shop_fixture quickshop-disposable-pair --quickshop-transaction-only quickshop-paired-round-trip 6
           work="$RUNNER_TEMP/quickshop-disposable-commerce"
           python3 -B scripts/resource_pack_doctor_probe.py \
             --server-jar candidate/server.jar --core candidate/Slimefun-Legacy-doctor.jar \
