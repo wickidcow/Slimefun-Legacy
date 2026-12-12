@@ -129,10 +129,14 @@ final class NumericRefreshInventoryOwners {
         }
     }
 
+    static boolean isStoredInventory(String identity) {
+        return identity.startsWith(BLOCK) || identity.startsWith(UNIVERSAL);
+    }
+
     static boolean allowsInventory(Inventory inventory, String identity, ItemDoctorReport report) {
         try {
             if (inventory instanceof DoubleChestInventory) return report(Decision.UNRESOLVED, report);
-            boolean stored = identity.startsWith(BLOCK) || identity.startsWith(UNIVERSAL);
+            boolean stored = isStoredInventory(identity);
             // A BlockMenu can adopt a caller-supplied inventory. Its database identity proves
             // neither ownership of the backing tile nor permission to change shop stock.
             // Check the live region before obtaining a tile holder, including on every reread.

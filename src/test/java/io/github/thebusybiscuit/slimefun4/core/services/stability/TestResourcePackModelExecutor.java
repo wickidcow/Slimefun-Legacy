@@ -901,6 +901,56 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"numeric", "cleanup", "standalone"})
+    void earlierRepairCannotAuthorizeSavingARetiredMenu(String mode) {
+        boolean numeric = mode.equals("numeric");
+        mappings.setValue(ID, numeric ? 2200080 : 0);
+        registerTemplate(numeric);
+        var before = modeled(item(), numeric ? 2305060.0f : MODEL);
+        var live = new AtomicReference<ItemStack>(before);
+        var allowed = new AtomicBoolean(true);
+        var inventory = Mockito.mock(Inventory.class);
+        var location = new Location(null, 1, 2, 3);
+        var chest = Mockito.mock(org.bukkit.block.Chest.class);
+        Mockito.when(inventory.getLocation()).thenReturn(location);
+        Mockito.when(inventory.getHolder(false)).thenReturn(chest);
+        Mockito.when(inventory.getSize()).thenReturn(3);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> live.get());
+        Mockito.doAnswer(call -> {
+                    live.set(call.getArgument(1));
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        Mockito.when(inventory.getItem(1)).thenAnswer(call -> {
+            allowed.set(false);
+            return null;
+        });
+
+        var report = new ItemDoctorReport(true);
+        var identity = "BLOCK_INVENTORY:slice;1:2:3";
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var executor = numeric
+                ? new ResourcePackModelExecutor(true, (id, stack) -> {}, new ItemModelEnableExecutor(true, plan))
+                : new ResourcePackModelExecutor(true, (id, stack) -> {});
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report))
+                    .thenAnswer(call -> allowed.get());
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenAnswer(call -> allowed.get());
+            boolean save = mode.equals("standalone")
+                    ? ResourcePackModelExecutor.inspectStandaloneInventory(
+                            new ItemModelRepairExecutor(true), inventory, report, null, identity)
+                    : executor.inspectInventory(inventory, report, identity);
+            Mockito.verify(inventory).setItem(Mockito.eq(0), Mockito.any());
+            Mockito.verify(inventory).getItem(1);
+            Mockito.verify(inventory, Mockito.never()).getItem(2);
+            Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(before, live.get()));
+            Assertions.assertFalse(save, "A save would snapshot the entire retired inventory");
+        }
+    }
+
     @Test
     void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
         this.mappings.setValue(ID, 2200080);
