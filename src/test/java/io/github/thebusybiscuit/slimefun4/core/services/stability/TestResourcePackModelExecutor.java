@@ -144,6 +144,138 @@ class TestResourcePackModelExecutor {
                 "Repeated cleanup must not create another backup or mutate a clean item");
     }
 
+    private void clearCardTemplateModel(String id) {
+        ItemStack template = SlimefunItem.getById(id).getItem();
+        var meta = template.getItemMeta();
+        meta.setCustomModelDataComponent(null);
+        Assertions.assertTrue(template.setItemMeta(meta));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2302106, 2303000})
+    void cleanupRecognizesInfuserAndHistoricalCardModelsOnlyAfterRestart(int previous) throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(cow, 2302106);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        ItemStack input = card(generic, "cow", previous);
+        var original = input.clone();
+        var preview = new ResourcePackModelExecutor(false, (key, before) -> Assertions.fail("preview wrote"));
+        var scan = new ItemDoctorReport(false);
+        Assertions.assertFalse(preview.inspectItem(input, scan));
+        Assertions.assertEquals(1, scan.getItemModelCandidates());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, input));
+
+        AtomicInteger backups = new AtomicInteger();
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, before));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, input));
+            backups.incrementAndGet();
+        });
+        mappings.setValue(generic, 0);
+        mappings.setValue(cow, 0);
+        clearCardTemplateModel(generic);
+        var stale = new ItemDoctorReport(true);
+        Assertions.assertFalse(cleanup.inspectItem(input, stale));
+        Assertions.assertEquals(1, stale.getItemModelConflicts());
+        Assertions.assertEquals(0, backups.get());
+
+        clearCardTemplateModel(cow);
+        var report = new ItemDoctorReport(true);
+        Assertions.assertTrue(cleanup.inspectItem(input, report));
+        Assertions.assertEquals(1, report.getItemModelRepairs());
+        Assertions.assertEquals(16, input.getAmount());
+        Assertions.assertEquals(original.getType(), input.getType());
+        Assertions.assertEquals(
+                original.getItemMeta().getPersistentDataContainer(),
+                input.getItemMeta().getPersistentDataContainer());
+        Assertions.assertFalse(input.getItemMeta().hasCustomModelDataComponent());
+        Assertions.assertFalse(cleanup.inspectItem(input, report));
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertEquals(0, report.getFailures());
+    }
+
+    @Test
+    void cleanupPreservesOtherInfuserLanesAndRejectsAmbiguousOrCustomCards() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        mappings.setValue(generic, 0);
+        mappings.setValue(cow, 0);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        clearCardTemplateModel(generic);
+        clearCardTemplateModel(cow);
+        var input = card(generic, "cow", 2302106F);
+        var meta = input.getItemMeta();
+        var component = meta.getCustomModelDataComponent();
+        component.setFloats(List.of(2302106F, 42.5F));
+        component.setStrings(List.of("other"));
+        component.setFlags(List.of(true));
+        component.setColors(List.of(Color.RED));
+        meta.setCustomModelDataComponent(component);
+        input.setItemMeta(meta);
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {});
+        Assertions.assertTrue(cleanup.inspectItem(input, new ItemDoctorReport(true)));
+        var after = input.getItemMeta().getCustomModelDataComponent();
+        Assertions.assertEquals(List.of(42.5F), after.getFloats());
+        Assertions.assertEquals(List.of("other"), after.getStrings());
+        Assertions.assertEquals(List.of(true), after.getFlags());
+        Assertions.assertEquals(List.of(Color.RED), after.getColors());
+        Assertions.assertFalse(cleanup.inspectItem(input, new ItemDoctorReport(true)));
+
+        var ambiguous = card(generic, "cow", 2302106F);
+        component.setFloats(List.of(2302106F, 2303000F));
+        meta.setCustomModelDataComponent(component);
+        ambiguous.setItemMeta(meta);
+        var wrongType = card(generic, "cow", 2302106F);
+        var wrongMeta = wrongType.getItemMeta();
+        wrongMeta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.INTEGER, 1);
+        wrongType.setItemMeta(wrongMeta);
+        var display = card(generic, "cow", 2302106F);
+        var displayMeta = display.getItemMeta();
+        displayMeta
+                .getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, (byte) 1);
+        display.setItemMeta(displayMeta);
+        for (var item : List.of(
+                wrongType,
+                ambiguous,
+                display,
+                card(generic, null, 2302106F),
+                card(generic, "Cow", 2302106F),
+                card(generic, "cow", 2302126F),
+                card(generic, "cow", 99123F),
+                card(generic, "sheep", 2302106F))) {
+            assertCardCleanupRefused(item);
+        }
+        var correct = card(generic, "cow", 2302106F);
+        for (String id : List.of(generic, cow)) {
+            for (Object custom : new Object[] {null, "0", 0.5, 730002}) {
+                mappings.getConfiguration().set(id, custom);
+                assertCardCleanupRefused(correct);
+            }
+            mappings.setValue(id, 0);
+            var definition = SlimefunItem.getById(id);
+            setDefinitionState(definition, ItemState.DISABLED);
+            assertCardCleanupRefused(correct);
+            setDefinitionState(definition, ItemState.ENABLED);
+        }
+    }
+
+    private void assertCardCleanupRefused(ItemStack input) {
+        var before = input.clone();
+        for (boolean repair : List.of(false, true)) {
+            var executor = new ResourcePackModelExecutor(repair, (key, item) -> Assertions.fail("unexpected backup"));
+            var report = new ItemDoctorReport(repair);
+            Assertions.assertFalse(executor.inspectItem(input, report));
+            Assertions.assertEquals(0, report.getItemModelCandidates());
+            Assertions.assertEquals(0, report.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, input));
+        }
+    }
+
     @Test
     void backupFailureLeavesWholeStackAndRepairCountsUnchanged() {
         ItemStack item = TestResourcePackModelExecutor.modeled(this.item(), 2200080.0f);
@@ -1159,8 +1291,8 @@ class TestResourcePackModelExecutor {
         Assertions.assertFalse(current.matchesJournal(plan.fingerprint()));
         var sync = current.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
         for (String prior : List.of(previous, corrected)) {
-            Assertions.assertFalse(sync.matchesJournal(
-                    sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior)));
+            Assertions.assertFalse(
+                    sync.matchesJournal(sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior)));
         }
         var later = new NumericPackRefreshPlan(plan.targets(), plan.previous(), "1".repeat(64) + aliases);
         Assertions.assertFalse(later.matchesJournal(saved));
@@ -1289,9 +1421,13 @@ class TestResourcePackModelExecutor {
         this.registerTemplate(ID, modeled(this.item(), 730001F));
         setDefinitionState(SlimefunItem.getById(ID), ItemState.ENABLED);
         var preview = new ResourcePackModelExecutor(
-                false, (key, before) -> Assertions.fail("Preview created a backup"), new ItemModelEnableExecutor(false, plan));
+                false,
+                (key, before) -> Assertions.fail("Preview created a backup"),
+                new ItemModelEnableExecutor(false, plan));
         for (ItemStack stack : List.of(
-                new ModernMetaStack(this.item()), modeled(this.item(), 0F), modeled(this.item(), MODEL),
+                new ModernMetaStack(this.item()),
+                modeled(this.item(), 0F),
+                modeled(this.item(), MODEL),
                 modeled(this.item(), 2305060F))) {
             ItemStack original = stack.clone();
             var scan = new ItemDoctorReport(false);
@@ -1300,11 +1436,14 @@ class TestResourcePackModelExecutor {
             Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
 
             var backups = new AtomicInteger();
-            var repair = new ResourcePackModelExecutor(true, (key, before) -> {
-                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, before));
-                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
-                backups.incrementAndGet();
-            }, new ItemModelEnableExecutor(true, plan));
+            var repair = new ResourcePackModelExecutor(
+                    true,
+                    (key, before) -> {
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, before));
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
+                        backups.incrementAndGet();
+                    },
+                    new ItemModelEnableExecutor(true, plan));
             var report = new ItemDoctorReport(true);
             Assertions.assertTrue(repair.inspectItem(stack, report));
             Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(modeled(original, 730001F), stack));
@@ -1382,8 +1521,7 @@ class TestResourcePackModelExecutor {
     void configuredSyncUsesVerifiedMobVariantAndPreservesTheGenericCardIdentity() throws Exception {
         String generic = "IE_MOB_DATA_CARD";
         String cow = "IE_MOB_DATA_CARD_COW";
-        var bundled = new NumericPackRefreshPlan(
-                Map.of(generic, 2303000, cow, 2302106), Map.of(cow, 2305210), "test");
+        var bundled = new NumericPackRefreshPlan(Map.of(generic, 2303000, cow, 2302106), Map.of(cow, 2305210), "test");
         var plan = bundled.forConfiguredModels(Map.of(generic, 2303000, cow, 730002));
         this.mappings.setValue(generic, 2303000);
         this.mappings.setValue(cow, 730002);
@@ -1403,6 +1541,96 @@ class TestResourcePackModelExecutor {
         Assertions.assertTrue(repair.inspectItem(stack, new ItemDoctorReport(true)));
         Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(card(generic, "cow", 730002F), stack));
         assertConfiguredSyncRefused(plan, card(cow, "sheep", 2305210F));
+    }
+
+    @Test
+    void mappingOperationsNeverCoerceMissingInvalidOrNegativeValues() throws IOException {
+        var textures = Slimefun.getItemTextureService();
+        var targets = Map.of(ID, 2200080);
+        var aliases = Map.of(ID, 2305060);
+        for (Object value : new Object[] {null, false, "0", "2200080", 0.5, 2200080.25, 2305060.75, -1, 4294967296L}) {
+            mappings.getConfiguration().set(ID, value);
+            Path backup = Files.createTempDirectory(directory, "exact");
+            Assertions.assertEquals(0, textures.getHostedPackRemovalCandidateCount());
+            Assertions.assertEquals(0, textures.getHostedPackEnabledMappingCount());
+            Assertions.assertEquals(0, textures.getHostedPackEnableCandidateCount());
+            Assertions.assertEquals(0, textures.enableHostedPackMappings());
+            Assertions.assertEquals(0, textures.removeHostedPackMappings());
+            Assertions.assertEquals(0, textures.removeHostedPackMappingsChecked(backup));
+            Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(backup, targets, aliases));
+            Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(backup, targets, Map.of()));
+            Assertions.assertEquals(value, mappings.getConfiguration().get(ID));
+
+            var old = modeled(item(), MODEL);
+            var original = old.clone();
+            Assertions.assertFalse(new ItemModelRepairExecutor(true).inspectItem(old, new ItemDoctorReport(true)));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, old));
+            var bare = new ModernMetaStack(item());
+            Assertions.assertFalse(new ItemModelEnableExecutor(true).inspectItem(bare, new ItemDoctorReport(true)));
+            Assertions.assertFalse(bare.getItemMeta().hasCustomModelDataComponent());
+        }
+    }
+
+    @Test
+    void refreshRetryRequiresOriginalAndCurrentMappingToBeTheSameInteger() throws IOException {
+        var textures = Slimefun.getItemTextureService();
+        var targets = Map.of(ID, 2200080);
+        var previous = Map.of(ID, 2305060);
+        mappings.setValue(ID, 2305060.5);
+        Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(directory, targets, previous));
+        mappings.setValue(ID, 2305060);
+        Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(directory, targets, previous));
+        Assertions.assertEquals(2305060, mappings.getInt(ID));
+        var prior = YamlConfiguration.loadConfiguration(
+                directory.resolve("item-models-before-refresh.yml").toFile());
+        Assertions.assertEquals(2305060.5, prior.get(ID));
+        mappings.setValue(ID, 2200080.25);
+        registerTemplate(true);
+        var executor = new ItemModelEnableExecutor(true, new NumericPackRefreshPlan(targets, previous, "test"));
+        var legacy = modeled(item(), 2305060F);
+        var before = legacy.clone();
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(legacy, report));
+        Assertions.assertEquals(1, report.getItemModelConflicts());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, legacy));
+    }
+
+    @Test
+    void explicitEnableAndRemovalUseTheSameMobWithoutTouchingOtherArtwork() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        clearCardTemplateModel(generic);
+        clearCardTemplateModel(cow);
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(cow, 2302106);
+        var enable = new ItemModelEnableExecutor(true);
+        var input = card(generic, "cow", 2302106F);
+        var original = input.clone();
+        var blank = input.getItemMeta();
+        blank.setCustomModelDataComponent(null);
+        input.setItemMeta(blank);
+        var stripped = input.clone();
+        Assertions.assertTrue(enable.inspectItem(input, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, input));
+        Assertions.assertFalse(enable.inspectItem(input, new ItemDoctorReport(true)));
+        mappings.setValue(generic, 0);
+        mappings.setValue(cow, 0);
+        Assertions.assertTrue(new ItemModelRepairExecutor(true).inspectItem(input, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(stripped, input));
+
+        var artwork = original.getItemMeta();
+        artwork.setItemModel(NamespacedKey.fromString("addon:custom"));
+        original.setItemMeta(artwork);
+        assertCardCleanupRefused(original);
+        input.setItemMeta(artwork);
+        var custom = input.getItemMeta();
+        custom.setCustomModelDataComponent(null);
+        input.setItemMeta(custom);
+        Assertions.assertFalse(enable.inspectItem(input, new ItemDoctorReport(true)));
+        Assertions.assertTrue(input.getItemMeta().hasItemModel());
+        Assertions.assertFalse(input.getItemMeta().hasCustomModelDataComponent());
     }
 
     @Test

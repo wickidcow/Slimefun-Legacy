@@ -11,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.logging.Level;
@@ -43,7 +42,6 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     static final NamespacedKey IE2_STORAGE_DISPLAY = new NamespacedKey("infinityexpansion2", "display_item");
     static final NamespacedKey FLUFFY_STORAGE_DISPLAY = new NamespacedKey("fluffymachines", "fluffykey");
     static final NamespacedKey IE2_MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
-    private static final String MOB_CARD = "IE_MOB_DATA_CARD";
     private static final NamespacedKey[] DANK_PRIVATE_KEYS = {
         new NamespacedKey("danktech2", "dank_instance"), new NamespacedKey("danktech2", "trash_instance")
     };
@@ -158,6 +156,19 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         return null;
     }
 
+    private boolean allowsMapping(String id) {
+        var textures = Slimefun.getItemTextureService();
+        int configured = textures.getModelData(id);
+        if (!textures.hasExactModelData(id, configured)) {
+            return false;
+        }
+        if (refresh != null) {
+            return refresh.allowsConfig(id, configured, repair);
+        }
+        int bundled = bundledModels.getOrDefault(id, 0);
+        return bundled > 0 && (configured == 0 || configured == bundled);
+    }
+
     private boolean inspectCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
         SlimefunItem definition = SlimefunItem.getById(slimefunId);
         String guide = refresh != null && "SLIMEFUN_GUIDE".equals(slimefunId) ? guideMode(item) : null;
@@ -167,7 +178,9 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
         // Verify the saved ID before a generic IE2 card is resolved to its mob.
         // The generic registration is a placeholder. Only the variant owns the material.
-        if (refresh != null && refresh.configuredOnly() && definition != null
+        if (refresh != null
+                && refresh.configuredOnly()
+                && definition != null
                 && (definition.getState() != ItemState.ENABLED || !slimefunId.equals(definition.getId()))) {
             report.itemModelConflictFound(slimefunId);
             return false;
@@ -175,41 +188,14 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
         String modelId = slimefunId;
         boolean genericCard = false;
-        if (refresh != null
-                && (MOB_CARD.equals(slimefunId)
-                        || (slimefunId.startsWith(MOB_CARD + "_") && !slimefunId.equals(MOB_CARD + "_EMPTY")))) {
-            String mob = item.getItemMeta().getPersistentDataContainer().get(IE2_MOB_ID, PersistentDataType.STRING);
-            // Built-in IE2 keys are lower-case snake_case. Refuse unknown custom
-            // naming rules rather than infer an identity from a texture or lore.
-            if (mob == null || !mob.matches("[a-z0-9_]+")) {
+        if (MobCardModels.isCard(slimefunId)) {
+            var variant = MobCardModels.resolve(item, slimefunId);
+            genericCard = MobCardModels.GENERIC.equals(slimefunId);
+            if (variant == null || (genericCard && !allowsMapping(slimefunId))) {
                 report.itemModelConflictFound(slimefunId);
                 return false;
             }
-            String variantId = MOB_CARD + "_" + mob.toUpperCase(Locale.ROOT);
-            if (!MOB_CARD.equals(slimefunId) && !variantId.equals(slimefunId)) {
-                report.itemModelConflictFound(slimefunId);
-                return false;
-            }
-            var variant = SlimefunItem.getById(variantId);
-            if (variant == null
-                    || !variantId.equals(variant.getId())
-                    || variant.getState() != ItemState.ENABLED
-                    || variant.getItem().getType() != item.getType()
-                    || !mob.equals(variant.getItem()
-                            .getItemMeta()
-                            .getPersistentDataContainer()
-                            .get(IE2_MOB_ID, PersistentDataType.STRING))) {
-                report.itemModelConflictFound(slimefunId);
-                return false;
-            }
-            genericCard = MOB_CARD.equals(slimefunId);
-            if (genericCard
-                    && !refresh.allowsConfig(
-                            MOB_CARD, Slimefun.getItemTextureService().getModelData(MOB_CARD), repair)) {
-                report.itemModelConflictFound(slimefunId);
-                return false;
-            }
-            modelId = variantId;
+            modelId = variant.getId();
             definition = variant;
         }
 
@@ -218,12 +204,11 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             return false;
         }
 
-        int configuredModel = Slimefun.getItemTextureService().getModelData(modelId);
+        if (!allowsMapping(modelId)) {
+            report.itemModelConflictFound(slimefunId);
+            return false;
+        }
         if (refresh != null) {
-            if (!refresh.allowsConfig(modelId, configuredModel, repair)) {
-                report.itemModelConflictFound(slimefunId);
-                return false;
-            }
             ItemStack template = definition == null ? guideTemplate(guide) : definition.getItem();
             if (template == null
                     || template.getType() != item.getType()
@@ -231,8 +216,6 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                 report.itemModelConflictFound(slimefunId);
                 return false;
             }
-        } else if (configuredModel != 0 && configuredModel != bundledModel) {
-            return false;
         }
 
         ItemMeta currentMeta = item.getItemMeta();
@@ -243,11 +226,13 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             if (Float.compare(floats.get(0), (float) bundledModel) != 0) {
                 // Older crafted cards can carry the official generic icon even
                 // though their mob PDC identifies a registered per-mob template.
-                int genericModel = bundledModels.getOrDefault(MOB_CARD, 0);
+                int genericModel = bundledModels.getOrDefault(MobCardModels.GENERIC, 0);
                 float first = floats.get(0);
-                boolean knownGeneric = genericCard
+                boolean knownGeneric = refresh != null
+                        && genericCard
                         && genericModel > 0
-                        && (Float.compare(first, (float) genericModel) == 0 || refresh.replaceable(MOB_CARD, first));
+                        && (Float.compare(first, (float) genericModel) == 0
+                                || refresh.replaceable(MobCardModels.GENERIC, first));
                 if (refresh == null || (!refresh.replaceable(modelId, first) && !knownGeneric)) {
                     report.itemModelConflictFound(slimefunId);
                     if (refresh != null) report.numericConflictPreserved();

@@ -112,10 +112,7 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
         if (bundledModel == 0) {
             return false;
         }
-        if (Slimefun.getItemTextureService().getModelData(slimefunId) != 0
-                && (!this.previewMappingRemoval
-                        || this.repair
-                        || Slimefun.getItemTextureService().getModelData(slimefunId) != bundledModel)) {
+        if (!canRemoveMapping(slimefunId, bundledModel)) {
             return false;
         }
         if (this.repair && this.requireFreshTemplates && this.templateHasBundledModel(slimefunId, bundledModel)) {
@@ -123,12 +120,20 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
             return false;
         }
         ItemMeta currentMeta = item.getItemMeta();
-        if (!currentMeta.hasCustomModelDataComponent()) {
+        if (currentMeta == null || !currentMeta.hasCustomModelDataComponent()) {
             return false;
         }
         CustomModelDataComponent component = currentMeta.getCustomModelDataComponent();
         List<Float> floats = new ArrayList<>(component.getFloats());
-        if (floats.isEmpty() || Float.compare(floats.get(0), (float) bundledModel) != 0) {
+        if (floats.isEmpty()) {
+            return false;
+        }
+        if (MobCardModels.isCard(slimefunId)) {
+            if (!matchesCraftedCard(item, slimefunId, floats, bundledModel)) {
+                report.itemModelConflictFound(slimefunId);
+                return false;
+            }
+        } else if (Float.compare(floats.get(0), (float) bundledModel) != 0) {
             return false;
         }
         report.itemModelCandidateFound(slimefunId);
@@ -147,7 +152,10 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
                 component.setFloats(floats);
                 currentMeta.setCustomModelDataComponent(component);
             }
-            item.setItemMeta(currentMeta);
+            if (!item.setItemMeta(currentMeta)
+                    || !ResourcePackModelExecutor.sameNumericMeta(currentMeta, item.getItemMeta(), 0)) {
+                throw new IllegalStateException("The server did not retain the requested model cleanup");
+            }
             Optional<String> resultingId = Slimefun.getItemDataService().getItemData(item);
             if (guideMode != null
                     ? !guideMode.equals(this.guideMode(item))
@@ -177,6 +185,41 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
                             exception);
             return false;
         }
+    }
+
+    // Infuser results keep the generic ID but may carry either its historical model or the mob's
+    // bundled model. Never infer the mob from a number, display text or the generic placeholder.
+    private boolean matchesCraftedCard(ItemStack item, String id, List<Float> floats, int storedModel) {
+        var variant = MobCardModels.resolve(item, id);
+        if (variant == null) {
+            return false;
+        }
+        int model = bundledModels.getOrDefault(variant.getId(), 0);
+        if (model <= 0
+                || !canRemoveMapping(variant.getId(), model)
+                || !matchesCardModel(floats.getFirst(), storedModel, model)) {
+            return false;
+        }
+        // A second recognized number would become the first and get stripped on the next pass.
+        if (floats.size() > 1 && matchesCardModel(floats.get(1), storedModel, model)) {
+            return false;
+        }
+        return !repair
+                || variant.getItem()
+                        .getItemMeta()
+                        .getCustomModelDataComponent()
+                        .getFloats()
+                        .isEmpty();
+    }
+
+    private static boolean matchesCardModel(float current, int generic, int variant) {
+        return Float.compare(current, (float) generic) == 0 || Float.compare(current, (float) variant) == 0;
+    }
+
+    private boolean canRemoveMapping(String id, int bundled) {
+        var textures = Slimefun.getItemTextureService();
+        return textures.hasExactModelData(id, 0)
+                || (previewMappingRemoval && !repair && textures.hasExactModelData(id, bundled));
     }
 
     private static Map<String, Integer> loadBundledModels() {
@@ -229,7 +272,7 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
 
     private boolean hasBundledModel(ItemStack item, int bundledModel) {
         ItemMeta meta = item.getItemMeta();
-        if (!meta.hasCustomModelDataComponent()) {
+        if (meta == null || !meta.hasCustomModelDataComponent()) {
             return false;
         }
         List<Float> floats = meta.getCustomModelDataComponent().getFloats();
