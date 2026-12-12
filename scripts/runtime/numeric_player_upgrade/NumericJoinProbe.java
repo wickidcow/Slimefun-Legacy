@@ -61,6 +61,8 @@ public final class NumericJoinProbe extends JavaPlugin implements Listener {
     public void join(PlayerJoinEvent event) {
         var p = event.getPlayer();
         require(phase != null && NAMES.contains(p.getName()) && !p.isOp(), "Unexpected player");
+        require(p.getWorld().getDifficulty() == org.bukkit.Difficulty.PEACEFUL, "Hostile mobs can invalidate the probe");
+        require(!p.isDead(), "Probe player died");
         int now = Bukkit.getCurrentTick();
         if (joined.isEmpty()) firstTick = now;
         require(joined.putIfAbsent(p.getName(), now) == null, "Duplicate join");
