@@ -473,7 +473,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     report,
                     identity + ":" + slot);
         }
-        return changed;
+        // A persisted menu save snapshots more than the filter slots. A retired filter
+        // cannot authorize that snapshot even after an earlier verified replacement.
+        return changed && visit.getAsBoolean();
     }
 
     @Override
@@ -575,7 +577,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport staged = null;
         ItemStack original = null;
         ItemStack candidate = null;
-        boolean attempted = false;
+        boolean writing = false;
         boolean applied = false;
         try {
             if (!owner.getAsBoolean()) return false;
@@ -585,6 +587,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             original = live.clone();
             candidate = original.clone();
             if (!visit.inspect(candidate, staged, identity)) return false;
+            ItemStack replacement = candidate.clone();
             if (original.getType() != candidate.getType()
                     || original.getAmount() != candidate.getAmount()
                     || sameNumericSlot(original, candidate)
@@ -593,15 +596,18 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     || !owner.getAsBoolean()) {
                 throw new IOException("Owned item changed before numeric metadata publication");
             }
-            attempted = true;
-            write.accept(candidate.clone());
+            writing = true;
+            write.accept(replacement);
+            writing = false;
             if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
                 throw new IOException("Owned item rejected the prepared numeric metadata");
             }
             applied = true;
         } catch (IOException | RuntimeException | LinkageError failure) {
             try {
-                if (attempted
+                // Only an interrupted setter can need compensation. After it returns, lost ownership
+                // or a failed readback ends this visit. A later matching stack may belong to someone else.
+                if (writing
                         && owner.getAsBoolean()
                         && sameNumericSlot(candidate, read.get())
                         && owner.getAsBoolean()) {
