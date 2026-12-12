@@ -22,8 +22,10 @@ import zipfile
 
 if __package__:
     from .compile_addon_paper_26_3 import MAVEN_INSTALL_GOAL, stream_maven_command
+    from .maven_jacoco_seed import verify_jacoco_run
 else:
     from compile_addon_paper_26_3 import MAVEN_INSTALL_GOAL, stream_maven_command
+    from maven_jacoco_seed import verify_jacoco_run
 
 PLUGIN = "org/apache/maven/plugins/maven-install-plugin/3.1.4/maven-install-plugin-3.1.4"
 RESOURCES_PLUGIN = "org/apache/maven/plugins/maven-resources-plugin/3.5.0/maven-resources-plugin-3.5.0"
@@ -33,6 +35,8 @@ COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:compile"
 TEST_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.16.0:testCompile"
 ADDON_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.15.0/maven-compiler-plugin-3.15.0"
 ADDON_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile"
+ALCHIMIA_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.14.1/maven-compiler-plugin-3.14.1"
+ALCHIMIA_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.14.1:compile"
 JAR_PLUGIN = "org/apache/maven/plugins/maven-jar-plugin/3.5.1/maven-jar-plugin-3.5.1"
 JAR_GOAL = "org.apache.maven.plugins:maven-jar-plugin:3.5.1:jar"
 ANTRUN_PLUGIN = "org/apache/maven/plugins/maven-antrun-plugin/3.1.0/maven-antrun-plugin-3.1.0"
@@ -44,11 +48,17 @@ ENFORCER_GOAL = "org.apache.maven.plugins:maven-enforcer-plugin:3.6.2:enforce"
 ENFORCER_REJECTION = "SFL Enforcer rejected invalid seed proof"
 SHADE_PLUGIN = "org/apache/maven/plugins/maven-shade-plugin/3.6.2/maven-shade-plugin-3.6.2"
 SHADE_GOAL = "org.apache.maven.plugins:maven-shade-plugin:3.6.2:shade"
+JACOCO_PLUGIN = "org/jacoco/jacoco-maven-plugin/0.8.13/jacoco-maven-plugin-0.8.13"
+JACOCO_AGENT_GOAL = "org.jacoco:jacoco-maven-plugin:0.8.13:prepare-agent"
+JACOCO_REPORT_GOAL = "org.jacoco:jacoco-maven-plugin:0.8.13:report"
 TEST_DEPENDENCY = "junit:junit:4.13.2"
 TEST_ARTIFACT = "junit/junit/4.13.2/junit-4.13.2"
 MAX_FILES = 4096
 MAX_BYTES = 256 * 1024 * 1024
 CENTRAL = "https://repo.maven.apache.org/maven2/"
+# Maven 3.10.2 bundles Resolver 2.0.26. Its nid_hurl key is the repository
+# id plus the SHA-1 of the repository URL, excluding the trailing slash here.
+CENTRAL_RESOLVER_KEY = "central-" + hashlib.sha1(CENTRAL.rstrip("/").encode("ascii"), usedforsecurity=False).hexdigest()
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 
 
@@ -106,6 +116,8 @@ def inventory(repo):
             "Pinned Maven compiler plugin not in seed")
     require(ADDON_COMPILER_PLUGIN + ".jar" in entries and ADDON_COMPILER_PLUGIN + ".pom" in entries,
             "Pinned Maven addon compiler plugin not in seed")
+    require(ALCHIMIA_COMPILER_PLUGIN + ".jar" in entries and ALCHIMIA_COMPILER_PLUGIN + ".pom" in entries,
+            "Pinned Maven AlchimiaVitae compiler plugin not in seed")
     require(JAR_PLUGIN + ".jar" in entries and JAR_PLUGIN + ".pom" in entries,
             "Pinned Maven JAR plugin not in seed")
     require(ANTRUN_PLUGIN + ".jar" in entries and ANTRUN_PLUGIN + ".pom" in entries,
@@ -116,9 +128,17 @@ def inventory(repo):
             "Pinned Maven Enforcer plugin not in seed")
     require(SHADE_PLUGIN + ".jar" in entries and SHADE_PLUGIN + ".pom" in entries,
             "Pinned Maven Shade plugin not in seed")
+    require(JACOCO_PLUGIN + ".jar" in entries and JACOCO_PLUGIN + ".pom" in entries,
+            "Pinned Maven JaCoCo plugin not in seed")
     require(TEST_ARTIFACT + ".jar" in entries and TEST_ARTIFACT + ".pom" in entries,
             "Pinned JUnit test dependency not in seed")
     return entries
+
+
+def validate_central_member(path, rel):
+    require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", part) and part not in (".", "..")
+                for part in rel.parts), "Unsafe Central dependency coordinate")
+    require(path.stat().st_size <= MAX_MEMBER_BYTES, "Central member exceeds bound")
 
 
 def verify_central_bytes(path, rel):
@@ -130,9 +150,7 @@ def verify_central_bytes(path, rel):
     reject redirects, and compare its bytes before creating a seed marker.
     """
     relative = rel.as_posix()
-    require(all(re.fullmatch(r"[A-Za-z0-9_.+-]+", part) and part not in (".", "..")
-                for part in rel.parts), "Unsafe Central dependency coordinate")
-    require(path.stat().st_size <= MAX_MEMBER_BYTES, "Central member exceeds bound")
+    validate_central_member(path, rel)
     url = CENTRAL + relative
     request = urllib.request.Request(url, headers={"User-Agent": "Slimefun-Legacy-CI"})
     for attempt in range(3):
@@ -150,6 +168,22 @@ def verify_central_bytes(path, rel):
     print("Independently verified Central bytes for " + relative, flush=True)
 
 
+def has_url_keyed_central_origin(path, rel, lines):
+    """Recognize only the exact Central URL marker in the isolated strict-checksum Maven build."""
+    prefix = path.name + ">"
+    if [line for line in lines if line.startswith(prefix)] != [prefix + CENTRAL_RESOLVER_KEY + "="]:
+        return False
+    # Require Maven's corresponding checksum too. SHA-1 is the resolver's
+    # format here. The published inventory still uses SHA-256 for every file.
+    checksum = path.with_name(path.name + ".sha1")
+    require(not checksum.is_symlink(), "Symlink Maven checksum")
+    if not checksum.is_file() or checksum.stat().st_size != 40:
+        return False
+    validate_central_member(path, rel)
+    actual = hashlib.sha1(path.read_bytes(), usedforsecurity=False).hexdigest()
+    return checksum.read_bytes() == actual.encode("ascii")
+
+
 def build_seed(raw_repo, seed_repo):
     """Copy only regular jar/pom files with exact Central origin evidence."""
     for path in files_in(raw_repo):
@@ -162,9 +196,10 @@ def build_seed(raw_repo, seed_repo):
         marker = path.parent / "_remote.repositories"
         require(not marker.is_symlink(), "Symlink origin marker")
         lines = marker.read_text(encoding="utf-8").splitlines() if marker.is_file() else []
-        if path.name + ">central=" not in lines:
-            # A missing or differently formatted tracker is not proof of origin.
-            # The independently fetched exact Central bytes must match.
+        origins = [line for line in lines if line.startswith(path.name + ">")]
+        if origins != [path.name + ">central="] and not has_url_keyed_central_origin(path, rel, origins):
+            # Absent or unrecognized provenance still requires an independent
+            # byte-for-byte comparison with the exact HTTPS Central coordinate.
             verify_central_bytes(path, rel)
         target = seed_repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -270,6 +305,32 @@ def verify_shade_run(work, repo):
                         "Maven Shade dependency class is invalid")
 
 
+def prove_addon_compilers(install_command, output):
+    """Compile in a new project per pin and phase so no earlier output can satisfy the proof."""
+    base = install_command[:install_command.index(MAVEN_INSTALL_GOAL)]
+    pom_index = base.index("-f") + 1
+    pom = Path(base[pom_index])
+    offline = "-o" in base
+    phase = "offline" if offline else "bootstrap"
+    # HotbarPets and AlchimiaVitae pin different compilers from Maven 3.10.2.
+    for name, goal in (("addon-compiler", ADDON_COMPILER_GOAL),
+                       ("alchimia-compiler", ALCHIMIA_COMPILER_GOAL)):
+        project = pom.parent / f"{name}-{phase}"
+        project.mkdir()
+        shutil.copyfile(pom, project / "pom.xml")
+        source = project / "src/main/java/AddonBootstrap.java"
+        source.parent.mkdir(parents=True)
+        source.write_text("final class AddonBootstrap {}\n", encoding="utf-8")
+        command = base + ["-Dmaven.compiler.release=21", goal]
+        command[pom_index] = str(project / "pom.xml")
+        options = {"max_attempts": 1} if offline else {}
+        with (output / f"{name}-{phase}.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(command, cwd=project, env=dict(os.environ), log=log, **options)
+        compiled = project / "target/classes/AddonBootstrap.class"
+        require(code == 0 and compiled.is_file() and compiled.read_bytes()[:8] == b"\xca\xfe\xba\xbe\x00\x00\x00\x41",
+                f"Maven {goal} failed to produce Java 21 bytecode during {phase}")
+
+
 def prime(output):
     output.mkdir(parents=True, exist_ok=False)
     repo = output / "repository"
@@ -324,24 +385,7 @@ def prime(output):
             code = stream_maven_command(compiler_command, cwd=work, env=dict(os.environ), log=log)
         require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
                 "Pinned Maven compiler plugin bootstrap failed")
-        # HotbarPets pins 3.15.0 and failed on that exact POM despite the 3.16.0
-        # seed. Use a separate project so neither compiler can reuse the other's output.
-        addon_work = work / "addon-compiler"
-        addon_work.mkdir()
-        addon_pom = addon_work / "pom.xml"
-        addon_pom.write_text(pom.read_text(encoding="utf-8"), encoding="utf-8")
-        addon_java = addon_work / "src/main/java/AddonBootstrap.java"
-        addon_java.parent.mkdir(parents=True)
-        addon_java.write_text("final class AddonBootstrap {}\n", encoding="utf-8")
-        addon_compiled = addon_work / "target/classes/AddonBootstrap.class"
-        addon_compiler_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
-            "-Dmaven.compiler.release=21", ADDON_COMPILER_GOAL]
-        addon_compiler_command[addon_compiler_command.index("-f") + 1] = str(addon_pom)
-        with (output / "addon-compiler-bootstrap.log").open("w+", encoding="utf-8") as log:
-            code = stream_maven_command(addon_compiler_command, cwd=addon_work, env=dict(os.environ), log=log)
-        require(code == 0 and addon_compiled.is_file()
-                and addon_compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
-                "Pinned Maven addon compiler plugin bootstrap failed")
+        prove_addon_compilers(command, output)
         # LiteXpansion's Maven 3.10.2 lifecycle requested JAR 3.5.1 and hit
         # Central 429. Package and inspect real class/resource bytes.
         jar_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [JAR_GOAL]
@@ -438,6 +482,34 @@ def prime(output):
             code = stream_maven_command(shade_command, cwd=shade_work, env=dict(os.environ), log=log)
         require(code == 0, "Pinned Maven Shade plugin bootstrap failed")
         verify_shade_run(shade_work, local)
+        # SlimefunAdvancements 1.0.8 failed resolving JaCoCo 0.8.13.
+        # Exercise an actual forked test with the agent, then generate a report.
+        jacoco_work = work / "jacoco"
+        jacoco_work.mkdir()
+        jacoco_pom = jacoco_work / "pom.xml"
+        jacoco_pom.write_text(original_pom.replace("</project>",
+            test_dependency + "</project>"), encoding="utf-8")
+        jacoco_java = jacoco_work / "src/main/java/Bootstrap.java"
+        jacoco_java.parent.mkdir(parents=True)
+        jacoco_java.write_text(
+            "final class Bootstrap { static int value() { return 42; } }\n",
+            encoding="utf-8")
+        jacoco_test = jacoco_work / "src/test/java/SurefireBootstrapTest.java"
+        jacoco_test.parent.mkdir(parents=True)
+        source = test_java.read_text(encoding="utf-8")
+        anchor = '        Assert.assertTrue('
+        require(source.count(anchor) == 1, "Unexpected JaCoCo test fixture")
+        jacoco_test.write_text(source.replace(anchor,
+            '        Assert.assertEquals(42, Bootstrap.value());\n' + anchor), encoding="utf-8")
+        jacoco_command = command[:command.index(MAVEN_INSTALL_GOAL)] + [
+            "-Dmaven.compiler.release=21", "-DfailIfNoTests=true",
+            COMPILER_GOAL, TEST_COMPILER_GOAL, JACOCO_AGENT_GOAL, SUREFIRE_GOAL, JACOCO_REPORT_GOAL]
+        jacoco_command[jacoco_command.index("-f") + 1] = str(jacoco_pom)
+        with (output / "jacoco-bootstrap.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(jacoco_command, cwd=jacoco_work, env=dict(os.environ), log=log)
+        require(code == 0, "Pinned Maven JaCoCo plugin bootstrap failed")
+        verify_surefire_run(jacoco_work)
+        verify_jacoco_run(jacoco_work)
         entries = build_seed(local, repo)
         # A second isolated install in offline mode proves the seed actually
         # contains the full plugin dependency closure, not just its main JAR.
@@ -469,17 +541,7 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0 and compiled.is_file() and compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
                 "Maven compiler plugin seed does not work offline")
-        shutil.rmtree(addon_work / "target")
-        offline_addon_compiler = [part if not part.startswith("-Dmaven.repo.local=")
-                                  else "-Dmaven.repo.local=" + str(validation)
-                                  for part in addon_compiler_command]
-        offline_addon_compiler.insert(1, "-o")
-        with (output / "addon-compiler-offline.log").open("w+", encoding="utf-8") as log:
-            code = stream_maven_command(offline_addon_compiler, cwd=addon_work, env=dict(os.environ),
-                                        log=log, max_attempts=1)
-        require(code == 0 and addon_compiled.is_file()
-                and addon_compiled.read_bytes()[:4] == b"\xca\xfe\xba\xbe",
-                "Maven addon compiler plugin seed does not work offline")
+        prove_addon_compilers(offline, output)
         require(not (work / "target/bootstrap-1.jar").exists(), "Stale synthetic Maven JAR")
         offline_jar = [part if not part.startswith("-Dmaven.repo.local=")
                        else "-Dmaven.repo.local=" + str(validation) for part in jar_command]
@@ -525,12 +587,25 @@ def prime(output):
                                         log=log, max_attempts=1)
         require(code == 0, "Maven Shade plugin seed does not work offline")
         verify_shade_run(shade_work, validation)
+        shutil.rmtree(jacoco_work / "target")
+        offline_jacoco = [part if not part.startswith("-Dmaven.repo.local=")
+                          else "-Dmaven.repo.local=" + str(validation) for part in jacoco_command]
+        offline_jacoco.insert(1, "-o")
+        with (output / "jacoco-offline.log").open("w+", encoding="utf-8") as log:
+            code = stream_maven_command(offline_jacoco, cwd=jacoco_work, env=dict(os.environ),
+                                        log=log, max_attempts=1)
+        require(code == 0, "Maven JaCoCo plugin seed does not work offline")
+        verify_surefire_run(jacoco_work)
+        verify_jacoco_run(jacoco_work)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 7, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+        json.dumps({"schema": 9, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
                     "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
+                    "alchimia_compiler_goal": ALCHIMIA_COMPILER_GOAL,
                     "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
                     "surefire_goal": SUREFIRE_GOAL, "enforcer_goal": ENFORCER_GOAL,
-                    "shade_goal": SHADE_GOAL, "test_dependency": TEST_DEPENDENCY, "files": entries},
+                    "shade_goal": SHADE_GOAL, "jacoco_agent_goal": JACOCO_AGENT_GOAL,
+                    "jacoco_report_goal": JACOCO_REPORT_GOAL,
+                    "test_dependency": TEST_DEPENDENCY, "files": entries},
                    sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"Prepared {len(entries)} verified Central dependency files")
 
@@ -540,15 +615,18 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 7 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 9 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
             and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
+            and manifest.get("alchimia_compiler_goal") == ALCHIMIA_COMPILER_GOAL
             and manifest.get("jar_goal") == JAR_GOAL
             and manifest.get("antrun_goal") == ANTRUN_GOAL
             and manifest.get("surefire_goal") == SUREFIRE_GOAL
             and manifest.get("enforcer_goal") == ENFORCER_GOAL
             and manifest.get("shade_goal") == SHADE_GOAL
+            and manifest.get("jacoco_agent_goal") == JACOCO_AGENT_GOAL
+            and manifest.get("jacoco_report_goal") == JACOCO_REPORT_GOAL
             and manifest.get("test_dependency") == TEST_DEPENDENCY,
             "Incorrect Maven seed schema or plugin version")
     repo = seed / "repository"

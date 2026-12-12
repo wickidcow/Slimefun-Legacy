@@ -8,9 +8,12 @@ MAVEN_SHA512=57d2db6b37e7582119137ade544557bba741b29e62109ef81539a2bdfd6d0e641fd
 : "${GITHUB_PATH:?GitHub Actions PATH file is required}"
 
 filename="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
-archive="${RUNNER_TEMP}/$filename"
-partial=$(mktemp "${archive}.XXXXXX")
-trap 'rm -f -- "$partial"' EXIT
+# Do not overlay a previous Maven installation or reuse a stale tarball.
+install_root="$(mktemp -d "${RUNNER_TEMP}/slimefun-maven-${MAVEN_VERSION}.XXXXXX")"
+installed=false
+trap 'if [[ "$installed" != true ]]; then rm -rf -- "$install_root"; fi' EXIT
+archive="${install_root}/$filename"
+partial="${archive}.partial"
 
 # Apache rotates releases off its live mirror. Bound connection stalls on
 # the archive host and try the identical published binary from Central last.
@@ -37,7 +40,8 @@ if ! printf '%s  %s\n' "$MAVEN_SHA512" "$partial" | sha512sum --check --status; 
   exit 1
 fi
 mv -- "$partial" "$archive"
-tar -xzf "$archive" -C "$RUNNER_TEMP"
-maven_bin="${RUNNER_TEMP}/apache-maven-${MAVEN_VERSION}/bin"
-"$maven_bin/mvn" --version | grep -F "Apache Maven ${MAVEN_VERSION}"
+tar -xzf "$archive" -C "$install_root"
+maven_bin="${install_root}/apache-maven-${MAVEN_VERSION}/bin"
+"$maven_bin/mvn" --version | awk -v version="$MAVEN_VERSION" '$1 == "Apache" && $2 == "Maven" && $3 == version { print; found=1 } END { exit !found }'
 printf '%s\n' "$maven_bin" >> "$GITHUB_PATH"
+installed=true

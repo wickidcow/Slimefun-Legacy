@@ -1,14 +1,8 @@
-"""Offline checks for the pinned Maven installer and same-run dependency seed."""
+"""Offline checks for the pinned Maven same-run dependency seed."""
 from __future__ import annotations
 
-import hashlib
-import io
 import json
-import os
 from pathlib import Path
-import re
-import subprocess
-import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -16,106 +10,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from scripts import prime_maven_install_plugin as seed
-
-
-class MavenDistributionTests(unittest.TestCase):
-    """Exercise the Actions installer without requiring a network or a Java runtime."""
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.runner = self.root / "runner temp"
-        self.runner.mkdir()
-        self.path = self.root / "github_path"
-        self.path.write_text("existing\n", encoding="utf-8")
-        self.calls = self.root / "calls"
-        self.install = self.runner / "apache-maven-3.10.2"
-        self.archive = self.runner / "apache-maven-3.10.2-bin.tar.gz"
-        # Use a tiny distribution with a known digest only in this disposable installer.
-        fixture = self.root / "fixture.tgz"
-        with tarfile.open(fixture, "w:gz") as tar:
-            payload = b'#!/bin/sh\necho "Apache Maven 3.10.2"\n'
-            entry = tarfile.TarInfo("apache-maven-3.10.2/bin/mvn")
-            entry.size, entry.mode = len(payload), 0o755
-            tar.addfile(entry, io.BytesIO(payload))
-        pin = hashlib.sha512(fixture.read_bytes()).hexdigest()
-        source = Path(__file__).with_name("install_maven_3_10.sh").read_text(encoding="utf-8")
-        source, count = re.subn(r"(?m)^MAVEN_SHA512=[0-9a-f]{128}$", "MAVEN_SHA512=" + pin, source)
-        self.assertEqual(1, count)
-        self.script = self.root / "install.sh"
-        self.script.write_text(source, encoding="utf-8")
-        curl = self.root / "curl"
-        curl.write_text("""#!/usr/bin/env bash
-set -eu
-echo "$*" >> "$PWD/arguments"
-while (( $# )); do
-    case "$1" in
-        --output) file=$2; shift ;;
-        https://*) url=$1 ;;
-    esac
-    shift
-done
-echo "$url" >> "$PWD/calls"
-if [[ "$url" == "$ACCEPT" ]]; then
-    cp fixture.tgz "$file"
-    exit 0
-fi
-echo 'partial' > "$file"
-if [[ "$url" == https://downloads.apache.org/* ]]; then exit 22; fi
-exit 28
-""", encoding="utf-8")
-        curl.chmod(0o755)
-
-    def run_installer(self, accept):
-        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                   RUNNER_TEMP=str(self.runner), GITHUB_PATH=str(self.path), ACCEPT=accept)
-        result = subprocess.run(["bash", str(self.script)], cwd=self.root, env=env,
-                                capture_output=True, text=True, timeout=10)
-        return result, self.calls.read_text(encoding="utf-8").splitlines()
-
-    def test_central_recovers_rotated_release_and_archive_timeout(self):
-        central = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.2/" + self.archive.name
-        result, calls = self.run_installer(central)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual([
-            "https://downloads.apache.org/maven/maven-3/3.10.2/binaries/" + self.archive.name,
-            "https://archive.apache.org/dist/maven/maven-3/3.10.2/binaries/" + self.archive.name,
-            central,
-        ], calls)
-        for options in (self.root / "arguments").read_text().splitlines():
-            self.assertIn("--connect-timeout 10", options)
-            self.assertIn("--max-time 60", options)
-            self.assertIn("--retry-max-time 30", options)
-            self.assertIn("--proto =https", options)
-        self.assertEqual("existing\n" + str(self.install / "bin") + "\n", self.path.read_text())
-        self.assertEqual(self.archive.read_bytes(), (self.root / "fixture.tgz").read_bytes())
-
-    def test_archive_success_skips_central(self):
-        archive = "https://archive.apache.org/dist/maven/maven-3/3.10.2/binaries/" + self.archive.name
-        result, calls = self.run_installer(archive)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual(2, len(calls))
-        self.assertEqual(archive, calls[-1])
-
-    def test_corrupt_download_stops_before_extraction_or_path_change(self):
-        (self.root / "fixture.tgz").write_bytes(b"corrupt")
-        result, calls = self.run_installer("https://downloads.apache.org/maven/maven-3/3.10.2/binaries/"
-                                           + self.archive.name)
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual(1, len(calls))
-        self.assertIn("SHA-512", result.stderr)
-        self.assertEqual([], list(self.runner.iterdir()))
-        self.assertEqual("existing\n", self.path.read_text())
-
-    def test_exhaustion_cannot_install_a_preexisting_archive(self):
-        self.archive.write_bytes((self.root / "fixture.tgz").read_bytes())
-        result, calls = self.run_installer("none")
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual(3, len(calls))
-        self.assertEqual([self.archive], list(self.runner.iterdir()))
-        self.assertEqual(self.archive.read_bytes(), (self.root / "fixture.tgz").read_bytes())
-        self.assertEqual("existing\n", self.path.read_text())
 
 
 class MavenSeedTests(unittest.TestCase):
@@ -158,8 +52,8 @@ class MavenSeedTests(unittest.TestCase):
             self.ant_jar.name + ">central=\n" + self.ant_pom.name + ">central=\n",
             encoding="utf-8")
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
-                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN,
-                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN):
+                           seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
+                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
             pom = self.repo / (coordinate + ".pom")
             jar.parent.mkdir(parents=True)
@@ -172,11 +66,13 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 7, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 9, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
+            "alchimia_compiler_goal": seed.ALCHIMIA_COMPILER_GOAL,
             "jar_goal": seed.JAR_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
             "surefire_goal": seed.SUREFIRE_GOAL, "enforcer_goal": seed.ENFORCER_GOAL,
-            "shade_goal": seed.SHADE_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
+            "shade_goal": seed.SHADE_GOAL, "jacoco_agent_goal": seed.JACOCO_AGENT_GOAL,
+            "jacoco_report_goal": seed.JACOCO_REPORT_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
             "files": seed.inventory(self.repo)}), encoding="utf-8")
 
     def test_restore_missing_and_identical_bytes(self):
@@ -185,8 +81,8 @@ class MavenSeedTests(unittest.TestCase):
         self.assertEqual(self.jar.read_bytes(),
                          (self.destination / self.jar.relative_to(self.repo)).read_bytes())
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
-                           seed.ADDON_COMPILER_PLUGIN, seed.JAR_PLUGIN,
-                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN):
+                           seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
+                           seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN):
             for suffix in (".jar", ".pom"):
                 self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
                                  (self.destination / (coordinate + suffix)).read_bytes())
@@ -240,6 +136,10 @@ class MavenSeedTests(unittest.TestCase):
     def test_missing_addon_compiler_plugin_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.ADDON_COMPILER_PLUGIN, "addon compiler plugin not in seed")
 
+    def test_missing_alchimia_compiler_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.ALCHIMIA_COMPILER_PLUGIN,
+                                                     "AlchimiaVitae compiler plugin not in seed")
+
     def test_missing_jar_plugin_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.JAR_PLUGIN, "JAR plugin not in seed")
 
@@ -249,15 +149,35 @@ class MavenSeedTests(unittest.TestCase):
     def test_missing_shade_plugin_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.SHADE_PLUGIN, "Shade plugin not in seed")
 
+    def test_missing_jacoco_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.JACOCO_PLUGIN, "JaCoCo plugin not in seed")
+
+    def test_wrong_or_missing_jacoco_goal_rejected(self):
+        manifest = self.seed / "manifest.json"
+        for key in ("jacoco_agent_goal", "jacoco_report_goal"):
+            for value in (None, "wrong-goal"):
+                with self.subTest(key=key, value=value):
+                    self.write_manifest()
+                    data = json.loads(manifest.read_text())
+                    if value is None:
+                        data.pop(key)
+                    else:
+                        data[key] = value
+                    manifest.write_text(json.dumps(data))
+                    with self.assertRaisesRegex(RuntimeError, "schema or plugin version"):
+                        seed.restore(self.seed, self.destination)
+                    self.assertFalse(self.destination.exists())
+
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        for schema in (4, 5, 6):
+        for schema in (4, 5, 6, 7, 8):
             with self.subTest(schema=schema):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
                 data["schema"] = schema
-                data.pop("enforcer_goal")
-                data.pop("shade_goal")
+                if schema < 8:
+                    data.pop("enforcer_goal")
+                    data.pop("shade_goal")
                 if schema <= 5:
                     data.pop("addon_compiler_goal")
                     data.pop("jar_goal")
@@ -272,6 +192,7 @@ class MavenSeedTests(unittest.TestCase):
     def test_wrong_or_missing_addon_build_pin_rejected(self):
         manifest = self.seed / "manifest.json"
         for key, value in (("addon_compiler_goal", seed.COMPILER_GOAL), ("addon_compiler_goal", None),
+                           ("alchimia_compiler_goal", seed.ADDON_COMPILER_GOAL), ("alchimia_compiler_goal", None),
                            ("jar_goal", "org.apache.maven.plugins:maven-jar-plugin:3.5.0:jar"),
                            ("jar_goal", None)):
             with self.subTest(key=key, value=value):
@@ -354,6 +275,67 @@ class MavenSeedTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Symlink"):
             seed.inventory(self.repo)
 
+    def test_exact_resolver_url_key_and_matching_sidecar_avoid_duplicate_transfer(self):
+        import hashlib
+        key = "central-8fac3ebd6edbaca3c794783fa38088af0aa128e7"
+        self.assertEqual(key, seed.CENTRAL_RESOLVER_KEY)
+        self.origin.write_text(f"# Resolver\n{self.jar.name}>{key}=\n{self.pom.name}>{key}=\n")
+        for path in (self.jar, self.pom):
+            path.with_name(path.name + ".sha1").write_text(
+                hashlib.sha1(path.read_bytes(), usedforsecurity=False).hexdigest(), encoding="ascii")
+        with patch.object(seed, "verify_central_bytes") as verify:
+            entries = seed.build_seed(self.repo, self.root / "rebuilt")
+        verify.assert_not_called()
+        self.assertFalse(any(name.endswith(".sha1") for name in entries))
+        origin = self.root / "rebuilt" / self.origin.relative_to(self.repo)
+        self.assertEqual([self.jar.name + ">central=", self.pom.name + ">central="],
+                         origin.read_text().splitlines())
+        self.assertEqual(seed.digest(self.jar), entries[self.jar.relative_to(self.repo).as_posix()]["sha256"])
+        # Only the isolated raw repository can carry a URL-keyed marker.
+        with self.assertRaises(RuntimeError):
+            seed.inventory(self.repo)
+
+    def test_unrecognized_url_key_or_unverified_sidecar_requires_central_comparison(self):
+        import hashlib
+        key = seed.CENTRAL_RESOLVER_KEY
+        marker = self.jar.name + ">" + key + "="
+        checksum = self.jar.with_name(self.jar.name + ".sha1")
+        valid = hashlib.sha1(self.jar.read_bytes(), usedforsecurity=False).hexdigest()
+        for index, (line, data) in enumerate((
+                (marker, None), (marker, "0" * 40), (marker, valid + " extra"),
+                (marker.replace(key, "central-" + "0" * 40), valid),
+                (marker.replace(key, key + "0"), valid), (marker.replace("central-", "mirror-"), valid),
+                (marker + "\n" + self.jar.name + ">other=", valid),
+                (marker + "\n" + self.jar.name + ">central=", valid),
+                (self.jar.name + ">central=\n" + self.jar.name + ">other=", valid),
+                ("other-" + marker, valid), (marker + "unexpected", valid))):
+            with self.subTest(line=line, data=data):
+                self.origin.write_text(f"{line}\n{self.pom.name}>central=\n")
+                if data is not None:
+                    checksum.write_text(data, encoding="ascii")
+                rebuilt = self.root / f"rejected-{index}"
+                with patch.object(seed, "verify_central_bytes", side_effect=RuntimeError("Central differs")) as verify:
+                    with self.assertRaisesRegex(RuntimeError, "Central differs"):
+                        seed.build_seed(self.repo, rebuilt)
+                verify.assert_called_once_with(self.jar, self.jar.relative_to(self.repo))
+                self.assertFalse((rebuilt / self.jar.relative_to(self.repo)).exists())
+
+    def test_url_key_does_not_allow_symlink_checksum(self):
+        self.origin.write_text(f"{self.jar.name}>{seed.CENTRAL_RESOLVER_KEY}=\n{self.pom.name}>central=\n")
+        self.jar.with_name(self.jar.name + ".sha1").symlink_to(self.pom)
+        with self.assertRaisesRegex(RuntimeError, "Symlink"):
+            seed.build_seed(self.repo, self.root / "rejected")
+
+    def test_url_key_preserves_coordinate_and_size_checks(self):
+        import hashlib
+        marker = [self.jar.name + ">" + seed.CENTRAL_RESOLVER_KEY + "="]
+        self.jar.with_name(self.jar.name + ".sha1").write_text(
+            hashlib.sha1(self.jar.read_bytes(), usedforsecurity=False).hexdigest(), encoding="ascii")
+        with self.assertRaisesRegex(RuntimeError, "Unsafe Central dependency coordinate"):
+            seed.has_url_keyed_central_origin(self.jar, Path("bad?name") / self.jar.name, marker)
+        with patch.object(seed, "MAX_MEMBER_BYTES", 1), self.assertRaisesRegex(RuntimeError, "exceeds bound"):
+            seed.has_url_keyed_central_origin(self.jar, self.jar.relative_to(self.repo), marker)
+
     def test_missing_parent_marker_requires_independent_verification(self):
         raw = self.root / "raw"
         import shutil
@@ -416,6 +398,69 @@ class MavenSeedTests(unittest.TestCase):
         self.assertEqual(seed.inventory(self.repo), entries)
         self.assertFalse((rebuilt / "sfl").exists())
         self.assertFalse((rebuilt / "failed.lastUpdated").exists())
+
+
+class AddonCompilerProofTests(unittest.TestCase):
+    JAVA_21 = b"\xca\xfe\xba\xbe\x00\x00\x00\x41"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.pom = self.root / "pom.xml"
+        self.pom.write_text("<project/>", encoding="utf-8")
+        self.command = ["mvn", "-B", "-C", "-f", str(self.pom),
+                        "-Dmaven.repo.local=raw", seed.MAVEN_INSTALL_GOAL, "-Dfile=probe.jar"]
+
+    def test_each_pin_uses_fresh_online_and_offline_outputs(self):
+        calls = []
+
+        def compile_java(command, *, cwd, env, log, max_attempts=5):
+            self.assertFalse((cwd / "target").exists())
+            self.assertEqual(str(cwd / "pom.xml"), command[command.index("-f") + 1])
+            self.assertEqual(self.pom.read_bytes(), (cwd / "pom.xml").read_bytes())
+            self.assertTrue((cwd / "src/main/java/AddonBootstrap.java").is_file())
+            self.assertIn("-C", command)
+            self.assertEqual("-Dmaven.compiler.release=21", command[-2])
+            self.assertNotIn("-Dfile=probe.jar", command)
+            calls.append((cwd, command[-1], "-o" in command, command[-3], max_attempts))
+            classes = cwd / "target/classes"
+            classes.mkdir(parents=True)
+            (classes / "AddonBootstrap.class").write_bytes(self.JAVA_21)
+            return 0
+
+        offline = ["mvn", "-o", *self.command[1:]]
+        offline[offline.index("-Dmaven.repo.local=raw")] = "-Dmaven.repo.local=validation"
+        with patch.object(seed, "stream_maven_command", side_effect=compile_java):
+            seed.prove_addon_compilers(self.command, self.root)
+            seed.prove_addon_compilers(offline, self.root)
+        self.assertEqual(4, len({call[0] for call in calls}))
+        self.assertEqual([
+            (f"org.apache.maven.plugins:maven-compiler-plugin:{version}:compile", mode,
+             "-Dmaven.repo.local=" + repo, attempts)
+            for mode, repo, attempts in ((False, "raw", 5), (True, "validation", 1))
+            for version in ("3.15.0", "3.14.1")
+        ], [call[1:] for call in calls])
+
+    def test_other_compiler_output_cannot_mask_missing_or_wrong_alchimia_bytecode(self):
+        for code, data in ((0, None), (0, self.JAVA_21[:-1] + b"\x40"), (1, self.JAVA_21)):
+            with self.subTest(code=code, data=data), tempfile.TemporaryDirectory() as temp:
+                project = Path(temp)
+                pom = project / "pom.xml"
+                pom.write_bytes(self.pom.read_bytes())
+
+                def compile_java(command, *, cwd, env, log, **options):
+                    alchimia = command[-1] == seed.ALCHIMIA_COMPILER_GOAL
+                    classes = cwd / "target/classes"
+                    classes.mkdir(parents=True)
+                    if not alchimia or data is not None:
+                        (classes / "AddonBootstrap.class").write_bytes(data if alchimia else self.JAVA_21)
+                    return code if alchimia else 0
+
+                with patch.object(seed, "stream_maven_command", side_effect=compile_java):
+                    with self.assertRaisesRegex(RuntimeError, "3.14.1:compile"):
+                        seed.prove_addon_compilers(["mvn", "-o", "-f", str(pom), seed.MAVEN_INSTALL_GOAL],
+                                                   project)
 
 
 class JarProofTests(unittest.TestCase):

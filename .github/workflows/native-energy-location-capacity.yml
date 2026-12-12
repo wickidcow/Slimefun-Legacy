@@ -18,6 +18,8 @@ on:
       - 'scripts/check_bytecode_target.py'
       - 'scripts/verify_release_artifact.py'
       - 'scripts/runtime_download.sh'
+      - 'scripts/install_maven_3_10.sh'
+      - 'scripts/test_install_maven_3_10.py'
       - '.github/workflows/native-energy-location-capacity.yml'
   push:
     branches: [master]
@@ -37,6 +39,8 @@ on:
       - 'scripts/check_bytecode_target.py'
       - 'scripts/verify_release_artifact.py'
       - 'scripts/runtime_download.sh'
+      - 'scripts/install_maven_3_10.sh'
+      - 'scripts/test_install_maven_3_10.py'
       - '.github/workflows/native-energy-location-capacity.yml'
   workflow_dispatch:
 
@@ -178,10 +182,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Install the paired addon's checksum-verified Maven 3.10.2
+      - name: Install the checksum-verified Maven 3.10.2 for both paired addons
         run: |
           set -euo pipefail
-          bash "$GITHUB_WORKSPACE/addon-candidate/scripts/install_maven_3_10.sh" 2>&1 \
+          python3 -B -m unittest scripts.test_install_maven_3_10 -v
+          python3 -B -O -m unittest scripts.test_install_maven_3_10 -v
+          bash scripts/install_maven_3_10.sh 2>&1 \
             | tee "$ENERGY_BUILD_ROOT/artifact/logs/maven-install.log"
       - name: Build and test each patched addon before replacing its exact local core
         run: |
