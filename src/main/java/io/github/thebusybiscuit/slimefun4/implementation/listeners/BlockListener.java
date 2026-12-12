@@ -1,7 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.implementation.listeners;
 
 import city.norain.slimefun4.compatibillty.CompatibilityUtil;
-import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.UniversalBlock;
@@ -21,6 +20,7 @@ import io.github.thebusybiscuit.slimefun4.core.handlers.ToolUseHandler;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.tools.ExplosivePickaxe;
 import io.github.thebusybiscuit.slimefun4.implementation.items.tools.ExplosiveShovel;
+import io.github.thebusybiscuit.slimefun4.implementation.items.tools.ExplosiveTool;
 import io.github.thebusybiscuit.slimefun4.utils.tags.SlimefunTag;
 import java.util.ArrayList;
 import java.util.List;
@@ -114,9 +114,8 @@ public class BlockListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onExplosiveToolBlockBreak(ExplosiveToolBreakBlocksEvent e) {
-        for (Block block : e.getAdditionalBlocks()) {
-            checkForSensitiveBlockAbove(e.getPlayer(), block, e.getItemInHand());
-        }
+        ExplosiveTool.visitAdditionalBlocks(
+                e, block -> checkForSensitiveBlockAbove(e.getPlayer(), block, e.getItemInHand()));
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -292,6 +291,18 @@ public class BlockListener implements Listener {
             ASlimefunDataContainer data,
             SlimefunItem sfItem,
             BlockDataController controller) {
+        return callBlockHandler(e, item, drops, data, sfItem, controller, true);
+    }
+
+    @ParametersAreNonnullByDefault
+    static boolean callBlockHandler(
+            BlockBreakEvent e,
+            ItemStack item,
+            List<ItemStack> drops,
+            ASlimefunDataContainer data,
+            SlimefunItem sfItem,
+            BlockDataController controller,
+            boolean appendDefaultDrops) {
         var loc = e.getBlock().getLocation();
         // The Slimefun event or a tool may have changed the owner at this location.
         if (StorageCacheUtils.getDataContainer(loc) != data
@@ -320,7 +331,9 @@ public class BlockListener implements Listener {
             }
 
             // Even iterating an addon-provided collection can run addon code.
-            drops.addAll(sfItem.getDrops());
+            if (appendDefaultDrops) {
+                drops.addAll(sfItem.getDrops());
+            }
             if (e.isCancelled()
                     || StorageCacheUtils.getDataContainer(loc) != data
                     || !data.isDataLoaded()
@@ -388,49 +401,43 @@ public class BlockListener implements Listener {
      */
     @ParametersAreNonnullByDefault
     private void checkForSensitiveBlockAbove(Player player, Block block, ItemStack item) {
+        if (block.getY() + 1 >= block.getWorld().getMaxHeight()) {
+            return;
+        }
         Block blockAbove = block.getRelative(BlockFace.UP);
+        Material type = blockAbove.getType();
+        if (!SlimefunTag.SENSITIVE_MATERIALS.isTagged(type)) {
+            return;
+        }
 
-        if (SlimefunTag.SENSITIVE_MATERIALS.isTagged(blockAbove.getType())) {
-            var loc = blockAbove.getLocation();
-            if (Slimefun.getDatabaseManager().getBlockDataController().isInventoryMutationBlocked(loc)) {
-                return;
-            }
-            var blockData = StorageCacheUtils.getDataContainer(loc);
-            SlimefunItem sfItem = StorageCacheUtils.getSlimefunItem(loc);
+        var loc = blockAbove.getLocation();
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        if (controller.isInventoryMutationBlocked(loc)) {
+            return;
+        }
 
-            if (sfItem != null && !sfItem.useVanillaBlockBreaking()) {
-                /*
-                 * We create a dummy here to pass onto the BlockBreakHandler.
-                 * This will set the correct block context.
-                 */
-                BlockBreakEvent dummyEvent = new BlockBreakEvent(blockAbove, player);
-                List<ItemStack> drops = new ArrayList<>(sfItem.getDrops(player));
+        var data = StorageCacheUtils.getDataContainer(loc);
+        if (data == null) {
+            return;
+        }
+        BlockBreakEvent event = new BlockBreakEvent(blockAbove, player);
+        if (!readyToBreak(event, data)) {
+            return;
+        }
 
-                var controller = Slimefun.getDatabaseManager().getBlockDataController();
-                if (blockData.isDataLoaded()) {
-                    sfItem.callItemHandler(
-                            BlockBreakHandler.class, handler -> handler.onPlayerBreak(dummyEvent, item, drops));
-                    controller.removeBlock(loc);
-                    dropItems(dummyEvent, item, block, sfItem, drops);
-                } else {
-                    blockData.setPendingRemove(true);
-                    controller.loadDataAsync(blockData, new IAsyncReadCallback<>() {
-                        @Override
-                        public boolean runOnMainThread() {
-                            return true;
-                        }
+        SlimefunItem sfItem = StorageCacheUtils.getSlimefunItem(loc);
+        if (sfItem == null || sfItem.useVanillaBlockBreaking()) {
+            return;
+        }
 
-                        @Override
-                        public void onResult(ASlimefunDataContainer result) {
-                            sfItem.callItemHandler(
-                                    BlockBreakHandler.class, handler -> handler.onPlayerBreak(dummyEvent, item, drops));
-                            controller.removeBlock(loc);
-                            dropItems(dummyEvent, item, block, sfItem, drops);
-                        }
-                    });
-                }
+        // Preserve the original player-specific drops and let the handler edit them.
+        // Never replay a delayed removal against whatever occupies this location later.
+        List<ItemStack> drops = new ArrayList<>(sfItem.getDrops(player));
+        if (callBlockHandler(event, item, drops, data, sfItem, controller, false)) {
+            if (StorageCacheUtils.getDataContainer(loc) == null && blockAbove.getType() == type) {
                 blockAbove.setType(Material.AIR);
             }
+            dropItems(event, item, block, sfItem, drops);
         }
     }
 

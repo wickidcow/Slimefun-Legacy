@@ -136,13 +136,38 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
 
     static List<Block> selectAdditionalBlocks(Block center, Collection<Block> candidates, Predicate<Block> admission) {
         List<Block> selected = new ArrayList<>();
+        visitAdditionalBlocks(center, candidates, admission, selected::add);
+        return selected;
+    }
+
+    /**
+     * Visit only currently eligible neighbors while handling the mutable event.
+     * The event is still being dispatched, so the later break loop has not checked its list yet.
+     */
+    @ParametersAreNonnullByDefault
+    public static void visitAdditionalBlocks(ExplosiveToolBreakBlocksEvent event, Consumer<Block> visitor) {
+        if (event.isCancelled()) {
+            return;
+        }
+        Block center = event.getPrimaryBlock();
+        ExplosiveTool tool = event.getExplosiveTool();
+        visitAdditionalBlocks(
+                center,
+                event.getAdditionalBlocks(),
+                block -> !event.isCancelled() && tool.canBreakAdditionalBlock(event.getPlayer(), center, block),
+                visitor);
+    }
+
+    static void visitAdditionalBlocks(
+            Block center, Collection<Block> candidates, Predicate<Block> admission, Consumer<Block> visitor) {
+        // Take the snapshot before invoking any plugin code. Check each block immediately
+        // before visiting it because a previous handler can change a later block's owner.
         Set<Block> seen = new HashSet<>();
-        for (Block block : candidates) {
+        for (Block block : new ArrayList<>(candidates)) {
             if (block != null && !block.equals(center) && seen.add(block) && admission.test(block)) {
-                selected.add(block);
+                visitor.accept(block);
             }
         }
-        return selected;
     }
 
     private boolean canBreakAdditionalBlock(Player player, Block center, Block block) {

@@ -56,6 +56,27 @@ class ExplosiveToolDropsTest {
     }
 
     @Test
+    void supportedBlockVisitUsesASnapshotAndChecksEligibilityBeforeEachVisit() {
+        Block center = mock(Block.class);
+        Block first = mock(Block.class);
+        Block second = mock(Block.class);
+        Block unlisted = mock(Block.class);
+        List<Block> candidates = new ArrayList<>(Arrays.asList(null, center, first, first, second));
+        Set<Block> permitted = new HashSet<>(List.of(first, second, unlisted));
+        List<Block> visited = new ArrayList<>();
+
+        ExplosiveTool.visitAdditionalBlocks(center, candidates, permitted::contains, block -> {
+            visited.add(block);
+            permitted.remove(second);
+            candidates.clear();
+            candidates.add(unlisted);
+        });
+
+        assertEquals(List.of(first), visited);
+        assertEquals(List.of(unlisted), candidates);
+    }
+
+    @Test
     void cancelledHandlerCannotPublishTentativeDropsOrRemoveBlock() {
         BlockBreakEvent event = mock(BlockBreakEvent.class);
         ItemStack previous = mock(ItemStack.class);

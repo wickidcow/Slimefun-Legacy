@@ -207,6 +207,24 @@ class TestBlockBreakCancellation {
     }
 
     @Test
+    void supportedBlockKeepsItsPlayerDropsWithoutAddingAnotherDefault() {
+        assertTrue(attempt(data, data, false));
+        assertEquals(List.of(extra), drops);
+        verify(item, never()).getDrops();
+        verify(controller).removeBlock(location);
+    }
+
+    @Test
+    void supportedBlockVetoRetainsTheOwner() {
+        simulateHandler(() -> event.setCancelled(true));
+        assertFalse(attempt(data, data, false));
+        assertTrue(event.isCancelled());
+        verify(data).setPendingRemove(false);
+        verify(controller, never()).removeBlock(location);
+        verifyNoInteractions(extra, normal);
+    }
+
+    @Test
     void acceptedBreakRemovesOnceAndAllowsPublication() {
         when(item.getDrops()).thenReturn(List.of(normal));
         assertTrue(attempt(data, data));
@@ -218,12 +236,19 @@ class TestBlockBreakCancellation {
     }
 
     private boolean attempt(ASlimefunDataContainer first, ASlimefunDataContainer last) {
+        return attempt(first, last, true);
+    }
+
+    private boolean attempt(ASlimefunDataContainer first, ASlimefunDataContainer last, boolean direct) {
         when(block.getLocation()).thenReturn(location);
         when(data.isPendingRemove()).thenReturn(false, true);
         when(data.isDataLoaded()).thenReturn(true);
         try (var cache = mockStatic(StorageCacheUtils.class)) {
             cache.when(() -> StorageCacheUtils.getDataContainer(location)).thenReturn(first, last);
-            return BlockListener.callBlockHandler(event, tool, drops, data, item, controller);
+            if (direct) {
+                return BlockListener.callBlockHandler(event, tool, drops, data, item, controller);
+            }
+            return BlockListener.callBlockHandler(event, tool, drops, data, item, controller, false);
         }
     }
 
