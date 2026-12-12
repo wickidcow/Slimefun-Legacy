@@ -1,6 +1,8 @@
 package io.github.thebusybiscuit.slimefun4.implementation.items.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -147,16 +149,27 @@ class ExplosiveToolDropsTest {
     }
 
     @Test
+    void customBlockRemovalRefusalPreservesExistingDrops() {
+        ItemStack previous = mock(ItemStack.class);
+        ItemStack custom = mock(ItemStack.class);
+        List<ItemStack> drops = new ArrayList<>(List.of(previous));
+
+        assertFalse(ExplosiveTool.collectRemovedCustomBlockDrops(drops, List.of(custom), () -> false));
+        assertEquals(List.of(previous), drops);
+    }
+
+    @Test
     void customBlockLootIsCapturedBeforeRemovalAndPublishedAfterwards() {
         ItemStack previous = mock(ItemStack.class);
         ItemStack custom = mock(ItemStack.class);
         List<ItemStack> drops = new ArrayList<>(List.of(previous));
         List<ItemStack> loot = new ArrayList<>(List.of(custom));
 
-        ExplosiveTool.collectRemovedCustomBlockDrops(drops, loot, () -> {
+        assertTrue(ExplosiveTool.collectRemovedCustomBlockDrops(drops, loot, () -> {
             assertEquals(List.of(previous), drops);
             loot.clear();
-        });
+            return true;
+        }));
 
         assertEquals(List.of(previous, custom), drops);
     }

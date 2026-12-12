@@ -46,11 +46,13 @@ def main() -> int:
     require(explosive, "ExplosiveToolBreakBlocksEvent event = new ExplosiveToolBreakBlocksEvent", "explosive-tool cancellable event")
     require_after(explosive, event_boundary, "callEvent(event);", "post-dispatch cancellation guard")
     require_after(explosive, "collectRemovedCustomBlockDrops(", event_boundary, "custom loot staging")
-    require(explosive, "static void collectRemovedCustomBlockDrops(", "custom loot staging helper")
-    helper = explosive.split("static void collectRemovedCustomBlockDrops(", 1)[1].split("\n    }", 1)[0]
+    require(explosive, "static boolean collectRemovedCustomBlockDrops(", "custom loot staging helper")
+    helper = explosive.split("static boolean collectRemovedCustomBlockDrops(", 1)[1].split("\n    }", 1)[0]
     require(helper, "new ArrayList<>(loot)", "detached custom loot")
-    forbid_before(helper, "remove.run();", "new ArrayList<>(loot)", "custom block removal")
-    require_after(helper, "drops.addAll(staged);", "remove.run();", "custom loot publication")
+    require(explosive, "|| !collectRemovedCustomBlockDrops(", "refused ItemsAdder removal skips breaking")
+    require(helper, "if (!remove.getAsBoolean()) {", "check ItemsAdder removal success")
+    require(helper, "return false;", "refuse unsuccessful ItemsAdder removal")
+    require_after(helper, "drops.addAll(staged);", "if (!remove.getAsBoolean()) {", "custom loot publication")
     forbid_before(explosive, custom_remove, event_boundary, "ItemsAdder custom-block removal")
     forbid_before(explosive, custom_loot, event_boundary, "ItemsAdder custom-block loot mutation")
     require_after(explosive, custom_remove, event_boundary, "ItemsAdder custom-block removal")

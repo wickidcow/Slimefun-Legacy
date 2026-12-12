@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.annotation.Nonnull;
@@ -126,10 +127,14 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
             }
 
             if (Slimefun.getIntegrations().isCustomBlock(block)) {
-                collectRemovedCustomBlockDrops(
-                        drops,
-                        CustomBlock.byAlreadyPlaced(block).getLoot(),
-                        () -> CustomBlock.remove(block.getLocation()));
+                CustomBlock placed = CustomBlock.byAlreadyPlaced(block);
+                if (placed == null
+                        || !collectRemovedCustomBlockDrops(
+                                drops, placed.getLoot(), () -> CustomBlock.remove(block.getLocation()))) {
+                    // ItemsAdder may refuse a removal or the owner may have disappeared.
+                    // Neither failure authorizes drops or the subsequent vanilla break.
+                    continue;
+                }
             }
 
             breakBlock(e, p, item, block, drops);
@@ -253,10 +258,14 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
     }
 
     @ParametersAreNonnullByDefault
-    static void collectRemovedCustomBlockDrops(List<ItemStack> drops, Collection<ItemStack> loot, Runnable remove) {
+    static boolean collectRemovedCustomBlockDrops(
+            List<ItemStack> drops, Collection<ItemStack> loot, BooleanSupplier remove) {
         List<ItemStack> staged = new ArrayList<>(loot);
-        remove.run();
+        if (!remove.getAsBoolean()) {
+            return false;
+        }
         drops.addAll(staged);
+        return true;
     }
 
     @ParametersAreNonnullByDefault
