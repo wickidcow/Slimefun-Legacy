@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.implementation.listeners;
 import city.norain.slimefun4.compatibillty.CompatibilityUtil;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.UniversalBlock;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.bakedlibs.dough.protection.Interaction;
@@ -184,21 +185,30 @@ public class BlockListener implements Listener {
             return;
         }
 
-        if (Slimefun.getDatabaseManager()
-                .getBlockDataController()
-                .isInventoryMutationBlocked(e.getBlock().getLocation())) {
+        var block = e.getBlock();
+        var location = block.getLocation();
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        if (controller.isInventoryMutationBlocked(location)) {
             e.setCancelled(true);
             return;
         }
 
+        var blockData = StorageCacheUtils.getDataContainer(location);
+        if (blockData != null && !readyToBreak(e, blockData)) {
+            return;
+        }
+
         var heldItem = e.getPlayer().getInventory().getItemInMainHand();
-        var block = e.getBlock();
-        var blockData = StorageCacheUtils.getDataContainer(block.getLocation());
         var sfItem = blockData == null ? null : SlimefunItem.getById(blockData.getSfId());
 
         // If there is a Slimefun Block here, call our BreakEvent and, if cancelled, cancel this event
         // and return
         if (blockData != null) {
+            if (sfItem == null) {
+                // A missing addon must not turn a stored block into an ordinary vanilla break.
+                e.setCancelled(true);
+                return;
+            }
             SlimefunBlockBreakEvent breakEvent =
                     new SlimefunBlockBreakEvent(e.getPlayer(), heldItem, e.getBlock(), sfItem);
             Bukkit.getPluginManager().callEvent(breakEvent);
@@ -216,46 +226,35 @@ public class BlockListener implements Listener {
             callToolHandler(e, heldItem, fortune, drops);
         }
 
-        if (!e.isCancelled()) {
-            // Checks for Slimefun sensitive blocks above, using Slimefun Tags
-            // TODO: merge this with the vanilla sensitive block check (when 1.18- is dropped)
-            checkForSensitiveBlockAbove(e.getPlayer(), e.getBlock(), heldItem);
-
-            if (blockData == null || blockData.isPendingRemove()) {
-                dropItems(e, heldItem, block, sfItem, drops);
-                return;
-            }
-
-            blockData.setPendingRemove(true);
-
-            if (!blockData.isDataLoaded()) {
-                e.setDropItems(false);
-                var type = block.getType();
-                StorageCacheUtils.executeAfterLoad(
-                        blockData,
-                        () -> {
-                            callBlockHandler(e, heldItem, drops);
-                            if (e.isCancelled()) {
-                                block.setType(type);
-                                blockData.setPendingRemove(false);
-                                return;
-                            }
-                            e.setDropItems(true);
-                            dropItems(e, heldItem, block, sfItem, drops);
-                        },
-                        true);
-                return;
-            }
-
-            callBlockHandler(e, heldItem, drops);
-            if (e.isCancelled()) {
-                blockData.setPendingRemove(false);
-            }
-            dropItems(e, heldItem, block, sfItem, drops);
-
-            // Checks for vanilla sensitive blocks everywhere
-            // checkForSensitiveBlocks(e.getBlock(), 0, e.isDropItems());
+        if (e.isCancelled()) {
+            return;
         }
+
+        if (blockData != null && sfItem != null && !sfItem.useVanillaBlockBreaking()) {
+            if (!callBlockHandler(e, heldItem, drops, blockData, sfItem, controller)) {
+                return;
+            }
+        }
+
+        dropItems(e, heldItem, block, sfItem, drops);
+        // A veto also preserves any sensitive block supported by the block being broken.
+        checkForSensitiveBlockAbove(e.getPlayer(), block, heldItem);
+    }
+
+    @ParametersAreNonnullByDefault
+    static boolean readyToBreak(BlockBreakEvent event, ASlimefunDataContainer data) {
+        if (data.isPendingRemove()) {
+            event.setCancelled(true);
+            return false;
+        }
+        if (!data.isDataLoaded()) {
+            // A later callback cannot veto a break that Bukkit has already applied. Warm the
+            // cache only. A fresh player action must pass protection and tool checks again.
+            event.setCancelled(true);
+            StorageCacheUtils.requestLoad(data);
+            return false;
+        }
+        return true;
     }
 
     @ParametersAreNonnullByDefault
@@ -272,19 +271,60 @@ public class BlockListener implements Listener {
     }
 
     @ParametersAreNonnullByDefault
-    private void callBlockHandler(BlockBreakEvent e, ItemStack item, List<ItemStack> drops) {
+    static boolean callBlockHandler(
+            BlockBreakEvent e,
+            ItemStack item,
+            List<ItemStack> drops,
+            ASlimefunDataContainer data,
+            SlimefunItem sfItem,
+            BlockDataController controller) {
         var loc = e.getBlock().getLocation();
-        SlimefunItem sfItem = StorageCacheUtils.getSlimefunItem(loc);
+        // The Slimefun event or a tool may have changed the owner at this location.
+        if (StorageCacheUtils.getDataContainer(loc) != data
+                || !data.isDataLoaded()
+                || data.isPendingRemove()
+                || controller.isInventoryMutationBlocked(loc)) {
+            e.setCancelled(true);
+            return false;
+        }
 
-        if (sfItem != null && !sfItem.useVanillaBlockBreaking()) {
-            sfItem.callItemHandler(BlockBreakHandler.class, handler -> handler.onPlayerBreak(e, item, drops));
+        data.setPendingRemove(true);
+        boolean removed = false;
+        try {
+            sfItem.callItemHandler(BlockBreakHandler.class, handler -> {
+                try {
+                    handler.onPlayerBreak(e, item, drops);
+                } catch (RuntimeException | LinkageError failure) {
+                    // callItemHandler logs handler failures and returns normally.
+                    e.setCancelled(true);
+                    throw failure;
+                }
+            });
 
             if (e.isCancelled()) {
-                return;
+                return false;
             }
 
+            // Even iterating an addon-provided collection can run addon code.
             drops.addAll(sfItem.getDrops());
-            Slimefun.getDatabaseManager().getBlockDataController().removeBlock(loc);
+            if (e.isCancelled()
+                    || StorageCacheUtils.getDataContainer(loc) != data
+                    || !data.isDataLoaded()
+                    || !data.isPendingRemove()
+                    || controller.isInventoryMutationBlocked(loc)) {
+                return false;
+            }
+            controller.removeBlock(loc);
+            removed = true;
+            return true;
+        } finally {
+            if (!removed) {
+                e.setCancelled(true);
+                // Only the same owner can replay changes captured while removal was pending.
+                if (StorageCacheUtils.getDataContainer(loc) == data) {
+                    data.setPendingRemove(false);
+                }
+            }
         }
     }
 
