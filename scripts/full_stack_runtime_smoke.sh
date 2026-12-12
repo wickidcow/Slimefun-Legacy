@@ -324,7 +324,7 @@ run_cycle() {
         return 1
     fi
 
-    python3 "$REPO_ROOT/scripts/verify_runtime_configuration.py" "$normalized"
+    python3 "$REPO_ROOT/scripts/verify_runtime_configuration.py" "$normalized" --full-stack
     "${WORLDEDIT[@]}" --output "$WORK_DIR/plugins" --verify-log "$normalized"
     if [[ "$MC_VERSION" == "26.4" ]]; then
         python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --log "$normalized"

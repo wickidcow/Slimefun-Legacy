@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from prepare_worldedit_runtime import object_json
-from verify_runtime_configuration import configuration_failures
+from verify_runtime_configuration import full_stack_failures
 
 PINS = Path(__file__).resolve().parents[1] / "compatibility/resource-pack-doctor-runtimes.json"
 SERVERS = {"paper": ("Paper", "64", "alpha"), "purpur": ("Purpur", "2664", "experimental")}
@@ -65,10 +65,7 @@ def inspect_stack(root, server):
 
 def verify_boot(text, software, addons, second):
     name, build, _ = SERVERS[software]
-    if (configuration_failures(text)
-            or re.search(r"\[[^\n\]]*(?:ERROR|FATAL)\]|Watchdog|Accessing poi chunk off-main|"
-                         r"Error occurred while (?:enabling|disabling)|NoClassDefFoundError|"
-                         r"NoSuchMethodError|AbstractMethodError|IncompatibleClassChangeError", text, re.I)):
+    if full_stack_failures(text):
         raise ValueError("Configuration, runtime or shutdown failure")
     lines = re.findall(r"^\[\d\d:\d\d:\d\d INFO\]: (.+)$", text, re.M)
     if lines.count("Stopping server") != 1:

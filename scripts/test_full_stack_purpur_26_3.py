@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -52,6 +54,40 @@ class PurpurFullStackContractTests(unittest.TestCase):
             ["bash", "-n", str(HARNESS)], capture_output=True, text=True, check=False,
         )
         self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_complete_log_is_checked_after_the_process_exits_on_every_version(self) -> None:
+        cycle = self.source.split('run_cycle() {', 1)[1].split('run_cycle first false', 1)[0]
+        check = cycle.index('verify_runtime_configuration.py" "$normalized" --full-stack')
+        self.assertLess(cycle.index('wait "$pid" || status=$?'), check)
+        self.assertLess(cycle.index('normalize_log "$console" "$normalized"'), check)
+        self.assertLess(check, cycle.index('if [[ "$MC_VERSION" == "26.4" ]]'))
+
+    def test_successful_exit_cannot_mask_shutdown_errors(self) -> None:
+        check = ROOT / 'scripts' / 'verify_runtime_configuration.py'
+        start = '[12:00:01 INFO]: Done (3s)!\n[12:00:04 INFO]: Stopping the server\n'
+        stop = '[12:00:05 INFO]: Stopping server\n'
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / 'first.normalized.log'
+
+            def verify(text):
+                log.write_text(text, encoding='utf-8')
+                result = subprocess.run([sys.executable, str(check), str(log), '--full-stack'],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(text, log.read_text(encoding='utf-8'))
+                return result
+
+            self.assertEqual(0, verify(start + stop).returncode)
+            for error in ('Accessing poi chunk off-main', 'Thread failed main thread check',
+                          'Thread failed region check', '[12:00:05 ERROR]: late task',
+                          '[12:00:05 FATAL]: worker', 'Watchdog', 'Error occurred while disabling Slimefun'):
+                for text in (start + error + '\n' + stop, start + stop + error + '\n'):
+                    with self.subTest(text=text):
+                        result = verify(text)
+                        self.assertEqual(1, result.returncode)
+                        self.assertIn(error, result.stderr)
+            for text in (start, stop + start, start + stop + stop):
+                with self.subTest(text=text):
+                    self.assertEqual(1, verify(text).returncode)
 
     def test_all_existing_paper_versions_remain_accepted(self) -> None:
         for version in ("1.21.11", "26.2", "26.3"):
