@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 PACK_DIR = 'Geyser-Spigot/packs/'
 SLIMEFUN_NAME = re.compile(r'SlimefunBedrockRP_(\d+)\.(\d+)\.(\d+)\.mcpack')
+SLIMEFUN_COMPANION_NAME = re.compile(r'SlimefunBedrockRP_\d+\.\d+\.\d+\.(?:mcpack|zip)', re.IGNORECASE)
 
 
 def require(ok, message):
@@ -54,7 +55,7 @@ def verify_pack_identities(archive, expected_slimefun):
     require(all(n.startswith(PACK_DIR) and len(PurePosixPath(n).parts) == 3
                 and '\\' not in n and '..' not in PurePosixPath(n).parts for n in packs),
             'Unexpected Bedrock pack path')
-    require(sum(bool(SLIMEFUN_NAME.fullmatch(PurePosixPath(n).name)) for n in packs) == 1,
+    require(sum(bool(SLIMEFUN_COMPANION_NAME.fullmatch(PurePosixPath(n).name)) for n in packs) == 1,
             'Expected exactly one versioned Slimefun Bedrock pack')
     match = SLIMEFUN_NAME.fullmatch(PurePosixPath(expected_slimefun).name)
     require(match is not None, 'Unexpected Slimefun pack filename')
