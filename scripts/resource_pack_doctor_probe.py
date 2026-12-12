@@ -118,7 +118,8 @@ def require_manual_pass_count(output, expected):
 
 SHOP_NUMERIC_BOOTS = (("prepare", "preview", "checkpoint"), ("active", "resume"), ("restart", "idempotent"))
 SHOP_NUMERIC_PHASES = tuple(phase for boot in SHOP_NUMERIC_BOOTS for phase in boot)
-SHOP_PAIR_BOOTS = (("prepare",), ("before", "veto", "apply"), ("reopen", "rollback"), ("restored",))
+SHOP_PAIR_BOOTS = (("prepare",), ("before", "veto", "apply"), ("reopen", "rollback"),
+                   ("restored", "partial"), ("mixed", "recover"), ("recovered",))
 SHOP_PAIR_PHASES = tuple(phase for boot in SHOP_PAIR_BOOTS for phase in boot)
 
 
@@ -153,7 +154,7 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, p
         fields.add("numeric")
     if paired:
         fields.add("pair")
-        if phase in ("before", "reopen", "restored"):
+        if phase in ("before", "reopen", "restored", "recovered"):
             fields.add("transfer")
     if (not isinstance(data, dict) or set(data) != fields
             or data["phase"] != phase
@@ -201,11 +202,13 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, p
     if paired:
         pair = data["pair"]
         digests = {"before_sha256", "sale_sha256", "settings_sha256"}
-        expected_model = 2200080 if phase in ("apply", "reopen") else 0
+        split = phase in ("partial", "mixed")
+        expected_model = 2200080 if split or phase in ("apply", "reopen") else 0
+        matching = [0] if split else [0, 18]
         if (not isinstance(pair, dict) or set(pair) != digests | {"matching_slots", "model"}
                 or any(not isinstance(pair[k], str) or not re.fullmatch("[0-9a-f]{64}", pair[k]) for k in digests)
                 or type(pair["model"]) is not int or pair["model"] != expected_model
-                or pair["matching_slots"] != [0, 18] or any(type(i) is not int for i in pair["matching_slots"])):
+                or pair["matching_slots"] != matching or any(type(i) is not int for i in pair["matching_slots"])):
             raise RuntimeError("Malformed paired QuickShop evidence for " + phase)
         if "transfer" in fields:
             # Matching quantities observed before commit, after commit and after provider rollback.
@@ -218,7 +221,7 @@ def read_quickshop_snapshot(proof: Path, phase: str, *, numeric: bool = False, p
     return data
 
 
-def require_quickshop_pair(proof: Path, captured: dict, *, through: str = "restored",
+def require_quickshop_pair(proof: Path, captured: dict, *, through: str = "recovered",
                            side: str = "SELLING") -> None:
     """Stop before the next mutation if even one checked image has changed."""
     if through not in SHOP_PAIR_PHASES or tuple(captured) != SHOP_PAIR_PHASES[:SHOP_PAIR_PHASES.index(through) + 1]:
@@ -234,10 +237,17 @@ def require_quickshop_pair(proof: Path, captured: dict, *, through: str = "resto
                 or any(data["pair"][k] != prepared["pair"][k] for k in ("settings_sha256", "before_sha256"))):
             raise RuntimeError("Paired listing identity, settings or evidence changed during " + phase)
         changed = [i for i, slot in enumerate(data["slots"]) if slot != prepared["slots"][i]]
-        forward = phase in ("apply", "reopen")
-        if (changed != ([0, 18] if forward else [])
+        split = phase in ("partial", "mixed")
+        forward = split or phase in ("apply", "reopen")
+        expected_changes = [0] if split else [0, 18] if forward else []
+        if (changed != expected_changes
                 or (data["pair"]["sale_sha256"] != prepared["pair"]["sale_sha256"]) != forward):
             raise RuntimeError("Template and exact matched stocks diverged during " + phase)
+        # Reproduce only a known interrupted state. Neither an unrelated change nor
+        # a different partial update is sufficient authority to restore the listing.
+        if split and (data["slots"][0] != captured["apply"]["slots"][0]
+                      or data["pair"]["sale_sha256"] != captured["apply"]["pair"]["sale_sha256"]):
+            raise RuntimeError("Unrecognized half-written shop state during " + phase)
         if phase == "reopen" and (data["slots"] != captured["apply"]["slots"]
                                   or data["pair"] != captured["apply"]["pair"]):
             raise RuntimeError("Forward state did not survive a clean restart")
@@ -681,6 +691,8 @@ def main() -> None:
         (proof / "disposable-shop-side.txt").write_text(side + "\n", encoding="utf-8")
     if args.quickshop_transaction_only or args.quickshop_commerce_only:
         (proof / "disposable-pair.enabled").write_text("single-synthetic-shop-v1\n", encoding="utf-8")
+    if args.quickshop_transaction_only:
+        (proof / "disposable-recovery.enabled").write_text("one-partial-write-v1\n", encoding="utf-8")
     if args.quickshop_commerce_only:
         (proof / "disposable-trade.enabled").write_text("loopback-commerce-v1\n", encoding="utf-8")
         configure_quickshop_commerce(root / "plugins", ci_26_4=args.quickshop_26_4_ci)
@@ -917,15 +929,15 @@ def main() -> None:
             evidence = {
                 "result": "PASS", "mode": "quickshop-paired-round-trip", "boots": len(SHOP_PAIR_BOOTS),
                 "side": side,
-                "scope": ("One synthetic listing with reversible 24-item Hikari inventory transfers. "
-                          "No connected trades, economy settlement, competing writers or crash recovery."),
+                "scope": ("One isolated shop with reversible transfers and a controlled partial write across "
+                          "clean restarts. No connected trades, concurrent writers or process crash."),
                 "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                 "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                 "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
                 **profile, "economy_inputs": economy_hashes, "phases": captured,
             }
             (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-            result = "PASS: paired restarts and reversible 24-item Hikari inventory transfers verified."
+            result = "PASS: paired restart, partial-write recovery and reversible 24-item transfers verified."
             (root / "PASS.txt").write_text(result + "\n", encoding="utf-8")
             print(result, flush=True)
             return

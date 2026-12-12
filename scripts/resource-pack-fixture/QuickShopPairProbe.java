@@ -96,6 +96,18 @@ final class QuickShopPairProbe {
                 "Paired shop changes require a fresh isolated and pinned Hikari test");
     }
 
+    static void requireRecoveryFixture(ResourcePackDoctorProbe plugin) throws Exception {
+        requireIsolation(plugin);
+        Path folder = plugin.getDataFolder().toPath();
+        Path flag = folder.resolve("disposable-recovery.enabled");
+        require(
+                Files.isRegularFile(flag)
+                        && !Files.isSymbolicLink(flag)
+                        && Files.readString(flag).equals("one-partial-write-v1\n")
+                        && Files.notExists(folder.resolve("disposable-trade.enabled")),
+                "Partial writes require the isolated offline recovery fixture");
+    }
+
     static org.bukkit.entity.Player tradePlayer(ResourcePackDoctorProbe plugin) throws Exception {
         Path folder = plugin.getDataFolder().toPath();
         var hikari = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
@@ -243,11 +255,13 @@ final class QuickShopPairProbe {
     Map<String, Object> inspectState(String phase, Object data, ItemStack original, ItemStack[] initial, ItemStack[] actual)
             throws Exception {
         var projection = verifySale(sale);
+        boolean partial = phase.equals("partial") || phase.equals("mixed");
+        var eligible = partial ? List.of(0) : MATCHES;
         var matches = shopApi.getMethod("matches", ItemStack.class);
         for (int index = 0; index < actual.length; index++) {
             if (actual[index] == null || actual[index].getType().isAir()) continue;
             require(
-                    (boolean) matches.invoke(shop, actual[index].clone()) == MATCHES.contains(index),
+                    (boolean) matches.invoke(shop, actual[index].clone()) == eligible.contains(index),
                     "Configured shop matcher disagrees with exact eligible slots at " + index);
         }
         String terms = settings(data, projection);
@@ -278,9 +292,9 @@ final class QuickShopPairProbe {
                 "settings_sha256",
                 terms,
                 "matching_slots",
-                MATCHES,
+                eligible,
                 "model",
-                phase.equals("apply") || phase.equals("reopen") ? 2200080 : 0);
+                partial || phase.equals("apply") || phase.equals("reopen") ? 2200080 : 0);
     }
 
     private static final class Counterparty implements InventoryHolder {
@@ -406,9 +420,17 @@ final class QuickShopPairProbe {
         verifyContents(stock);
     }
 
-    /** Only the two preflighted matching slots may move, using Hikari's own iterator. */
-    CompletableFuture<?> change(ItemStack modeled, boolean rollback) throws Exception {
+    /** The partial-write fixture changes and restores only the first stack. Always validate all 27 slots. */
+    CompletableFuture<?> change(ItemStack modeled, String action) throws Exception {
         require(before != null, "No verified before-image");
+        boolean rollback = switch (action) {
+            case "quickshop-pair-apply", "quickshop-pair-partial" -> false;
+            case "quickshop-pair-rollback", "quickshop-pair-recover" -> true;
+            default -> throw new IllegalArgumentException("Unrecognized paired change");
+        };
+        boolean partial = action.equals("quickshop-pair-partial") || action.equals("quickshop-pair-recover");
+        if (partial) requireRecoveryFixture(plugin);
+        var targets = partial ? List.of(0) : MATCHES;
         var target = rollback ? decode(before.sale()) : modeled;
         require(!encode(sale).equals(encode(target)), "Unexpected repeated template transition");
         verifyContents(stock);
@@ -423,7 +445,7 @@ final class QuickShopPairProbe {
             require(
                     cursor.hasNext() && encode((ItemStack) cursor.next()).equals(encode(stock[index])),
                     "Wrapper contents changed at " + index);
-            if (!MATCHES.contains(index)) continue;
+            if (!targets.contains(index)) continue;
             var replacement = rollback ? decode(before.slots().get(index)) : target.clone();
             if (!rollback) replacement.setAmount(stock[index].getAmount());
             require(replacement.getAmount() == stock[index].getAmount(), "Stock quantity changed during preparation");

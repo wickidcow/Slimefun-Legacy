@@ -469,7 +469,8 @@ class QuickShopNumericTest(unittest.TestCase):
 
 
 class QuickShopPairTest(unittest.TestCase):
-    phases = ("prepare", "before", "veto", "apply", "reopen", "rollback", "restored")
+    phases = ("prepare", "before", "veto", "apply", "reopen", "rollback", "restored",
+              "partial", "mixed", "recover", "recovered")
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -485,17 +486,19 @@ class QuickShopPairTest(unittest.TestCase):
         data = QuickShopSnapshotTest.snapshot(phase)
         listing = 1 if side == "BUYING" else 0
         data.update(sql_type=listing, loaded_type=listing, owner_offline=True)
-        if phase in ("before", "reopen", "restored"):
+        if phase in ("before", "reopen", "restored", "recovered"):
             data["transfer"] = ({"shop": [28, 4, 28], "counterparty": [0, 24, 0]} if side == "SELLING" else
                                 {"shop": [28, 52, 28], "counterparty": [28, 4, 28]})
-        changed = phase in ("apply", "reopen")
+        mixed = phase in ("partial", "mixed")
+        changed = mixed or phase in ("apply", "reopen")
         data["pair"] = {
-            "matching_slots": [0, 18], "model": 2200080 if changed else 0,
+            "matching_slots": [0] if mixed else [0, 18], "model": 2200080 if changed else 0,
             "before_sha256": hashlib.sha256(b"synthetic-only").hexdigest(),
             "settings_sha256": "a" * 64, "sale_sha256": ("c" if changed else "b") * 64,
         }
         if changed:
             data["slots"][0]["sha256"] = "d" * 64
+        if changed and not mixed:
             data["slots"][18]["sha256"] = "e" * 64
         return data
 
@@ -546,13 +549,13 @@ class QuickShopPairTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_commerce_counts(receipts, side)
 
-    def test_seven_distinct_observations_and_verified_readback(self):
+    def test_all_observations_and_verified_readback(self):
         require_quickshop_pair(self.proof, self.captured)
         partial = {}
         for phase in self.phases:
             partial[phase] = self.captured[phase]
             require_quickshop_pair(self.proof, partial, through=phase)
-            if phase != "restored":
+            if phase != "recovered":
                 with self.assertRaises(RuntimeError):
                     require_quickshop_pair(self.proof, partial)
         with self.assertRaises(RuntimeError):
@@ -627,7 +630,7 @@ class QuickShopPairTest(unittest.TestCase):
                     require_quickshop_pair(self.proof, self.captured)
                 self.write(phase, self.snapshot(phase))
             changed = self.snapshot(phase)
-            changed["pair"]["sale_sha256"] = ("b" if phase in ("apply", "reopen") else "c") * 64
+            changed["pair"]["sale_sha256"] = ("b" if phase in ("apply", "reopen", "partial", "mixed") else "c") * 64
             self.write(phase, changed)
             with self.subTest(phase=phase), self.assertRaises(RuntimeError):
                 require_quickshop_pair(self.proof, self.captured)
@@ -646,6 +649,40 @@ class QuickShopPairTest(unittest.TestCase):
         self.write("restored", self.snapshot("restored") | {"loaded_id": 81, "sql_id": 81})
         with self.assertRaises(RuntimeError):
             require_quickshop_pair(self.proof, self.captured)
+
+    def test_recovery_reopens_split_stock_and_checks_before_second_mutation(self):
+        from scripts.resource_pack_doctor_probe import SHOP_PAIR_BOOTS
+        self.assertEqual(SHOP_PAIR_BOOTS[-3:], (("restored", "partial"), ("mixed", "recover"), ("recovered",)))
+        for side in ("BUYING", "SELLING"):
+            for phase in self.phases:
+                self.write(phase, self.snapshot(phase, side))
+            require_quickshop_pair(self.proof, self.captured, side=side)
+            for phase in ("partial", "mixed"):
+                valid = self.captured[phase]
+                for key, value in (("matching_slots", [0, 18]), ("matching_slots", [False]),
+                                   ("matching_slots", [18]), ("model", 0), ("sale_sha256", "f" * 64)):
+                    self.write(phase, valid | {"pair": valid["pair"] | {key: value}})
+                    prefix = {k: self.captured[k] for k in self.phases[:self.phases.index(phase) + 1]}
+                    with self.subTest(side=side, phase=phase, key=key), self.assertRaises(RuntimeError):
+                        require_quickshop_pair(self.proof, prefix, through=phase, side=side)
+                    self.write(phase, valid)
+
+    def test_persistent_wrong_slot_or_template_cannot_qualify_as_an_interrupted_write(self):
+        for side in ("SELLING", "BUYING"):
+            for phase in self.phases:
+                self.write(phase, self.snapshot(phase, side))
+            for key in (0, 18, "sale_sha256", "settings_sha256", "before_sha256"):
+                for phase in ("partial", "mixed"):
+                    data = self.snapshot(phase, side)
+                    if type(key) is int:
+                        data["slots"][key]["sha256"] = "f" * 64
+                    else:
+                        data["pair"][key] = "f" * 64
+                    self.write(phase, data)
+                with self.subTest(side=side, key=key), self.assertRaises(RuntimeError):
+                    require_quickshop_pair(self.proof, self.captured, side=side)
+                for phase in ("partial", "mixed"):
+                    self.write(phase, self.snapshot(phase, side))
 
     def test_pair_mode_rejects_wrong_inputs_before_creating_a_server(self):
         import contextlib

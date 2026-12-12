@@ -117,7 +117,11 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         prepareQuickShopDisposableSqlFixture(args[0]);
                         return;
                     }
-                    case "quickshop-pair-veto", "quickshop-pair-apply", "quickshop-pair-rollback" -> {
+                    case "quickshop-pair-veto",
+                            "quickshop-pair-apply",
+                            "quickshop-pair-rollback",
+                            "quickshop-pair-partial",
+                            "quickshop-pair-recover" -> {
                         changeQuickShopPair(args[0]);
                         return;
                     }
@@ -129,6 +133,8 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                             "quickshop-pair-before",
                             "quickshop-pair-reopen",
                             "quickshop-pair-restored",
+                            "quickshop-pair-mixed",
+                            "quickshop-pair-recovered",
                             "quickshop-db-restart",
                             "quickshop-numeric-preview",
                             "quickshop-numeric-checkpoint",
@@ -2169,8 +2175,14 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
 
     private void changeQuickShopPair(String action) throws Exception {
         // Check the live SQL row, owner, template, projection and every physical slot immediately before mutation.
-        var pair = checkQuickShopFixture(
-                action.endsWith("-rollback") ? "quickshop-pair-reopen" : "quickshop-pair-before", null, false);
+        String prerequisite = switch (action) {
+            case "quickshop-pair-veto", "quickshop-pair-apply" -> "quickshop-pair-before";
+            case "quickshop-pair-rollback" -> "quickshop-pair-reopen";
+            case "quickshop-pair-partial" -> "quickshop-pair-restored";
+            case "quickshop-pair-recover" -> "quickshop-pair-mixed";
+            default -> throw new IllegalArgumentException("Unknown shop transition");
+        };
+        var pair = checkQuickShopFixture(prerequisite, null, false);
         var candidate = modeled(quickShopPersistedItem(true), List.of(MODEL), false);
         if (action.endsWith("-veto")) {
             pair.verifyVeto(candidate);
@@ -2178,7 +2190,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             pass(action);
             return;
         }
-        var update = pair.change(candidate, action.endsWith("-rollback"));
+        var update = pair.change(candidate, action);
         update.whenComplete((result, failure) -> at(0, 0, 2L, () -> {
             if (failure != null) throw new IllegalStateException("Disposable Hikari update failed", failure);
             // A completed future can also mean an ignored or cancelled update. Read the database again.
@@ -2204,7 +2216,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         boolean trade = action.startsWith("quickshop-trade-");
         boolean restart = trade && action.endsWith("-restart");
         var player = trade ? QuickShopPairProbe.tradePlayer(this) : null;
-        boolean changed = action.equals("quickshop-pair-apply")
+        boolean partial = action.equals("quickshop-pair-partial") || action.equals("quickshop-pair-mixed");
+        if (partial || action.equals("quickshop-pair-recover") || action.equals("quickshop-pair-recovered")) {
+            QuickShopPairProbe.requireRecoveryFixture(this);
+        }
+        boolean changed = partial
+                || action.equals("quickshop-pair-apply")
                 || action.equals("quickshop-pair-reopen")
                 || action.startsWith("quickshop-trade-candidate");
         if (paired) QuickShopPairProbe.requireIsolation(this);
@@ -2214,8 +2231,9 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var expectedStock = quickShopStock(numeric || paired || trade);
         if (changed) {
             sale = modeled(sale, List.of(MODEL), false);
-            for (int index : List.of(0, 18))
+            for (int index : partial ? List.of(0) : List.of(0, 18)) {
                 expectedStock[index] = modeled(expectedStock[index], List.of(MODEL), false);
+            }
         }
         var physical = restart ? QuickShopTradeProbe.afterStock(expectedStock, listing == Listing.BUYING) : expectedStock;
         var slots = verifyQuickShopStock((Chest) loc.getBlock().getState(), physical);
@@ -2344,7 +2362,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             return null;
         }
         if (!publish) return pair;
-        if (paired && List.of("before", "reopen", "restored").contains(phase)) {
+        if (paired && List.of("before", "reopen", "restored", "recovered").contains(phase)) {
             observation.put("transfer", pair.transfer());
             require(
                     Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), physical)),
