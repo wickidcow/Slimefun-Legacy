@@ -119,7 +119,12 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                         changeQuickShopPair(args[0]);
                         return;
                     }
-                    case "quickshop-pair-before",
+                    case "quickshop-trade-seed",
+                            "quickshop-trade-baseline",
+                            "quickshop-trade-baseline-restart",
+                            "quickshop-trade-candidate",
+                            "quickshop-trade-candidate-restart",
+                            "quickshop-pair-before",
                             "quickshop-pair-reopen",
                             "quickshop-pair-restored",
                             "quickshop-db-restart",
@@ -2167,18 +2172,24 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         var listing = listing(action);
         boolean numeric = action.startsWith("quickshop-numeric-");
         boolean paired = action.startsWith("quickshop-pair-");
-        boolean changed = action.equals("quickshop-pair-apply") || action.equals("quickshop-pair-reopen");
+        boolean trade = action.startsWith("quickshop-trade-");
+        boolean restart = trade && action.endsWith("-restart");
+        var player = trade ? QuickShopPairProbe.tradePlayer(this) : null;
+        boolean changed = action.equals("quickshop-pair-apply")
+                || action.equals("quickshop-pair-reopen")
+                || action.startsWith("quickshop-trade-candidate");
         if (paired) QuickShopPairProbe.requireIsolation(this);
         var loc = Bukkit.getWorlds().getFirst().getBlockAt(6, 180, 6).getLocation();
         require(loc.getBlock().getType() == Material.CHEST, "Persisted QuickShop fixture chest missing after restart");
-        ItemStack sale = quickShopPersistedItem(numeric || paired);
-        var expectedStock = quickShopStock(numeric || paired);
+        ItemStack sale = quickShopPersistedItem(numeric || paired || trade);
+        var expectedStock = quickShopStock(numeric || paired || trade);
         if (changed) {
             sale = modeled(sale, List.of(MODEL), false);
             for (int index : List.of(0, 18))
                 expectedStock[index] = modeled(expectedStock[index], List.of(MODEL), false);
         }
-        var slots = verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock);
+        var physical = restart ? QuickShopTradeProbe.afterStock(expectedStock, listing == Listing.BUYING) : expectedStock;
+        var slots = verifyQuickShopStock((Chest) loc.getBlock().getState(), physical);
         var quickShop = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
         require(quickShop != null && quickShop.isEnabled(), "Official QuickShop unavailable");
         var loader = quickShop.getClass().getClassLoader();
@@ -2243,7 +2254,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 view != null && Arrays.equals(sale.serializeAsBytes(), view.serializeAsBytes()),
                 "QuickShop loaded shop sale item does not equal original native item bytes");
         require(
-                Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock)),
+                Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), physical)),
                 "Reading the QuickShop row changed stock");
         String phase = action.substring(action.lastIndexOf('-') + 1);
         var observation = new java.util.LinkedHashMap<String, Object>();
@@ -2255,7 +2266,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
                 "total_items",
                 Arrays.stream(slots).mapToInt(QuickShopSlot::amount).sum());
         observation.put("slots", slots);
-        if (paired || numeric) {
+        if (paired || numeric || trade) {
             var type = Class.forName("com.ghostchu.quickshop.api.shop.IShopType", true, loader);
             Object loadedType = shopType.getMethod("shopType").invoke(loaded);
             int live = (int) type.getMethod("id").invoke(loadedType);
@@ -2277,11 +2288,37 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
             pair = new QuickShopPairProbe(this, loader, manager, loaded, loc, sqlId, sale, expectedStock);
             observation.put("pair", pair.inspect(phase, data, quickShopPersistedItem(true), quickShopStock(true)));
         }
+        if (trade) {
+            var check = new QuickShopPairProbe(this, loader, manager, loaded, loc, sqlId, sale, expectedStock);
+            var terms = check.inspectState(
+                    changed ? "reopen" : "before", data, quickShopPersistedItem(true), quickShopStock(true), physical);
+            boolean seed = action.equals("quickshop-trade-seed");
+            var counts = seed
+                    ? Map.of("pre_migration",
+                            QuickShopTradeProbe.seed(this, player, loader, manager, loaded, sale, expectedStock))
+                    : QuickShopTradeProbe.trade(this, player, loader, manager, loaded, sale, expectedStock, restart);
+            var post = seed ? expectedStock : QuickShopTradeProbe.afterStock(expectedStock, listing == Listing.BUYING);
+            verifyQuickShopStock((Chest) loc.getBlock().getState(), post);
+            require(
+                    player == QuickShopPairProbe.tradePlayer(this)
+                            && terms.equals(check.inspectState(
+                                    changed ? "reopen" : "before",
+                                    data,
+                                    quickShopPersistedItem(true),
+                                    quickShopStock(true),
+                                    post)),
+                    "Trade changed the player or listing terms");
+            Files.writeString(
+                    getDataFolder().toPath().resolve(action + ".json"),
+                    new Gson().toJson(Map.of("stage", action, "sql_id", sqlId, "pair", terms, "counts", counts)) + "\n",
+                    StandardOpenOption.CREATE_NEW);
+            return null;
+        }
         if (!publish) return pair;
         if (paired && List.of("before", "reopen", "restored").contains(phase)) {
             observation.put("transfer", pair.transfer());
             require(
-                    Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), expectedStock)),
+                    Arrays.equals(slots, verifyQuickShopStock((Chest) loc.getBlock().getState(), physical)),
                     "Hikari transfer rollback changed physical stock");
         }
         if (numeric) {
@@ -2431,7 +2468,7 @@ public final class ResourcePackDoctorProbe extends JavaPlugin {
         return item;
     }
 
-    private ItemStack modeled(ItemStack original, List<Float> floats, boolean external) {
+    ItemStack modeled(ItemStack original, List<Float> floats, boolean external) {
         ItemStack item = original.clone();
         var meta = item.getItemMeta();
         var component = meta.getCustomModelDataComponent();

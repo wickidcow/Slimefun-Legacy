@@ -75,9 +75,14 @@ final class QuickShopPairProbe {
     static void requireIsolation(ResourcePackDoctorProbe plugin) throws Exception {
         Path flag = plugin.getDataFolder().toPath().resolve("disposable-pair.enabled");
         var hikari = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
+        require(Bukkit.getOnlinePlayers().isEmpty(), "Paired changes require an empty server");
+        requireFixture(flag, hikari);
+    }
+
+    private static void requireFixture(Path flag, org.bukkit.plugin.Plugin hikari)
+            throws Exception {
         require(
                 Bukkit.isPrimaryThread()
-                        && Bukkit.getOnlinePlayers().isEmpty()
                         && "127.0.0.1".equals(Bukkit.getServer().getIp())
                         && "rp-doctor-world"
                                 .equals(Bukkit.getWorlds().getFirst().getName())
@@ -89,6 +94,36 @@ final class QuickShopPairProbe {
                         && "6.3.0.4".equals(hikari.getPluginMeta().getVersion())
                         && Slimefun.getItemTextureService().getModelData("STEEL_INGOT") == 2200080,
                 "Paired shop changes require a fresh isolated and pinned Hikari test");
+    }
+
+    static org.bukkit.entity.Player tradePlayer(ResourcePackDoctorProbe plugin) throws Exception {
+        Path folder = plugin.getDataFolder().toPath();
+        var hikari = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
+        requireFixture(folder.resolve("disposable-pair.enabled"), hikari);
+        Path flag = folder.resolve("disposable-trade.enabled");
+        String name = "SFLShopBot";
+        var player = Bukkit.getPlayerExact(name);
+        var uuid = java.util.UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
+        var settings = new YamlConfiguration();
+        settings.load(hikari.getDataFolder().toPath().resolve("config.yml").toFile());
+        require(
+                Files.isRegularFile(flag)
+                        && !Files.isSymbolicLink(flag)
+                        && Files.readString(flag).equals("loopback-commerce-v1\n")
+                        && !Bukkit.getOnlineMode()
+                        && Bukkit.getOnlinePlayers().size() == 1
+                        && player != null
+                        && player.isOnline()
+                        && player.getUniqueId().equals(uuid)
+                        && player.getAddress() != null
+                        && player.getAddress().getAddress().isLoopbackAddress()
+                        && !player.isOp()
+                        && !player.hasPermission("rpdoctorprobe.run")
+                        && "basic".equals(settings.getString("shop-tax.type"))
+                        && settings.getDouble("shop-tax.basic.rate", Double.NaN) == 0.0
+                        && "".equals(settings.getString("shop-tax.account")),
+                "Connected trade requires the non-op loopback client and isolated zero-tax economy");
+        return player;
     }
 
     private Class<?> api(String name) throws Exception {
@@ -201,7 +236,12 @@ final class QuickShopPairProbe {
     }
 
     Map<String, Object> inspect(String phase, Object data, ItemStack original, ItemStack[] initial) throws Exception {
-        var actual = verifyContents(stock);
+        return inspectState(phase, data, original, initial, verifyContents(stock));
+    }
+
+    // Connected trades must never grant access to the paired mutation or rollback paths.
+    Map<String, Object> inspectState(String phase, Object data, ItemStack original, ItemStack[] initial, ItemStack[] actual)
+            throws Exception {
         var projection = verifySale(sale);
         var matches = shopApi.getMethod("matches", ItemStack.class);
         for (int index = 0; index < actual.length; index++) {

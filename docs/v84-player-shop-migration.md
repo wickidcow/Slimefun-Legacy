@@ -20,8 +20,38 @@ The isolated Hikari fixture uses the provider's own inventory transaction and ro
 24 matching items across two source stacks and checks every slot, including same-material controls, before
 migration, after reopening the changed listing and after restoring the original. A selling shop goes from
 28 items to 4 and back to 28. A buying shop goes from 28 to 52 and back to 28. The counterparty is a
-detached inventory. Connected trades, balances, taxes, displays and recovery from an interrupted trade
-still require separate checks.
+detached inventory. The connected test below runs independently of this rollback test.
+
+### Connected commerce on cold copies
+
+The optional `--quickshop-commerce-only` fixture runs on Paper 26.3 build 273 with QuickShop-Hikari
+6.3.0.4, VaultUnlocked 2.21.0 and Banco 1.5.0. CI runs it once per listing direction. Each run starts
+a fresh loopback server, creates one shop with an offline synthetic owner, admits one non-operator
+protocol 777 test client and funds the appropriate account. After a clean stop it copies the server
+to preserve the exact initial shop, account and inventory state.
+
+The baseline processes a trade on the original listing. The candidate tests a veto and applies the
+paired template and stock update with the player offline. It reopens the shop in a fresh process
+before connecting the same player. Both copies use the provider's normal shop manager entry point
+with bypass disabled. The fixture checks purchase and currency events, successful settlement, the
+offline account, the player's physical wallet, the shop wrapper, every stock slot and the SQL record.
+
+| Shop type | Player action | Shop stock | Player balance | Owner balance |
+| --- | --- | --- | --- | --- |
+| SELLING | Buys 24 at 27.25 | 28 → 4 | 981 → 327 | 0 → 654 |
+| BUYING | Sells 24 at 14.75 | 28 → 52 | 0 → 354 | 531 → 177 |
+
+After another clean restart the client requests eight more items with only four matching items
+available. The provider must reject that request despite sufficient funds and extra same-material
+controls. For a buying shop the player carries both model variants, so the opposite variant must
+also survive intact. The runner compares all four currency and inventory snapshots against the
+seed and each other. CI uploads the summary and disposable logs. Private counters, recovery
+images, account databases, player files and worlds stay outside the artifact list.
+
+This test uses zero tax, a single loaded chest and a synthetic client. It does not exercise GUI
+clicks, displays, tax collection, double chests, concurrent trades, interrupted writes or an
+automated production migration. The paired write is confined to the test plugin. Production
+Doctor must continue to defer managed stock.
 
 ### Locationless virtual inventory admission (staged)
 

@@ -10,6 +10,9 @@ on:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
+      - 'scripts/quickshop_client.py'
+      - 'scripts/quickshop_trade_conservation.py'
+      - 'scripts/test_quickshop_trade_conservation.py'
       - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/resource-pack-fixture/**'
@@ -28,6 +31,9 @@ on:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
+      - 'scripts/quickshop_client.py'
+      - 'scripts/quickshop_trade_conservation.py'
+      - 'scripts/test_quickshop_trade_conservation.py'
       - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/resource-pack-fixture/**'
@@ -138,6 +144,8 @@ jobs:
           set -euo pipefail
           python3 -B -m unittest scripts.test_resource_pack_doctor_probe
           python3 -O -B -m unittest scripts.test_resource_pack_doctor_probe
+          python3 -B -m unittest discover -s scripts -p test_quickshop_trade_conservation.py
+          python3 -O -B -m unittest discover -s scripts -p test_quickshop_trade_conservation.py
       - name: Build exact child-PR Slimefun JAR
         run: |
           set -euo pipefail
@@ -193,6 +201,19 @@ jobs:
           }
           run_shop_fixture quickshop-disposable-native --quickshop-numeric-only quickshop-numeric-deferral 3
           run_shop_fixture quickshop-disposable-pair --quickshop-transaction-only quickshop-paired-round-trip 4
+          work="$RUNNER_TEMP/quickshop-disposable-commerce"
+          python3 -B scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar --core candidate/Slimefun-Legacy-doctor.jar \
+            --quickshop-jar candidate/QuickShop-Hikari-6.3.0.4.jar \
+            --quickshop-commerce-only --quickshop-side "$SIDE" --quickshop-economy-dir candidate/economy \
+            --java-home "$JAVA_HOME" --work-dir "$work"
+          jq -e --arg core "$core_sha" --arg server "$PAPER_SHA" --arg shop "$shop_sha" --arg side "$SIDE" \
+            '.result == "PASS" and .mode == "quickshop-connected-commerce" and .boots == 6 and .side == $side
+             and .core_sha256 == $core and .server_sha256 == $server and .quickshop_sha256 == $shop
+             and .quantity == 24 and .zero_tax == true and .minor_unit_scale == 2
+             and .paired_stages == ["prepare","before","veto","apply","reopen"]
+             and .trade_stages == ["seed","baseline","baseline-restart","candidate","candidate-restart"]' \
+            "$work/evidence.json"
       - name: Start real QuickShop and Slimefun twice, inspect public service
         if: matrix.check == 'matcher'
         run: |
@@ -225,4 +246,7 @@ jobs:
             ${{ runner.temp }}/quickshop-disposable-pair/plugins/ResourcePackDoctorProbe/quickshop-*.json
             ${{ runner.temp }}/quickshop-disposable-pair/plugins/ResourcePackDoctorProbe/quickshop-db-observed.txt
             ${{ runner.temp }}/quickshop-disposable-pair/evidence.json
+            ${{ runner.temp }}/quickshop-disposable-commerce/evidence.json
+            ${{ runner.temp }}/quickshop-disposable-commerce/*/console-*.log
+            ${{ runner.temp }}/quickshop-disposable-commerce/*/client-*.log
           if-no-files-found: error

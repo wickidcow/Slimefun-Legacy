@@ -19,6 +19,8 @@ from scripts.resource_pack_doctor_probe import (
     require_manual_pass_count,
     require_phase_proof,
     read_quickshop_snapshot,
+    read_commerce_counts,
+    verify_commerce_counts,
     require_quickshop_pair,
     require_quickshop_numeric,
     require_quickshop_sql,
@@ -376,6 +378,49 @@ class QuickShopPairTest(unittest.TestCase):
         (self.proof / f"quickshop-pair-{phase}.json").write_text(json.dumps(data))
         self.captured[phase] = data
 
+    def test_connected_trade_requires_exact_receipt_and_before_image(self):
+        totals = dict(player_balance=98100, owner_balance=0, fee_counter=0,
+                      stock=28, player_items=0, other_stock=31, other_player_items=18)
+        reference = self.captured["prepare"]
+        path = self.proof / "quickshop-trade-seed.json"
+        original = dict(stage=path.stem, sql_id=reference["sql_id"], pair=reference["pair"],
+                        counts={"pre_migration": totals})
+        path.write_text(json.dumps(original))
+        self.assertEqual(original["counts"], read_commerce_counts(self.proof, "seed", reference))
+        for key, value in (("stage", "quickshop-trade-baseline"), ("pair", self.captured["reopen"]["pair"]),
+                           ("sql_id", True), ("sql_id", reference["sql_id"] + 1), ("counts", {"before": totals}),
+                           ("counts", {"pre_migration": dict(totals, stock=True)})):
+            path.write_text(json.dumps(dict(original, **{key: value})))
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                read_commerce_counts(self.proof, "seed", reference)
+        path.write_text('{"stage":"extra",' + json.dumps(original)[1:])
+        with self.assertRaises(ValueError):
+            read_commerce_counts(self.proof, "seed", reference)
+        path.unlink()
+        path.symlink_to(self.image)
+        with self.assertRaises(ValueError):
+            read_commerce_counts(self.proof, "seed", reference)
+
+    def test_actual_commerce_prices_and_restart_deltas(self):
+        for side, buy, gross in (("SELLING", True, 65400), ("BUYING", False, 35400)):
+            start = dict(player_balance=98100 if buy else 0, owner_balance=0 if buy else 53100,
+                         fee_counter=0, stock=28, player_items=0 if buy else 28, other_stock=31,
+                         other_player_items=18 if buy else 46)
+            money = -gross if buy else gross
+            end = dict(start, player_balance=start["player_balance"] + money,
+                       owner_balance=start["owner_balance"] - money, stock=4 if buy else 52,
+                       player_items=24 if buy else 4)
+            receipts = {"seed": {"pre_migration": start}}
+            for branch in ("baseline", "candidate"):
+                receipts[branch] = dict(before=start, after=end)
+                receipts[branch + "-restart"] = dict(restart=end, nonmatch_after=end)
+            verify_commerce_counts(receipts, side)
+            with self.assertRaises(ValueError):
+                verify_commerce_counts(receipts, "BUYING" if buy else "SELLING")
+            receipts["candidate-restart"]["nonmatch_after"] = dict(end, stock=end["stock"] - 1)
+            with self.assertRaises(ValueError):
+                verify_commerce_counts(receipts, side)
+
     def test_seven_distinct_observations_and_verified_readback(self):
         require_quickshop_pair(self.proof, self.captured)
         partial = {}
@@ -593,7 +638,7 @@ class CompletedProbeLogTest(unittest.TestCase):
                 with self.subTest(mode=mode, output=output), self.assertRaisesRegex(RuntimeError, "completed-log"):
                     require_completed_probe_log(output, mode, strict=True)
 
-    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False, paired=False, boot=None):
+    def run_actual_stop(self, numeric, fresh, appended_output, exit_code=0, *, shop_numeric=False, paired=False, commerce=False, boot=None):
         """Execute the real nested stop body with a controlled, non-JVM process."""
         import ast
         from types import SimpleNamespace
@@ -609,7 +654,8 @@ class CompletedProbeLogTest(unittest.TestCase):
             "Path": Path,
             "command": command,
             "args": SimpleNamespace(numeric_refresh_only=numeric, fresh_model_defaults_only=fresh,
-                                    quickshop_numeric_only=shop_numeric, quickshop_transaction_only=paired),
+                                    quickshop_numeric_only=shop_numeric, quickshop_transaction_only=paired,
+                                    quickshop_commerce_only=commerce),
             "require_completed_probe_log": require_completed_probe_log,
             "require_manual_pass_count": require_manual_pass_count,
         }
@@ -636,6 +682,11 @@ class CompletedProbeLogTest(unittest.TestCase):
                     process.wait.assert_called_once_with(timeout=60)
             finally:
                 log.close()
+
+    def test_commerce_rejects_late_errors_in_both_copies(self):
+        for boot in (1, 2, 3, 4, 5, 6):
+            with self.subTest(boot=boot), self.assertRaisesRegex(RuntimeError, "completed-log"):
+                self.run_actual_stop(False, False, self.deliberate_policy_error, commerce=True, boot=boot)
 
     def test_third_boot_rejects_a_late_extra_sweep_even_at_shutdown(self):
         line = "[INFO] Resource-pack Doctor pass: 3 stacks scanned\n"
