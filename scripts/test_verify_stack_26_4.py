@@ -85,7 +85,9 @@ class ExperimentalStackTest(unittest.TestCase):
                     if line.startswith("      - '")}
         preflight = workflows / "paper-26.4-integrated-rc2.yml"
         paths = pr_paths(preflight)
-        self.assertIn("scripts/verify_stack_26_4.py", paths)
+        for required in ("scripts/verify_stack_26_4.py", "compatibility/sfl-addon-release-matrix.json",
+                         ".github/workflows/build-sfl-addons-compat-bundle.yml"):
+            self.assertIn(required, paths)
         bundle = pr_paths(workflows / "build-sfl-addons-compat-bundle.yml")
         for path in paths:
             self.assertTrue(path in bundle or any(p.endswith("/**") and path.startswith(p[:-2]) for p in bundle), path)

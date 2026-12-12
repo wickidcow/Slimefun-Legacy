@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - '.github/workflows/build-sfl-addons-compat-bundle.yml'
+      - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/paper-26.4-integrated-rc2.json'
       - 'compatibility/paper-26.4-experimental-runtime.json'
       - 'compatibility/paper-26.4-final-build53.json'
