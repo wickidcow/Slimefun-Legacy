@@ -5,21 +5,21 @@
   "assets": {
     "java": {
       "name": "SlimefunLegacyRPv2.zip",
-      "size": 10219389,
-      "sha256": "144f4d5dabc9fa86803cf7b1cd01a8375d1db89bfb94cf2b459ecef61b90de81"
+      "size": 10219296,
+      "sha256": "bf19a092f57776296d294a269ba10b67a36fdf04db2ab949ecdf04e0a3b2465b"
     },
     "models": {
       "name": "SlimefunRP-item-models-yml.zip",
-      "size": 21364,
-      "sha256": "d6b7d921ad42a03990b7a1adfe09ca248e43a0505388b32c02b7178b52af1d84"
+      "size": 21360,
+      "sha256": "37a18da7c25788bbc8350474f74761e7e96c9d1c7cbcd7cd9b5d8c8d1c80f574"
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 2462840,
-      "sha256": "7dd4ceb0c69969fa59618871050a23a7dd55d2972e462d1b82bd4bab288405ff"
+      "size": 2463014,
+      "sha256": "b9942f4bc8b2fc1415b192f5926d6bbf45fa69a3d3d0dcd141aa484802b62690"
     }
   },
-  "model_map_sha256": "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f",
+  "model_map_sha256": "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805",
   "mapping_count": 2596,
   "geyser_mapping_count": 2580,
   "slimefun_mcpack": {
@@ -29,5 +29,5 @@
   "official_source": null,
   "review_evidence": {},
   "geyser_member_review": null,
-  "notes": "Staging proposal only: simplified backup-first manual YAML replacement and sync directions per owner request. Java ZIP, 2596 numeric assignments, exact embedded YAML and all Geyser runtime payloads unchanged; Geyser provenance reflects the new model ZIP. Corrected Oscillator Frame gui_light and IE2 1.0.9 inventory artwork retained. 2247 assigned IDs have a numeric mapping; 349 require visual review. Owner authorizes release when ready, with all Doctor work in v84. Official source IDs, distribution rights, actual client and native qualification, protected stock and private owner transaction evidence remain pending. No publication authorization from this manifest alone."
+  "notes": "Java player head and copper chestplate fallback review. All 29 Geyser runtime files match the 1.0.9 review archive 696bef7b. Official source, rights, per-file distribution, runtime and client review remain pending. All 2596 assignments and 106 aliases are unchanged. 2247 assignments have a matching Geyser number and 349 still need review. Protected storage, shop and owner recovery checks remain open."
 }

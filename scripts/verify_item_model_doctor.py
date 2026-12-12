@@ -79,7 +79,9 @@ require("key.addCondition(ownerField, record.ownerKey())" in gateway
 
 require("SlimefunItem.getById(slimefunId) == null" in executor,
         "item-model cleanup must require a currently registered Slimefun ID")
-require("getModelData(slimefunId) != 0" in executor,
+require("!canRemoveMapping(slimefunId, bundledModel)" in executor
+        and "textures.hasExactModelData(id, 0)" in executor
+        and "previewMappingRemoval && !repair && textures.hasExactModelData(id, bundled)" in executor,
         "item-model cleanup must refuse IDs whose current server mapping is still non-zero")
 require("Float.compare(floats.get(0), (float) bundledModel) != 0" in executor,
         "item-model cleanup must require an exact first-float match to the bundled mapping")
@@ -123,14 +125,20 @@ require("wasHostedPackModelMigrationApplied()" in textures
 require("getHostedPackRemovalCandidateCount()" in textures
         and "removeHostedPackMappings()" in textures,
         "general exact bundled resource-pack model removal helpers are missing")
-require("config.getInt(key) == bundledModel" in textures and "config.setValue(key, 0)" in textures,
+require("Integer.valueOf(expected).equals(config.getConfiguration().get(id))" in textures
+        and "configured.equals(original.get(id))" in textures
+        and "configured.equals(previous.get(id))" in textures
+        and "!hasExactModelData(id2, model)" in textures
+        and "!textures.hasExactModelData(id, configured)" in enable_executor,
+        "Doctor must reject coerced model values before resetting, enabling or refreshing")
+require("hasExactModelData(key, bundledModel)" in textures and "config.setValue(key, 0)" in textures,
         "v4.1.52 rollback must only reset exact bundled mappings to zero")
 require("getHostedPackEnableCandidateCount()" in textures
         and "getHostedPackEnabledMappingCount()" in textures
         and "getHostedPackCustomMappingCount()" in textures
         and "enableHostedPackMappings()" in textures,
         "safe hosted-pack opt-in mapping helpers are missing")
-require("config.getInt(key) == 0" in textures and "config.setValue(key, bundledModel)" in textures,
+require("hasExactModelData(key, 0)" in textures and "config.setValue(key, bundledModel)" in textures,
         "hosted-pack opt-in must only promote exact zero mappings to bundled values")
 
 require("itemModelInspector = new ItemModelRepairExecutor(false)" in presentation,
