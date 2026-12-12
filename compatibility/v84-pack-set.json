@@ -15,13 +15,13 @@
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 2464392,
-      "sha256": "c1c9d1446edf494c40197df8be208f8cdfc92c2b307d7263d39d69781aa3f9e7"
+      "size": 2468887,
+      "sha256": "8f3b7a894d9bc5fc8a0812a22572ae95ea788f7d20e8cd9d473fbee07921da12"
     }
   },
   "model_map_sha256": "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c",
   "mapping_count": 2596,
-  "geyser_mapping_count": 2586,
+  "geyser_mapping_count": 2601,
   "slimefun_mcpack": {
     "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.9.mcpack",
     "sha256": "4e5c4fe09b6965386a63d25020b993751f29d5e48d4fc29911089f886c482b2f"
@@ -29,5 +29,5 @@
   "official_source": null,
   "review_evidence": {},
   "geyser_member_review": null,
-  "notes": "Java head, copper trim and particle repairs unchanged. Six Geyser inventory aliases added. All 2596 assignments, 106 migration aliases and mcpack bytes are unchanged. 343 assignments lack matching Geyser numbers. Official source, rights, per-file distribution, runtime, gameplay, storage and coordinated shop migration reviews remain open."
+  "notes": "Java head, copper trim and particle repairs unchanged. 21 inventory mappings and 64 priority fixes. All 2596 assignments, 106 migration aliases and mcpack bytes are unchanged. 328 assignments lack matching Geyser numbers. Official source, rights, per-file distribution, runtime, gameplay, storage and coordinated shop migration reviews remain open."
 }
