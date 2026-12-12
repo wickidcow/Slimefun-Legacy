@@ -20,7 +20,7 @@ def fixture():
                   repair_files_before_sha256=H, repair_files_after_sha256=H,
                   historical_stack_sha256=dict.fromkeys(gate.PATHS, H),
                   new_item={'item_id': 'TEST_ITEM', 'expected_model': 12, 'observed_model': 12, 'crafted_non_op': True,
-                            'rendered_correctly': True, 'served_pack_sha256': H, 'client_evidence_sha256': E})
+                            'rendered_correctly': True, 'served_pack_sha256': H, 'client_evidence_sha256': '2' * 64})
     for checkpoint in ('after_restart', 'after_workload'):
         normal[checkpoint] = {'live_repair': False, 'operation_pending': False}
     return {'schema': 'v84-normal-play-2', 'isolated_clone': True, 'workload_sha256': W,
@@ -118,6 +118,17 @@ class NormalPlayTest(unittest.TestCase):
         receipt['positive_control']['historical_before_sha256'] = 'f' * 64
         with self.assertRaisesRegex(ValueError, 'different historical stack'):
             gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
+
+    def test_client_recording_belongs_to_candidate_lane(self):
+        receipt = fixture()
+        candidate = receipt['lanes']['candidate']
+        item = candidate['new_item']
+        item['client_evidence_sha256'] = candidate['raw_evidence_sha256']
+        gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
+        for source in (receipt['lanes']['baseline'], receipt['positive_control']):
+            item['client_evidence_sha256'] = source['raw_evidence_sha256']
+            with self.assertRaisesRegex(ValueError, 'client evidence'):
+                gate.verify(receipt, C, B, W, H, 'TEST_ITEM', 12)
 
     def test_duplicate_json_refusal(self):
         with self.assertRaises(ValueError):
