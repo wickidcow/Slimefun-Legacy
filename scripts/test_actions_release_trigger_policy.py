@@ -34,6 +34,19 @@ class ActionsReleaseTriggerPolicyTest(unittest.TestCase):
             with self.subTest(trigger=required):
                 self.assertIn(required, self.bundle)
 
+    def test_only_fresh_pr_updates_can_cancel_an_in_progress_bundle_on_the_same_ref(self):
+        # A PR merge ref belongs to one PR. A retry of an old head must not
+        # interrupt the new head, even though its event action is still synchronize.
+        self.assertEqual(1, self.bundle.count("\nconcurrency:\n"))
+        block = self.bundle.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        group, condition = block.split("\n  cancel-in-progress: ", 1)
+        self.assertEqual("  group: sf-addons-1.21.11-26.3-bundle-v2-${{ github.ref }}", group)
+        self.assertEqual(
+            "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' "
+            "&& github.run_attempt == '1' }}",
+            " ".join(condition.removeprefix(">-").split()),
+        )
+
     def test_idle_45_addon_rebuild_is_weekly_not_daily(self):
         self.assertIn("  schedule:\n", self.bundle)
         self.assertIn("cron: '17 6 * * 0'", self.bundle)

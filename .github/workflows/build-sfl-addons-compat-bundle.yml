@@ -115,9 +115,14 @@ on:
 permissions:
   contents: read
 
+# A new PR head supersedes the previous bundle on that PR's merge ref.
+# Keep retries and non-PR events from interrupting an active build.
 concurrency:
   group: sf-addons-1.21.11-26.3-bundle-v2-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' &&
+        github.event.action == 'synchronize' &&
+        github.run_attempt == '1' }}
 
 env:
   BUNDLE_NAME: SF_Addons_1.21.11-26.3.zip
