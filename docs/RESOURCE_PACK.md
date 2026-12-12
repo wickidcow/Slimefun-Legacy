@@ -5,6 +5,22 @@ Slimefun Legacy supports custom item model IDs independently from resource-pack 
 For the exact native Doctor test matrix, reproduction steps and remaining validation
 limits, see [resource-pack Doctor validation](resource-pack-doctor-validation.md).
 
+## Enable Slimefun textures
+
+> [!IMPORTANT]
+> **Back up your server first.** Include the worlds, player data, plugin files, original `plugins/Slimefun/item-models.yml` and all databases. Test restoration on a disposable copy with separate databases and economy data. A Doctor journal covers affected items only. A full rollback requires the matching worlds, files and databases together.
+
+1. Get the Java pack for your Slimefun version. For v84, the player pack is `SlimefunLegacyRPv2.zip`. Keep the configuration archive `SlimefunRP-item-models-yml.zip` on the server.
+2. Open `plugins/Slimefun/configSFLAddons.yml`. Edit the existing `resource-pack` section. Leave the unrelated top-level `enabled` switch alone.
+
+   | Who sends the pack? | Settings under `resource-pack` |
+   | --- | --- |
+   | Slimefun Legacy | Set `ownership-mode: legacy`, `enabled: true` and `url` to the matching direct Java ZIP. If set, `sha1` must match that exact ZIP. |
+   | ItemsAdder, Oraxen or another pack manager | Set `ownership-mode: external` and `enabled: false`. Merge the matching assets and model definitions into the combined pack, rebuild it and distribute it through that manager. |
+
+3. Restart normally, reconnect and accept the pack. [Check a new item and an existing copy](#do-i-need-to-update-item-modelsyml). Fresh servers and artwork-only updates need no server-wide repair.
+4. If existing stacks need new model numbers, choose [sync](#sync-existing-inventories-with-item-modelsyml-v84-development) or [refresh](#v84-numeric-texture-refresh-pending-release-qualification). Use only one workflow for the v84 numeric pack. Skip older `item-models enable-pack` instructions in saved configuration comments. The `rp install` command is for the separate identity-based pack.
+
 ## Default behavior
 
 Resource-pack delivery is **disabled by default**. Slimefun Legacy does not upload, host, download or force a resource pack unless a server owner explicitly enables the external sender in `plugins/Slimefun/configSFLAddons.yml`. The resource-pack section is independent of the top-level Curiosities/additions `enabled` switch.
@@ -37,11 +53,21 @@ For packs that select numeric models, these two separate files must stay synchro
 
 Minecraft clients receive only the ZIP. The YAML is never sent as the resource pack; Slimefun reads it on the server and applies the matching model IDs to item stacks.
 
-Slimefun Legacy retains the bundled non-zero mapping as a reference for explicit adoption and historical recovery. **All missing server mappings default to `0`**, including on a clean install and when an existing file lacks an entry. Existing saved zero and non-zero values are preserved. Pack delivery does not opt items into model metadata, even when the sender is enabled or a server uses ItemsAdder.
+Starting with v4.1.84, **genuinely fresh installations initialize the bundled numeric model IDs automatically**, including guide and UI mappings. This is done before templates are constructed, and only when there is no prior Slimefun configuration or storage evidence. Entries without a bundled mapping remain `0`. On existing installations, missing mappings still default to `0`, even if `item-models.yml` was deleted, and all existing saved zero and non-zero values are preserved. Pack delivery remains a separate opt-in; enabling the sender never changes model metadata on an established server. Fresh servers do not need Doctor to adopt the bundled numeric map before creating items.
 
 Resource packs can instead match an item's existing `slimefun:slimefun_item` identity using modern client component predicates. Such a pack does not require model-number adoption or a saved-item conversion. This requires a compatible pack and client; it does not retroactively fix mismatched metadata already on items. The companion pack preview must pass its own client testing before a stable release.
 
-Only when deliberately adopting a pack that requires the bundled numeric model values, use `/sf doctor item-models enable-pack scan` followed by the separate confirmed adoption workflow. That workflow changes metadata and does not cover offline player inventories, unloaded physical containers or arbitrary addon-owned storage. Do not describe a clean reachable scan as a complete world conversion.
+### Do I need to update item-models.yml?
+
+**Only change the file if an enabled model number is missing or differs from the number your pack expects.** Compare a newly crafted Slimefun item with an older copy of the same item using the updated pack.
+
+- **Both look correct.** Keep the file and skip Doctor. Artwork changes with unchanged numbers only require distributing the updated pack.
+- **Only the old copy looks wrong.** Keep the file. For a server-wide repair, [sync existing inventories](#sync-existing-inventories-with-item-modelsyml-v84-development).
+- **The new copy looks wrong too.** Check that the client loaded the intended pack, including any combined ItemsAdder pack. Compare the affected entry in `plugins/Slimefun/item-models.yml` with the pack's assignment. Doctor cannot supply missing artwork.
+
+For the official v84 pack, the matching map is inside `SlimefunRP-item-models-yml.zip`. A custom pack can use different numbers. Back up your file and merge only the assignments you intend to change. Preserve deliberate zeros. Restart normally after editing the YAML, then check a new item again before running a server-wide sync.
+
+If you want Doctor to prepare the official v84 mappings for you, keep the original file and follow [numeric refresh](#v84-numeric-texture-refresh-pending-release-qualification). Refresh can enable zero mappings. Choose this path only when adopting the paired pack.
 
 ## Versioned config safety notes
 
@@ -153,11 +179,15 @@ The official client pack is published separately at:
 
 `https://github.com/wickidcow/SFL_RP_Official/releases/latest/download/SlimefunLegacyRP.zip`
 
-For numeric packs, the client ZIP and the server-side `plugins/Slimefun/item-models.yml` mapping must stay synchronized. Slimefun Legacy bundles the matching non-zero model IDs, but existing zero mappings are preserved unless the owner explicitly adopts the pack through the guarded `enable-pack` Doctor workflow. Existing non-zero server customizations are preserved. The ID-pack preview described below uses existing item identities with mappings at zero.
+For numeric packs, match the client ZIP to the server’s `plugins/Slimefun/item-models.yml`. Fresh installations receive the bundled IDs. Existing installations keep saved mappings unless you deliberately change them. See [when to update the file](#do-i-need-to-update-item-modelsyml). The separate ID-pack preview below uses existing item identities with mappings at zero.
 
 ## Slimefun Legacy release mirror
 
-Each Slimefun Legacy GitHub release also publishes the pinned stable official pack as a **separate** `SlimefunLegacyRP.zip` asset beside the core JAR and the maintained-addon ZIP. The release workflow never rebuilds or modifies that ZIP: it downloads the exact approved release from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and the presence of resource namespaces, then uploads those exact bytes.
+Slimefun Legacy 4.1.83 provides the official Java pack as a **separate** `SlimefunLegacyRP.zip` asset beside the core JAR and addon archive.
+
+The v84 release plan pairs the player pack `SlimefunLegacyRPv2.zip` with the server configuration archive `SlimefunRP-item-models-yml.zip`. Existing senders keep the `SlimefunLegacyRP.zip` download name. Give players the Java resource pack. Keep the YAML on the server.
+
+The release workflow downloads the approved pack from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and resource namespaces, then uploads the verified bytes.
 
 The auxiliary resource-pack workflow only verifies and retains the pinned ZIP as a CI artifact. It never uploads to, deletes from, or replaces assets in an already-published Slimefun Legacy release. New versions include the pinned pack during their separately gated, immutable release creation.
 
@@ -239,3 +269,137 @@ install, nested containers, backpack and unloaded SQLite inventory rewrites, def
 and preservation of later external ownership. Native item equality checks preserve opaque ItemsAdder-style PDC,
 charge, identity, quantities and unrelated model-component lanes. This does not validate client rendering, a real
 ItemsAdder installation, historical production-world data, or the Folia/Purpur/minimum-version runtime matrix.
+
+
+## Sync existing inventories with item-models.yml (v84 development)
+
+Use this when new items already look right and saved stacks still show older models.
+Doctor uses the **loaded** mappings. If you edited the YAML, restart normally so the registered
+templates use those values. Test on a separate copy and make a full server and database backup.
+
+1. Run `/sf doctor rp sync scan`. Review the candidates, preserved conflicts and deferred owners.
+2. During maintenance, run `/sf doctor rp sync confirm`. One pass starts immediately. Doctor backs
+   up originals and leaves the YAML and pack delivery settings alone.
+3. Check `/sf doctor rp status`. Wait for the **Last pass** result for the sync repair. Review the
+   failure and deferral counts, then repeat `/sf doctor rp sync scan`. Check remaining deferrals
+   before concluding that an inventory is current.
+
+Only a positive integer that the model component can represent exactly qualifies. A **configured
+zero** disables sync for that ID. A **stored zero** can be filled when the ID has a positive
+mapping and the registered template agrees. Doctor also fills missing values and recognizes the
+same item's bundled and listed historical values. It preserves other nonzero overrides, quantities,
+identity, lore, charge and additional model data. Mob cards require the matching registered mob variant.
+A missing addon or mismatched template can prevent repair. Use the matching pack on the client.
+
+**Upgrading from an earlier v84 test build?** Finish any pending refresh on the matching build before replacing the JAR.
+This build updates the Java pack checksum comment in the bundled map. All 2,596 model numbers stay the same.
+Doctor keeps earlier backups and leaves live repair off. An older checkpoint cannot authorize a new pass.
+If the items already look right, no further action is needed. Otherwise, check `/sf doctor rp status` and
+preview the operation you need before confirming again.
+
+Confirmation creates a new checkpoint. `/sf doctor rp resume` repeats that authorized pass.
+Changes to the loaded positive mappings require a new scan and confirmation. Sync stays idle on
+restart. For offline players or owner-managed storage, see the temporary live repair option below.
+The same ownership checks, coverage limits and tick budget apply to sync and refresh.
+
+## v84 numeric texture refresh (pending release qualification)
+
+On a new server, leave live repair off. Slimefun assigns supported numeric models when it creates items.
+If you only changed the artwork, update the pack and reconnect before considering a repair.
+
+Use refresh when adopting the paired v84 pack and its bundled numeric mappings. Refresh can enable
+zero mappings. To keep your current assignments, use sync above. Make a complete backup of the server and databases. Use an isolated copy first.
+Keep the original `item-models.yml` so Doctor can recognize historical values and preserve custom mappings.
+
+1. Run `/sf doctor rp refresh scan` to preview eligible changes. Check conflicts and deferred owners.
+2. During maintenance, run `/sf doctor rp refresh confirm` to journal the old mappings and prepare the update.
+3. Stop normally and restart. Doctor attempts one pass after registration. Check `/sf doctor rp status`
+   and the console, then repeat the read-only scan. The checkpoint and backup remain available.
+4. Run `/sf doctor rp resume` for another authorized pass if needed. An active numeric checkpoint
+   from an older development build also waits for this explicit command on later boots.
+
+### Read the progress display
+
+During a pack pass, `/sf doctor status` and `/sf doctor rp status` show the operation, preview or
+repair mode and elapsed time. The starting chunk and universal entries can reveal more inventories.
+A count of zero waiting for dispatch can still leave work in flight. The backpack counter tracks
+IDs left to process, including skips. The database phase reports rows visited and remaining once
+the snapshot is ready. A busy retry starts a new attempt with a fresh snapshot.
+
+After the pass, `/sf doctor rp status` keeps the most recent summary until another pass finishes
+or the server restarts. The saved operation is separate. For example, previewing sync can leave
+a refresh checkpoint in place. Resume uses the saved operation. Previewing alone creates no
+checkpoint. A database row can contain several nested stacks, so count saved rows and verified
+model repairs separately. Deferrals count encounters and may include repeated visits.
+
+### Temporary live repair
+
+When players or chunks return after the upgrade, `/sf doctor rp live confirm` enables eligible join,
+open, pickup, chunk, frame and supported storage callbacks for this server session. Wait for the first
+pass to finish. This switch does not start a new sweep. Use `/sf doctor rp off` to stop admitting live
+work. A normal restart also turns it off. Existing changes and backups remain. A pass already requested
+can finish independently. Disabling live repair cannot undo a migration.
+
+**Visit a build and a player shop while live repair is on.** Check the items in regular and glow item frames as the area loads. Compare the shop display and listing with its physical stock. QuickShop-managed stock requires a coordinated listing and inventory update. Doctor also leaves stock with uncertain ownership alone. Avoid manually replacing shop items just to clear a counter.
+
+Use the same read-only preview again after checking. If candidates equal repairs on a completed pass, Doctor reports a repair for each candidate it counted. Readiness and ownership deferrals are separate encounters. A single inventory can appear more than once. An updated display alone cannot verify every stored stack.
+
+Numeric sweeps dispatch up to four top-level targets per tick, counting outstanding callbacks and saves
+against the limit. If two scheduled runs are at least 75 ms apart, the sweep reduces its limit to one.
+It adds one slot back after each 20 consecutive shorter intervals until it reaches four. Lower
+`stability.item-doctor.inventories-per-tick` values still apply. This uses the sweep scheduler's
+timing and cannot measure every region or guarantee a particular TPS. Live chunk callbacks
+process up to four tile or entity entries per chunk slice.
+
+During live repair, physical containers, player inventories (including armor and offhand), Ender
+Chests and cursor items share a limit of four pending backup batches across the server. Each visit
+yields after four occupied slots or about 2 ms of inspection. One complex item can take longer.
+Doctor writes the backup on a worker and checks the owner, inventory and exact original slot on
+the owner's thread before applying each change. The one-time sweep uses this batch size for
+ordinary physical containers. Other storage and pickup paths can still perform synchronous work.
+
+Repeated opens share pending player work. Closing a view cancels changes tied to that view.
+Disconnecting, turning live repair off or opening a new live session prevents stale player writes.
+If the server is busy, a slot changes or a player leaves, eligible items may need another visit.
+See the live player slot counts in `/sf doctor rp status` for repairs, deferrals and failures
+since startup. These counters describe events, so the same item can appear more than once.
+A backup entry alone does not mean the item changed. Check `/sf doctor rp status` for deferrals and
+failures, then scan again during maintenance if needed.
+
+Large nested items, player inventories, pickups, database saves and other backups still have variable
+costs. Monitor tick times during upgrades and keep a large sweep in maintenance.
+The separate English repair settings under `stability.item-doctor` retain operator choices on upgrade.
+
+This operation is distinct from install/uninstall (which remove legacy numeric overrides).
+It preserves resource-pack delivery settings, changes only missing, zero or recognized first numeric model
+values, and does not replace items, reset quantities, change material, or remove other metadata.
+The same registered Slimefun ID, correct material, current canonical template, and exact paired
+mapping must match. Unknown custom nonzero values are preserved and reported. The historical
+allowlist covers the 105 differing IE2 IDs from the supplied earlier numeric reference and the explicit
+Infinity Sword alias `2305143` → `2302210` (106 entries total), not arbitrary IDs. Supreme Sword
+retains `2201900`; the paired Java/Bedrock selectors support both Infinity numbers with separate
+Supreme artwork. Existing custom values remain protected.
+Offline players and unloaded vanilla storage can remain pending. Recheck after the next authorized
+pass or live repair window. Unsupported private storage, unresolved IDs and custom values need separate
+review. Changes to numeric mappings or historical aliases invalidate saved authorization. The corrected
+pack checksum comment preserves the same 2,596 rows and recognizes only the exact preceding map digest
+paired with the same aliases.
+The final v84 release must ship the matching numeric pack and map and pass native migration tests
+before these directions are promoted to production instructions.
+
+IE2 crafted mob cards retain their generic Slimefun ID and exact mob-data PDC. Numeric refresh resolves
+only an exact registered per-mob template with a matching carrier and PDC. The generic inventory scan
+does not rewrite IE2 private display-marker templates; the owning storage adapter must validate and
+commit the encoded slot and in-memory template together, leaving the balance and void setting alone.
+The owner preparation API returns a detached candidate only after the actual encoded slot is journaled.
+Unknown variants, custom model values, old carriers and unqualified adapters remain reported conflicts.
+
+The explicit resource-pack traversal also visits ordinary and glow item frames on their owning entity thread, including deferred chunk loads. It journals the contained item before changing its model metadata; frame placement, rotation, flags and entity data are not rewritten. Native frame persistence and repair tests must pass before release.
+
+The dedicated numeric-refresh native workflow reuses the exact same compiled core JAR as the existing
+resource-pack Doctor migration workflow. Separate disposable Paper 26.3 and Folia 26.3 worlds exercise
+read-only scan, explicit confirmation, the restart barrier, current and conflicting model values,
+additional component lanes, nested items, loaded and unloaded machine/universal rows, ordinary/glowing
+frames (including an unloaded region), idempotence and another normal restart. Entity-load events
+supplement terrain chunk-load events for frame continuation. This core-only fixture is not proof of
+IE2, Networks, Cargo, FluffyMachines private storage or other addon-specific production behavior.

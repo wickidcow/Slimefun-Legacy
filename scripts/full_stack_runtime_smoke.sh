@@ -11,11 +11,15 @@ case "$SOFTWARE" in
     purpur) SOFTWARE_NAME="Purpur" ;;
     *) echo "Unsupported full-stack server software: $SOFTWARE" >&2; exit 1 ;;
 esac
-if [[ "$SOFTWARE" == "purpur" && "$MC_VERSION" != "26.3" ]]; then
+if [[ "$MC_VERSION" == "26.4" ]]; then
+    if [[ "${SFL_EXPERIMENTAL_26_4:-}" != "true" || -n "${WORLDEDIT_RUNTIME_VERSION_ID:-}" || -n "${PURPUR_SMOKE_BUILD:-}" ]]; then
+        echo "Unsupported full-stack override. 26.4 requires the explicit experimental profile and fixed pins." >&2
+        exit 1
+    fi
+elif [[ "$SOFTWARE" == "purpur" && "$MC_VERSION" != "26.3" ]]; then
     echo "Unsupported full-stack server/version combination: ${SOFTWARE} ${MC_VERSION} (Purpur full-stack milestone is 26.3 only)." >&2
     exit 1
-fi
-if [[ "$SOFTWARE" == "paper" && "$MC_VERSION" != "1.21.11" && "$MC_VERSION" != "26.2" && "$MC_VERSION" != "26.3" ]]; then
+elif [[ "$SOFTWARE" == "paper" && "$MC_VERSION" != "1.21.11" && "$MC_VERSION" != "26.2" && "$MC_VERSION" != "26.3" ]]; then
     echo "Unsupported full-stack server/version combination: ${SOFTWARE} ${MC_VERSION}." >&2
     exit 1
 fi
@@ -35,7 +39,12 @@ done
 
 test -s "$SLIMEFUN_JAR"
 test -s "$ADDON_BUNDLE"
-rm -rf "$WORK_DIR"
+if [[ "$MC_VERSION" == "26.4" ]]; then
+    # This lane never resumes a world or replaces existing test evidence.
+    mkdir -- "$WORK_DIR"
+else
+    rm -rf "$WORK_DIR"
+fi
 mkdir -p "$WORK_DIR/plugins/bStats" "$WORK_DIR/bundle"
 # Keep bStats telemetry disabled in this disposable test server.
 printf 'enabled: false\n' > "$WORK_DIR/plugins/bStats/config.yml"
@@ -43,16 +52,17 @@ unzip -q "$ADDON_BUNDLE" -d "$WORK_DIR/bundle"
 cp "$SLIMEFUN_JAR" "$WORK_DIR/plugins/Slimefun-Legacy-full-stack.jar"
 
 # A missing WorldEdit dependency must fail the lane, not exempt SFWorldEdit.
-# Beta selection is explicit and confined to the newer candidate lane.
-WORLDEDIT_OPTIONS=()
-if [[ "$MC_VERSION" == "26.3" ]]; then WORLDEDIT_OPTIONS+=(--allow-prerelease); fi
-if [[ -n "${WORLDEDIT_RUNTIME_VERSION_ID:-}" ]]; then
-    WORLDEDIT_OPTIONS+=(--version-id "$WORLDEDIT_RUNTIME_VERSION_ID")
+if [[ "$MC_VERSION" == "26.4" ]]; then
+    WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_26_4.py")
+else
+    WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_runtime.py" --minecraft "$MC_VERSION")
+    if [[ "$MC_VERSION" == "26.3" ]]; then WORLDEDIT+=(--allow-prerelease); fi
+    if [[ -n "${WORLDEDIT_RUNTIME_VERSION_ID:-}" ]]; then
+        WORLDEDIT+=(--version-id "$WORLDEDIT_RUNTIME_VERSION_ID")
+    fi
 fi
-python3 "$REPO_ROOT/scripts/prepare_worldedit_runtime.py" \
-    --minecraft "$MC_VERSION" --output "$WORK_DIR/plugins" "${WORLDEDIT_OPTIONS[@]}"
-python3 "$REPO_ROOT/scripts/prepare_worldedit_runtime.py" \
-    --minecraft "$MC_VERSION" --output "$WORK_DIR/plugins" --check-staged "${WORLDEDIT_OPTIONS[@]}"
+"${WORLDEDIT[@]}" --output "$WORK_DIR/plugins"
+"${WORLDEDIT[@]}" --output "$WORK_DIR/plugins" --check-staged
 
 python3 - "$WORK_DIR/bundle" "$WORK_DIR/plugins" "$WORK_DIR/expected-addons.txt" "$WORK_DIR/dependency-gated-addons.txt" <<'PY'
 from pathlib import Path
@@ -201,7 +211,11 @@ PROPERTIES
 SERVER_URL=""
 SERVER_BUILD=""
 SERVER_CHANNEL=""
-if [[ "$SOFTWARE" == "purpur" ]]; then
+if [[ "$MC_VERSION" == "26.4" ]]; then
+    printf 'server-ip=127.0.0.1\nserver-port=0\nwhite-list=true\n' >> "$WORK_DIR/server.properties"
+    configuration="$(python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --pin)"
+    IFS=$'\t' read -r SERVER_BUILD SERVER_CHANNEL SERVER_URL <<< "$configuration"
+elif [[ "$SOFTWARE" == "purpur" ]]; then
     # The experimental Purpur milestone must use the same reviewed build on
     # every run. Never silently swap in the latest build.
     : "${PURPUR_SMOKE_BUILD:?Purpur 26.3 full-stack requires an explicit reviewed build pin}"
@@ -242,6 +256,9 @@ if [[ -z "$SERVER_URL" || -z "$SERVER_BUILD" ]]; then
 fi
 
 runtime_download "$SERVER_URL" "$WORK_DIR/server.jar"
+if [[ "$MC_VERSION" == "26.4" ]]; then
+    python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE"
+fi
 MANIFEST_ADDON_COUNT=$(( $(wc -l < "$WORK_DIR/expected-addons.txt") + $(wc -l < "$WORK_DIR/dependency-gated-addons.txt") ))
 printf 'Software: %s\nMinecraft: %s\n%s build: %s\nChannel: %s\nManifest addons: %s\nRequired-enable addons: %s\nDependency-gated addons: %s\n' \
     "$SOFTWARE_NAME" "$MC_VERSION" "$SOFTWARE_NAME" "$SERVER_BUILD" "$SERVER_CHANNEL" "$MANIFEST_ADDON_COUNT" \
@@ -308,8 +325,10 @@ run_cycle() {
     fi
 
     python3 "$REPO_ROOT/scripts/verify_runtime_configuration.py" "$normalized"
-    python3 "$REPO_ROOT/scripts/prepare_worldedit_runtime.py" \
-        --minecraft "$MC_VERSION" --output "$WORK_DIR/plugins" --verify-log "$normalized" "${WORLDEDIT_OPTIONS[@]}"
+    "${WORLDEDIT[@]}" --output "$WORK_DIR/plugins" --verify-log "$normalized"
+    if [[ "$MC_VERSION" == "26.4" ]]; then
+        python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --log "$normalized"
+    fi
 
     while IFS=$'\t' read -r jar plugin; do
         if ! grep -Fq "Enabling ${plugin} v" "$normalized"; then

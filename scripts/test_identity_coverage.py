@@ -140,6 +140,20 @@ class NativeEvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.attach(self.report, self.evidence, self.captures)
 
+    def test_ender_storage_requires_distinct_arrival_and_recheck_receipts(self):
+        expected = ["seed", "retire", "join-arrival", "join", "before-backpack", "restart-arrival", "restart"]
+        self.assertEqual(tuple("player-identity-ender-" + name for name in expected), ENDER_PHASES)
+        for suffix, other in (("join-arrival", "join"), ("before-backpack", "join"),
+                              ("restart-arrival", "restart")):
+            phases = copy.deepcopy(self.evidence["phases"])
+            key = "player-identity-ender-" + suffix
+            del phases[key]
+            with self.subTest(missing=suffix), self.assertRaises(ValueError):
+                self.attach(self.report, dict(self.evidence, phases=phases), self.captures)
+            phases[key] = phases["player-identity-ender-" + other]
+            with self.subTest(substituted=suffix), self.assertRaises(ValueError):
+                self.attach(self.report, dict(self.evidence, phases=phases), self.captures)
+
     def test_ender_storage_requires_all_stages_from_same_runtime(self):
         result = self.attach(self.report, self.evidence, self.captures)
         storage = result["actual_cases"][-5]

@@ -29,6 +29,13 @@ BAD_LOG = re.compile(
     r"Thread failed main thread check|Cannot (?:read world|access entity state) asynchronously|"
     r"Could not pass event\b|generated an exception|Exception in thread|"
     r"(?:^|\s)(?:[\w$]+\.)*[\w$]*(?:Exception|Error|Throwable)(?::|$)", re.MULTILINE)
+EXPECTED_TICKET_EVENTS = [
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET ADD true chunk=256,256",
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256",
+    "[R135FluffyNetworksProbe] R135_INTEGRATION_RESULT PASS",
+    "Stopping server",
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET DISABLED_AFTER_RELEASE",
+]
 EXPECTED_VERSIONS = {
     "wickidcow/SF_FluffyMachines": ("SF_FluffyMachines26.2.16.jar", "3d5286877e2307b4b9bc48be886d14d75e6889c6"),
 }
@@ -278,7 +285,8 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
                     time.sleep(1)
                 if not result_file.is_file():
                     raise RuntimeError("R135 native integration command did not produce evidence")
-                result = result_file.read_text(encoding="utf-8").splitlines()
+                result_text = result_file.read_text(encoding="utf-8")
+                result = result_text.splitlines()
                 evidence["result"] = result[0] if result else "FAIL"
                 evidence["detail"] = result[1] if len(result) > 1 else "no reason reported"
             except Exception:
@@ -326,12 +334,28 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
 
     evidence["stage"] = "COMPLETED_LOG_VALIDATION"
     completed_log = log_file.read_text(encoding="utf-8", errors="replace")
+    # Keep the actual receipts even when a later runtime error takes precedence.
+    evidence["ticket_events"] = ticket_events(completed_log)
     validate_completed_log(completed_log)
     evidence["stage"] = "NATIVE_RECEIPT_VALIDATION"
     record_paxel_receipts(completed_log, evidence, verify_paxel)
     if proc.returncode != 0 or evidence.get("result") != "PASS":
         raise RuntimeError(f"Native Networks-Fluffy integration failed: {evidence.get('detail', 'unknown')}; see {log_file}")
+    if len(result) != 2 or not result[1].strip() or not result_text.endswith("\n"):
+        raise RuntimeError("Incomplete or malformed R135 native integration result")
+    if evidence["ticket_events"] != EXPECTED_TICKET_EVENTS:
+        raise RuntimeError("Missing, failed, duplicate or out-of-order R135 ticket receipts; "
+                           "inspect native-r135.console.log")
     evidence["stage"] = "COMPLETE"
+
+
+def ticket_events(log: str) -> list[str]:
+    """Preserve order, plugin identity and exact boolean outcomes from the stopped console."""
+    events = []
+    for line in log.splitlines():
+        if "R135_CHUNK_TICKET" in line or "R135_INTEGRATION_RESULT" in line or line.endswith("Stopping server"):
+            events.append(re.sub(r"^\[[^\]]+[ /]INFO\]: ", "", line))
+    return events
 
 
 def validate_completed_log(log: str) -> None:

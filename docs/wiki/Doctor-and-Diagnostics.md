@@ -46,18 +46,36 @@ not recommend removing model mappings just because Slimefun Legacy's own pack se
 
 ### Resource-pack administration
 
-The Recovery Center now groups these controls under **Resource Pack & Item Textures** so sender settings, model mappings,
-and stored-item texture repair are not presented as the same operation.
+**Back up your entire server and databases first.** Open **Resource Pack & Item Textures** in the Recovery Center.
+If a new item and an old copy both look right with the current pack, skip the update. New servers and changes to the
+artwork alone need no server-wide repair.
 
-The resource-pack section deliberately separates these operations:
+#### Update stored textures
+
+Choose **Upgrade Items for Resource Pack** and use one preview. Both previews leave mappings and inventories unchanged.
+
+| Goal | Preview | Confirm during maintenance |
+| --- | --- | --- |
+| New items look right and older copies need the same models | **Preview Sync** | **Sync Stored Models** starts one pass with the loaded `item-models.yml`. Intentional zeros stay disabled. Restart before previewing if you edited the file. |
+| Adopt the official numeric model numbers | **Preview Refresh** | **Adopt Official Models** can enable zero entries. Stop normally and restart for one pass. |
+
+If even new items look wrong, first check which pack players receive and compare its model numbers with your YAML.
+Keep a copy of your custom mappings. **Pass Status and Backups** shows the saved operation and database progress.
+When the confirmed pass finishes, **Start Live Repair** is optional for returning players, containers and item frames.
+Check shop listings and stock together. **Stop Live Repair** or restart to end the window. Completed changes remain.
+
+Equal candidate and repair counts cover only the items counted in that pass. Check deferrals separately.
+They count encounters and can include repeated visits to protected inventory. See the [setup and recovery guide](../RESOURCE_PACK.md).
+
+#### Delivery and removal controls
 
 - **Enable Legacy Pack Sender** — first requires a valid configured pack URL and SHA-1 (an empty SHA-1 remains valid), routing invalid configuration to **Resource Pack Preflight** instead of enabling delivery. A valid setup then opens a confirmation. If ownership is `EXTERNAL` or `NONE`, enabling reconciles ownership to `LEGACY`. Item-model mappings are not changed.
 
 If an `EXTERNAL`/`NONE` ownership mode suppresses effective Legacy delivery while the older raw sender flag is still ON, the Recovery Center shows a **Sender Flag Conflict** instead of pretending the sender is simply enabled or disabled. The admin can review the conflict in Preflight or explicitly clear the stale sender flag without touching item-model mappings.
-- **Upgrade Items for Resource Pack** — opens a guided **Scan Pack Upgrade → Apply Pack Texture Upgrade** flow. The scan is read-only; the apply step adopts zero-valued bundled mappings and updates eligible stored Slimefun items only after confirmation.
+
 - **Disable Legacy Pack Sender** — opens a confirmation before turning Slimefun Legacy pack delivery off. If ownership is `LEGACY`, the sender action reconciles ownership back to `AUTO`. Item-model mappings are not changed.
 - **Remove Resource-Pack Item Models** — opens a guided **Audit Model Removal → Remove Legacy Item Models** flow. The audit is read-only; the confirmed step removes exact bundled Legacy mappings. It does **not** unregister Slimefun items or machines.
-- **Resource Pack Item Texture Repairs** — separately scans for and repairs eligible stale exact bundled model data on existing stored items after the operator reviews the scan and backup.
+- **Resource Pack Item Texture Repairs** — use only to remove a matching old bundled model from items whose mapping you deliberately set to zero. Run the cleanup scan first.
 
 A **Current Resource-Pack State** card shows ownership, sender state and model counts at a glance. A separate
 **Resource Pack Preflight** screen reports sender state, URL/SHA-1 validity, known external pack-manager
@@ -250,7 +268,11 @@ dropped items, nested containers and all database backpacks. Unloaded world cont
 Set the affected model entries to `0` before scanning. IDs that still have a non-zero configured mapping are
 intentionally ignored because Doctor treats those as server-owner-approved model assignments.
 
-#### Intentionally adopting the Slimefun Legacy resource pack on an existing server
+#### Earlier zero-only adoption commands
+
+For v84 numeric textures follow [Update stored textures](#update-stored-textures). The earlier commands below remain
+available for a separate zero-only adoption. They do not create the saved RP Doctor operation needed for live repair.
+Finish any pending setup or pass and turn off live repair before using older commands to change mappings.
 
 Enabling `resource-pack.enabled: true` only controls delivery of the ZIP. It does **not** silently rewrite
 existing `0` mappings in `item-models.yml`.

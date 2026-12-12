@@ -3,12 +3,15 @@ package io.github.thebusybiscuit.slimefun4.core.services;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.bakedlibs.dough.config.Config;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.components.CustomModelDataComponent;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +38,7 @@ class TestCustomTextureDefaults {
     }
 
     @Test
-    void cleanInstallDoesNotOptIntoBundledModels() {
+    void unknownInstallationStateDoesNotOptIntoBundledModels() {
         Config config = configuration();
         CustomTextureService service = new CustomTextureService(config);
         assertTrue(config.contains("STEEL_INGOT"));
@@ -47,6 +50,66 @@ class TestCustomTextureDefaults {
                 assertEquals(0, config.getInt(id), id);
             }
         }
+    }
+
+    @Test
+    void freshInstallSeedsBundledItemsAndGuideBeforeRegistration() {
+        Config config = configuration();
+        CustomTextureService service = new CustomTextureService(config, true);
+        assertEquals(2200080, service.getModelData("STEEL_INGOT"));
+        assertEquals(2200001, service.getModelData("SLIMEFUN_GUIDE"));
+        assertEquals(2200003, service.getModelData("_UI_BACK"));
+        assertEquals(2300000, service.getModelData("CLT_BANANA"));
+        assertEquals(0, service.getModelData("UNMAPPED_ADDON_ITEM"));
+        assertTrue(service.isActive());
+
+        ItemStack item = new ModernMetaStack(identifiedItem());
+        service.setTexture(item, "STEEL_INGOT");
+        assertEquals(List.of(2200080F), item.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(32, item.getAmount());
+        assertEquals(
+                "STEEL_INGOT",
+                item.getItemMeta().getPersistentDataContainer()
+                        .get(NamespacedKey.fromString("slimefun:slimefun_item"), PersistentDataType.STRING));
+
+        CustomTextureService restarted = new CustomTextureService(new Config(config.getFile()));
+        assertEquals(2200080, restarted.getModelData("STEEL_INGOT"));
+        assertEquals(2200003, restarted.getModelData("_UI_BACK"));
+    }
+
+    @Test
+    void explicitValuesArePreservedEvenWhenFreshDefaultsAreRequested() {
+        Config config = configuration();
+        config.setValue("STEEL_INGOT", 0);
+        config.setValue("_UI_BACK", 73421);
+        CustomTextureService service = new CustomTextureService(config, true);
+        assertEquals(0, service.getModelData("STEEL_INGOT"));
+        assertEquals(73421, service.getModelData("_UI_BACK"));
+        assertEquals(2200001, service.getModelData("SLIMEFUN_GUIDE"));
+    }
+
+    @Test
+    void freshDetectionRequiresNoConfigurationOrStorageEvidence() throws Exception {
+        Path pluginDirectory = directory.resolve("plugins/Slimefun");
+        Path storageDirectory = directory.resolve("data-storage/Slimefun");
+        assertTrue(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.createDirectories(pluginDirectory);
+        assertTrue(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+
+        Path existingConfig = Files.createFile(pluginDirectory.resolve("config.yml"));
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.delete(existingConfig);
+
+        Files.createDirectories(storageDirectory);
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.delete(storageDirectory);
+
+        Path existingModels = Files.createFile(pluginDirectory.resolve("item-models.yml"));
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
+        Files.delete(existingModels);
+        Files.delete(pluginDirectory);
+        Files.createFile(pluginDirectory);
+        assertFalse(CustomTextureService.isFreshInstallation(pluginDirectory, storageDirectory));
     }
 
     @Test
@@ -90,7 +153,7 @@ class TestCustomTextureDefaults {
     @Test
     void zeroMappingPreservesAllExternalModelDataAndItemIdentity() {
         CustomTextureService service = new CustomTextureService(configuration());
-        ItemStack item = identifiedItem();
+        ItemStack item = new ModernMetaStack(identifiedItem());
         var meta = item.getItemMeta();
         var component = meta.getCustomModelDataComponent();
         component.setFloats(List.of(9123F, 7F));
@@ -99,8 +162,13 @@ class TestCustomTextureDefaults {
         meta.setCustomModelDataComponent(component);
         item.setItemMeta(meta);
         ItemStack before = item.clone();
+        assertEquals(List.of(9123F, 7F), before.getItemMeta().getCustomModelDataComponent().getFloats());
         service.setTexture(item, "STEEL_INGOT");
         assertEquals(before, item);
+        var preserved = item.getItemMeta().getCustomModelDataComponent();
+        assertEquals(List.of(9123F, 7F), preserved.getFloats());
+        assertEquals(List.of("itemsadder:existing_item"), preserved.getStrings());
+        assertEquals(List.of(true), preserved.getFlags());
     }
 
     private ItemStack identifiedItem() {
@@ -112,5 +180,49 @@ class TestCustomTextureDefaults {
                 .set(NamespacedKey.fromString("other:preserve"), PersistentDataType.INTEGER, 17);
         item.setItemMeta(meta);
         return item;
+    }
+
+    /** MockBukkit 4.110 drops modern model lanes on clone; native Paper validation remains a separate gate. */
+    private static final class ModernMetaStack extends ItemStack {
+        private ItemMeta modernMeta;
+
+        ModernMetaStack(ItemStack source) {
+            super(source.getType(), source.getAmount());
+            this.setItemMeta(source.getItemMeta());
+        }
+
+        public ItemMeta getItemMeta() {
+            return ModernMetaStack.copyMeta(this.modernMeta);
+        }
+
+        public boolean hasItemMeta() {
+            return this.modernMeta != null;
+        }
+
+        public boolean setItemMeta(ItemMeta meta) {
+            this.modernMeta = ModernMetaStack.copyMeta(meta);
+            return super.setItemMeta(meta);
+        }
+
+        public ItemStack clone() {
+            return new ModernMetaStack(this);
+        }
+
+        private static ItemMeta copyMeta(ItemMeta source) {
+            if (source == null) {
+                return null;
+            }
+            ItemMeta copy = source.clone();
+            if (source.hasCustomModelDataComponent()) {
+                CustomModelDataComponent original = source.getCustomModelDataComponent();
+                CustomModelDataComponent component = copy.getCustomModelDataComponent();
+                component.setFloats(original.getFloats());
+                component.setFlags(original.getFlags());
+                component.setStrings(original.getStrings());
+                component.setColors(original.getColors());
+                copy.setCustomModelDataComponent(component);
+            }
+            return copy;
+        }
     }
 }

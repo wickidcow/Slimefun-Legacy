@@ -73,13 +73,23 @@ These commands preserve recognized functional Slimefun metadata and skip cases D
 
 ## Resource pack and item textures
 
-These commands deliberately separate **resource-pack delivery**, **server item-model mappings**, and **stored ItemStack
-texture metadata**.
+**Back up your server and databases first.** Use RP Doctor only for a server-wide update to existing items.
+If new items already look right, preview **sync** to use your loaded `item-models.yml`. To adopt official numbers,
+preview **refresh**. Skip both for artwork-only changes. The [Recovery Center](Doctor-and-Diagnostics.md#update-stored-textures)
+offers the same previews and separate confirmations.
+
+Finish pending setup and active passes before using older mapping commands. Turn off live repair first.
+The older `item-models enable-pack` commands do not prepare a live repair session.
 
 | Command | Changes data? | What it does |
 | --- | --- | --- |
-
-| `/sf doctor resource-pack status` | No | Shows saved install/uninstall progress, sender ownership and backup location. |
+| `/sf doctor resource-pack status` | No | Shows the current pass or last result since startup, elapsed time, inventory and database counts, deferrals, live mode, saved operation, sender ownership and backup location. |
+| `/sf doctor rp sync scan` | No | Previews inventory changes using the loaded positive values in `item-models.yml`. Restart first if you edited the file. |
+| `/sf doctor rp sync confirm` | **Yes** | Starts one backed-up inventory pass immediately. Fills missing or zero stored models and replaces recognized older values for the same item. Leaves disabled mappings and other custom values alone. |
+| `/sf doctor rp refresh scan` | No | Previews adoption of the bundled v84 mappings, including disabled entries. |
+| `/sf doctor rp refresh confirm` | **Yes** | Prepares the bundled mapping upgrade. Restart normally to run the upgrade pass. |
+| `/sf doctor rp live confirm` | **Yes** | After a confirmed sync or refresh pass, temporarily enables eligible repairs when players and inventories return. |
+| `/sf doctor rp off` | **Yes** | Stops admitting new live repairs. Restart also turns them off. |
 | `/sf doctor resource-pack install scan` | No | Previews ID-pack installation and known numeric-model cleanup. |
 | `/sf doctor resource-pack install confirm` | **Yes** | Backs up settings/items, resets matching Legacy mappings, pins the ID-pack preview and resumes cleanup after any required restart. |
 | `/sf doctor resource-pack uninstall scan` | No | Previews sender removal and known numeric-model cleanup. |
@@ -88,8 +98,8 @@ texture metadata**.
 | `/sf doctor item-models status` | No | Summarizes item-model repair/adoption state and candidate counts. |
 | `/sf doctor item-models scan` | No | Finds stale exact Legacy bundled model values on reachable stored Slimefun items. |
 | `/sf doctor item-models repair confirm` | **Yes** | Repairs only eligible stale exact bundled model data on reachable stored items. Custom/non-matching model data is preserved. |
-| `/sf doctor item-models enable-pack scan` | No | Audits an established server before adopting Legacy's bundled item-model mappings. |
-| `/sf doctor item-models enable-pack confirm` | **Yes** | Adopts currently-zero bundled mappings and updates eligible reachable stored items. Custom non-zero mappings are preserved. |
+| `/sf doctor item-models enable-pack scan` | No | Previews the older zero-only adoption method. |
+| `/sf doctor item-models enable-pack confirm` | **Yes** | Enables zero-valued bundled mappings and updates eligible stored items. Preserves custom non-zero mappings. |
 | `/sf doctor item-models remove-resourcepack-texture-ids` | No | Audits exact Legacy bundled mappings that could be removed. |
 | `/sf doctor item-models remove-resourcepack-texture-ids confirm` | **Yes** | Resets only mappings that still exactly match Legacy's bundled values. It **does not unregister Slimefun items or machines**. |
 

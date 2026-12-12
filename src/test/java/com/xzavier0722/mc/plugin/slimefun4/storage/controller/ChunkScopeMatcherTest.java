@@ -13,6 +13,44 @@ import org.junit.jupiter.api.Test;
 class ChunkScopeMatcherTest {
 
     @Test
+    void literalChunkAndLocationSelectorsRemainVisibleToChunkDrains() {
+        var chunk = new RecordKey(DataScope.CHUNK_DATA);
+        chunk.addExactCondition(FieldKey.CHUNK, "old_world;1:-2");
+        chunk.addExactCondition(FieldKey.DATA_KEY, "state_%");
+        assertTrue(ChunkScopeMatcher.matches(chunk, "old_world;1:-2"));
+        assertFalse(ChunkScopeMatcher.matches(chunk, "oldXworld;1:-2"));
+
+        var location = new RecordKey(DataScope.BLOCK_DATA);
+        location.addExactCondition(FieldKey.LOCATION, "old_world;16:64:-17");
+        assertTrue(ChunkScopeMatcher.matches(location, "old_world;1:-2"));
+        assertFalse(ChunkScopeMatcher.matches(location, "old_world;2:-2"));
+    }
+
+    @Test
+    void literalChunkPrefixMatchesOnlyItsNamedWorld() {
+        var key = new RecordKey(DataScope.CHUNK_DATA);
+        key.addPrefixCondition(FieldKey.CHUNK, "old_world;");
+        assertTrue(ChunkScopeMatcher.matches(key, "old_world;1:-2"));
+        assertTrue(ChunkScopeMatcher.matches(key, "old_world;100:100"));
+        assertFalse(ChunkScopeMatcher.matches(key, "oldXworld;1:-2"));
+        assertFalse(ChunkScopeMatcher.matches(key, "old_world_extra;1:-2"));
+        assertFalse(ChunkScopeMatcher.matches(key, "OLD_WORLD;1:-2"));
+    }
+
+    @Test
+    void partialLocationPrefixesConservativelyDrainPossibleWorldChunks() {
+        var key = new RecordKey(DataScope.BLOCK_DATA);
+        key.addPrefixCondition(FieldKey.LOCATION, "old_world;16:");
+        assertTrue(ChunkScopeMatcher.matches(key, "old_world;1:-2"));
+        assertTrue(ChunkScopeMatcher.matches(key, "old_world;2:3"));
+        assertFalse(ChunkScopeMatcher.matches(key, "oldXworld;1:-2"));
+        var worldPrefix = new RecordKey(DataScope.BLOCK_DATA);
+        worldPrefix.addPrefixCondition(FieldKey.LOCATION, "old_");
+        assertTrue(ChunkScopeMatcher.matches(worldPrefix, "old_world;1:-2"));
+        assertFalse(ChunkScopeMatcher.matches(worldPrefix, "oldXworld;1:-2"));
+    }
+
+    @Test
     void matchesNormalizedChunkScope() {
         assertTrue(ChunkScopeMatcher.matches(new ChunkKey(DataScope.NONE, "world;12:-4"), "world;12:-4"));
         assertFalse(ChunkScopeMatcher.matches(new ChunkKey(DataScope.NONE, "world;12:-3"), "world;12:-4"));
@@ -54,8 +92,7 @@ class ChunkScopeMatcherTest {
     @Test
     void ignoresUnrelatedStorageScopes() {
         assertFalse(ChunkScopeMatcher.matches(
-                new UUIDKey(DataScope.NONE, UUID.fromString("00000000-0000-0000-0000-000000000001")),
-                "world;0:0"));
+                new UUIDKey(DataScope.NONE, UUID.fromString("00000000-0000-0000-0000-000000000001")), "world;0:0"));
 
         var record = new RecordKey(DataScope.UNIVERSAL_DATA);
         record.addCondition(FieldKey.UNIVERSAL_UUID, "00000000-0000-0000-0000-000000000001");

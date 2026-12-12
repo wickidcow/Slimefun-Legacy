@@ -4,12 +4,15 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestP
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
 import java.io.IOException;
@@ -18,15 +21,31 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Chunk;
 import org.bukkit.Color;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.GlowItemFrame;
+import org.bukkit.entity.ItemFrame;
+import org.bukkit.event.world.ChunkLoadEvent;
+import org.bukkit.event.world.EntitiesLoadEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -39,8 +58,11 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockito.Mockito;
 
 class TestResourcePackModelExecutor {
     private static final String ID = "STEEL_INGOT";
@@ -120,6 +142,138 @@ class TestResourcePackModelExecutor {
         Assertions.assertFalse((boolean) executor.inspectItem(old, report));
         Assertions.assertEquals((int) 1, (int) backups.get(), (String)
                 "Repeated cleanup must not create another backup or mutate a clean item");
+    }
+
+    private void clearCardTemplateModel(String id) {
+        ItemStack template = SlimefunItem.getById(id).getItem();
+        var meta = template.getItemMeta();
+        meta.setCustomModelDataComponent(null);
+        Assertions.assertTrue(template.setItemMeta(meta));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2302106, 2303000})
+    void cleanupRecognizesInfuserAndHistoricalCardModelsOnlyAfterRestart(int previous) throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(cow, 2302106);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        ItemStack input = card(generic, "cow", previous);
+        var original = input.clone();
+        var preview = new ResourcePackModelExecutor(false, (key, before) -> Assertions.fail("preview wrote"));
+        var scan = new ItemDoctorReport(false);
+        Assertions.assertFalse(preview.inspectItem(input, scan));
+        Assertions.assertEquals(1, scan.getItemModelCandidates());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, input));
+
+        AtomicInteger backups = new AtomicInteger();
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, before));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, input));
+            backups.incrementAndGet();
+        });
+        mappings.setValue(generic, 0);
+        mappings.setValue(cow, 0);
+        clearCardTemplateModel(generic);
+        var stale = new ItemDoctorReport(true);
+        Assertions.assertFalse(cleanup.inspectItem(input, stale));
+        Assertions.assertEquals(1, stale.getItemModelConflicts());
+        Assertions.assertEquals(0, backups.get());
+
+        clearCardTemplateModel(cow);
+        var report = new ItemDoctorReport(true);
+        Assertions.assertTrue(cleanup.inspectItem(input, report));
+        Assertions.assertEquals(1, report.getItemModelRepairs());
+        Assertions.assertEquals(16, input.getAmount());
+        Assertions.assertEquals(original.getType(), input.getType());
+        Assertions.assertEquals(
+                original.getItemMeta().getPersistentDataContainer(),
+                input.getItemMeta().getPersistentDataContainer());
+        Assertions.assertFalse(input.getItemMeta().hasCustomModelDataComponent());
+        Assertions.assertFalse(cleanup.inspectItem(input, report));
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertEquals(0, report.getFailures());
+    }
+
+    @Test
+    void cleanupPreservesOtherInfuserLanesAndRejectsAmbiguousOrCustomCards() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        mappings.setValue(generic, 0);
+        mappings.setValue(cow, 0);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        clearCardTemplateModel(generic);
+        clearCardTemplateModel(cow);
+        var input = card(generic, "cow", 2302106F);
+        var meta = input.getItemMeta();
+        var component = meta.getCustomModelDataComponent();
+        component.setFloats(List.of(2302106F, 42.5F));
+        component.setStrings(List.of("other"));
+        component.setFlags(List.of(true));
+        component.setColors(List.of(Color.RED));
+        meta.setCustomModelDataComponent(component);
+        input.setItemMeta(meta);
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {});
+        Assertions.assertTrue(cleanup.inspectItem(input, new ItemDoctorReport(true)));
+        var after = input.getItemMeta().getCustomModelDataComponent();
+        Assertions.assertEquals(List.of(42.5F), after.getFloats());
+        Assertions.assertEquals(List.of("other"), after.getStrings());
+        Assertions.assertEquals(List.of(true), after.getFlags());
+        Assertions.assertEquals(List.of(Color.RED), after.getColors());
+        Assertions.assertFalse(cleanup.inspectItem(input, new ItemDoctorReport(true)));
+
+        var ambiguous = card(generic, "cow", 2302106F);
+        component.setFloats(List.of(2302106F, 2303000F));
+        meta.setCustomModelDataComponent(component);
+        ambiguous.setItemMeta(meta);
+        var wrongType = card(generic, "cow", 2302106F);
+        var wrongMeta = wrongType.getItemMeta();
+        wrongMeta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.INTEGER, 1);
+        wrongType.setItemMeta(wrongMeta);
+        var display = card(generic, "cow", 2302106F);
+        var displayMeta = display.getItemMeta();
+        displayMeta
+                .getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, (byte) 1);
+        display.setItemMeta(displayMeta);
+        for (var item : List.of(
+                wrongType,
+                ambiguous,
+                display,
+                card(generic, null, 2302106F),
+                card(generic, "Cow", 2302106F),
+                card(generic, "cow", 2302126F),
+                card(generic, "cow", 99123F),
+                card(generic, "sheep", 2302106F))) {
+            assertCardCleanupRefused(item);
+        }
+        var correct = card(generic, "cow", 2302106F);
+        for (String id : List.of(generic, cow)) {
+            for (Object custom : new Object[] {null, "0", 0.5, 730002}) {
+                mappings.getConfiguration().set(id, custom);
+                assertCardCleanupRefused(correct);
+            }
+            mappings.setValue(id, 0);
+            var definition = SlimefunItem.getById(id);
+            setDefinitionState(definition, ItemState.DISABLED);
+            assertCardCleanupRefused(correct);
+            setDefinitionState(definition, ItemState.ENABLED);
+        }
+    }
+
+    private void assertCardCleanupRefused(ItemStack input) {
+        var before = input.clone();
+        for (boolean repair : List.of(false, true)) {
+            var executor = new ResourcePackModelExecutor(repair, (key, item) -> Assertions.fail("unexpected backup"));
+            var report = new ItemDoctorReport(repair);
+            Assertions.assertFalse(executor.inspectItem(input, report));
+            Assertions.assertEquals(0, report.getItemModelCandidates());
+            Assertions.assertEquals(0, report.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, input));
+        }
     }
 
     @Test
@@ -228,6 +382,30 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void nestedPreparationCannotEditAnExposedChildBeforeBackup() {
+        var exposed = modeled(item(), MODEL);
+        var before = exposed.clone();
+        var outer = Mockito.mock(ItemStack.class);
+        var bundle = Mockito.mock(BundleMeta.class);
+        Mockito.when(outer.getItemMeta()).thenReturn(bundle);
+        Mockito.when(bundle.hasItems()).thenReturn(true);
+        Mockito.when(bundle.getItems()).thenReturn(List.of(exposed));
+        var report = new ItemDoctorReport(true);
+        boolean changed = NestedModelItems.inspect(outer, report, 1, (copy, current, depth) -> {
+            Assertions.assertNotSame(exposed, copy);
+            Assertions.assertEquals(before, copy);
+            copy.setAmount(17);
+            current.failure();
+            return true;
+        });
+        Assertions.assertFalse(changed);
+        Assertions.assertEquals(1L, report.getFailures());
+        Assertions.assertEquals(before, exposed);
+        Mockito.verify(bundle, Mockito.never()).setItems(Mockito.anyList());
+        Mockito.verify(outer, Mockito.never()).setItemMeta(Mockito.any());
+    }
+
+    @Test
     void checkedMappingResetBacksUpLiveValuesAndPreservesCustomMappings() throws IOException {
         this.mappings.setValue(ID, (Object) 2200080);
         this.mappings.setValue("BRONZE_INGOT", (Object) 123456);
@@ -279,10 +457,2424 @@ class TestResourcePackModelExecutor {
                 .accepted());
     }
 
+    @Test
+    void numericRefreshUpdatesOnlyRecognizedPreviousOrMissingFirstFloat() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        AtomicInteger backups = new AtomicInteger();
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                true, (identity, before) -> backups.incrementAndGet(), new ItemModelEnableExecutor(true, plan));
+        ItemStack legacy = modeled(this.item(), 2305060.0f);
+        ItemMeta meta = legacy.getItemMeta();
+        CustomModelDataComponent component = meta.getCustomModelDataComponent();
+        component.setFloats(List.of(2305060.0f, 99123.0f));
+        component.setStrings(List.of("custom:opaque"));
+        component.setFlags(List.of(true));
+        component.setColors(List.of(Color.RED));
+        meta.setCustomModelDataComponent(component);
+        legacy.setItemMeta(meta);
+        ItemStack expected = legacy.clone();
+        ItemMeta expectedMeta = expected.getItemMeta();
+        CustomModelDataComponent expectedComponent = expectedMeta.getCustomModelDataComponent();
+        expectedComponent.setFloats(List.of(2200080.0f, 99123.0f));
+        expectedMeta.setCustomModelDataComponent(expectedComponent);
+        expected.setItemMeta(expectedMeta);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertTrue(executor.inspectItem(legacy, report));
+        Assertions.assertEquals(expected, legacy);
+        Assertions.assertEquals(32, legacy.getAmount());
+        Assertions.assertFalse(executor.inspectItem(legacy, report));
+        ItemStack missing = new ModernMetaStack(this.item());
+        Assertions.assertTrue(executor.inspectItem(missing, report));
+        ItemStack unknown = modeled(this.item(), 123456.0f);
+        ItemStack original = unknown.clone();
+        Assertions.assertFalse(executor.inspectItem(unknown, report));
+        Assertions.assertEquals(original, unknown);
+        Assertions.assertEquals(2, backups.get());
+        Assertions.assertEquals(2L, report.getItemModelRepairs());
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+    }
+
+    @Test
+    void physicalBackupDispatchBalancesDelayedCancelledAndRejectedDelivery() {
+        var pending = new AtomicInteger();
+        var calls = new AtomicInteger();
+        var failures = new java.util.ArrayList<Throwable>();
+        var active = new AtomicBoolean(true);
+        var queue = new ArrayDeque<Runnable>();
+        var accepted = Mockito.mock(TaskHandle.class);
+        var cancelled = Mockito.mock(TaskHandle.class);
+        Mockito.when(cancelled.isCancelled()).thenReturn(true);
+        java.util.function.Function<Runnable, TaskHandle> submit = task -> {
+            queue.add(task);
+            return accepted;
+        };
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                submit,
+                () -> {
+                    Assertions.assertEquals(1, pending.get());
+                    NumericPhysicalJournal.dispatch(
+                            pending, active::get, submit, calls::incrementAndGet, failures::add);
+                    Assertions.assertEquals(2, pending.get());
+                },
+                failures::add);
+        Assertions.assertEquals(1, pending.get());
+        queue.remove().run();
+        Assertions.assertEquals(1, pending.get());
+        Assertions.assertEquals(0, calls.get());
+        Runnable publish = queue.remove();
+        publish.run();
+        publish.run();
+        Assertions.assertEquals(1, calls.get());
+        Assertions.assertEquals(0, pending.get());
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                task -> {
+                    queue.add(task);
+                    return cancelled;
+                },
+                calls::incrementAndGet,
+                failures::add);
+        queue.remove().run();
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                task -> {
+                    throw new java.util.concurrent.RejectedExecutionException();
+                },
+                calls::incrementAndGet,
+                failures::add);
+        NumericPhysicalJournal.dispatch(
+                pending,
+                active::get,
+                submit,
+                () -> {
+                    throw new java.io.UncheckedIOException(new IOException("simulated force failure"));
+                },
+                failures::add);
+        queue.remove().run();
+        NumericPhysicalJournal.dispatch(pending, active::get, submit, calls::incrementAndGet, failures::add);
+        active.set(false);
+        queue.remove().run();
+        Assertions.assertEquals(0, pending.get());
+        Assertions.assertEquals(1, calls.get());
+        Assertions.assertEquals(3, failures.size());
+        Assertions.assertInstanceOf(java.util.concurrent.CancellationException.class, failures.get(0));
+        Assertions.assertInstanceOf(java.util.concurrent.RejectedExecutionException.class, failures.get(1));
+        Assertions.assertInstanceOf(java.io.UncheckedIOException.class, failures.get(2));
+    }
+
+    @Test
+    void livePhysicalJournalBoundsPendingWritesAcrossChunksAndReleasesRetiredWork() throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var workers = new ArrayDeque<Runnable>();
+        var accepted = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return accepted;
+        });
+        var live = new NumericLiveJournal();
+        var report = new ItemDoctorReport(true);
+        var inventory = Mockito.mock(Inventory.class);
+        var world = MockBukkit.getMock().addSimpleWorld("busy");
+        for (int window = 0; window < 2; window++) {
+            var expected = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+            Mockito.when(service.deferredExecutor()).thenReturn(expected);
+            for (int index = 0; index < 5; index++) {
+                var location = new Location(world, 16 * index, 65, 9);
+                var journal = expected.beginPhysicalJournal();
+                journal.stage(0, "test:" + index, this.item());
+                live.submit(
+                        scheduler,
+                        expected,
+                        service,
+                        inventory,
+                        location,
+                        report,
+                        () -> Assertions.fail("Worker touched a retired chunk"),
+                        journal.seal(),
+                        null,
+                        () -> Assertions.fail("Retired chunk continued"));
+            }
+            Assertions.assertEquals(4, workers.size());
+            Assertions.assertEquals(window * 5 + 1, report.getItemModelReadinessDeferrals());
+            Mockito.when(service.deferredExecutor()).thenReturn(null);
+            while (!workers.isEmpty()) workers.remove().run();
+            Assertions.assertEquals((window + 1) * 5, report.getItemModelReadinessDeferrals());
+            Assertions.assertFalse(Files.exists(backup.directory().resolve("items.tsv")));
+        }
+        Mockito.verifyNoInteractions(inventory);
+        Assertions.assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"off-on", "close", "retire", "reject"})
+    void livePhysicalJournalDiscardsStalePublicationAndAllowsFreshRetry(String action) throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var path = backup.directory().resolve("items.tsv");
+        var active =
+                new AtomicReference<>(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var accepted = Mockito.mock(TaskHandle.class);
+        var workers = new ArrayDeque<Runnable>();
+        var publications = new ArrayDeque<Runnable>();
+        var location = new Location(MockBukkit.getMock().addSimpleWorld("live"), 7, 65, 9);
+        var viewer = action.equals("close") || action.equals("retire")
+                ? MockBukkit.getMock().addPlayer()
+                : null;
+        var first = new AtomicBoolean(true);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(true);
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return accepted;
+        });
+        if (viewer == null) {
+            Mockito.when(scheduler.runAtLater(Mockito.eq(location), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                    .thenAnswer(call -> {
+                        if (action.equals("reject") && first.get()) {
+                            throw new java.util.concurrent.RejectedExecutionException();
+                        }
+                        publications.add(call.getArgument(1));
+                        return accepted;
+                    });
+        } else {
+            Mockito.when(scheduler.isOwnedByCurrentRegion(viewer)).thenReturn(true);
+            Mockito.when(scheduler.runForLater(
+                            Mockito.same(viewer),
+                            Mockito.any(Runnable.class),
+                            Mockito.any(Runnable.class),
+                            Mockito.eq(1L)))
+                    .thenAnswer(call -> {
+                        // Simulate retirement instead of publication for the first viewer dispatch.
+                        publications.add(call.getArgument(action.equals("retire") && first.get() ? 2 : 1));
+                        return accepted;
+                    });
+        }
+
+        var live = new NumericLiveJournal();
+        var report = new ItemDoctorReport(true);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        old.setAmount(13);
+        inventory.setItem(8, old.clone());
+        var ownerThread = Thread.currentThread();
+        var open = new AtomicBoolean(true);
+        var continued = new AtomicInteger();
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class);
+                var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                var expected = active.get();
+                var journal = expected.beginPhysicalJournal();
+                expected.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal);
+                live.submit(
+                        scheduler,
+                        expected,
+                        service,
+                        inventory,
+                        location,
+                        report,
+                        () -> {
+                            Assertions.assertSame(
+                                    ownerThread, Thread.currentThread(), "Worker checked live inventory access");
+                            return open.get();
+                        },
+                        journal.seal(),
+                        viewer,
+                        continued::incrementAndGet);
+                if (first.get()) Assertions.assertFalse(Files.exists(path));
+                Assertions.assertTrue(publications.isEmpty());
+                worker.submit(workers.remove()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                Assertions.assertEquals(attempt, Files.readAllLines(path).size());
+                Assertions.assertEquals(old, inventory.getItem(8));
+                Assertions.assertEquals(0, report.getItemModelRepairs());
+                Assertions.assertEquals(0, continued.get());
+                if (first.get() && action.equals("off-on")) {
+                    // The replacement window shares the same backup and plan, but has a distinct authorization.
+                    active.set(null);
+                    active.set(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+                }
+                if (first.get() && action.equals("close")) open.set(false);
+                if (first.get() && action.equals("reject")) Assertions.assertTrue(publications.isEmpty());
+                else publications.remove().run();
+                if (first.getAndSet(false)) {
+                    Assertions.assertEquals(old, inventory.getItem(8));
+                    Assertions.assertEquals(0, report.getItemModelRepairs());
+                    Assertions.assertEquals(0, continued.get());
+                    open.set(true);
+                }
+            }
+            var repaired = modeled(this.item(), MODEL);
+            repaired.setAmount(13);
+            Assertions.assertEquals(repaired, inventory.getItem(8));
+            Assertions.assertEquals(1, report.getItemModelRepairs());
+            Assertions.assertEquals(action.equals("reject") ? 1 : 0, report.getFailures());
+            Assertions.assertEquals(1, continued.get());
+            Assertions.assertTrue(workers.isEmpty());
+            Assertions.assertTrue(publications.isEmpty());
+        }
+    }
+
+    @Test
+    void asynchronousJournalIsDurableBeforeOwnerPublicationAndCountsEachSlotOnce() throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var path = backup.directory().resolve("items.tsv");
+        Location location = new Location(MockBukkit.getMock().addSimpleWorld("durable"), 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        for (int i = 5; i < 9; i++) inventory.setItem(i, old.clone());
+        var report = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            var journal = executor.beginPhysicalJournal();
+            Assertions.assertEquals(
+                    -1, executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal));
+            Assertions.assertTrue(journal.full());
+            Assertions.assertFalse(Files.exists(path));
+            var pending = journal.seal();
+            Assertions.assertThrows(IllegalStateException.class, journal::seal);
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            for (int i = 5; i < 9; i++) Assertions.assertEquals(old, inventory.getItem(i));
+            NumericPhysicalJournal.Receipt receipt;
+            try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                receipt = worker.submit(pending::force).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            Assertions.assertThrows(IOException.class, pending::force);
+            var lines = Files.readAllLines(path);
+            Assertions.assertEquals(4, lines.size());
+            for (int i = 5; i < 9; i++) {
+                Assertions.assertEquals(old, inventory.getItem(i));
+                String id = "block:" + location.getWorld().getUID() + ":7:65:9:" + i;
+                Assertions.assertEquals(
+                        ResourcePackDoctorBackup.itemLine(id, old).strip(), lines.get(i - 5));
+            }
+            var replaced = old.clone();
+            replaced.setAmount(old.getAmount() + 1);
+            inventory.setItem(6, replaced);
+            inventory.setItem(7, new ItemStack(Material.EMERALD, 13));
+            Assertions.assertTrue(executor.publishPhysical(inventory, location, report, () -> true, receipt));
+            Assertions.assertEquals(replaced, inventory.getItem(6));
+            Assertions.assertEquals(new ItemStack(Material.EMERALD, 13), inventory.getItem(7));
+            for (int i : new int[] {5, 8})
+                Assertions.assertEquals(modeled(this.item(), 2200080.0f), inventory.getItem(i));
+            Assertions.assertEquals(2, report.getItemModelRepairs());
+            Assertions.assertEquals(4, report.getScannedStacks());
+            Assertions.assertEquals(0, report.getFailures());
+            Assertions.assertEquals(2, report.getItemModelReadinessDeferrals());
+            Assertions.assertEquals(lines, Files.readAllLines(path));
+            Assertions.assertThrows(
+                    IllegalStateException.class,
+                    () -> executor.publishPhysical(inventory, location, report, () -> true, receipt));
+        }
+    }
+
+    @Test
+    void partialJournalOrStaleOwnerCannotAuthorizePhysicalWrites() throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var path = backup.directory().resolve("items.tsv");
+        Location location = new Location(MockBukkit.getMock().addSimpleWorld("stale"), 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        var old = modeled(this.item(), 2305060.0f);
+        inventory.setItem(8, old.clone());
+        var report = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            var journal = executor.beginPhysicalJournal();
+            executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L, journal);
+            var receipt = journal.seal().force();
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(false);
+            Assertions.assertFalse(executor.publishPhysical(inventory, location, report, () -> true, receipt));
+            Assertions.assertEquals(old, inventory.getItem(8));
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            Files.writeString(path, "partial", java.nio.file.StandardOpenOption.APPEND);
+            var malformed = Files.readAllBytes(path);
+            var failed = executor.beginPhysicalJournal();
+            failed.stage(8, "test:8", old);
+            var pending = failed.seal();
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertArrayEquals(malformed, Files.readAllBytes(path));
+        }
+    }
+
+    @Test
+    void physicalSlicesYieldAtTimeOrStackLimitsAndRecheckLiveSlots() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backups = new java.util.ArrayList<String>();
+        var executor = new ResourcePackModelExecutor(
+                true, (identity, original) -> backups.add(identity), new ItemModelEnableExecutor(true, plan));
+        var world = MockBukkit.getMock().addSimpleWorld("slices");
+        Location location = new Location(world, 7, 65, 9);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        for (int i = 0; i < 9; i++) inventory.setItem(i, modeled(this.item(), 2305060.0f));
+        var report = new ItemDoctorReport(true);
+        var time = new java.util.concurrent.atomic.AtomicLong();
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))
+                    .thenReturn(true);
+            int slot = executor.inspectPhysicalSlice(inventory, location, report, 0, () -> true, () -> 0L);
+            Assertions.assertEquals(4, slot);
+            Assertions.assertEquals(4, backups.size());
+            inventory.setItem(slot, new ItemStack(Material.EMERALD, 17));
+            slot = executor.inspectPhysicalSlice(
+                    inventory, location, report, slot, () -> true, () -> time.getAndAdd(2_000_000L));
+            Assertions.assertEquals(5, slot);
+            Assertions.assertEquals(new ItemStack(Material.EMERALD, 17), inventory.getItem(4));
+            Assertions.assertEquals(4, backups.size());
+            Assertions.assertEquals(
+                    -1, executor.inspectPhysicalSlice(inventory, location, report, slot, () -> false, () -> 0L));
+            Assertions.assertEquals(4, backups.size());
+            Assertions.assertEquals(
+                    -1, executor.inspectPhysicalSlice(inventory, location, report, slot, () -> true, () -> 0L));
+            Assertions.assertEquals(8, backups.size());
+            Assertions.assertEquals(8, new java.util.HashSet<>(backups).size());
+            Assertions.assertEquals(8L, report.getItemModelRepairs());
+            Assertions.assertEquals(1L, report.getInventories());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void standaloneCommandsLeaveProtectedStockIntactAndStillRepairOrdinaryStock(boolean adopt) {
+        mappings.setValue(ID, adopt ? (int) MODEL : 0);
+        var inventory = Mockito.mock(Inventory.class);
+        var location = new Location(null, 1, 2, 3);
+        var holder = Mockito.mock(org.bukkit.block.Chest.class);
+        Mockito.when(inventory.getHolder(false)).thenReturn(holder);
+        Mockito.when(inventory.getLocation()).thenReturn(location);
+        Mockito.when(inventory.getSize()).thenReturn(1);
+        ItemStack input = adopt ? new ModernMetaStack(item()) : modeled(item(), MODEL);
+        ItemStack before = input.clone();
+        AtomicReference<ItemStack> live = new AtomicReference<>(input);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> live.get());
+        Mockito.doAnswer(call -> {
+                    live.set(call.getArgument(1));
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var models = adopt ? new ItemModelEnableExecutor(true) : new ItemModelRepairExecutor(true);
+        var result = new ItemDoctorReport(true);
+        try (var owners = Mockito.mockStatic(NumericRefreshInventoryOwners.class)) {
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, result))
+                    .thenReturn(false);
+            Assertions.assertFalse(models.inspectInventory(inventory, result));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, live.get()));
+            Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            Assertions.assertEquals(0, result.getItemModelRepairs());
+
+            owners.when(() -> NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, result))
+                    .thenReturn(true);
+            Assertions.assertTrue(models.inspectInventory(inventory, result));
+            Mockito.verify(inventory).setItem(Mockito.eq(0), Mockito.any());
+            Assertions.assertEquals(1, result.getItemModelRepairs());
+            Assertions.assertEquals(0, result.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, input));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(
+                    adopt ? modeled(item(), MODEL) : new ModernMetaStack(item()), live.get()));
+        }
+    }
+
+    @Test
+    void numericRefreshCountsOnlyVerifiedOrdinaryInventorySlotWrites() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        // The slot-write proxy represents an entity-owned inventory, not an
+        // arbitrary locationless GUI. Its writes are deliberately controllable.
+        var owner = MockBukkit.getMock().addPlayer();
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of("accept", "ignore", "throw-before", "throw-after")) {
+            ItemStack original = modeled(this.item(), 2305060.0f);
+            AtomicReference<ItemStack> live = new AtomicReference<>(original);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                        return switch (method.getName()) {
+                            case "getHolder" -> owner;
+                            case "getLocation" -> null;
+                            case "getSize" -> 1;
+                            case "getItem" -> live.get();
+                            case "setItem" -> {
+                                int attempt = writes.incrementAndGet();
+                                if (mode.equals("throw-before")) throw new IllegalStateException("rejected");
+                                if (!mode.equals("ignore")) live.set((ItemStack) args[1]);
+                                if (mode.equals("throw-after") && attempt == 1) {
+                                    throw new IllegalStateException("installed, then rejected");
+                                }
+                                yield null;
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    });
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    true,
+                    (identity, backup) -> {
+                        Assertions.assertEquals("numeric-test:0", identity);
+                        Assertions.assertEquals(
+                                List.of(2305060.0f),
+                                live.get()
+                                        .getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getFloats());
+                        Assertions.assertEquals(original, backup);
+                        backups.incrementAndGet();
+                    },
+                    new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            boolean accepted = mode.equals("accept");
+            Assertions.assertEquals(accepted, executor.inspectInventory(inventory, report, "numeric-test"), mode);
+            Assertions.assertEquals(1, backups.get(), mode);
+            Assertions.assertEquals(mode.equals("throw-after") ? 2 : 1, writes.get(), mode);
+            Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
+            Assertions.assertEquals(accepted ? 1L : 0L, report.getItemModelRepairs(), mode);
+            Assertions.assertEquals(accepted ? 0L : 1L, report.getFailures(), mode);
+            Assertions.assertEquals(
+                    List.of(accepted ? 2200080.0f : 2305060.0f),
+                    live.get().getItemMeta().getCustomModelDataComponent().getFloats(),
+                    mode);
+            Assertions.assertEquals(32, live.get().getAmount(), mode);
+            Assertions.assertEquals(
+                    original.getItemMeta().getPersistentDataContainer(),
+                    live.get().getItemMeta().getPersistentDataContainer(),
+                    mode);
+            Assertions.assertEquals(
+                    List.of(2305060.0f),
+                    original.getItemMeta().getCustomModelDataComponent().getFloats(),
+                    mode);
+        }
+    }
+
+    @Test
+    void numericInventoryStopsReadingAndWritingAfterObservedOwnerLoss() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var owner = MockBukkit.getMock().addPlayer();
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of("initial-read", "backup", "prewrite-read", "write", "readback")) {
+            ItemStack original = modeled(this.item(), 2305060.0f);
+            ItemStack expected = modeled(original, 2200080.0f);
+            AtomicReference<ItemStack> live = new AtomicReference<>(original);
+            AtomicBoolean retired = new AtomicBoolean();
+            AtomicInteger lostChecks = new AtomicInteger();
+            AtomicInteger reads = new AtomicInteger();
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                    getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                        return switch (method.getName()) {
+                            // Deliberately allow the policy to become positive again.
+                            // The same visit must still stop after its first refusal.
+                            case "getHolder" -> retired.get() && lostChecks.incrementAndGet() == 1 ? null : owner;
+                            case "getLocation" -> null;
+                            case "getSize" -> 2;
+                            case "getItem" -> {
+                                Assertions.assertEquals(0, args[0], mode);
+                                Assertions.assertEquals(0, lostChecks.get(), mode);
+                                int count = reads.incrementAndGet();
+                                if ((mode.equals("initial-read") && count == 1)
+                                        || (mode.equals("prewrite-read") && count == 2)
+                                        || (mode.equals("readback") && count == 3)) retired.set(true);
+                                yield live.get().clone();
+                            }
+                            case "setItem" -> {
+                                Assertions.assertEquals(0, args[0], mode);
+                                Assertions.assertEquals(0, lostChecks.get(), mode);
+                                Assertions.assertEquals(1, writes.incrementAndGet(), mode);
+                                live.set(((ItemStack) args[1]).clone());
+                                if (mode.equals("write")) retired.set(true);
+                                yield null;
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    });
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    true,
+                    (identity, backup) -> {
+                        Assertions.assertEquals("numeric-test:0", identity);
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, backup));
+                        backups.incrementAndGet();
+                        if (mode.equals("backup")) retired.set(true);
+                    },
+                    new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectInventory(inventory, report, "numeric-test"), mode);
+            boolean published = mode.equals("write") || mode.equals("readback");
+            Assertions.assertEquals(1, lostChecks.get(), mode);
+            Assertions.assertEquals(published ? 1 : 0, writes.get(), mode);
+            Assertions.assertEquals(mode.equals("initial-read") ? 0 : 1, backups.get(), mode);
+            Assertions.assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals(), mode);
+            Assertions.assertEquals(mode.equals("initial-read") ? 0L : 1L, report.getItemModelCandidates(), mode);
+            Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
+            Assertions.assertEquals(mode.equals("initial-read") ? 0L : 1L, report.getFailures(), mode);
+            Assertions.assertTrue(
+                    ResourcePackModelExecutor.sameNumericSlot(published ? expected : original, live.get()));
+        }
+    }
+
+    @Test
+    void numericRefreshDoesNotOverwriteSlotChangedDuringJournalWrite() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        // The slot-write proxy represents an entity-owned inventory, not an
+        // arbitrary locationless GUI. Its writes are deliberately controllable.
+        var owner = MockBukkit.getMock().addPlayer();
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack original = modeled(this.item(), 2305060.0f);
+        ItemStack replacement = new ItemStack(Material.DIAMOND, 7);
+        AtomicReference<ItemStack> live = new AtomicReference<>(original);
+        AtomicInteger writes = new AtomicInteger();
+        Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                    return switch (method.getName()) {
+                        case "getHolder" -> owner;
+                        case "getLocation" -> null;
+                        case "getSize" -> 1;
+                        case "getItem" -> live.get();
+                        case "setItem" -> {
+                            writes.incrementAndGet();
+                            live.set((ItemStack) args[1]);
+                            yield null;
+                        }
+                        default -> throw new UnsupportedOperationException(method.getName());
+                    };
+                });
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                true, (identity, backup) -> live.set(replacement), new ItemModelEnableExecutor(true, plan));
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectInventory(inventory, report, "numeric-test"));
+        Assertions.assertSame(replacement, live.get());
+        Assertions.assertEquals(0, writes.get());
+        Assertions.assertEquals(1L, report.getItemModelCandidates());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+        Assertions.assertEquals(1L, report.getFailures());
+        Assertions.assertEquals(
+                List.of(2305060.0f),
+                original.getItemMeta().getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void numericRefreshDefersUnqualifiedLocationlessInventoriesBeforeReadingOrWriting() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        InventoryHolder foreignHolder = () -> {
+            throw new AssertionError("Foreign owner inventory must not be accessed");
+        };
+        for (boolean repair : List.of(false, true)) {
+            for (InventoryHolder holder : java.util.Arrays.asList(null, foreignHolder)) {
+                AtomicInteger accesses = new AtomicInteger();
+                AtomicInteger backups = new AtomicInteger();
+                Inventory inventory = (Inventory) Proxy.newProxyInstance(
+                        getClass().getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
+                            return switch (method.getName()) {
+                                case "getHolder" -> holder;
+                                case "getLocation" -> null;
+                                default -> {
+                                    accesses.incrementAndGet();
+                                    throw new AssertionError("Unqualified inventory access: " + method.getName());
+                                }
+                            };
+                        });
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                        repair,
+                        (identity, backup) -> backups.incrementAndGet(),
+                        new ItemModelEnableExecutor(repair, plan));
+                ItemDoctorReport report = new ItemDoctorReport(repair);
+                // A plausible-looking identity string is not owner authorization.
+                Assertions.assertFalse(executor.inspectInventory(inventory, report, "player:unverified:inventory"));
+                Assertions.assertEquals(0, accesses.get());
+                Assertions.assertEquals(0, backups.get());
+                Assertions.assertEquals(1L, report.getItemModelUnresolvedOwnerDeferrals());
+                Assertions.assertEquals(0L, report.getItemModelCandidates());
+                Assertions.assertEquals(0L, report.getItemModelRepairs());
+            }
+        }
+    }
+
+    @Test
+    void ownedNumericStackPublishesOnlyVerifiedChangesAndPreservesForeignReplacements() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (String mode : List.of(
+                "accept",
+                "preview",
+                "ignore",
+                "throw-before",
+                "throw-after",
+                "foreign-before",
+                "matching-before",
+                "foreign-after",
+                "owner-retired",
+                "owner-lost-after")) {
+            ItemStack original = modeled(this.item(), 2305060.0f);
+            ItemStack replacement = new ItemStack(Material.DIAMOND, 7);
+            ItemStack matching = modeled(original, 2200080.0f);
+            AtomicReference<ItemStack> live = new AtomicReference<>(original);
+            AtomicBoolean owned = new AtomicBoolean(true);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            boolean repair = !mode.equals("preview");
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    repair,
+                    (identity, backup) -> {
+                        Assertions.assertEquals("owned-test", identity);
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, backup));
+                        backups.incrementAndGet();
+                        if (mode.equals("foreign-before")) live.set(replacement);
+                        if (mode.equals("matching-before")) live.set(matching);
+                        if (mode.equals("owner-retired")) owned.set(false);
+                    },
+                    new ItemModelEnableExecutor(repair, plan));
+            ItemDoctorReport report = new ItemDoctorReport(repair);
+            boolean accepted = mode.equals("accept");
+            Assertions.assertEquals(
+                    accepted,
+                    executor.inspectOwnedNumericStack(
+                            owned::get,
+                            live::get,
+                            candidate -> {
+                                int attempt = writes.incrementAndGet();
+                                if (mode.equals("throw-before")) throw new IllegalStateException("rejected");
+                                if (!mode.equals("ignore")) live.set(candidate);
+                                if (attempt == 1 && mode.equals("throw-after")) {
+                                    throw new IllegalStateException("installed, then rejected");
+                                }
+                                if (mode.equals("foreign-after")) live.set(replacement);
+                                if (mode.equals("owner-lost-after")) owned.set(false);
+                            },
+                            report,
+                            "owned-test"),
+                    mode);
+            int expectedWrites =
+                    switch (mode) {
+                        case "preview", "foreign-before", "matching-before", "owner-retired" -> 0;
+                        case "throw-after" -> 2;
+                        default -> 1;
+                    };
+            Assertions.assertEquals(expectedWrites, writes.get(), mode);
+            Assertions.assertEquals(repair ? 1 : 0, backups.get(), mode);
+            Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
+            Assertions.assertEquals(accepted ? 1L : 0L, report.getItemModelRepairs(), mode);
+            Assertions.assertEquals(accepted || !repair ? 0L : 1L, report.getFailures(), mode);
+            if (mode.equals("foreign-before") || mode.equals("foreign-after")) {
+                Assertions.assertSame(replacement, live.get(), mode);
+            } else if (mode.equals("matching-before")) {
+                Assertions.assertSame(matching, live.get(), mode);
+            } else {
+                ItemStack expected = accepted || mode.equals("owner-lost-after") ? matching : original;
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, live.get()), mode);
+            }
+            Assertions.assertEquals(
+                    List.of(2305060.0f),
+                    original.getItemMeta().getCustomModelDataComponent().getFloats(),
+                    mode);
+        }
+    }
+
+    @Test
+    void numericSlotVerificationRejectsChangesInEveryModelLane() {
+        ItemStack original = modeled(this.item(), 2305060.0f);
+        ItemMeta originalMeta = original.getItemMeta();
+        CustomModelDataComponent originalModel = originalMeta.getCustomModelDataComponent();
+        originalModel.setFloats(List.of(2305060.0f, 99123.0f));
+        originalModel.setFlags(List.of(true));
+        originalModel.setStrings(List.of("custom:opaque"));
+        originalModel.setColors(List.of(Color.RED));
+        originalMeta.setCustomModelDataComponent(originalModel);
+        original.setItemMeta(originalMeta);
+
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, original.clone()));
+        for (String lane : List.of("float", "flag", "string", "color")) {
+            ItemStack changed = original.clone();
+            ItemMeta meta = changed.getItemMeta();
+            CustomModelDataComponent model = meta.getCustomModelDataComponent();
+            switch (lane) {
+                case "float" -> model.setFloats(List.of(2305060.0f, 99124.0f));
+                case "flag" -> model.setFlags(List.of(false));
+                case "string" -> model.setStrings(List.of("custom:foreign"));
+                case "color" -> model.setColors(List.of(Color.BLUE));
+                default -> throw new AssertionError(lane);
+            }
+            meta.setCustomModelDataComponent(model);
+            changed.setItemMeta(meta);
+            Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(original, changed), lane);
+        }
+        ItemStack differentAmount = original.clone();
+        differentAmount.setAmount(31);
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(original, differentAmount));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(original, null));
+    }
+
+    @Test
+    void numericNestedMetaRejectsIgnoredOrRejectedOuterSetters() {
+        ItemStack bundle = new ItemStack(Material.BUNDLE);
+        BundleMeta before = (BundleMeta) bundle.getItemMeta();
+        before.setItems(List.of(new ItemStack(Material.IRON_INGOT, 3)));
+        bundle.setItemMeta(before);
+        BundleMeta expected = (BundleMeta) bundle.getItemMeta();
+        expected.setItems(List.of(new ItemStack(Material.IRON_INGOT, 5)));
+        for (boolean ignore : List.of(false, true)) {
+            ItemStack rejected = new ItemStack(Material.BUNDLE) {
+                {
+                    super.setItemMeta(before);
+                }
+
+                @Override
+                public boolean setItemMeta(ItemMeta meta) {
+                    return ignore;
+                }
+            };
+            Assertions.assertThrows(IllegalStateException.class, () -> NestedModelItems.publish(rejected, expected));
+            Assertions.assertEquals(
+                    3,
+                    ((BundleMeta) rejected.getItemMeta()).getItems().getFirst().getAmount());
+        }
+        NestedModelItems.publish(bundle, expected);
+        Assertions.assertEquals(
+                5, ((BundleMeta) bundle.getItemMeta()).getItems().getFirst().getAmount());
+    }
+
+    @Test
+    void numericNestedContentsPreserveOrderQuantityAndEmptySlots() {
+        ItemStack first = modeled(this.item(), 2305060.0f);
+        ItemStack second = new ItemStack(Material.DIAMOND, 3);
+        var expected = java.util.Arrays.asList(first, null, second);
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(first.clone(), new ItemStack(Material.AIR), second.clone()), 1));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(second, null, first), 1));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(first, second, null), 1));
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericContents(
+                expected, java.util.Arrays.asList(first, null, new ItemStack(Material.DIAMOND, 2)), 1));
+    }
+
+    @Test
+    void bundledNumericRefreshPlanKeepsInfinityAndSupremeModelsDistinct() throws IOException {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        Assertions.assertEquals(2596, plan.targets().size());
+        Assertions.assertEquals(106, plan.previous().size());
+        Assertions.assertEquals(2302210, plan.targets().get("IE_INFINITY_SWORD").intValue());
+        Assertions.assertEquals(
+                2201900, plan.targets().get("SUPREME_SWORD_SUPREME").intValue());
+        Assertions.assertEquals(
+                2305143, plan.previous().get("IE_INFINITY_SWORD").intValue());
+        Assertions.assertTrue(plan.isPrevious("IE_INFINITY_SWORD", 2305143.0f));
+        Assertions.assertFalse(plan.isPrevious("IE_INFINITY_SWORD", 2305144.0f));
+        Assertions.assertFalse(plan.isPrevious("SUPREME_SWORD_SUPREME", 2305143.0f));
+        Assertions.assertTrue(plan.allowsConfig("IE_INFINITY_SWORD", 2305143, false));
+        Assertions.assertFalse(plan.allowsConfig("IE_INFINITY_SWORD", 2305143, true));
+        Assertions.assertTrue(plan.allowsConfig("IE_INFINITY_SWORD", 2302210, true));
+        Assertions.assertFalse(plan.allowsConfig("IE_INFINITY_SWORD", 2201900, false));
+        Assertions.assertFalse(plan.allowsConfig("IE_INFINITY_SWORD", 99123, false));
+        Assertions.assertTrue(plan.fingerprint().startsWith(NumericPackRefreshPlan.V84_MAP_SHA256 + ":"));
+    }
+
+    @Test
+    void journalCompatibilityIsLimitedToTheProvenCommentOnlyCorrection() throws Exception {
+        NumericPackRefreshPlan current = NumericPackRefreshPlan.load();
+        String previous = "ba69b7f29ddbfd608d5abf62448ecef96efb19735d479f0e5930e630daa49757";
+        String corrected = "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf";
+        String beforeFallbacks = "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f";
+        String oldJava = "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee";
+        String correctedJava = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
+        String beforeParticles = "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805";
+        String currentJava = "a7cfeb06c4aac8764c34f4db9a522daa5c0a5b111873745c7d967ef00ccbc242";
+        try (var source = Slimefun.class.getResourceAsStream("/item-models.yml")) {
+            String yaml = new String(source.readAllBytes(), StandardCharsets.UTF_8);
+            var sha = java.security.MessageDigest.getInstance("SHA-256");
+            var hex = java.util.HexFormat.of();
+            String header = "# Java pack SHA-256: ";
+            String historical = yaml.replace(header + currentJava, header + correctedJava);
+            Assertions.assertNotEquals(yaml, historical);
+            Assertions.assertEquals(corrected, hex.formatHex(sha.digest(historical.getBytes(StandardCharsets.UTF_8))));
+            String restored = historical.replace(header + correctedJava, header + oldJava);
+            Assertions.assertNotEquals(historical, restored);
+            Assertions.assertEquals(previous, hex.formatHex(sha.digest(restored.getBytes(StandardCharsets.UTF_8))));
+        }
+
+        // Only the historical comment correction accepted its predecessor's refresh journal.
+        String aliases = current.fingerprint().substring(64);
+        var plan = new NumericPackRefreshPlan(current.targets(), current.previous(), corrected + aliases);
+        String saved = previous + aliases;
+        Assertions.assertTrue(plan.matchesJournal(plan.fingerprint()));
+        Assertions.assertTrue(plan.matchesJournal(saved));
+        Assertions.assertFalse(plan.matchesJournal(saved + "x"));
+        Assertions.assertFalse(plan.matchesJournal(previous + ":" + "0".repeat(64)));
+        Assertions.assertFalse(plan.matchesJournal("0".repeat(64) + aliases));
+        Assertions.assertTrue(current.matchesJournal(current.fingerprint()));
+        Assertions.assertFalse(current.matchesJournal(saved));
+        Assertions.assertFalse(current.matchesJournal(plan.fingerprint()));
+        var sync = current.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
+        for (String prior : List.of(previous, corrected, beforeFallbacks, beforeParticles)) {
+            Assertions.assertFalse(current.matchesJournal(prior + aliases));
+            Assertions.assertFalse(
+                    sync.matchesJournal(sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior)));
+        }
+        var later = new NumericPackRefreshPlan(plan.targets(), plan.previous(), "1".repeat(64) + aliases);
+        Assertions.assertFalse(later.matchesJournal(saved));
+        Assertions.assertFalse(later.matchesJournal(plan.fingerprint()));
+    }
+
+    @Test
+    void bundledNumericRefreshPlanPreservesHotbarPetMappingsAndCustomOverrides() throws IOException {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        Map<String, Integer> pets = Map.of(
+                "HOTBAR_PET_BED",
+                2310100,
+                "HOTBAR_PET_COPPER_GOLEM",
+                2310162,
+                "HOTBAR_PET_BREEZE",
+                2310164,
+                "HOTBAR_PET_NAUTILUS",
+                2310166);
+        for (var entry : pets.entrySet()) {
+            String id = entry.getKey();
+            int target = entry.getValue();
+            Assertions.assertEquals(target, plan.targets().get(id).intValue());
+            Assertions.assertFalse(plan.previous().containsKey(id));
+            Assertions.assertTrue(plan.allowsConfig(id, 0, false));
+            Assertions.assertFalse(plan.allowsConfig(id, 0, true));
+            Assertions.assertTrue(plan.allowsConfig(id, target, true));
+            Assertions.assertFalse(plan.allowsConfig(id, target + 1, false));
+            Assertions.assertFalse(plan.isPrevious(id, target + 1.0f));
+        }
+    }
+
+    @Test
+    void bundledNumericRefreshPlanCoversInfernalExpansionAndProtectsCustomOverrides() throws IOException {
+        NumericPackRefreshPlan plan = NumericPackRefreshPlan.load();
+        Map<String, Integer> infernal = Map.of(
+                "PIGLIN_TALISMAN", 2310500,
+                "ENDER_PIGLIN_TALISMAN", 2310502,
+                "ANCIENT_RUNE_THERMAL_WALK", 2310504,
+                "ANCIENT_RUNE_BED", 2310506,
+                "PORTABLE_NETHER_TELEPORTER", 2310508,
+                "PYROMANIAC_BLAZE_ROD", 2310510,
+                "FIREBALL_LAUNCHER", 2310512,
+                "PIGLIN_ATTRACTOR", 2310514);
+        for (var entry : infernal.entrySet()) {
+            String id = entry.getKey();
+            int target = entry.getValue();
+            Assertions.assertEquals(target, plan.targets().get(id).intValue());
+            Assertions.assertFalse(plan.previous().containsKey(id));
+            Assertions.assertTrue(plan.allowsConfig(id, 0, false));
+            Assertions.assertFalse(plan.allowsConfig(id, 0, true));
+            Assertions.assertTrue(plan.allowsConfig(id, target, true));
+            Assertions.assertFalse(plan.allowsConfig(id, target + 1, false));
+            Assertions.assertFalse(plan.isPrevious(id, target + 1.0f));
+        }
+    }
+
+    @Test
+    void numericRefreshScanAndRestartBarrierNeverRewrite() {
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack item = modeled(this.item(), 2305060.0f);
+        ItemStack before = item.clone();
+        this.mappings.setValue(ID, (Object) 2305060);
+        ItemDoctorReport scan = new ItemDoctorReport(false);
+        ResourcePackModelExecutor preview = new ResourcePackModelExecutor(
+                false,
+                (identity, original) -> Assertions.fail("Scan wrote backup"),
+                new ItemModelEnableExecutor(false, plan));
+        Assertions.assertFalse(preview.inspectItem(item, scan));
+        Assertions.assertEquals(1L, scan.getItemModelCandidates());
+        Assertions.assertEquals(before, item);
+        this.mappings.setValue(ID, (Object) 2200080);
+        ResourcePackModelExecutor repair = new ResourcePackModelExecutor(
+                true,
+                (identity, original) -> Assertions.fail("Stale template must not be changed"),
+                new ItemModelEnableExecutor(true, plan));
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(repair.inspectItem(item, report));
+        Assertions.assertEquals(before, item);
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+    }
+
+    @Test
+    void configuredSyncUsesOnlyExactEnabledIntegerSettings() {
+        this.mappings.setValue(ID, 730001);
+        this.mappings.setValue("STRING_MODEL", "12345");
+        this.mappings.setValue("FRACTIONAL_MODEL", 12.75);
+        this.mappings.setValue("LOSSY_MODEL", 16777217);
+        this.mappings.setValue("NEGATIVE_MODEL", -1);
+        this.mappings.setValue("ZERO_MODEL", 0);
+        var snapshot = Slimefun.getItemTextureService().snapshotConfiguredModels();
+        this.mappings.setValue(ID, 0);
+        Assertions.assertEquals(Map.of(ID, 730001), snapshot);
+    }
+
+    @Test
+    void networksDrawerProposalPreservesHistoricalAmountAndRejectsUnknownOrForeignModels() throws Exception {
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var definition = SlimefunItem.getById(ID);
+        setDefinitionState(definition, ItemState.ENABLED);
+        for (int amount : List.of(1, 17, 64)) {
+            var source = modeled(this.item(), 2305060F);
+            source.setAmount(amount);
+            var original = source.clone();
+            var proposal = ResourcePackDoctorService.drawerCandidate(plan, source);
+            Assertions.assertNotNull(proposal);
+            Assertions.assertNotSame(source, proposal);
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, source));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(modeled(source, MODEL), proposal));
+            Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, proposal));
+            Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, modeled(source, 987654F)));
+        }
+        this.mappings.setValue(ID, 0);
+        Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, modeled(this.item(), 2305060F)));
+        this.mappings.setValue(ID, 2200080);
+        setDefinitionState(definition, ItemState.DISABLED);
+        Assertions.assertNull(ResourcePackDoctorService.drawerCandidate(plan, modeled(this.item(), 2305060F)));
+    }
+
+    @Test
+    void configuredSyncPreviewsAndJournalsOnlyRecognizedSourcesForTheSameItem() throws Exception {
+        var bundled = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var plan = bundled.forConfiguredModels(Map.of(ID, 730001));
+        this.mappings.setValue(ID, 730001);
+        this.registerTemplate(ID, modeled(this.item(), 730001F));
+        setDefinitionState(SlimefunItem.getById(ID), ItemState.ENABLED);
+        var preview = new ResourcePackModelExecutor(
+                false,
+                (key, before) -> Assertions.fail("Preview created a backup"),
+                new ItemModelEnableExecutor(false, plan));
+        for (ItemStack stack : List.of(
+                new ModernMetaStack(this.item()),
+                modeled(this.item(), 0F),
+                modeled(this.item(), MODEL),
+                modeled(this.item(), 2305060F))) {
+            ItemStack original = stack.clone();
+            var scan = new ItemDoctorReport(false);
+            Assertions.assertFalse(preview.inspectItem(stack, scan));
+            Assertions.assertEquals(1L, scan.getItemModelCandidates());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
+
+            var backups = new AtomicInteger();
+            var repair = new ResourcePackModelExecutor(
+                    true,
+                    (key, before) -> {
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, before));
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
+                        backups.incrementAndGet();
+                    },
+                    new ItemModelEnableExecutor(true, plan));
+            var report = new ItemDoctorReport(true);
+            Assertions.assertTrue(repair.inspectItem(stack, report));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(modeled(original, 730001F), stack));
+            Assertions.assertFalse(repair.inspectItem(stack, report));
+            Assertions.assertEquals(1, backups.get());
+            Assertions.assertEquals(1L, report.getItemModelRepairs());
+            Assertions.assertEquals(0L, report.getFailures());
+        }
+    }
+
+    @Test
+    void configuredSyncSkipsForeignModelsAndRejectsStaleRegistrationInBothModes() throws Exception {
+        var bundled = new NumericPackRefreshPlan(
+                Map.of(ID, 2200080, "OTHER_ITEM", 2200081), Map.of(ID, 2305060, "OTHER_ITEM", 2305061), "test");
+        var plan = bundled.forConfiguredModels(Map.of(ID, 730001, "OTHER_ITEM", 730002));
+        this.mappings.setValue(ID, 730001);
+        this.mappings.setValue("OTHER_ITEM", 730002);
+        this.registerTemplate(ID, modeled(this.item(), 730001F));
+        SlimefunItem definition = SlimefunItem.getById(ID);
+        setDefinitionState(definition, ItemState.ENABLED);
+        for (float foreign : List.of(99123F, 2200081F, 2305061F, 730002F)) {
+            assertConfiguredSyncRefused(plan, modeled(this.item(), foreign));
+        }
+        ItemStack source = modeled(this.item(), MODEL);
+        for (int changedMapping : List.of(0, 2305060, 730003)) {
+            this.mappings.setValue(ID, changedMapping);
+            assertConfiguredSyncRefused(plan, source);
+        }
+        this.mappings.setValue(ID, 730001);
+        for (ItemState state : List.of(ItemState.DISABLED, ItemState.UNREGISTERED)) {
+            setDefinitionState(definition, state);
+            assertConfiguredSyncRefused(plan, source);
+        }
+        this.registerTemplate(true);
+        setDefinitionState(SlimefunItem.getById(ID), ItemState.ENABLED);
+        assertConfiguredSyncRefused(plan, source);
+    }
+
+    private static void assertConfiguredSyncRefused(NumericPackRefreshPlan plan, ItemStack source) {
+        ItemStack original = source.clone();
+        for (boolean repair : List.of(false, true)) {
+            var report = new ItemDoctorReport(repair);
+            var executor = new ResourcePackModelExecutor(
+                    repair,
+                    (key, before) -> Assertions.fail("Refused item created a backup"),
+                    new ItemModelEnableExecutor(repair, plan));
+            Assertions.assertFalse(executor.inspectItem(source, report));
+            Assertions.assertEquals(0L, report.getItemModelCandidates());
+            Assertions.assertEquals(0L, report.getItemModelRepairs());
+            Assertions.assertEquals(0L, report.getFailures());
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, source));
+        }
+    }
+
+    @Test
+    void configuredSyncSupportsAnEnabledAddonIdOutsideTheBundledMap() throws Exception {
+        String id = "UNBUNDLED_ADDON_ITEM";
+        var bundled = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var plan = bundled.forConfiguredModels(Map.of(id, 730001));
+        this.mappings.setValue(id, 730001);
+        ItemStack stack = new ModernMetaStack(this.item());
+        ItemMeta meta = stack.getItemMeta();
+        Slimefun.getItemDataService().setItemData(meta, id);
+        stack.setItemMeta(meta);
+        ItemStack expected = modeled(stack, 730001F);
+        this.registerTemplate(id, expected);
+        setDefinitionState(SlimefunItem.getById(id), ItemState.ENABLED);
+        var repair = new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        Assertions.assertTrue(repair.inspectItem(stack, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, stack));
+        assertConfiguredSyncRefused(plan, modeled(stack, MODEL));
+    }
+
+    @Test
+    void configuredSyncUsesVerifiedMobVariantAndPreservesTheGenericCardIdentity() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = "IE_MOB_DATA_CARD_COW";
+        var bundled = new NumericPackRefreshPlan(Map.of(generic, 2303000, cow, 2302106), Map.of(cow, 2305210), "test");
+        var plan = bundled.forConfiguredModels(Map.of(generic, 2303000, cow, 730002));
+        this.mappings.setValue(generic, 2303000);
+        this.mappings.setValue(cow, 730002);
+        this.registerCardTemplate(generic, null, 2303000F);
+        this.registerCardTemplate(cow, "cow", 730002F);
+        ItemStack stack = card(generic, "cow", 2303000F);
+        var original = SlimefunItem.getById(generic);
+        for (var state : List.of(ItemState.DISABLED, ItemState.UNREGISTERED)) {
+            setDefinitionState(original, state);
+            assertConfiguredSyncRefused(plan, stack);
+        }
+        setDefinitionState(original, ItemState.ENABLED);
+        var scan = new ItemDoctorReport(false);
+        Assertions.assertFalse(new ItemModelEnableExecutor(false, plan).inspectItem(stack, scan));
+        Assertions.assertEquals(Map.of(cow, 1L), scan.getItemModelCandidateCounts());
+        var repair = new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        Assertions.assertTrue(repair.inspectItem(stack, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(card(generic, "cow", 730002F), stack));
+        assertConfiguredSyncRefused(plan, card(cow, "sheep", 2305210F));
+    }
+
+    @Test
+    void mappingOperationsNeverCoerceMissingInvalidOrNegativeValues() throws IOException {
+        var textures = Slimefun.getItemTextureService();
+        var targets = Map.of(ID, 2200080);
+        var aliases = Map.of(ID, 2305060);
+        for (Object value : new Object[] {null, false, "0", "2200080", 0.5, 2200080.25, 2305060.75, -1, 4294967296L}) {
+            mappings.getConfiguration().set(ID, value);
+            Path backup = Files.createTempDirectory(directory, "exact");
+            Assertions.assertEquals(0, textures.getHostedPackRemovalCandidateCount());
+            Assertions.assertEquals(0, textures.getHostedPackEnabledMappingCount());
+            Assertions.assertEquals(0, textures.getHostedPackEnableCandidateCount());
+            Assertions.assertEquals(0, textures.enableHostedPackMappings());
+            Assertions.assertEquals(0, textures.removeHostedPackMappings());
+            Assertions.assertEquals(0, textures.removeHostedPackMappingsChecked(backup));
+            Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(backup, targets, aliases));
+            Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(backup, targets, Map.of()));
+            Assertions.assertEquals(value, mappings.getConfiguration().get(ID));
+
+            var old = modeled(item(), MODEL);
+            var original = old.clone();
+            Assertions.assertFalse(new ItemModelRepairExecutor(true).inspectItem(old, new ItemDoctorReport(true)));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, old));
+            var bare = new ModernMetaStack(item());
+            Assertions.assertFalse(new ItemModelEnableExecutor(true).inspectItem(bare, new ItemDoctorReport(true)));
+            Assertions.assertFalse(bare.getItemMeta().hasCustomModelDataComponent());
+        }
+    }
+
+    @Test
+    void refreshRetryRequiresOriginalAndCurrentMappingToBeTheSameInteger() throws IOException {
+        var textures = Slimefun.getItemTextureService();
+        var targets = Map.of(ID, 2200080);
+        var previous = Map.of(ID, 2305060);
+        mappings.setValue(ID, 2305060.5);
+        Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(directory, targets, previous));
+        mappings.setValue(ID, 2305060);
+        Assertions.assertEquals(0, textures.refreshHostedPackMappingsChecked(directory, targets, previous));
+        Assertions.assertEquals(2305060, mappings.getInt(ID));
+        var prior = YamlConfiguration.loadConfiguration(
+                directory.resolve("item-models-before-refresh.yml").toFile());
+        Assertions.assertEquals(2305060.5, prior.get(ID));
+        mappings.setValue(ID, 2200080.25);
+        registerTemplate(true);
+        var executor = new ItemModelEnableExecutor(true, new NumericPackRefreshPlan(targets, previous, "test"));
+        var legacy = modeled(item(), 2305060F);
+        var before = legacy.clone();
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(legacy, report));
+        Assertions.assertEquals(1, report.getItemModelConflicts());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, legacy));
+    }
+
+    @Test
+    void explicitEnableAndRemovalUseTheSameMobWithoutTouchingOtherArtwork() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        clearCardTemplateModel(generic);
+        clearCardTemplateModel(cow);
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(cow, 2302106);
+        var enable = new ItemModelEnableExecutor(true);
+        var input = card(generic, "cow", 2302106F);
+        var original = input.clone();
+        var blank = input.getItemMeta();
+        blank.setCustomModelDataComponent(null);
+        input.setItemMeta(blank);
+        var stripped = input.clone();
+        Assertions.assertTrue(enable.inspectItem(input, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, input));
+        Assertions.assertFalse(enable.inspectItem(input, new ItemDoctorReport(true)));
+        mappings.setValue(generic, 0);
+        mappings.setValue(cow, 0);
+        Assertions.assertTrue(new ItemModelRepairExecutor(true).inspectItem(input, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(stripped, input));
+
+        var artwork = original.getItemMeta();
+        artwork.setItemModel(NamespacedKey.fromString("addon:custom"));
+        original.setItemMeta(artwork);
+        assertCardCleanupRefused(original);
+        input.setItemMeta(artwork);
+        var custom = input.getItemMeta();
+        custom.setCustomModelDataComponent(null);
+        input.setItemMeta(custom);
+        Assertions.assertFalse(enable.inspectItem(input, new ItemDoctorReport(true)));
+        Assertions.assertTrue(input.getItemMeta().hasItemModel());
+        Assertions.assertFalse(input.getItemMeta().hasCustomModelDataComponent());
+    }
+
+    @Test
+    void numericRefreshMappingUpdatePreservesUnrecognizedCustomValue() throws IOException {
+        this.mappings.setValue(ID, (Object) 2305060);
+        this.mappings.setValue("MY_ADDON_ITEM", (Object) 654321);
+        var targets = Map.of(ID, 2200080);
+        var previous = Map.of(ID, 2305060);
+        Assertions.assertEquals(
+                1,
+                Slimefun.getItemTextureService().refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(2200080, this.mappings.getInt(ID));
+        Assertions.assertEquals(654321, this.mappings.getInt("MY_ADDON_ITEM"));
+        Assertions.assertEquals(
+                0,
+                Slimefun.getItemTextureService().refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        this.mappings.setValue(ID, (Object) 99123);
+        Assertions.assertEquals(
+                0,
+                Slimefun.getItemTextureService().refreshHostedPackMappingsChecked(this.directory, targets, previous));
+        Assertions.assertEquals(99123, this.mappings.getInt(ID));
+    }
+
+    @Test
+    void numericRefreshDefersPrivatePortableMarkersEvenWhenMalformedOrMissingSlimefunId() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        Map<String, List<String>> keys = Map.of(
+                "danktech2", List.of("dank_instance", "trash_instance"),
+                "betterchests",
+                        List.of(
+                                "drawer_portable_item_v2",
+                                "drawer_portable_count_v2",
+                                "item",
+                                "stored",
+                                "display",
+                                "empty"));
+        for (boolean repair : List.of(false, true)) {
+            ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                    repair,
+                    (identity, before) -> Assertions.fail("Private record must not be journaled as an ordinary item"),
+                    new ItemModelEnableExecutor(repair, plan));
+            for (var entry : keys.entrySet()) {
+                String reason = entry.getKey().equals("danktech2")
+                        ? "DankTech2 private pack or filter requires owner migration"
+                        : "BetterChests private portable record or display requires owner migration";
+                for (String key : entry.getValue()) {
+                    for (ItemStack item :
+                            List.of(modeled(this.item(), 2305060.0f), new ItemStack(Material.IRON_INGOT, 3))) {
+                        ItemMeta meta = item.getItemMeta();
+                        // Deliberately invalid type; key presence is enough to defer.
+                        meta.getPersistentDataContainer()
+                                .set(new NamespacedKey(entry.getKey(), key), PersistentDataType.STRING, "opaque");
+                        item.setItemMeta(meta);
+                        ItemStack before = item.clone();
+                        ItemDoctorReport report = new ItemDoctorReport(repair);
+                        Assertions.assertFalse(executor.inspectItem(item, report));
+                        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, item));
+                        Assertions.assertEquals(Map.of(reason, 1L), report.getItemModelReadinessDeferralCounts());
+                        Assertions.assertEquals(0L, report.getItemModelCandidates());
+                        Assertions.assertEquals(0L, report.getItemModelRepairs());
+                        Assertions.assertEquals(0L, report.getFailures());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void numericRefreshDoesNotDeferUnrelatedKeysWithSimilarNames() {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack item = modeled(this.item(), 2305060.0f);
+        ItemMeta meta = item.getItemMeta();
+        for (NamespacedKey key : List.of(
+                new NamespacedKey("external", "dank_instance"),
+                new NamespacedKey("danktech2", "dank_instance_other"),
+                new NamespacedKey("betterchests", "display_other"),
+                new NamespacedKey("external", "stored"))) {
+            meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, "keep");
+        }
+        item.setItemMeta(meta);
+        ItemStack expected = modeled(item, 2200080.0f);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        ResourcePackModelExecutor executor =
+                new ResourcePackModelExecutor(true, (identity, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        Assertions.assertTrue(executor.inspectItem(item, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(expected, item));
+        Assertions.assertEquals(0L, report.getItemModelReadinessDeferrals());
+        Assertions.assertEquals(1L, report.getItemModelRepairs());
+    }
+
+    @Test
+    void numericRefreshNeverWritesIe2PrivateDisplayTemplateDirectly() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemStack item = modeled(this.item(), 2305060.0f);
+        ItemMeta meta = item.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, (byte) 42);
+        item.setItemMeta(meta);
+        ItemStack original = item.clone();
+        ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                true,
+                (identity, before) -> Assertions.fail("Private storage slot needs the owning adapter"),
+                new ItemModelEnableExecutor(true, plan));
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(item, report));
+        Assertions.assertEquals(original, item);
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+    }
+
+    @Test
+    void ie2ZeroReservePreparationCannotInventAnIdentityOrTouchAnEmptyOwner() {
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(null, null, models));
+        Assertions.assertNull(
+                ResourcePackDoctorService.prepareIe2ZeroReserveSlots(new ItemStack[] {null, null}, null, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {new ItemStack(Material.BARRIER), null, null}, null, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {null, null, new ItemStack(Material.DIAMOND)},
+                new ItemStack(Material.DIAMOND, 2),
+                models));
+        ItemStack icon = new ItemStack(Material.BARRIER);
+        ItemStack output = new ItemStack(Material.DIAMOND, 7);
+        ItemStack[] prepared = ResourcePackDoctorService.prepareIe2ZeroReserveSlots(
+                new ItemStack[] {icon, null, output}, null, models);
+        Assertions.assertNotNull(prepared);
+        Assertions.assertNull(prepared[0]);
+        Assertions.assertEquals(icon, prepared[1]);
+        Assertions.assertNull(prepared[2]);
+        Assertions.assertEquals(output, prepared[3]);
+        Assertions.assertNotSame(output, prepared[3]);
+        Assertions.assertEquals(7, output.getAmount());
+    }
+
+    @Test
+    void numericRefreshProtectsFluffyPrivateMarkerAndRejectsUnqualifiedBarrelGroups() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        ItemModelEnableExecutor models = new ItemModelEnableExecutor(true, plan);
+        ItemStack encoded = modeled(this.item(), 2305060.0f);
+        encoded.setAmount(1);
+        ItemMeta meta = encoded.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, 1);
+        encoded.setItemMeta(meta);
+        ItemStack original = encoded.clone();
+        ResourcePackModelExecutor generic = new ResourcePackModelExecutor(
+                true, (identity, before) -> Assertions.fail("Private Barrel template requires its owner"), models);
+        ItemDoctorReport report = new ItemDoctorReport(true);
+        Assertions.assertFalse(generic.inspectItem(encoded, report));
+        Assertions.assertEquals(original, encoded);
+        Assertions.assertEquals(1L, report.getItemModelConflicts());
+        Assertions.assertEquals(0L, report.getItemModelRepairs());
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {encoded, null, null, null, null}, -1, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {encoded, null, null, null, null}, 0, models));
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {null, null, null, new ItemStack(Material.DIRT), null}, 10, models));
+        ItemStack badMarker = encoded.clone();
+        ItemMeta wrong = badMarker.getItemMeta();
+        wrong.getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, 2);
+        badMarker.setItemMeta(wrong);
+        Assertions.assertNull(ResourcePackDoctorService.prepareFluffySlots(
+                new ItemStack[] {badMarker, null, null, null, null}, 10, models));
+        Assertions.assertEquals(original, encoded);
+    }
+
+    private SlimefunItem infuserCow() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = generic + "_COW";
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(cow, 2302106);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(cow, "cow", 2302106F);
+        var item = SlimefunItem.getById(cow);
+        item.setRecipeType(new RecipeType(
+                NamespacedKey.fromString("infinityexpansion2:mob_data_infuser"), new ItemStack(Material.LODESTONE)));
+        item.setRecipeOutput(card(generic, "cow", 2303000F));
+        return item;
+    }
+
+    @Test
+    void infuserCopiesVariantModelWithoutReidentifyingTheGenericRecipeOutput() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        var cow = infuserCow();
+        var source = card(generic, "cow", 2303000F);
+        var output = source.getItemMeta();
+        var component = output.getCustomModelDataComponent();
+        component.setFloats(List.of(2303000F, 42.5F));
+        component.setStrings(List.of("opaque"));
+        component.setFlags(List.of(true));
+        component.setColors(List.of(Color.RED));
+        output.setCustomModelDataComponent(component);
+        output.getPersistentDataContainer().set(NamespacedKey.fromString("addon:owner"), PersistentDataType.LONG, 91L);
+        source.setItemMeta(output);
+        cow.setRecipeOutput(source);
+
+        // MockBukkit drops modern model lanes when attaching to a plain stack. Inspect the detached
+        // metadata directly here and verify native stack clones on the full server.
+        var template = cow.getItem().getItemMeta();
+        var textures = Slimefun.getItemTextureService();
+        Assertions.assertTrue(textures.applyMobCardRecipeModel(cow.getId(), template, output));
+        var applied = output.getCustomModelDataComponent();
+        Assertions.assertEquals(List.of(2302106F, 42.5F), applied.getFloats());
+        Assertions.assertEquals(List.of("opaque"), applied.getStrings());
+        Assertions.assertEquals(List.of(true), applied.getFlags());
+        Assertions.assertEquals(List.of(Color.RED), applied.getColors());
+        Assertions.assertFalse(textures.applyMobCardRecipeModel(cow.getId(), template, output));
+
+        var actual = cow.getRecipeOutput();
+        Assertions.assertFalse(actual instanceof ModernMetaStack);
+        Assertions.assertEquals(16, actual.getAmount());
+        Assertions.assertEquals(source.getType(), actual.getType());
+        Assertions.assertEquals(
+                generic,
+                Slimefun.getItemDataService().getItemData(actual.clone()).orElseThrow());
+        Assertions.assertEquals(
+                source.getItemMeta().getPersistentDataContainer(),
+                actual.getItemMeta().getPersistentDataContainer());
+        Assertions.assertEquals(
+                List.of(2303000F, 42.5F),
+                source.getItemMeta().getCustomModelDataComponent().getFloats());
+        Assertions.assertEquals(
+                List.of(2302106F), template.getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void infuserLeavesCustomAndUnverifiedOutputsOnTheirOriginalClonePath() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        var cow = infuserCow();
+        var registry = Slimefun.getRegistry().getSlimefunItemIds();
+        var placeholder = registry.get(generic);
+        for (String key : List.of(generic, cow.getId())) {
+            var previous = mappings.getConfiguration().get(key);
+            for (Object custom : new Object[] {null, 0, 730002, previous.toString(), ((Integer) previous) + 0.5}) {
+                mappings.getConfiguration().set(key, custom);
+                Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+            }
+            mappings.getConfiguration().set(key, previous);
+        }
+        for (var definition : List.of(placeholder, cow)) {
+            setDefinitionState(definition, ItemState.DISABLED);
+            Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+            setDefinitionState(definition, ItemState.ENABLED);
+        }
+        registry.put(generic, cow);
+        Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+        registry.put(generic, placeholder);
+        registry.put(cow.getId(), placeholder);
+        Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+        registry.put(cow.getId(), cow);
+        var wrongType = card(generic, "cow", 2303000F);
+        var meta = wrongType.getItemMeta();
+        meta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.INTEGER, 1);
+        wrongType.setItemMeta(meta);
+        var artwork = card(generic, "cow", 2303000F);
+        meta = artwork.getItemMeta();
+        meta.setItemModel(NamespacedKey.fromString("addon:custom"));
+        artwork.setItemMeta(meta);
+        Assertions.assertTrue(artwork.getItemMeta().hasItemModel());
+        for (var source : List.of(
+                wrongType,
+                artwork,
+                card(generic, "cow", 99123F),
+                card(generic, null, 2303000F),
+                card(generic, "sheep", 2303000F),
+                card(generic, "Cow", 2303000F),
+                card("COW_DATA_CARD", "cow", 2303000F))) {
+            cow.setRecipeOutput(source);
+            Assertions.assertInstanceOf(
+                    ModernMetaStack.class,
+                    cow.getRecipeOutput(),
+                    () -> "Unexpected conversion of " + source.getItemMeta().getAsString());
+        }
+        cow.setRecipeOutput(card(generic, "cow", 2303000F));
+        cow.setRecipeType(RecipeType.NULL);
+        Assertions.assertInstanceOf(ModernMetaStack.class, cow.getRecipeOutput());
+    }
+
+    @Test
+    void numericRefreshUsesMobPdcNotGenericCardTexture() throws Exception {
+        String generic = "IE_MOB_DATA_CARD";
+        String cow = "IE_MOB_DATA_CARD_COW";
+        String sheep = "IE_MOB_DATA_CARD_SHEEP";
+        this.mappings.setValue(generic, (Object) 2303000);
+        this.mappings.setValue(cow, (Object) 2302106);
+        this.mappings.setValue(sheep, (Object) 2302126);
+        this.registerCardTemplate(generic, null, 2303000.0f);
+        this.registerCardTemplate(cow, "cow", 2302106.0f);
+        this.registerCardTemplate(sheep, "sheep", 2302126.0f);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(
+                Map.of(generic, 2303000, cow, 2302106, sheep, 2302126), Map.of(cow, 2305210, sheep, 2305211), "test");
+        ResourcePackModelExecutor executor =
+                new ResourcePackModelExecutor(true, (identity, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        for (float prior : List.of(2305210.0f, 2303000.0f)) {
+            ItemStack item = card(generic, "cow", prior);
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            Assertions.assertTrue(
+                    executor.inspectItem(item, report),
+                    () -> "Mob card " + prior + ": candidates=" + report.getItemModelCandidates() + ", conflicts="
+                            + report.getItemModelConflicts() + ", failures=" + report.getFailures());
+            Assertions.assertEquals(
+                    List.of(2302106.0f),
+                    item.getItemMeta().getCustomModelDataComponent().getFloats());
+            Assertions.assertEquals(
+                    generic, Slimefun.getItemDataService().getItemData(item).orElseThrow());
+            Assertions.assertEquals(
+                    "cow",
+                    item.getItemMeta()
+                            .getPersistentDataContainer()
+                            .get(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.STRING));
+            Assertions.assertEquals(16, item.getAmount());
+            Assertions.assertFalse(executor.inspectItem(item, report));
+        }
+        ItemStack conflict = card(cow, "sheep", 2305211.0f);
+        ItemStack original = conflict.clone();
+        Assertions.assertFalse(executor.inspectItem(conflict, new ItemDoctorReport(true)));
+        Assertions.assertEquals(original, conflict);
+
+        // The registry test fixture has no production plugin lifecycle. Model
+        // both an actually enabled definition and the explicit disabled/unregistered states.
+        for (ItemState state : List.of(ItemState.DISABLED, ItemState.UNREGISTERED)) {
+            setDefinitionState(SlimefunItem.getById(cow), state);
+            ItemStack disabled = card(generic, "cow", 2305210.0f);
+            ItemStack before = disabled.clone();
+            ItemDoctorReport rejected = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(disabled, rejected));
+            Assertions.assertEquals(before, disabled);
+            Assertions.assertEquals(1L, rejected.getItemModelConflicts());
+            Assertions.assertEquals(0L, rejected.getFailures());
+        }
+        setDefinitionState(SlimefunItem.getById(cow), ItemState.ENABLED);
+        for (String mob : List.of("unregistered_mob", "Cow")) {
+            ItemStack unknown = card(generic, mob, 2305210.0f);
+            ItemStack before = unknown.clone();
+            ItemDoctorReport rejected = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(unknown, rejected));
+            Assertions.assertEquals(before, unknown);
+            Assertions.assertEquals(1L, rejected.getItemModelConflicts());
+        }
+    }
+
+    @Test
+    void numericRefreshIncludesNormalAndGlowFramesWithoutChangingEntityProperties() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
+            ItemStack old = modeled(this.item(), 2305060.0f);
+            old.setAmount(1);
+            AtomicReference<ItemStack> live = new AtomicReference<>(old);
+            AtomicInteger writes = new AtomicInteger();
+            AtomicInteger backups = new AtomicInteger();
+            UUID id = UUID.randomUUID();
+            ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(
+                    type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> switch (method.getName()) {
+                        case "isValid" -> true;
+                        case "getUniqueId" -> id;
+                        case "getItem" -> live.get().clone();
+                        case "setItem" -> {
+                            Assertions.assertEquals(2, args.length);
+                            Assertions.assertEquals(false, args[1]);
+                            writes.incrementAndGet();
+                            live.set(((ItemStack) args[0]).clone());
+                            yield null;
+                        }
+                        default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
+                    });
+            ResourcePackModelExecutor scan = new ResourcePackModelExecutor(
+                    false,
+                    (identity, before) -> Assertions.fail("Frame scan wrote backup"),
+                    new ItemModelEnableExecutor(false, plan));
+            ItemDoctorReport preview = new ItemDoctorReport(false);
+            scan.inspectFrame(frame, preview, () -> true);
+            Assertions.assertEquals(1L, preview.getItemModelCandidates());
+            Assertions.assertEquals(0, writes.get());
+            ResourcePackModelExecutor repair = new ResourcePackModelExecutor(
+                    true,
+                    (identity, before) -> {
+                        Assertions.assertEquals("frame:" + id, identity);
+                        Assertions.assertEquals(
+                                List.of(2305060.0f),
+                                before.getItemMeta()
+                                        .getCustomModelDataComponent()
+                                        .getFloats());
+                        Assertions.assertEquals(0, writes.get());
+                        backups.incrementAndGet();
+                    },
+                    new ItemModelEnableExecutor(true, plan));
+            ItemDoctorReport report = new ItemDoctorReport(true);
+            repair.inspectFrame(frame, report, () -> true);
+            Assertions.assertEquals(
+                    List.of(2200080.0f),
+                    live.get().getItemMeta().getCustomModelDataComponent().getFloats());
+            Assertions.assertEquals(1, live.get().getAmount());
+            Assertions.assertEquals(
+                    old.getItemMeta().getPersistentDataContainer(),
+                    live.get().getItemMeta().getPersistentDataContainer());
+            Assertions.assertEquals(1L, report.getItemModelRepairs());
+            repair.inspectFrame(frame, report, () -> true);
+            Assertions.assertEquals(1, backups.get());
+            Assertions.assertEquals(1, writes.get());
+        }
+    }
+
+    @Test
+    void numericFrameRollbackRequiresAnAttemptedWriteAndVerifiedRestoration() {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
+            for (String mode : List.of(
+                    "replaced-before-write",
+                    "ignore",
+                    "throw-before",
+                    "throw-after",
+                    "invalidate-write",
+                    "invalidate-readback")) {
+                ItemStack original = modeled(this.item(), 2305060.0f);
+                original.setAmount(1);
+                ItemStack expected = modeled(original, 2200080.0f);
+                AtomicReference<ItemStack> live = new AtomicReference<>(original);
+                AtomicInteger writes = new AtomicInteger();
+                AtomicInteger backups = new AtomicInteger();
+                AtomicBoolean valid = new AtomicBoolean(true);
+                UUID id = UUID.randomUUID();
+                ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(
+                        type.getClassLoader(),
+                        new Class<?>[] {type},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "isValid" -> valid.get();
+                            case "getUniqueId" -> id;
+                            case "getItem" -> {
+                                if (mode.equals("invalidate-readback") && writes.get() == 1) {
+                                    valid.set(false);
+                                }
+                                yield live.get().clone();
+                            }
+                            case "setItem" -> {
+                                Assertions.assertEquals(2, args.length);
+                                Assertions.assertEquals(false, args[1]);
+                                int attempt = writes.incrementAndGet();
+                                if (mode.equals("throw-before")) {
+                                    throw new IllegalStateException("rejected before installation");
+                                }
+                                if (!mode.equals("ignore")) {
+                                    live.set(((ItemStack) args[0]).clone());
+                                }
+                                if (mode.equals("invalidate-write")) {
+                                    valid.set(false);
+                                }
+                                if (mode.equals("throw-after") && attempt == 1) {
+                                    throw new IllegalStateException("installed, then rejected");
+                                }
+                                yield null;
+                            }
+                            default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
+                        });
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                        true,
+                        (identity, before) -> {
+                            Assertions.assertEquals("frame:" + id, identity);
+                            Assertions.assertEquals(original, before);
+                            backups.incrementAndGet();
+                            if (mode.equals("replaced-before-write")) {
+                                live.set(expected.clone());
+                            }
+                        },
+                        new ItemModelEnableExecutor(true, plan));
+                ItemDoctorReport report = new ItemDoctorReport(true);
+                executor.inspectFrame(frame, report, () -> true);
+                Assertions.assertEquals(1, backups.get(), mode);
+                int expectedWrites =
+                        switch (mode) {
+                            case "replaced-before-write" -> 0;
+                            case "throw-after" -> 2;
+                            default -> 1;
+                        };
+                Assertions.assertEquals(expectedWrites, writes.get(), mode);
+                Assertions.assertEquals(1L, report.getItemModelCandidates(), mode);
+                Assertions.assertEquals(0L, report.getItemModelRepairs(), mode);
+                Assertions.assertEquals(1L, report.getFailures(), mode);
+                ItemStack finalExpected =
+                        mode.equals("replaced-before-write") || mode.startsWith("invalidate-") ? expected : original;
+                Assertions.assertEquals(finalExpected, live.get(), mode);
+                Assertions.assertEquals(
+                        finalExpected
+                                .getItemMeta()
+                                .getCustomModelDataComponent()
+                                .getFloats(),
+                        live.get().getItemMeta().getCustomModelDataComponent().getFloats(),
+                        mode);
+                Assertions.assertEquals(
+                        original.getItemMeta().getPersistentDataContainer(),
+                        live.get().getItemMeta().getPersistentDataContainer(),
+                        mode);
+                Assertions.assertEquals(1, live.get().getAmount(), mode);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deferredFrameLoadCannotSwitchToAnotherDoctorJob(boolean chunkEvent) {
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var first = Mockito.mock(ResourcePackModelExecutor.class);
+        var second = Mockito.mock(ResourcePackModelExecutor.class);
+        var active = new AtomicReference<>(first);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var frame = Mockito.mock(GlowItemFrame.class);
+        Mockito.when(frame.isValid()).thenReturn(true);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(frame)).thenReturn(true);
+        var tasks = new ArrayDeque<Runnable>();
+        var chunk = Mockito.mock(Chunk.class);
+        var block = Mockito.mock(Block.class);
+        var anchor = new Location(null, 0, 0, 0);
+        Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
+        Mockito.when(block.getLocation()).thenReturn(anchor);
+        Mockito.when(chunk.isLoaded()).thenReturn(true);
+        Mockito.when(chunk.getTileEntities()).thenReturn(new BlockState[0]);
+        Mockito.when(chunk.getEntities()).thenReturn(new Entity[] {frame});
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runAt(Mockito.eq(anchor), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runFor(Mockito.same(frame), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runForLater(Mockito.same(frame), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(queue);
+        var chunks = Mockito.mock(ChunkLoadEvent.class);
+        Mockito.when(chunks.getChunk()).thenReturn(chunk);
+        var entities = Mockito.mock(EntitiesLoadEvent.class);
+        Mockito.when(entities.getEntities()).thenReturn(List.of(frame));
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            Runnable load = () -> {
+                if (chunkEvent) {
+                    listener.onChunkLoad(chunks);
+                    tasks.remove().run();
+                } else {
+                    listener.onEntitiesLoad(entities);
+                }
+                Assertions.assertEquals(1, tasks.size());
+            };
+            load.run();
+            active.set(second);
+            tasks.remove().run();
+            // The chunk dispatcher selects its policy before enqueueing the entity.
+            if (chunkEvent) Mockito.verify(first).isNumericRefresh();
+            Mockito.verifyNoMoreInteractions(first);
+            Mockito.verifyNoInteractions(second, frame);
+
+            // Work scheduled by the replacement job itself must still be delivered.
+            load.run();
+            tasks.remove().run();
+            Mockito.verify(second).inspectFrame(Mockito.same(frame), Mockito.any(), Mockito.any());
+            Mockito.verifyNoMoreInteractions(first);
+            Assertions.assertTrue(tasks.isEmpty());
+            if (chunkEvent) {
+                listener.onChunkLoad(chunks);
+                active.set(first);
+                tasks.remove().run();
+                Assertions.assertTrue(tasks.isEmpty());
+                Mockito.verify(chunk, Mockito.times(2)).getEntities();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"off", "unload", "unowned", "continue"})
+    void numericChunkWorkIsSlicedAndRechecksTheCurrentJob(String action) {
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var active = Mockito.mock(ResourcePackModelExecutor.class);
+        Mockito.when(active.isNumericRefresh()).thenReturn(true);
+        Mockito.when(service.deferredExecutor()).thenReturn(active);
+        var tasks = new ArrayDeque<Runnable>();
+        var chunk = Mockito.mock(Chunk.class);
+        var block = Mockito.mock(Block.class);
+        var anchor = new Location(null, 0, 0, 0);
+        var state = Mockito.mock(BlockState.class);
+        Mockito.when(state.getBlock()).thenReturn(block);
+        Mockito.when(block.getState(false)).thenReturn(state);
+        Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
+        Mockito.when(block.getLocation()).thenReturn(anchor);
+        Mockito.when(chunk.isLoaded()).thenReturn(true);
+        Mockito.when(chunk.getTileEntities(false)).thenReturn(new BlockState[] {state, state, state, state, state});
+        Mockito.when(chunk.getEntities()).thenReturn(new Entity[0]);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(true);
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runAt(Mockito.eq(anchor), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runAtLater(Mockito.eq(anchor), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(queue);
+        var event = Mockito.mock(ChunkLoadEvent.class);
+        Mockito.when(event.getChunk()).thenReturn(chunk);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            listener.onChunkLoad(event);
+            tasks.remove().run();
+            Mockito.verify(chunk).getTileEntities(false);
+            Mockito.verify(block, Mockito.times(4)).getState(false);
+            Assertions.assertEquals(1, tasks.size());
+            if (action.equals("off")) Mockito.when(service.deferredExecutor()).thenReturn(null);
+            if (action.equals("unload")) Mockito.when(chunk.isLoaded()).thenReturn(false);
+            if (action.equals("unowned"))
+                Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(false);
+            tasks.remove().run();
+            Mockito.verify(block, Mockito.times(action.equals("continue") ? 5 : 4))
+                    .getState(false);
+            Mockito.verify(chunk, Mockito.never()).getTileEntities();
+            Mockito.verify(block, Mockito.never()).getState();
+            Assertions.assertTrue(tasks.isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void delayedPlayerWorkCannotBorrowReplacementJob(boolean opening) {
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var first = Mockito.mock(ResourcePackModelExecutor.class);
+        var second = Mockito.mock(ResourcePackModelExecutor.class);
+        var active = new AtomicReference<>(first);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var inventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        var ender = Mockito.mock(Inventory.class);
+        var opened = Mockito.mock(Inventory.class);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.getInventory()).thenReturn(inventory);
+        Mockito.when(player.getEnderChest()).thenReturn(ender);
+        Mockito.when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        Mockito.when(opened.getHolder()).thenReturn(player);
+        var join = Mockito.mock(org.bukkit.event.player.PlayerJoinEvent.class);
+        var open = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(join.getPlayer()).thenReturn(player);
+        Mockito.when(open.getPlayer()).thenReturn(player);
+        Mockito.when(open.getInventory()).thenReturn(opened);
+        var tasks = new ArrayDeque<Runnable>();
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runForLater(Mockito.same(player), Mockito.any(Runnable.class), Mockito.eq(20L)))
+                .thenAnswer(queue);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            Runnable submit = () -> {
+                if (opening) listener.onOpen(open);
+                else listener.onJoin(join);
+                Assertions.assertEquals(opening ? 2 : 1, tasks.size());
+            };
+            submit.run();
+            active.set(second);
+            Mockito.clearInvocations(first, second);
+            while (!tasks.isEmpty()) tasks.remove().run();
+            Mockito.verifyNoInteractions(first, second);
+            submit.run();
+            while (!tasks.isEmpty()) tasks.remove().run();
+            Mockito.verify(second).inspectInventory(Mockito.same(inventory), Mockito.any(), Mockito.anyString());
+            if (opening) {
+                Mockito.verify(second).inventoryIdentity(opened);
+            } else {
+                Mockito.verify(second).inspectInventory(Mockito.same(ender), Mockito.any(), Mockito.anyString());
+            }
+            Mockito.verifyNoInteractions(first);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"normal", "logout", "changed", "off-on", "swap", "retired", "disk-failure", "moved-region"})
+    void numericJoinBatchesMainAndEnderWritesAndRevokesStaleWork(String action) throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var log = backup.directory().resolve("items.tsv");
+        var active =
+                new AtomicReference<>(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get());
+        var report = new ItemDoctorReport(true);
+        Mockito.when(service.numericPlayerReport()).thenReturn(report);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var key = UUID.randomUUID();
+        Mockito.when(player.getUniqueId()).thenReturn(key);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.isValid()).thenReturn(true);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        var inventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        var ender = Mockito.mock(Inventory.class);
+        Mockito.when(player.getInventory()).thenReturn(inventory);
+        Mockito.when(player.getEnderChest()).thenReturn(ender);
+        var original = modeled(this.item(), 2305060.0f);
+        var slots = new ItemStack[2][9];
+        var owner = Thread.currentThread();
+        for (int group = 0; group < 2; group++) {
+            var items = slots[group];
+            java.util.Arrays.setAll(items, ignored -> original.clone());
+            var store = group == 0 ? inventory : ender;
+            Mockito.when(store.getHolder()).thenReturn(player);
+            Mockito.when(store.getSize()).thenReturn(items.length);
+            Mockito.when(store.getItem(Mockito.anyInt())).thenAnswer(call -> {
+                Assertions.assertSame(owner, Thread.currentThread());
+                return items[(int) call.getArgument(0)].clone();
+            });
+            Mockito.doAnswer(call -> {
+                        Assertions.assertSame(owner, Thread.currentThread());
+                        items[(int) call.getArgument(0)] = call.getArgument(1);
+                        return null;
+                    })
+                    .when(store)
+                    .setItem(Mockito.anyInt(), Mockito.any());
+        }
+        var scheduled = new ArrayDeque<Runnable>();
+        var workers = new ArrayDeque<Runnable>();
+        var handle = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runForLater(Mockito.same(player), Mockito.any(Runnable.class), Mockito.eq(20L)))
+                .thenAnswer(call -> {
+                    scheduled.add(call.getArgument(1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runForLater(
+                        Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(call -> {
+                    scheduled.add(call.getArgument(action.equals("retired") ? 2 : 1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return handle;
+        });
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var join = Mockito.mock(org.bukkit.event.player.PlayerJoinEvent.class);
+        Mockito.when(join.getPlayer()).thenReturn(player);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class, Mockito.CALLS_REAL_METHODS);
+                var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            listener.onJoin(join);
+            listener.onJoin(join);
+            scheduled.remove().run();
+            scheduled.remove().run();
+            Assertions.assertEquals(2, workers.size());
+            Assertions.assertEquals(2, report.getInventories());
+            Assertions.assertTrue(report.getScannedStacks() > 0 && report.getScannedStacks() <= 8);
+            Assertions.assertFalse(Files.exists(log));
+            if (action.equals("disk-failure")) Files.createDirectory(log);
+            while (!workers.isEmpty()) pool.submit(workers.remove()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+            Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            Mockito.verify(ender, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+            if (!action.equals("disk-failure")) {
+                var first = Files.readAllLines(log);
+                Assertions.assertEquals(report.getScannedStacks(), first.size());
+                Assertions.assertTrue(
+                        first.contains(ResourcePackDoctorBackup.itemLine("player:" + key + ":inventory:0", original)
+                                .strip()));
+                Assertions.assertTrue(
+                        first.contains(ResourcePackDoctorBackup.itemLine("player:" + key + ":ender-chest:0", original)
+                                .strip()));
+            }
+            switch (action) {
+                case "logout" -> Mockito.when(player.isOnline()).thenReturn(false);
+                case "changed" -> slots[0][0].setAmount(original.getAmount() + 1);
+                case "off-on" ->
+                    active.set(new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan)));
+                case "moved-region" ->
+                    Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(false);
+                case "swap" -> {
+                    Mockito.when(player.getInventory())
+                            .thenReturn(Mockito.mock(org.bukkit.inventory.PlayerInventory.class));
+                    Mockito.when(player.getEnderChest()).thenReturn(Mockito.mock(Inventory.class));
+                }
+            }
+            int steps = 0;
+            while (!scheduled.isEmpty() || !workers.isEmpty()) {
+                Assertions.assertTrue(++steps < 100, "Unbounded player repair");
+                if (!scheduled.isEmpty()) scheduled.remove().run();
+                if (!workers.isEmpty()) pool.submit(workers.remove()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        }
+        boolean success = action.equals("normal") || action.equals("changed");
+        Assertions.assertEquals(action.equals("disk-failure") ? 2 : 0, report.getFailures());
+        Assertions.assertEquals(success ? (action.equals("normal") ? 18 : 17) : 0, report.getItemModelRepairs());
+        if (success) {
+            Assertions.assertEquals(
+                    18, Files.readAllLines(log).stream().distinct().count());
+            Assertions.assertEquals(18, report.getScannedStacks());
+        }
+        var updated = modeled(this.item(), MODEL);
+        for (int group = 0; group < 2; group++) {
+            for (int index = 0; index < 9; index++) {
+                if (action.equals("changed") && group == 0 && index == 0) {
+                    var changed = original.clone();
+                    changed.setAmount(original.getAmount() + 1);
+                    Assertions.assertEquals(changed, slots[group][index]);
+                } else Assertions.assertEquals(success ? updated : original, slots[group][index]);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"offline", "invalid", "foreign"})
+    void numericOpenCannotReadDepartedPlayerOrCursor(String action) {
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var expected = Mockito.mock(ResourcePackModelExecutor.class);
+        Mockito.when(service.deferredExecutor()).thenReturn(expected);
+        Mockito.when(expected.isNumericRefresh()).thenReturn(true);
+        Mockito.when(service.numericOpenReport()).thenReturn(new ItemDoctorReport(true));
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.isValid()).thenReturn(true);
+        var event = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(event.getPlayer()).thenReturn(player);
+        var top = Mockito.mock(Inventory.class);
+        Mockito.when(event.getInventory()).thenReturn(top);
+        Mockito.when(top.getHolder(false)).thenReturn(player);
+        var tasks = new ArrayDeque<Runnable>();
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            new ResourcePackDoctorListener(plugin, service).onOpen(event);
+            Assertions.assertEquals(2, tasks.size());
+            if (action.equals("invalid")) Mockito.when(player.isValid()).thenReturn(false);
+            if (action.equals("offline")) Mockito.when(player.isOnline()).thenReturn(false);
+            if (action.equals("foreign"))
+                Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(false);
+            while (!tasks.isEmpty()) tasks.remove().run();
+        }
+        Mockito.verify(player, Mockito.never()).getInventory();
+        Mockito.verify(player, Mockito.never()).getEnderChest();
+        Mockito.verify(player, Mockito.never()).getItemOnCursor();
+        Mockito.verify(player, Mockito.never()).getOpenInventory();
+        Mockito.verify(top, Mockito.never()).getItem(Mockito.anyInt());
+        Mockito.verify(scheduler, Mockito.never()).runAsync(Mockito.any(Runnable.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"before-read", "before-write", "reopen", "same", "moved-item"})
+    void liveCursorIsBoundToTheOpeningViewAndExactItem(String action) throws Exception {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var log = backup.directory().resolve("items.tsv");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        Mockito.when(service.deferredExecutor()).thenReturn(executor);
+        var report = new ItemDoctorReport(true);
+        Mockito.when(service.numericPlayerReport()).thenReturn(report);
+        Mockito.when(service.numericOpenReport()).thenReturn(new ItemDoctorReport(true));
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var playerInventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        Mockito.when(playerInventory.getHolder()).thenReturn(player);
+        Mockito.when(player.getInventory()).thenReturn(playerInventory);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.isValid()).thenReturn(true);
+        var uuid = UUID.randomUUID();
+        Mockito.when(player.getUniqueId()).thenReturn(uuid);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        var viewA = Mockito.mock(org.bukkit.inventory.InventoryView.class);
+        var viewB = Mockito.mock(org.bukkit.inventory.InventoryView.class);
+        var current = new AtomicReference<>(viewA);
+        Mockito.when(player.getOpenInventory()).thenAnswer(call -> current.get());
+        var event = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(event.getPlayer()).thenReturn(player);
+        Mockito.when(event.getView()).thenAnswer(call -> current.get());
+        // The top never authorizes a stock repair. Only the player's own cursor is eligible.
+        Mockito.when(event.getInventory()).thenReturn(Mockito.mock(org.bukkit.inventory.DoubleChestInventory.class));
+        var item = modeled(this.item(), 2305060.0f);
+        var cursor = new AtomicReference<>(item.clone());
+        Mockito.when(player.getItemOnCursor()).thenAnswer(call -> cursor.get().clone());
+        Mockito.doAnswer(call -> {
+                    cursor.set(call.getArgument(0));
+                    return null;
+                })
+                .when(player)
+                .setItemOnCursor(Mockito.any());
+        var workers = new ArrayDeque<Runnable>();
+        var owners = new ArrayDeque<Runnable>();
+        var handle = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(call -> {
+                    owners.add(call.getArgument(1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runForLater(
+                        Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(call -> {
+                    owners.add(call.getArgument(1));
+                    return handle;
+                });
+        Mockito.when(scheduler.runAsync(Mockito.any(Runnable.class))).thenAnswer(call -> {
+            workers.add(call.getArgument(0));
+            return handle;
+        });
+        try (var slimefun = Mockito.mockStatic(Slimefun.class, Mockito.CALLS_REAL_METHODS)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            var listener = new ResourcePackDoctorListener(plugin, service);
+            listener.onOpen(event);
+            if (action.equals("before-read")) current.set(viewB);
+            owners.remove().run();
+            if (action.equals("before-read")) {
+                Mockito.verify(player, Mockito.never()).getItemOnCursor();
+                Assertions.assertTrue(workers.isEmpty());
+                Assertions.assertFalse(Files.exists(log));
+                return;
+            }
+            Assertions.assertFalse(Files.exists(log));
+            workers.remove().run();
+            Assertions.assertEquals(
+                    List.of(ResourcePackDoctorBackup.itemLine("player:" + uuid + ":cursor", item)
+                            .strip()),
+                    Files.readAllLines(log));
+            if (action.equals("before-write") || action.equals("reopen")) current.set(viewB);
+            if (action.equals("moved-item") || action.equals("reopen"))
+                cursor.get().setAmount(17);
+            if (action.equals("reopen")) {
+                listener.onOpen(event);
+                owners.removeLast().run();
+                Assertions.assertEquals(1, workers.size());
+                workers.remove().run();
+                owners.remove().run();
+                Mockito.verify(player, Mockito.never()).setItemOnCursor(Mockito.any());
+            }
+            owners.remove().run();
+        }
+        boolean repaired = action.equals("same") || action.equals("reopen");
+        Assertions.assertEquals(repaired ? 1 : 0, report.getItemModelRepairs());
+        Assertions.assertEquals(0, report.getFailures());
+        var expected = repaired ? modeled(this.item(), MODEL) : item.clone();
+        if (action.equals("moved-item") || action.equals("reopen")) expected.setAmount(17);
+        Assertions.assertEquals(expected, cursor.get());
+        Mockito.verify(player, Mockito.times(repaired ? 1 : 0)).setItemOnCursor(Mockito.any());
+        Assertions.assertTrue(owners.isEmpty() && workers.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"closed", "fake", "late-close", "accepted", "retired", "disabled"})
+    void numericListenerProvesOpenBackingAndRevokesDuringJournalWrite(String mode) {
+        this.mappings.setValue(ID, (Object) 2200080);
+        this.registerTemplate(true);
+        var scheduler = Mockito.mock(SlimefunScheduler.class);
+        var service = Mockito.mock(ResourcePackDoctorService.class);
+        var listener = new ResourcePackDoctorListener(plugin, service);
+        var live = new ItemDoctorReport(true);
+        Mockito.when(service.numericOpenReport()).thenReturn(live);
+        Mockito.when(service.numericPlayerReport()).thenReturn(new ItemDoctorReport(true));
+        var player = Mockito.mock(org.bukkit.entity.Player.class);
+        var playerInventory = Mockito.mock(org.bukkit.inventory.PlayerInventory.class);
+        var top = Mockito.mock(Inventory.class);
+        var other = Mockito.mock(Inventory.class);
+        var view = Mockito.mock(org.bukkit.inventory.InventoryView.class);
+        var event = Mockito.mock(org.bukkit.event.inventory.InventoryOpenEvent.class);
+        Mockito.when(event.getPlayer()).thenReturn(player);
+        Mockito.when(event.getInventory()).thenReturn(top);
+        Mockito.when(player.getInventory()).thenReturn(playerInventory);
+        Mockito.when(player.getEnderChest()).thenReturn(mode.equals("fake") ? other : top);
+        Mockito.when(event.getView()).thenReturn(view);
+        Mockito.when(player.getOpenInventory()).thenReturn(view);
+        Mockito.when(player.isValid()).thenReturn(true);
+        Mockito.when(player.isOnline()).thenReturn(true);
+        Mockito.when(player.getUniqueId()).thenReturn(UUID.randomUUID());
+        Mockito.when(playerInventory.getHolder()).thenReturn(player);
+        Mockito.when(top.getHolder(false)).thenReturn(player);
+        Mockito.when(top.getHolder()).thenReturn(player);
+        Mockito.when(top.getType()).thenReturn(org.bukkit.event.inventory.InventoryType.ENDER_CHEST);
+        Mockito.when(top.getSize()).thenReturn(2);
+        var visible = new AtomicReference<>(top);
+        Mockito.when(view.getTopInventory()).thenAnswer(call -> visible.get());
+        Mockito.when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+        var tasks = new ArrayDeque<Runnable>();
+        org.mockito.stubbing.Answer<Object> queue = call -> {
+            tasks.add(call.getArgument(1));
+            return null;
+        };
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        Mockito.when(scheduler.runFor(Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class)))
+                .thenAnswer(queue);
+        var acceptedHandle = Mockito.mock(TaskHandle.class);
+        Mockito.when(scheduler.runForLater(
+                        Mockito.same(player), Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(1L)))
+                .thenAnswer(call -> {
+                    tasks.add(call.getArgument(1));
+                    return acceptedHandle;
+                });
+        var original = modeled(this.item(), 2305060.0f);
+        var slot = new AtomicReference<>(original.clone());
+        Mockito.when(top.getItem(0)).thenAnswer(call -> slot.get().clone());
+        Mockito.doAnswer(call -> {
+                    slot.set(call.getArgument(1));
+                    return null;
+                })
+                .when(top)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var backups = new AtomicInteger();
+        var active = new AtomicBoolean(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var executor = new ResourcePackModelExecutor(
+                true,
+                (key, before) -> {
+                    Assertions.assertEquals(original, before);
+                    Assertions.assertEquals("player:" + player.getUniqueId() + ":ENDER_CHEST:0", key);
+                    backups.incrementAndGet();
+                    if (mode.equals("late-close")) visible.set(other);
+                    if (mode.equals("disabled")) active.set(false);
+                },
+                new ItemModelEnableExecutor(true, plan));
+        Mockito.when(service.deferredExecutor()).thenAnswer(call -> active.get() ? executor : null);
+        try (var slimefun = Mockito.mockStatic(Slimefun.class, Mockito.CALLS_REAL_METHODS)) {
+            slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            listener.onOpen(event);
+            Assertions.assertEquals(2, tasks.size());
+            if (mode.equals("closed")) visible.set(other);
+            if (mode.equals("retired")) active.set(false);
+            while (!tasks.isEmpty()) tasks.remove().run();
+        }
+        boolean accepted = mode.equals("accepted");
+        boolean journaled = accepted || mode.equals("late-close") || mode.equals("disabled");
+        Assertions.assertEquals(journaled ? 1 : 0, backups.get());
+        Assertions.assertEquals(accepted ? 1 : 0, live.getItemModelRepairs());
+        Assertions.assertEquals(accepted ? 0 : 1, live.getItemModelUnresolvedOwnerDeferrals());
+        Assertions.assertEquals(journaled && !accepted ? 1 : 0, live.getFailures());
+        Mockito.verify(top, Mockito.times(accepted ? 1 : 0)).setItem(Mockito.anyInt(), Mockito.any());
+        if (!journaled) Mockito.verify(top, Mockito.never()).getItem(Mockito.anyInt());
+        if (!accepted) {
+            Mockito.verify(top, Mockito.never()).getItem(1);
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, slot.get()));
+        } else {
+            Assertions.assertEquals(original.getAmount(), slot.get().getAmount());
+            Assertions.assertEquals(
+                    List.of(MODEL),
+                    slot.get().getItemMeta().getCustomModelDataComponent().getFloats());
+        }
+        if (active.get()) Mockito.verify(player).getItemOnCursor();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void frameAuthorizationLossStopsReadsWritesAndCompensation(boolean numeric) {
+        if (numeric) {
+            this.mappings.setValue(ID, (Object) 2200080);
+            this.registerTemplate(true);
+        }
+        NumericPackRefreshPlan plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (Class<? extends ItemFrame> type : List.of(ItemFrame.class, GlowItemFrame.class)) {
+            for (String mode : List.of("initial", "read", "backup", "after-write", "success")) {
+                ItemStack plain = this.item();
+                plain.setAmount(1);
+                ItemStack original = modeled(plain, numeric ? 2305060.0f : MODEL);
+                ItemStack target = numeric ? modeled(plain, MODEL) : plain;
+                AtomicReference<ItemStack> live = new AtomicReference<>(original);
+                AtomicBoolean loseOnce = new AtomicBoolean(mode.equals("initial"));
+                AtomicInteger reads = new AtomicInteger();
+                AtomicInteger writes = new AtomicInteger();
+                AtomicInteger backups = new AtomicInteger();
+                AtomicInteger validityChecks = new AtomicInteger();
+                UUID id = UUID.randomUUID();
+                ItemFrame frame = (ItemFrame) Proxy.newProxyInstance(
+                        type.getClassLoader(),
+                        new Class<?>[] {type},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "isValid" -> {
+                                validityChecks.incrementAndGet();
+                                yield true;
+                            }
+                            case "getUniqueId" -> id;
+                            case "getItem" -> {
+                                if (reads.incrementAndGet() == 1 && mode.equals("read")) {
+                                    loseOnce.set(true);
+                                }
+                                yield live.get().clone();
+                            }
+                            case "setItem" -> {
+                                Assertions.assertEquals(2, args.length);
+                                Assertions.assertEquals(false, args[1]);
+                                writes.incrementAndGet();
+                                live.set(((ItemStack) args[0]).clone());
+                                if (mode.equals("after-write")) loseOnce.set(true);
+                                yield null;
+                            }
+                            default -> throw new AssertionError("Unexpected frame mutation: " + method.getName());
+                        });
+                ResourcePackModelExecutor executor = new ResourcePackModelExecutor(
+                        true,
+                        (identity, before) -> {
+                            Assertions.assertEquals("frame:" + id, identity);
+                            Assertions.assertEquals(original, before);
+                            backups.incrementAndGet();
+                            if (mode.equals("backup")) loseOnce.set(true);
+                        },
+                        numeric
+                                ? new ItemModelEnableExecutor(true, plan)
+                                : new ItemModelRepairExecutor(true, false, true));
+                ItemDoctorReport report = new ItemDoctorReport(true);
+                // One negative authorization is terminal for this visit even if
+                // the caller would immediately report positive ownership again.
+                executor.inspectFrame(frame, report, () -> !loseOnce.getAndSet(false));
+                int expectedReads =
+                        switch (mode) {
+                            case "initial" -> 0;
+                            case "after-write" -> 2;
+                            case "success" -> 3;
+                            default -> 1;
+                        };
+                Assertions.assertEquals(expectedReads, reads.get(), mode);
+                boolean success = mode.equals("success");
+                boolean written = success || mode.equals("after-write");
+                boolean journaled = written || mode.equals("backup");
+                Assertions.assertEquals(written ? 1 : 0, writes.get(), mode);
+                Assertions.assertEquals(journaled ? 1 : 0, backups.get(), mode);
+                Assertions.assertEquals(journaled && !success ? 1L : 0L, report.getFailures(), mode);
+                Assertions.assertEquals(journaled ? 1L : 0L, report.getItemModelCandidates(), mode);
+                Assertions.assertEquals(success ? 0L : 1L, report.getItemModelUnresolvedOwnerDeferrals(), mode);
+                Assertions.assertEquals(success ? 1L : 0L, report.getItemModelRepairs(), mode);
+                if (mode.equals("initial")) Assertions.assertEquals(0, validityChecks.get(), mode);
+                Assertions.assertEquals(written ? target : original, live.get(), mode);
+            }
+        }
+    }
+
+    private ItemStack card(String id, String mob, float model) {
+        ItemStack stack = new ItemStack(Material.IRON_CHESTPLATE, 16);
+        ItemMeta meta = stack.getItemMeta();
+        Slimefun.getItemDataService().setItemData(meta, id);
+        if (mob != null) {
+            meta.getPersistentDataContainer().set(ItemModelEnableExecutor.IE2_MOB_ID, PersistentDataType.STRING, mob);
+        }
+        stack.setItemMeta(meta);
+        return modeled(stack, model);
+    }
+
+    private void registerCardTemplate(String id, String mob, float model) throws Exception {
+        ItemStack template = card(id, mob, model);
+        SlimefunItem definition =
+                new SlimefunItem(
+                        new ItemGroup(
+                                new NamespacedKey((Plugin) this.plugin, "doctor_card_test"),
+                                new ItemStack(Material.CHEST)),
+                        new SlimefunItemStack(id, template),
+                        RecipeType.NULL,
+                        new ItemStack[9]) {
+                    @Override
+                    public ItemStack getItem() {
+                        return template;
+                    }
+                };
+        setDefinitionState(definition, ItemState.ENABLED);
+        Slimefun.getRegistry().getSlimefunItemIds().put(id, definition);
+        Assertions.assertEquals(ItemState.ENABLED, definition.getState());
+    }
+
+    private static void setDefinitionState(SlimefunItem definition, ItemState state) throws Exception {
+        Field field = SlimefunItem.class.getDeclaredField("state");
+        field.setAccessible(true);
+        field.set(definition, state);
+    }
+
     private void registerTemplate(boolean oldModel) {
-        final ItemStack template =
-                oldModel ? TestResourcePackModelExecutor.modeled(this.item(), 2200080.0f) : this.item();
-        SlimefunItemStack stack = new SlimefunItemStack(ID, template);
+        this.registerTemplate(ID, oldModel ? modeled(this.item(), MODEL) : this.item());
+    }
+
+    private void registerTemplate(String id, ItemStack template) {
+        SlimefunItemStack stack = new SlimefunItemStack(id, template);
         SlimefunItem definition =
                 new SlimefunItem(
                         new ItemGroup(
@@ -296,7 +2888,7 @@ class TestResourcePackModelExecutor {
                         return template;
                     }
                 };
-        Slimefun.getRegistry().getSlimefunItemIds().put(ID, definition);
+        Slimefun.getRegistry().getSlimefunItemIds().put(id, definition);
     }
 
     private ItemStack item() {
@@ -361,6 +2953,9 @@ class TestResourcePackModelExecutor {
                 return null;
             }
             ItemMeta copy = source.clone();
+            if (source.hasItemModel()) {
+                copy.setItemModel(source.getItemModel());
+            }
             if (source.hasCustomModelDataComponent()) {
                 CustomModelDataComponent original = source.getCustomModelDataComponent();
                 CustomModelDataComponent component = copy.getCustomModelDataComponent();

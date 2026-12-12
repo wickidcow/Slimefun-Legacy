@@ -5,6 +5,32 @@ the existing two startup/shutdown cycles have passed. Its registered machine and
 storage operations, pinned addon identities, command, polling, shutdown timing
 and completed-log failure guard are unchanged by failure-evidence retention.
 
+## Issue #695 experiment with release before PASS
+
+The helper requests a plugin ticket for chunk `(256, 256)` before the barrel
+checks. If Paper refuses the request, the command fails and the helper does
+not attempt to remove an unacquired ticket. After all native checks finish,
+the same command must successfully remove the acquired ticket before it
+publishes PASS. This differs from the control, which releases at `onDisable`.
+The helper writes its command result to a temporary file beside `result.txt`
+and publishes it with an atomic move. The runner still requests shutdown
+as soon as it reads the result.
+
+A failed native check or release can leave an acquired ticket outstanding.
+In that case `onDisable` attempts cleanup once and records `CLEANUP`. Even
+successful cleanup leaves the original failure in effect. An ordinary success
+clears the held reference and emits `DISABLED_AFTER_RELEASE` on shutdown
+without another removal.
+
+After the process exits, the runner records `ticket_events` from the closed
+console. A pass requires exactly one successful add and removal by the helper
+for the expected chunk, command PASS, the server stop message and
+`DISABLED_AFTER_RELEASE`, in that order. A malformed command result, missing
+or conflicting receipts, or a later runtime error fails the run even on exit
+zero. The recorded events remain available when a shutdown error takes
+precedence. Ticket removal alone gives no assurance that Paper has finished
+processing neighboring chunks.
+
 ## Retaining a failed stopped runtime
 
 The full-stack workflow passes `--retain-failure-evidence` to this probe. If the
@@ -95,10 +121,9 @@ archive content/digests and filesystem rejection cases. Synthetic filesystem
 and subprocess controls are retention tests; they are not a reproduction of the
 Paper shutdown defect or native gameplay acceptance.
 
-## Issue #695 remains separate
+## Scope
 
-This change addresses the missing-world evidence in the observed failure. It
-does not change Paper, world generation, the native helper's gameplay, the seed,
-chunk requests, plugin tickets, shutdown timing or the error classifier. It
-does not fix or close issue #695, and a later clean runtime cannot erase an
-earlier recorded failure.
+The experiment changes the test helper's ticket lifetime. It keeps the real
+barrel and Paxel checks, chunk lookup, stop trigger, polling intervals and
+runtime error classifier unchanged. A clean run alone cannot establish that
+Paper's shutdown issue is fixed or invalidate an earlier recorded failure.

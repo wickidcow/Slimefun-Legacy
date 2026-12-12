@@ -13,6 +13,12 @@ on:
       - 'compatibility/addon-runtime-smoke-matrix.json'
       - 'scripts/addon_runtime_smoke.sh'
       - 'scripts/build_addon_against_slimefun.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/test_addon_runtime_retry.py'
+      - 'scripts/prime_maven_install_plugin.py'
+      - 'scripts/test_prime_maven_install_plugin.py'
+      - 'scripts/install_maven_3_10.sh'
       - 'scripts/compare_addon_slimefun_compatibility.py'
       - 'scripts/compare_addon_slimefun_compatibility_base.py'
       - 'scripts/generate_addon_runtime_matrix.py'
@@ -67,6 +73,14 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
+      - name: Validate Maven seed inventory and rejection controls
+        run: |
+          python3 -m unittest scripts.test_prime_maven_install_plugin -v
+          python3 -O -m unittest scripts.test_prime_maven_install_plugin -v
+      - name: Verify bounded addon retry and compiler failures
+        run: |
+          python3 -B -m unittest discover -s scripts -p test_addon_runtime_retry.py
+          python3 -OB -m unittest discover -s scripts -p test_addon_runtime_retry.py
       - name: Pin source identity
         run: |
           echo "SOURCE_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
@@ -76,8 +90,8 @@ jobs:
       - name: Build production Slimefun JAR
         run: |
           chmod +x gradlew
-          ./gradlew spotlessApply --no-daemon
-          ./gradlew clean shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/runtime-format.log" -- ./gradlew spotlessApply --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/runtime-core.log" -- ./gradlew clean shadowJar --no-daemon
       - name: Verify Java 21 bytecode target
         run: |
           JAR="$(find build/libs -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
@@ -91,6 +105,25 @@ jobs:
             !build/libs/*-sources.jar
             !build/libs/*-javadoc.jar
           if-no-files-found: error
+
+      - name: Install checksum-pinned Maven for dependency bootstrap
+        run: bash scripts/install_maven_3_10.sh
+      - name: Prime pinned Maven install plugin once from Central
+        run: python3 scripts/prime_maven_install_plugin.py prepare "$RUNNER_TEMP/runtime-maven-install-seed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtime-maven-install-seed
+          path: |
+            ${{ runner.temp }}/runtime-maven-install-seed/repository/
+            ${{ runner.temp }}/runtime-maven-install-seed/manifest.json
+          if-no-files-found: error
+      - name: Retain Maven bootstrap logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-maven-bootstrap-logs
+          path: ${{ runner.temp }}/runtime-maven-install-seed/*.log
+          if-no-files-found: warn
 
   addons:
     name: Runtime - ${{ matrix.runtime_plugin }}
@@ -114,6 +147,12 @@ jobs:
         with:
           name: slimefun-required-addon-runtime-candidate
           path: build/candidate
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtime-maven-install-seed
+          path: ${{ runner.temp }}/runtime-maven-install-seed
+      - name: Verify and restore same-run Maven plugin dependencies
+        run: python3 scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/runtime-maven-install-seed" "$HOME/.m2/repository"
       - name: Resolve candidate Slimefun JAR
         id: candidate
         shell: bash

@@ -124,6 +124,24 @@ def covered_by(paths: set[str], required: str) -> bool:
 
 
 class ReleaseValidationTriggerTest(unittest.TestCase):
+    def test_exact_build_retry_paths_and_commands(self):
+        full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
+        wrapper = "scripts/run_gradle_with_repository_retry.py"
+        # A PR full-stack run waits for its own matching addon bundle.
+        for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+            for workflow in (LIVE_MONITOR, full_stack, BUNDLE):
+                for event in (("pull_request",) if workflow == full_stack else ("pull_request", "push")):
+                    with self.subTest(path=path, workflow=workflow.name, event=event):
+                        self.assertTrue(covered_by(event_paths(workflow.read_text(), event), path))
+        for workflow, label, api in ((LIVE_MONITOR, "monitor", ""),
+                                     (full_stack, "full-stack", ' -PpaperApiVersion="$PAPER_API_VERSION"')):
+            command = (f'python3 {wrapper} --log "$RUNNER_TEMP/{label}-core.log" -- '
+                       f'./gradlew clean shadowJar{api} --no-daemon --no-build-cache --no-configuration-cache')
+            source = workflow.read_text()
+            self.assertEqual(1, source.count(command))
+            self.assertLess(source.index('export SOURCE_COMMIT='), source.index(command))
+            self.assertLess(source.index(command), source.index('python3 scripts/verify_release_artifact.py'))
+
     def test_source_locks_trigger_release_validation(self):
         release = event_paths(WORKFLOW.read_text(encoding="utf-8"), "push")
         for item in RELEASE_INPUTS:
@@ -139,6 +157,20 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                     with self.subTest(workflow=workflow.name, event=event, item=item):
                         self.assertTrue(covered_by(paths, item),
                                         f"{workflow.name} {event} does not cover {item}")
+
+    def test_v84_pack_controls_and_manifests_start_exact_source_checks(self):
+        mirror = ROOT / ".github/workflows/mirror-resource-pack-release.yml"
+        for workflow in (WORKFLOW, mirror, BUNDLE, NATIVE, LIVE_MONITOR):
+            source = workflow.read_text(encoding="utf-8")
+            for event in (("push",) if workflow == WORKFLOW else ("push", "pull_request")):
+                paths = event_paths(source, event)
+                for item in ("compatibility/v84-pack-set.json", "compatibility/v84-texture-bundle.json",
+                             "src/main/resources/item-models.yml", "scripts/*_v84_*.py"):
+                    with self.subTest(workflow=workflow.name, event=event, item=item):
+                        self.assertTrue(covered_by(paths, item))
+            if workflow in (mirror, WORKFLOW):
+                for python in ("python3", "python3 -O"):
+                    self.assertIn(f"{python} -m unittest discover -s scripts -p 'test_*_v84_*.py' -v", source)
 
     def test_release_workflow_change_starts_all_acceptance_lanes(self):
         lanes = (

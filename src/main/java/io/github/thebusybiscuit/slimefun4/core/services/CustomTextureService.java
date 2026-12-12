@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services;
 
 import io.github.bakedlibs.dough.config.Config;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
@@ -16,23 +17,30 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.apache.commons.lang.Validate;
+import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
+import org.bukkit.persistence.PersistentDataType;
 
 /**
  * This Service is responsible for applying custom model data to any {@link SlimefunItemStack}
@@ -45,6 +53,10 @@ import org.bukkit.inventory.meta.components.CustomModelDataComponent;
  *
  */
 public class CustomTextureService {
+
+    private static final String MOB_CARD = "IE_MOB_DATA_CARD";
+    private static final NamespacedKey MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
+    private Map<String, Integer> bundledCardModels = Map.of();
 
     private static final int SHARED_PAXEL_MODEL_DATA = 2201302;
     private static final String DEEPCORE_PAXEL_VISUAL_MIGRATION =
@@ -74,6 +86,7 @@ public class CustomTextureService {
     private boolean modified = false;
 
     private boolean defaultsLoaded = false;
+    private final boolean seedBundledModels;
 
     /**
      * This creates a new {@link CustomTextureService} for the provided {@link Config}
@@ -82,7 +95,13 @@ public class CustomTextureService {
      *            The {@link Config} to read custom model data from
      */
     public CustomTextureService(@Nonnull Config config) {
+        this(config, false);
+    }
+
+    /** Initializes bundled model values only for an independently verified fresh installation. */
+    public CustomTextureService(@Nonnull Config config, boolean seedBundledModels) {
         this.config = config;
+        this.seedBundledModels = seedBundledModels;
         config.getConfiguration()
                 .options()
                 .setHeader(List.of(
@@ -91,15 +110,40 @@ public class CustomTextureService {
                         "to give items custom textures.",
                         "0 means there is no data assigned to that item.",
                         "",
-                        "New mappings default to 0. Existing mappings are preserved.",
+                        "Fresh installs use bundled model IDs where available.",
+                        "On existing installs, missing mappings default to 0; saved values are preserved.",
                         "Pack delivery is configured separately in configSFLAddons.yml."))
                 .parseComments(true);
 
-        // SlimefunItemStack reads mappings while constructing templates. Missing mappings must remain
-        // disabled: adding a bundled model here would make new stacks differ from existing untextured items,
-        // even on servers that never enabled Legacy's resource-pack sender.
+        // Templates read these mappings during construction. Seed before registration, never during an upgrade.
         loadDefaultValues();
         migrateAccidentalDeepcorePaxelMappings();
+        if (seedBundledModels && defaultsLoaded) {
+            config.save();
+        }
+    }
+
+    /**
+     * Fail closed when there is any existing plugin configuration or storage evidence.
+     * Capture this before constructing any Config or database service.
+     */
+    public static boolean isFreshInstallation(@Nonnull Path pluginDirectory, @Nonnull Path storageDirectory) {
+        try {
+            if (!Files.notExists(storageDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            if (Files.notExists(pluginDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return true;
+            }
+            if (!Files.isDirectory(pluginDirectory, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            try (var entries = Files.list(pluginDirectory)) {
+                return entries.findAny().isEmpty();
+            }
+        } catch (IOException | SecurityException exception) {
+            return false;
+        }
     }
 
     /**
@@ -143,9 +187,17 @@ public class CustomTextureService {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
             FileConfiguration cfg = YamlConfiguration.loadConfiguration(reader);
 
+            Map<String, Integer> cardModels = new HashMap<>();
             for (String key : cfg.getKeys(false)) {
+                if ((key.equals(MOB_CARD) || key.startsWith(MOB_CARD + "_")) && cfg.isInt(key) && cfg.getInt(key) > 0) {
+                    cardModels.put(key, cfg.getInt(key));
+                }
                 if (!config.contains(key)) {
-                    config.setValue(key, 0);
+                    int model = seedBundledModels ? cfg.getInt(key) : 0;
+                    config.setValue(key, model);
+                    if (model != 0) {
+                        modified = true;
+                    }
                 }
             }
 
@@ -157,6 +209,7 @@ public class CustomTextureService {
             // migration can use /sf doctor item-models rollback-v52, which is explicit and reversible
             // through the server owner's normal config backup instead of silently changing item identity.
 
+            bundledCardModels = Map.copyOf(cardModels);
             defaultsLoaded = true;
         } catch (Exception e) {
             Logger logger = Slimefun.instance() == null
@@ -174,7 +227,7 @@ public class CustomTextureService {
 
         int migrated = 0;
         for (String id : DEEPCORE_PAXEL_IDS) {
-            if (configuration.isSet(id) && configuration.getInt(id) == SHARED_PAXEL_MODEL_DATA) {
+            if (configuration.isSet(id) && hasExactModelData(id, SHARED_PAXEL_MODEL_DATA)) {
                 configuration.set(id, 0);
                 migrated++;
             }
@@ -217,7 +270,7 @@ public class CustomTextureService {
         int candidates = 0;
         for (String key : bundled.getKeys(false)) {
             int bundledModel = bundled.getInt(key);
-            if (bundledModel != 0 && config.contains(key) && config.getInt(key) == bundledModel) {
+            if (bundledModel != 0 && config.contains(key) && hasExactModelData(key, bundledModel)) {
                 candidates++;
             }
         }
@@ -238,7 +291,7 @@ public class CustomTextureService {
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
-                    && config.getInt(key) == bundledModel) {
+                    && hasExactModelData(key, bundledModel)) {
                 candidates++;
             }
         }
@@ -256,7 +309,7 @@ public class CustomTextureService {
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
-                    && config.getInt(key) == 0) {
+                    && hasExactModelData(key, 0)) {
                 candidates++;
             }
         }
@@ -272,24 +325,25 @@ public class CustomTextureService {
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
-                    && config.getInt(key) == bundledModel) {
+                    && hasExactModelData(key, bundledModel)) {
                 enabled++;
             }
         }
         return enabled;
     }
 
-    /** Returns how many bundled IDs currently use a non-zero server-customized value. */
+    /** Returns how many bundled IDs currently use a custom or non-integer setting. */
     public int getHostedPackCustomMappingCount() {
         FileConfiguration bundled = loadBundledModelConfiguration();
         int custom = 0;
         for (String key : bundled.getKeys(false)) {
             int bundledModel = bundled.getInt(key);
-            int configured = config.contains(key) ? config.getInt(key) : bundledModel;
+            Object configured = config.getConfiguration().get(key);
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
-                    && configured != 0
-                    && configured != bundledModel) {
+                    && configured != null
+                    && !Integer.valueOf(0).equals(configured)
+                    && !Integer.valueOf(bundledModel).equals(configured)) {
                 custom++;
             }
         }
@@ -313,7 +367,7 @@ public class CustomTextureService {
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
-                    && config.getInt(key) == 0) {
+                    && hasExactModelData(key, 0)) {
                 config.setValue(key, bundledModel);
                 enabled++;
             }
@@ -362,7 +416,7 @@ public class CustomTextureService {
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
-                    && config.getInt(key) == bundledModel) {
+                    && hasExactModelData(key, bundledModel)) {
                 config.setValue(key, 0);
                 reset++;
             }
@@ -424,6 +478,66 @@ public class CustomTextureService {
     }
 
     /**
+     * Adjust only the detached result metadata of an enabled IE2 infuser recipe. The generic card
+     * remains the crafted identity. Both configured models must still be the exact bundled integers.
+     */
+    public boolean applyMobCardRecipeModel(
+            @Nonnull String variant, @Nonnull ItemMeta template, @Nonnull ItemMeta output) {
+        Integer genericModel = bundledCardModels.get(MOB_CARD);
+        Integer variantModel = bundledCardModels.get(variant);
+        if (genericModel == null
+                || variantModel == null
+                || variant.equals(MOB_CARD + "_EMPTY")
+                || !genericModel.equals(config.getConfiguration().get(MOB_CARD))
+                || !variantModel.equals(config.getConfiguration().get(variant))
+                || template.hasItemModel()
+                || output.hasItemModel()) {
+            return false;
+        }
+        SlimefunItem generic = SlimefunItem.getById(MOB_CARD);
+        if (generic == null || !MOB_CARD.equals(generic.getId()) || generic.getState() != ItemState.ENABLED) {
+            return false;
+        }
+        var data = output.getPersistentDataContainer();
+        if (!data.has(MOB_ID, PersistentDataType.STRING)) {
+            return false;
+        }
+        String mob = data.get(MOB_ID, PersistentDataType.STRING);
+        if (mob == null
+                || !mob.matches("[a-z0-9_]+")
+                || !variant.equals(MOB_CARD + "_" + mob.toUpperCase(Locale.ROOT))
+                || !matchesCard(template, variant, mob, variantModel)
+                || !matchesCard(output, MOB_CARD, mob, genericModel)) {
+            return false;
+        }
+        setTexture(output, variant);
+        return true;
+    }
+
+    private static boolean matchesCard(ItemMeta meta, String id, String mob, int model) {
+        var data = meta.getPersistentDataContainer();
+        var key = Slimefun.getItemDataService().getKey();
+        var floats = meta.getCustomModelDataComponent().getFloats();
+        return data.has(key, PersistentDataType.STRING)
+                && id.equals(data.get(key, PersistentDataType.STRING))
+                && data.has(MOB_ID, PersistentDataType.STRING)
+                && mob.equals(data.get(MOB_ID, PersistentDataType.STRING))
+                && !floats.isEmpty()
+                && Float.compare(floats.getFirst(), (float) model) == 0;
+    }
+
+    /** Snapshot for an explicit inventory sync. Never coerce fractional or string configuration values. */
+    public @Nonnull Map<String, Integer> snapshotConfiguredModels() {
+        Map<String, Integer> models = new HashMap<>();
+        config.getConfiguration().getValues(true).forEach((id, value) -> {
+            if (value instanceof Integer model && model > 0 && (float) model == (double) model) {
+                models.put(id, model);
+            }
+        });
+        return Map.copyOf(models);
+    }
+
+    /**
      * This method sets the custom model data for this {@link ItemStack}
      * to the value configured for the provided item id.
      *
@@ -474,6 +588,11 @@ public class CustomTextureService {
         }
     }
 
+    /** Match an exact integer setting without treating missing, string or fractional values as zero. */
+    public boolean hasExactModelData(@Nonnull String id, int expected) {
+        return Integer.valueOf(expected).equals(config.getConfiguration().get(id));
+    }
+
     public int removeHostedPackMappingsChecked(@Nonnull Path backupDirectory) throws IOException {
         YamlConfiguration staged = YamlConfiguration.loadConfiguration(
                 (Reader) new StringReader(this.config.getConfiguration().saveToString()));
@@ -482,7 +601,11 @@ public class CustomTextureService {
         ArrayList<String> reset = new ArrayList<String>();
         for (String id2 : bundled.getKeys(false)) {
             int model = bundled.getInt(id2);
-            if (model == 0 || staged.getInt(id2) != model) continue;
+            if (model == 0
+                    || !hasExactModelData(id2, model)
+                    || !Integer.valueOf(model).equals(staged.get(id2))) {
+                continue;
+            }
             staged.set(id2, (Object) 0);
             reset.add(id2);
         }
@@ -493,20 +616,80 @@ public class CustomTextureService {
         return reset.size();
     }
 
+    /**
+     * Applies a confirmed numeric-pack plan. Unknown nonzero values remain untouched.
+     * Keep the original config snapshot on retries and persist before changing the live view.
+     */
+    public int refreshHostedPackMappingsChecked(
+            @Nonnull Path backupDirectory,
+            @Nonnull Map<String, Integer> targets,
+            @Nonnull Map<String, Integer> previous)
+            throws IOException {
+        YamlConfiguration staged = YamlConfiguration.loadConfiguration(
+                new StringReader(this.config.getConfiguration().saveToString()));
+        Path backup = backupDirectory.resolve("item-models-before-refresh.yml");
+        if (!Files.exists(backup)) {
+            this.writeAtomically(backup, staged.saveToString());
+        }
+        YamlConfiguration original = new YamlConfiguration();
+        try {
+            original.load(backup.toFile());
+        } catch (org.bukkit.configuration.InvalidConfigurationException e) {
+            throw new IOException("Invalid original numeric refresh configuration", e);
+        }
+        Set<String> guideMappings = Set.of(
+                "SLIMEFUN_GUIDE",
+                "_UI_BACKGROUND",
+                "_UI_BACK",
+                "_UI_MENU",
+                "_UI_SEARCH",
+                "_UI_WIKI",
+                "_UI_PREVIOUS_ACTIVE",
+                "_UI_PREVIOUS_INACTIVE",
+                "_UI_NEXT_ACTIVE",
+                "_UI_NEXT_INACTIVE");
+        List<String> changed = new ArrayList<>();
+        for (var entry : targets.entrySet()) {
+            String id = entry.getKey();
+            int target = entry.getValue();
+            if (target <= 0 || (SlimefunItem.getById(id) == null && !guideMappings.contains(id))) {
+                continue;
+            }
+            // Bukkit getInt truncates fractions and returns zero for missing or mistyped values.
+            // A rewrite requires the same explicit integer at backup, in memory and in the staged file.
+            if (!(staged.get(id) instanceof Integer configured)
+                    || configured == target
+                    || !hasExactModelData(id, configured)
+                    || !configured.equals(original.get(id))) {
+                continue;
+            }
+            if (configured == 0 || configured.equals(previous.get(id))) {
+                staged.set(id, target);
+                changed.add(id);
+            }
+        }
+        if (!changed.isEmpty()) {
+            this.writeAtomically(this.config.getFile().toPath(), staged.saveToString());
+            changed.forEach(id -> this.config.setValue(id, targets.get(id)));
+            modified = true;
+        }
+        return changed.size();
+    }
+
     public int getHostedPackTemplateMismatchCount() {
         FileConfiguration bundled = this.loadBundledModelConfiguration();
         int mismatches = 0;
         for (String id : bundled.getKeys(false)) {
             SlimefunItem definition = SlimefunItem.getById(id);
             if (definition == null
-                    || this.config.getInt(id) != 0
+                    || !hasExactModelData(id, 0)
                     || !this.hasBundledFloat(definition.getItem(), bundled.getInt(id))) continue;
             ++mismatches;
         }
         for (SlimefunGuideMode mode : SlimefunGuideMode.values()) {
             SlimefunGuideImplementation guide = Slimefun.getRegistry().getSlimefunGuide(mode);
             if (guide == null
-                    || this.config.getInt("SLIMEFUN_GUIDE") != 0
+                    || !hasExactModelData("SLIMEFUN_GUIDE", 0)
                     || !this.hasBundledFloat(guide.getItem(), bundled.getInt("SLIMEFUN_GUIDE"))) continue;
             ++mismatches;
         }

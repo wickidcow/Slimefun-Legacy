@@ -5,14 +5,42 @@ on:
     paths:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorQuickShopReadOnly.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestDoctorQuickShopReadOnly.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopNumericStockGuard.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopStockAdmission.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
+      - 'scripts/quickshop_client.py'
+      - 'scripts/quickshop_trade_conservation.py'
+      - 'scripts/test_quickshop_trade_conservation.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/resource-pack-fixture/**'
+      - 'scripts/resource_pack_doctor_probe.py'
+      - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemDoctorService.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackModelExecutor.java'
       - '.github/workflows/quickshop-hikari-abi.yml'
   push:
     branches: [master]
     paths:
       - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorQuickShopReadOnly.java'
       - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestDoctorQuickShopReadOnly.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopNumericStockGuard.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/QuickShopStockAdmission.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/NumericRefreshInventoryOwners.java'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestQuickShopStockAdmission.java'
       - 'scripts/verify_quickshop_hikari_api.py'
+      - 'scripts/quickshop_client.py'
+      - 'scripts/quickshop_trade_conservation.py'
+      - 'scripts/test_quickshop_trade_conservation.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/resource-pack-fixture/**'
+      - 'scripts/resource_pack_doctor_probe.py'
+      - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemDoctorService.java'
+      - 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackModelExecutor.java'
       - '.github/workflows/quickshop-hikari-abi.yml'
   workflow_dispatch:
 
@@ -77,18 +105,30 @@ jobs:
             --jar "$RUNNER_TEMP/QuickShop-Hikari-6.3.0.3.jar"
 
   native-paper-quickshop-api:
-    name: Disposable QuickShop-Hikari matcher on ${{ matrix.label }} (2 boots)
+    name: QuickShop-Hikari ${{ matrix.check }} on ${{ matrix.label }}
     needs: [verify-pinned-hikari-public-api, verify-older-albionmc-hikari]
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
+          - label: paper-26.3-273
+            check: stock
+            side: SELLING
+            runtime: '26.3-273'
+            sha256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          - label: paper-26.3-273-buying
+            check: stock
+            side: BUYING
+            runtime: '26.3-273'
+            sha256: 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
           - label: paper-26.2-129
+            check: matcher
             runtime: '26.2-129'
             sha256: b1d8f6bfa1b6101fa8e947b53041cb3bdf5540e7b83b6547ca19ba7edefeb083
           - label: paper-26.3-145
+            check: matcher
             runtime: '26.3-145'
             sha256: 64bc3219f7ee2a23ad79690c911bfc35767b2ce7383c78aa191980f7e383426a
     steps:
@@ -98,13 +138,22 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
+      - name: Check numeric stock and restart contracts before the native run
+        if: matrix.check == 'stock'
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest scripts.test_resource_pack_doctor_probe
+          python3 -O -B -m unittest scripts.test_resource_pack_doctor_probe
+          python3 -B -m unittest discover -s scripts -p test_quickshop_trade_conservation.py
+          python3 -O -B -m unittest discover -s scripts -p test_quickshop_trade_conservation.py
       - name: Build exact child-PR Slimefun JAR
         run: |
           set -euo pipefail
-          ./gradlew shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py \
+            --log "$RUNNER_TEMP/quickshop-build.log" -- ./gradlew shadowJar --no-daemon
           mkdir -p candidate
           cp "$(find build/libs -maxdepth 1 -name 'Slimefun-*.jar' ! -name '*-sources.jar' -print -quit)" candidate/Slimefun-Legacy-doctor.jar
-      - name: Download pinned Paper 26.2 and upstream QuickShop-Hikari JARs
+      - name: Download pinned Paper and QuickShop-Hikari JARs
         shell: bash
         run: |
           set -euo pipefail
@@ -119,7 +168,54 @@ jobs:
             candidate/QuickShop-Hikari-6.3.0.4.jar
           printf '%s  candidate/QuickShop-Hikari-6.3.0.4.jar\n' \
             ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d | sha256sum --check --strict
+      - name: Check Doctor deferral and reversible paired updates in separate fresh Hikari databases
+        if: matrix.check == 'stock'
+        env:
+          SIDE: ${{ matrix.side }}
+          PAPER_SHA: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          mkdir candidate/economy
+          runtime_download https://github.com/TheNewEconomy/VaultUnlocked/releases/download/2.21.0/VaultUnlocked-2.21.0.jar candidate/economy/VaultUnlocked.jar
+          runtime_download https://github.com/myth-MC/banco/releases/download/1.5.0/banco-modern-1.5.0.jar candidate/economy/banco.jar
+          core_sha="$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)"
+          shop_sha="$(sha256sum candidate/QuickShop-Hikari-6.3.0.4.jar | cut -d' ' -f1)"
+          run_shop_fixture() {
+            local work="$RUNNER_TEMP/$1" flag="$2" mode="$3" boots="$4"
+            python3 -B scripts/resource_pack_doctor_probe.py \
+              --server-jar candidate/server.jar \
+              --core candidate/Slimefun-Legacy-doctor.jar \
+              --quickshop-jar candidate/QuickShop-Hikari-6.3.0.4.jar \
+              "$flag" --quickshop-side "$SIDE" --quickshop-economy-dir candidate/economy \
+              --java-home "$JAVA_HOME" --work-dir "$work"
+            for ((boot = 1; boot <= boots; boot++)); do
+              grep -Fi '[QuickShop-Hikari] Using economy system: banco' "$work/console-$boot.log"
+              grep -Fi '[QuickShop-Hikari] Selected economy bridge: BuiltIn-VaultUnlocked' "$work/console-$boot.log"
+            done
+            jq -e --arg core "$core_sha" --arg server "$PAPER_SHA" --arg shop "$shop_sha" \
+              --arg side "$SIDE" --arg mode "$mode" --argjson boots "$boots" \
+              '.result == "PASS" and .mode == $mode and .boots == $boots and .side == $side
+               and .core_sha256 == $core and .server_sha256 == $server and .quickshop_sha256 == $shop
+               and (.phases | length) == 7' "$work/evidence.json"
+          }
+          run_shop_fixture quickshop-disposable-native --quickshop-numeric-only quickshop-numeric-deferral 3
+          run_shop_fixture quickshop-disposable-pair --quickshop-transaction-only quickshop-paired-round-trip 4
+          work="$RUNNER_TEMP/quickshop-disposable-commerce"
+          python3 -B scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar --core candidate/Slimefun-Legacy-doctor.jar \
+            --quickshop-jar candidate/QuickShop-Hikari-6.3.0.4.jar \
+            --quickshop-commerce-only --quickshop-side "$SIDE" --quickshop-economy-dir candidate/economy \
+            --java-home "$JAVA_HOME" --work-dir "$work"
+          jq -e --arg core "$core_sha" --arg server "$PAPER_SHA" --arg shop "$shop_sha" --arg side "$SIDE" \
+            '.result == "PASS" and .mode == "quickshop-connected-commerce" and .boots == 6 and .side == $side
+             and .core_sha256 == $core and .server_sha256 == $server and .quickshop_sha256 == $shop
+             and .quantity == 24 and .zero_tax == true and .minor_unit_scale == 2
+             and .paired_stages == ["prepare","before","veto","apply","reopen"]
+             and .trade_stages == ["seed","baseline","baseline-restart","candidate","candidate-restart"]' \
+            "$work/evidence.json"
       - name: Start real QuickShop and Slimefun twice, inspect public service
+        if: matrix.check == 'matcher'
         run: |
           set -euo pipefail
           python3 scripts/resource_pack_doctor_probe.py \
@@ -140,4 +236,17 @@ jobs:
             ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/*.pass
             ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-matcher-observed.txt
             ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-prospective-observed.txt
-          if-no-files-found: warn
+            ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-db-observed.txt
+            ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-db-*.json
+            ${{ runner.temp }}/quickshop-disposable-native/evidence.json
+            ${{ runner.temp }}/quickshop-disposable-native/plugins/ResourcePackDoctorProbe/quickshop-numeric-*.json
+            ${{ runner.temp }}/quickshop-disposable-pair/*.log
+            ${{ runner.temp }}/quickshop-disposable-pair/PASS.txt
+            ${{ runner.temp }}/quickshop-disposable-pair/plugins/ResourcePackDoctorProbe/quickshop-*.pass
+            ${{ runner.temp }}/quickshop-disposable-pair/plugins/ResourcePackDoctorProbe/quickshop-*.json
+            ${{ runner.temp }}/quickshop-disposable-pair/plugins/ResourcePackDoctorProbe/quickshop-db-observed.txt
+            ${{ runner.temp }}/quickshop-disposable-pair/evidence.json
+            ${{ runner.temp }}/quickshop-disposable-commerce/evidence.json
+            ${{ runner.temp }}/quickshop-disposable-commerce/*/console-*.log
+            ${{ runner.temp }}/quickshop-disposable-commerce/*/client-*.log
+          if-no-files-found: error

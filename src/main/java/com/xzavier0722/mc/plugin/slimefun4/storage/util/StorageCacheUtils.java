@@ -79,9 +79,7 @@ public class StorageCacheUtils {
      */
     @ParametersAreNonnullByDefault
     @Nullable public static SlimefunBlockData getBlockFromCacheKeys(String chunkKey, String blockKey) {
-        return Slimefun.getDatabaseManager()
-                .getBlockDataController()
-                .getBlockDataFromCacheByKeys(chunkKey, blockKey);
+        return Slimefun.getDatabaseManager().getBlockDataController().getBlockDataFromCacheByKeys(chunkKey, blockKey);
     }
 
     @ParametersAreNonnullByDefault
@@ -320,6 +318,11 @@ public class StorageCacheUtils {
             public void onResult(SlimefunBlockData result) {
                 loadingData.remove(data);
             }
+
+            @Override
+            public void onResultNotFound() {
+                loadingData.remove(data);
+            }
         });
     }
 
@@ -365,14 +368,16 @@ public class StorageCacheUtils {
             return;
         }
 
-        Slimefun.getDatabaseManager().getBlockDataController().loadBlockDataAsync(data, new IAsyncReadCallback<>() {
+        // A historical ordinary record can become a universal owner during its load. The generic
+        // callback preserves that successful conversion without delivering an obsolete ordinary handle.
+        Slimefun.getDatabaseManager().getBlockDataController().loadDataAsync(data, new IAsyncReadCallback<>() {
             @Override
             public boolean runOnMainThread() {
                 return runOnMainThread;
             }
 
             @Override
-            public void onResult(SlimefunBlockData result) {
+            public void onResult(ASlimefunDataContainer result) {
                 execute.run();
             }
         });

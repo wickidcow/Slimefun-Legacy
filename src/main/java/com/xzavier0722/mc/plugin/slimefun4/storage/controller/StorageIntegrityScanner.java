@@ -384,25 +384,27 @@ public final class StorageIntegrityScanner {
             BlockDataController controller, StorageIntegrityRepairPlan plan, String fingerprint, Path backupDirectory) {
         AtomicReference<StorageIntegrityRepairExecution> result = new AtomicReference<>();
 
-        boolean readIdle = controller.runIfReadExecutorIdle(() -> {
-            boolean writesIdle = controller.runIfAllWriteWorkIdle(() -> result.set(
+        // Inventory maintenance and chunk eviction also hold the write gate while acquiring the read gate.
+        // Reversing that order lets each task hold the monitor needed by the other.
+        boolean writesIdle = controller.runIfAllWriteWorkIdle(() -> {
+            boolean readIdle = controller.runIfReadExecutorIdle(() -> result.set(
                     executeRepairCriticalSection(controller, plan, fingerprint, backupDirectory)));
-            if (!writesIdle) {
+            if (!readIdle) {
                 result.set(execution(
                         StorageIntegrityRepairExecution.Status.STORAGE_BUSY,
                         fingerprint,
                         null,
-                        "A database write was queued or executing when the final barrier was acquired.",
+                        "A database read was queued or executing when the final barrier was acquired.",
                         0));
             }
         });
 
-        if (!readIdle) {
+        if (!writesIdle) {
             return execution(
                     StorageIntegrityRepairExecution.Status.STORAGE_BUSY,
                     fingerprint,
                     null,
-                    "A database read was queued or executing when the final barrier was acquired.",
+                    "A database write was queued or executing when the final barrier was acquired.",
                     0);
         }
         StorageIntegrityRepairExecution execution = result.get();

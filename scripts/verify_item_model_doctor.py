@@ -27,6 +27,7 @@ def reject(value: bool, message: str) -> None:
 
 
 textures = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/CustomTextureService.java")
+bootstrap = read("src/main/java/io/github/thebusybiscuit/slimefun4/implementation/Slimefun.java")
 executor = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemModelRepairExecutor.java")
 enable_executor = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemModelEnableExecutor.java")
 presentation = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ItemPresentationDoctor.java")
@@ -37,6 +38,7 @@ doctor_router = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/comm
 doctor_next_steps = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorNextSteps.java")
 support_report = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorSupportReport.java")
 tabs = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/SlimefunTabCompleter.java")
+pack_action = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/DoctorPackAction.java")
 doctor_menu = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/DoctorGuideMenu.java")
 resource_pack_menu = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/ResourcePackGuideMenu.java")
 doctor_assistant = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/guide/options/DoctorGuideAssistant.java")
@@ -77,7 +79,9 @@ require("key.addCondition(ownerField, record.ownerKey())" in gateway
 
 require("SlimefunItem.getById(slimefunId) == null" in executor,
         "item-model cleanup must require a currently registered Slimefun ID")
-require("getModelData(slimefunId) != 0" in executor,
+require("!canRemoveMapping(slimefunId, bundledModel)" in executor
+        and "textures.hasExactModelData(id, 0)" in executor
+        and "previewMappingRemoval && !repair && textures.hasExactModelData(id, bundled)" in executor,
         "item-model cleanup must refuse IDs whose current server mapping is still non-zero")
 require("Float.compare(floats.get(0), (float) bundledModel) != 0" in executor,
         "item-model cleanup must require an exact first-float match to the bundled mapping")
@@ -104,10 +108,16 @@ require("MAX_CONTAINER_DEPTH = 4" in enable_executor
 reject("migrateHostedPackModels" in textures,
        "item-model startup must never force-upgrade existing zero mappings to bundled hosted-pack values")
 startup_defaults = textures[textures.find("private void loadDefaultValues()"):textures.find("private void migrateAccidentalDeepcorePaxelMappings()")]
-require("config.setValue(key, 0)" in startup_defaults,
-        "missing mappings must default to zero without implicitly opting into texture metadata")
-reject("config.setValue(key, bundledModel)" in startup_defaults,
-       "startup must not populate absent mappings with bundled model numbers")
+require("if (!config.contains(key))" in startup_defaults
+        and "seedBundledModels ? cfg.getInt(key) : 0" in startup_defaults,
+        "only missing mappings on verified fresh installs may receive bundled model numbers")
+require("Files.notExists(storageDirectory, LinkOption.NOFOLLOW_LINKS)" in textures
+        and "entries.findAny().isEmpty()" in textures
+        and "this(config, false)" in textures
+        and "CustomTextureService.isFreshInstallation(" in bootstrap
+        and bootstrap.find("freshModelDefaults =") < bootstrap.find("new SlimefunConfigManager(this)")
+        and 'new CustomTextureService(new Config(this, "item-models.yml"), freshModelDefaults)' in bootstrap,
+        "fresh-default eligibility must be captured before config/storage creation and fail closed for upgrades")
 require("wasHostedPackModelMigrationApplied()" in textures
         and "getHostedPackRollbackCandidateCount()" in textures
         and "rollbackHostedPackMigrationMappings()" in textures,
@@ -115,14 +125,20 @@ require("wasHostedPackModelMigrationApplied()" in textures
 require("getHostedPackRemovalCandidateCount()" in textures
         and "removeHostedPackMappings()" in textures,
         "general exact bundled resource-pack model removal helpers are missing")
-require("config.getInt(key) == bundledModel" in textures and "config.setValue(key, 0)" in textures,
+require("Integer.valueOf(expected).equals(config.getConfiguration().get(id))" in textures
+        and "configured.equals(original.get(id))" in textures
+        and "configured.equals(previous.get(id))" in textures
+        and "!hasExactModelData(id2, model)" in textures
+        and "!textures.hasExactModelData(id, configured)" in enable_executor,
+        "Doctor must reject coerced model values before resetting, enabling or refreshing")
+require("hasExactModelData(key, bundledModel)" in textures and "config.setValue(key, 0)" in textures,
         "v4.1.52 rollback must only reset exact bundled mappings to zero")
 require("getHostedPackEnableCandidateCount()" in textures
         and "getHostedPackEnabledMappingCount()" in textures
         and "getHostedPackCustomMappingCount()" in textures
         and "enableHostedPackMappings()" in textures,
         "safe hosted-pack opt-in mapping helpers are missing")
-require("config.getInt(key) == 0" in textures and "config.setValue(key, bundledModel)" in textures,
+require("hasExactModelData(key, 0)" in textures and "config.setValue(key, bundledModel)" in textures,
         "hosted-pack opt-in must only promote exact zero mappings to bundled values")
 
 require("itemModelInspector = new ItemModelRepairExecutor(false)" in presentation,
@@ -170,10 +186,53 @@ require("&aEnable Legacy Pack Sender" in doctor_menu
         and "&dRemove Resource-Pack Item Models" in doctor_menu
         and "&eResource Pack Item Texture Repairs" in doctor_menu,
         "Guide Doctor menu must retain four clearly separated resource-pack admin actions")
-require('"slimefun doctor item-models enable-pack confirm"' in doctor_menu
-        and '"slimefun doctor item-models remove-resourcepack-texture-ids confirm"' in doctor_menu
-        and '"slimefun doctor item-models repair confirm"' in doctor_menu,
-        "Guide Doctor menu must keep guarded item upgrade/removal/cleanup command paths")
+pack_flow = doctor_menu.partition("private static void openPackUpgradeFlow(")[2].partition(
+    "private static void openRemoveModelsFlow(")[0]
+confirmation = pack_flow.partition("private static void openPackConfirmation(")[2]
+cleanup = doctor_menu.partition("private static void openItemTextureRepairs(")[2].partition(
+    "private static void ")[0]
+require(all(f'"slimefun doctor rp {action}"' in pack_action
+            for action in ("sync confirm", "refresh confirm", "live confirm", "off"))
+        and all(f"DoctorPackAction.{action}" in pack_flow for action in ("SYNC", "REFRESH", "LIVE", "OFF"))
+        and "openPackConfirmation(player, guide, action, backup)" in pack_flow
+        and "requireRecoveryAccess(clickedPlayer)" in confirmation
+        and "action.canConfirm(" in confirmation and "pack.backupPath()" in confirmation
+        and "pack.isLiveUpgradeReady()" in confirmation and "pack.isSweepActive()" in confirmation
+        and "runCommand(clickedPlayer, action.command)" in confirmation
+        and "Objects.equals(displayedBackup, currentBackup)" in pack_action,
+        "Guide texture updates must confirm the saved operation and recheck access and readiness")
+# Check the complete monitor body, so a lock around only the read is insufficient.
+locked_confirmation = ""
+lock_body = confirmation.partition("synchronized (pack) {")[2]
+depth = 1
+for index, character in enumerate(lock_body):
+    if character == "{":
+        depth += 1
+    elif character == "}":
+        depth -= 1
+    if depth == 0:
+        locked_confirmation = lock_body[:index]
+        break
+require("action.canConfirm(" in locked_confirmation
+        and "pack.backupPath()" in locked_confirmation
+        and "runCommand(clickedPlayer, action.command)" in locked_confirmation,
+        "Guide confirmation must hold the pack monitor from checkpoint validation through command dispatch")
+reject("item-models enable-pack" in doctor_menu,
+        "Guide numeric upgrades must use RP Doctor so operators can opt into live repair")
+require('"slimefun doctor item-models remove-resourcepack-texture-ids confirm"' in doctor_menu
+        and '"slimefun doctor item-models repair confirm"' in doctor_menu
+        and '"slimefun doctor item-models scan"' in cleanup and "getLastReport" not in cleanup,
+        "Keep removal and disabled-model cleanup separate from a previous numeric pass")
+require("hasModelCandidatesToReview()" in report and "last.hasModelCandidatesToReview()" in doctor_assistant
+        and "report.hasModelCandidatesToReview()" in doctor_next_steps
+        and "delivery.isDeliveryEnabled()" in doctor_next_steps
+        and "report.hasModelCandidatesToReview()" in operations_menu
+        and "completedRepairsDoNotRecommendRemovingModelsOrHideDeferrals" in test,
+        "Completed repairs must not trigger another cleanup recommendation")
+require("isSweepActive()" in doctor_assistant and "isSweepActive()" in operations_menu
+        and "!doctorBusy" in operations_menu and "isSweepActive()" in doctor_next_steps
+        and "DoctorResourcePackCommand.showProgress" in support_report,
+        "Guide, restart advice and support reports must account for the database phase")
 require("setDeliveryEnabled(true)" in doctor_menu and "setDeliveryEnabled(false)" in doctor_menu,
         "Guide Doctor menu must keep explicit server resource-pack enable/disable controls")
 require("setResourcePackEnabled(boolean enabled)" in addons_config
@@ -219,8 +278,9 @@ require("&7Current ownership: &e" in doctor_menu
         and "&8LEGACY ownership is reconciled back to AUTO." in doctor_menu
         and "Item-model mappings are never changed." in doctor_menu,
         "sender controls must show the resulting ownership and avoid implying item-model mutation")
-require("&a1. Scan Pack Upgrade" in doctor_menu
-        and '"slimefun doctor item-models enable-pack scan"' in doctor_menu
+require('"slimefun doctor rp sync scan"' in pack_flow
+        and '"slimefun doctor rp refresh scan"' in pack_flow
+        and '"slimefun doctor rp status"' in pack_flow
         and "&a1. Audit Model Removal" in doctor_menu
         and '"slimefun doctor item-models remove-resourcepack-texture-ids"' in doctor_menu,
         "resource-pack mutation paths must expose a read-only scan/audit step before confirmation")

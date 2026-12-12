@@ -38,6 +38,7 @@ on:
       - 'scripts/stage_r156_official_addons.py'
       - 'scripts/test_stage_r156_official_addons.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/install_maven_3_10.sh'
       - 'scripts/paper_candidate_versions.py'
       - 'scripts/test_paper_candidate_versions.py'
@@ -47,8 +48,20 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
   pull_request:
     paths:
+      - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - 'compatibility/paper-26.4-integrated-rc2.json'
+      - 'compatibility/paper-26.4-experimental-runtime.json'
+      - 'compatibility/paper-26.4-final-build53.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'compatibility/paper-26.4-final-build59.json'
+      - 'compatibility/paper-26.4-final-build61.json'
+      - 'compatibility/paper-26.4-final-build63.json'
+      - 'compatibility/paper-26.4-final-build64.json'
+      - 'compatibility/resource-pack-doctor-runtimes.json'
       - '.github/workflows/native-live-identity-monitor.yml'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
@@ -83,6 +96,7 @@ on:
       - 'scripts/stage_r156_official_addons.py'
       - 'scripts/test_stage_r156_official_addons.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/install_maven_3_10.sh'
       - 'scripts/paper_candidate_versions.py'
       - 'scripts/test_paper_candidate_versions.py'
@@ -92,6 +106,8 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
   workflow_dispatch:
   schedule:
     - cron: '17 6 * * 0'
@@ -119,6 +135,8 @@ jobs:
       - name: Verify published and unpublished pair staging rejection controls
         run: |
           python3 -m unittest scripts/test_stage_published_pair.py scripts/test_stage_unpublished_pair_candidate.py -v
+      - name: Validate isolated Maven bootstrap artifact controls
+        run: python3 -m unittest scripts.test_prime_maven_install_plugin -v
       - name: Validate retired addon exclusion
         run: python3 scripts/test_retired_addon_exclusion.py
       - name: Guard low-noise CI triggers without weakening release evidence
@@ -260,6 +278,25 @@ jobs:
           path: candidate-core/Slimefun-Legacy-candidate.jar
           if-no-files-found: error
 
+      - name: Install checksum-pinned Maven for dependency bootstrap
+        run: bash scripts/install_maven_3_10.sh
+      - name: Prime pinned Maven install plugin once from Central
+        run: python3 scripts/prime_maven_install_plugin.py prepare "$RUNNER_TEMP/sfl-maven-install-seed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sfl-maven-install-seed
+          path: |
+            ${{ runner.temp }}/sfl-maven-install-seed/repository/
+            ${{ runner.temp }}/sfl-maven-install-seed/manifest.json
+          if-no-files-found: error
+      - name: Retain Maven bootstrap logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sfl-maven-install-bootstrap-logs
+          path: ${{ runner.temp }}/sfl-maven-install-seed/*.log
+          if-no-files-found: warn
+
   compile-addons:
     name: Verify ${{ matrix.repository }}
     needs: [prepare, core]
@@ -290,6 +327,12 @@ jobs:
         with:
           name: sfl-26.3-candidate-core
           path: candidate-core
+      - uses: actions/download-artifact@v8
+        with:
+          name: sfl-maven-install-seed
+          path: ${{ runner.temp }}/sfl-maven-install-seed
+      - name: Verify and restore same-run Maven plugin dependencies
+        run: python3 tools/scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/sfl-maven-install-seed" "$HOME/.m2/repository"
       - name: Clone maintained addon
         env:
           ADDON_REPOSITORY: ${{ matrix.repository }}

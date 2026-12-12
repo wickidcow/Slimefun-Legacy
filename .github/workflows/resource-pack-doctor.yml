@@ -14,17 +14,22 @@ on:
       - 'compatibility/r160-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/test_identity_probe_runner.py'
+      - 'scripts/identity-probe-tests/**'
       - 'scripts/identity_coverage.py'
       - 'scripts/test_identity_coverage.py'
       - 'scripts/test_ie2_geo_identity_evidence.py'
       - 'scripts/doctor_ie2_geo_probe.py'
       - 'scripts/test_doctor_ie2_geo_probe.py'
+      - 'scripts/ie2-probe-tests/**'
       - 'scripts/r158_official_addons.py'
       - 'compatibility/doctor-ie2-geo-libraries.json'
       - 'scripts/resource_pack_doctor_client.js'
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
       - 'compatibility/resource-pack-doctor-runtimes.json'
+      - 'compatibility/paper-26.4-final-build*.json'
+      - 'scripts/test_numeric_doctor_runtimes.py'
       - '.github/workflows/resource-pack-doctor.yml'
   push:
     branches: [master]
@@ -40,17 +45,22 @@ on:
       - 'compatibility/r160-official-addon-releases.json'
       - 'scripts/resource_pack_doctor_probe.py'
       - 'scripts/test_resource_pack_doctor_probe.py'
+      - 'scripts/test_identity_probe_runner.py'
+      - 'scripts/identity-probe-tests/**'
       - 'scripts/identity_coverage.py'
       - 'scripts/test_identity_coverage.py'
       - 'scripts/test_ie2_geo_identity_evidence.py'
       - 'scripts/doctor_ie2_geo_probe.py'
       - 'scripts/test_doctor_ie2_geo_probe.py'
+      - 'scripts/ie2-probe-tests/**'
       - 'scripts/r158_official_addons.py'
       - 'compatibility/doctor-ie2-geo-libraries.json'
       - 'scripts/resource_pack_doctor_client.js'
       - 'scripts/resource-pack-fixture/**'
       - 'scripts/runtime_download.sh'
       - 'compatibility/resource-pack-doctor-runtimes.json'
+      - 'compatibility/paper-26.4-final-build*.json'
+      - 'scripts/test_numeric_doctor_runtimes.py'
       - '.github/workflows/resource-pack-doctor.yml'
   workflow_dispatch:
 
@@ -67,6 +77,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       matrix: ${{ steps.matrix.outputs.value }}
+      numeric_matrix: ${{ steps.matrix.outputs.numeric_value }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -75,10 +86,12 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Verify Doctor and coverage report rejection controls
-        run: python3 -m unittest scripts.test_resource_pack_doctor_probe scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
+        run: python3 -m unittest scripts.test_numeric_doctor_runtimes scripts.test_resource_pack_doctor_probe scripts.test_identity_probe_runner scripts.test_identity_coverage scripts.test_ie2_geo_identity_evidence scripts.test_doctor_ie2_geo_probe -v
       - name: Read pinned runtime matrix
         id: matrix
-        run: echo "value=$(jq -c '{include:.runtimes}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "value=$(jq -c '{include:.runtimes}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
+          echo "numeric_value=$(jq -c '{include:([.runtimes[] | select(.label == "paper-26.3-145" or .label == "folia-26.3-30")] + .additional_numeric_runtimes)}' compatibility/resource-pack-doctor-runtimes.json)" >> "$GITHUB_OUTPUT"
       - name: Build the exact core under test
         run: |
           set -euo pipefail
@@ -100,7 +113,7 @@ jobs:
     name: Doctor migration on ${{ matrix.label }}
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.ie2_geo_native && 25 || 15 }}
+    timeout-minutes: ${{ matrix.ie2_geo_native && 35 || (matrix.label == 'paper-1.21.11-132' && 25 || 15) }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
@@ -167,6 +180,29 @@ jobs:
             --runtime-java-home "$DOCTOR_RUNTIME_JAVA_HOME" \
             --work-dir "$RUNNER_TEMP/resource-pack-doctor" \
             "${PLAYER_ARGS[@]}" ${{ matrix.folia && '--expect-folia' || '' }}
+      - name: Verify genuinely fresh model defaults and existing-install protection
+        if: matrix.label == 'paper-1.21.11-132' || matrix.label == 'paper-26.3-145'
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --runtime-java-home "$DOCTOR_RUNTIME_JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/fresh-model-defaults" \
+            --fresh-model-defaults-only
+      - name: Upload native fresh-install model evidence
+        if: always() && (matrix.label == 'paper-1.21.11-132' || matrix.label == 'paper-26.3-145')
+        uses: actions/upload-artifact@v7
+        with:
+          name: fresh-model-defaults-${{ matrix.label }}
+          path: |
+            ${{ runner.temp }}/fresh-model-defaults/*.log
+            ${{ runner.temp }}/fresh-model-defaults/fresh-defaults-*.yml
+            ${{ runner.temp }}/fresh-model-defaults/evidence.json
+            ${{ runner.temp }}/fresh-model-defaults/PASS.txt
+            ${{ runner.temp }}/fresh-model-defaults/plugins/ResourcePackDoctorProbe/*.pass
+          if-no-files-found: warn
       - name: Read the exact official IE2 fixture source
         if: matrix.ie2_geo_native
         id: ie2
@@ -261,6 +297,7 @@ jobs:
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-clone.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-registry-style-audit-*.json
+            ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity*-timings.json
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/identity-translation-components/*.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/doctor-batch-*.bin
             ${{ runner.temp }}/resource-pack-doctor/plugins/ResourcePackDoctorProbe/doctor-batch-*.txt
@@ -276,6 +313,7 @@ jobs:
             ${{ runner.temp }}/doctor-ie2-geo/release-runtime-evidence.json
             ${{ runner.temp }}/doctor-ie2-geo/inputs.json
             ${{ runner.temp }}/doctor-ie2-geo/card-probe-results.txt
+            ${{ runner.temp }}/doctor-ie2-geo/historical-card-fixture-overlay.json
             ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/native-geo-uranium.bin
             ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.json
             ${{ runner.temp }}/doctor-ie2-geo/plugins/NativeModernizationProbe/*.pass
@@ -289,4 +327,100 @@ jobs:
             candidate/ie2-source/scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java
             candidate/ie2-native-libraries/InfinityExpansion2.jar
             compatibility/doctor-ie2-geo-libraries.json
+          if-no-files-found: warn
+
+
+  numeric-refresh:
+    name: Numeric refresh and frames on ${{ matrix.label }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.numeric_matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: resource-pack-doctor-core
+          path: candidate
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Download the same pinned server and reuse the compiled core
+        env:
+          DOCTOR_SERVER_SIZE: ${{ matrix.size }}
+          DOCTOR_SERVER_URL: ${{ matrix.url }}
+          DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download "$DOCTOR_SERVER_URL" candidate/server.jar
+          printf '%s  candidate/server.jar\n' "$DOCTOR_SERVER_SHA256" | sha256sum --check --strict
+          if [[ -n "$DOCTOR_SERVER_SIZE" ]]; then
+            test "$(stat -c %s candidate/server.jar)" = "$DOCTOR_SERVER_SIZE"
+          fi
+          sha256sum candidate/Slimefun-Legacy-doctor.jar candidate/server.jar > candidate/runtime.sha256
+      - name: Exercise numeric scan, confirmation, restart and deferred frame repair
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/numeric-refresh" \
+            --numeric-refresh-only ${{ matrix.folia && '--expect-folia' || '' }}
+          sha256sum -c --strict candidate/runtime.sha256
+      - name: Exercise fresh defaults separately on experimental 26.4 servers
+        if: matrix.experimental
+        run: |
+          set -euo pipefail
+          python3 scripts/resource_pack_doctor_probe.py \
+            --server-jar candidate/server.jar \
+            --core candidate/Slimefun-Legacy-doctor.jar \
+            --java-home "$JAVA_HOME" \
+            --work-dir "$RUNNER_TEMP/fresh-defaults" --fresh-model-defaults-only
+          sha256sum -c --strict candidate/runtime.sha256
+      - name: Bind stopped evidence to the exact launcher and core
+        env:
+          DOCTOR_SERVER_SHA256: ${{ matrix.sha256 }}
+          EXPERIMENTAL: ${{ matrix.experimental }}
+        run: |
+          set -euo pipefail
+          verify_doctor_run() {
+            local dir="$RUNNER_TEMP/$1" boots="$2" phases="$3"
+            cmp candidate/server.jar "$dir/server.jar"
+            cmp candidate/Slimefun-Legacy-doctor.jar "$dir/plugins/Slimefun.jar"
+            jq -e --arg server "$DOCTOR_SERVER_SHA256" \
+              --arg core "$(sha256sum candidate/Slimefun-Legacy-doctor.jar | cut -d' ' -f1)" \
+              --arg scenario "$1" --argjson boots "$boots" --argjson phases "$phases" \
+              '.result == "PASS" and .boots == $boots and (.phases|length) == $phases
+               and .server_sha256 == $server and .core_sha256 == $core
+               and (if $scenario == "numeric-refresh" then .mode == "numeric-refresh"
+                    and (.upgrade_window | keys) == ["upgrade-live","upgrade-off","upgrade-once","upgrade-restarted"]
+                    and (.configured_sync | keys) == ["sync-applied","sync-armed","sync-live","sync-off","sync-preview",
+                                                      "sync-reopened","sync-repeated","sync-seed","sync-verified"]
+                    else .initial_slimefun_state == "absent_or_empty" end)' \
+              "$dir/evidence.json"
+          }
+          verify_doctor_run numeric-refresh 4 10
+          if [[ "$EXPERIMENTAL" == true ]]; then
+            verify_doctor_run fresh-defaults 4 4
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: numeric-refresh-${{ matrix.label }}
+          path: |
+            candidate/runtime.sha256
+            ${{ runner.temp }}/fresh-defaults/*.log
+            ${{ runner.temp }}/fresh-defaults/evidence.json
+            ${{ runner.temp }}/fresh-defaults/plugins/ResourcePackDoctorProbe/fresh-*.pass
+            ${{ runner.temp }}/numeric-refresh/*.log
+            ${{ runner.temp }}/numeric-refresh/PASS.txt
+            ${{ runner.temp }}/numeric-refresh/evidence.json
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/numeric-*.pass
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/upgrade-*.pass
+            ${{ runner.temp }}/numeric-refresh/plugins/ResourcePackDoctorProbe/sync-*.pass
           if-no-files-found: warn

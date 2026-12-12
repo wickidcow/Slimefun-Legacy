@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
       - 'scripts/test_release_validation_triggers.py'
@@ -26,6 +27,9 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
+      - 'scripts/*_v84_*.py'
       - 'scripts/published_storage_pair_lock.json'
       - 'scripts/stage_published_pair.py'
       - 'scripts/stage_unpublished_pair_candidate.py'
@@ -54,6 +58,7 @@ on:
     paths:
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
       - 'scripts/test_release_validation_triggers.py'
@@ -75,6 +80,9 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
+      - 'scripts/*_v84_*.py'
       - 'scripts/published_storage_pair_lock.json'
       - 'scripts/stage_published_pair.py'
       - 'scripts/stage_unpublished_pair_candidate.py'
@@ -129,7 +137,7 @@ jobs:
           set -euo pipefail
           export SOURCE_COMMIT="$(git rev-parse HEAD)"
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
-          ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/monitor-core.log" -- ./gradlew clean shadowJar --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -s "$JAR"
           python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21

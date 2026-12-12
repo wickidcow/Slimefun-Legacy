@@ -27,6 +27,40 @@ REPOSITORY = "wickidcow/SF_InfinityExpansion2"
 RUNTIME_LABEL = "paper-26.3-145"
 KOTLIN_VERSION = "2.3.21"  # Cache layout in the exact pinned IE2 harness.
 CASE = "ie2_geo_quarry_actual_output_restart"
+HISTORICAL_CARD_COMMIT = "870ee0e23d1b75f9c25e967cbc3123f2a41ebd24"
+HISTORICAL_CARD_JAR_SHA = "2f710d8c00eed6efa329d1e0e5ae9ee8622f936335acfdd4c04df05a7cb39840"
+HISTORICAL_CARD_BLOB = "584019ecda92cbe854a8cde248a6f019fb5cedca"
+HISTORICAL_CARD_PATH = "scripts/runtime/mob_card_refresh/NativeMobCardRefreshProbe.java"
+CARD_RUNNER_PATH = "scripts/runtime/mob_card_refresh/run.py"
+CARD_RUNNER_ORIGINAL_BLOB = "aab329b0077b22ec179fd0bdfcfaa367080d9d2b"
+CARD_RUNNER_FIXED_COMMIT = "bb72091164591079308d133faf42febc2bd42995"
+CARD_RUNNER_FIXED_BLOB = "d84cff80878215eefbf8440cd8aaa86733493abd"
+CARD_RUNNER_HELPERS = '''# Explicit vanilla classic-flat layers; an empty generator-settings object
+# produces a codec error on modern Paper even when the server falls back.
+FLAT_WORLD_SETTINGS = json.dumps({
+    "biome": "minecraft:plains",
+    "layers": [
+        {"block": "minecraft:bedrock", "height": 1},
+        {"block": "minecraft:dirt", "height": 2},
+        {"block": "minecraft:grass_block", "height": 1},
+    ],
+    "features": False,
+    "lakes": False,
+    "structure_overrides": [],
+}, separators=(",", ":"))
+
+
+def verify_flat_world_log(log: Path) -> None:
+    """Reject the known flat-generator codec error after the JVM has exited."""
+    if not log.is_file() or log.stat().st_size == 0:
+        raise RuntimeError(f"Missing or empty native card console: {log}")
+    with log.open(encoding="utf-8", errors="replace") as console:
+        for line in console:
+            if "No key layers in MapLike" in line:
+                raise RuntimeError(f"Flat-world settings rejected by server: {log}: {line.strip()}")
+
+
+'''
 SOURCE_FILES = (
     "scripts/runtime/release/run.py",
     "scripts/runtime/release/NativeModernizationProbe.java",
@@ -220,6 +254,127 @@ def recheck(inputs: Inputs) -> None:
         raise ValueError("Core candidate checkout changed during native IE2 execution")
 
 
+def historical_card_fixture(raw: bytes) -> bytes:
+    """Correct only the locked synthetic pre-pack fixture, not the released addon.
+
+    With v84 fresh defaults, template(id) already carries a numeric model.
+    The old stale() fixture accidentally inherited that model, so the actual
+    addon correctly refused to convert its carrier as uncustomized old stock.
+    """
+    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+    if blob != HISTORICAL_CARD_BLOB:
+        raise ValueError("Historical card fixture blob differs from the reviewed source")
+    source = raw.decode("utf-8")
+    before = (
+        "        ItemStack item = template(id).withType(material);\n"
+        "        ItemMeta meta = item.getItemMeta();\n"
+        "        if (generic)"
+    )
+    after = (
+        "        ItemStack item = template(id).withType(material);\n"
+        "        ItemMeta meta = item.getItemMeta();\n"
+        "        // Synthetic pre-pack fixture: do not inherit a fresh v84 model.\n"
+        "        meta.setCustomModelDataComponent(null);\n"
+        "        if (generic)"
+    )
+    old_write = (
+        "        item.setItemMeta(meta);\n"
+        "        return item;\n"
+        "    }\n"
+        "    private static void set("
+    )
+    new_write = (
+        "        check(item.setItemMeta(meta), \"Historical fixture metadata accepted\");\n"
+        "        check(item.getItemMeta().getCustomModelDataComponent().getFloats().isEmpty(),\n"
+        "            \"Historical fixture must not inherit the current registered model\");\n"
+        "        return item;\n"
+        "    }\n"
+        "    private static void set("
+    )
+    if source.count(before) != 1 or source.count(old_write) != 1:
+        raise ValueError("Historical card fixture layout differs from the reviewed source")
+    return source.replace(before, after, 1).replace(old_write, new_write, 1).encode("utf-8")
+
+
+
+def card_runner_fixture(raw: bytes) -> bytes:
+    """Apply the exact addon-owned flat-world runner correction to a staged copy."""
+    blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+    if blob != CARD_RUNNER_ORIGINAL_BLOB:
+        raise ValueError("Historical card runner blob differs from the reviewed source")
+    source = raw.decode("utf-8")
+    replacements = (
+        ("def main() -> int:\n", CARD_RUNNER_HELPERS + "def main() -> int:\n"),
+        ('        "level-type=minecraft:flat\\ngenerate-structures=false\\nview-distance=2\\nsimulation-distance=2\\n"\n',
+         '        "level-type=minecraft:flat\\n"\n'
+         '        f"generator-settings={FLAT_WORLD_SETTINGS}\\n"\n'
+         '        "generate-structures=false\\nview-distance=2\\nsimulation-distance=2\\n"\n'),
+        ('    result = plugins / "NativeMobCardRefreshProbe/results.txt"\n',
+         '    verify_flat_world_log(runtime / "console.log")\n'
+         '    result = plugins / "NativeMobCardRefreshProbe/results.txt"\n'),
+    )
+    for before, after in replacements:
+        if source.count(before) != 1:
+            raise ValueError("Historical card runner layout differs from the reviewed source")
+        source = source.replace(before, after, 1)
+    payload = source.encode("utf-8")
+    executed = hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\x00" + payload).hexdigest()
+    if executed != CARD_RUNNER_FIXED_BLOB:
+        raise ValueError("Corrected card runner differs from the pinned addon-owned donor")
+    return payload
+
+def run_native_harness(inputs: Inputs, command: list[str]) -> None:
+    # Preserve the exact official checkout and binary for every release row.
+    # Only the historical Java test and its exact addon-owned world runner are overlaid.
+    if inputs.row["source_commit"] != HISTORICAL_CARD_COMMIT:
+        subprocess.run(command, check=True)
+        return
+    if digest(inputs.addon) != HISTORICAL_CARD_JAR_SHA:
+        raise ValueError("Historical fixture overlay requires the exact published IE2 binary")
+    with tempfile.TemporaryDirectory(prefix=".ie2-historical-fixture-", dir=inputs.work.parent) as temporary:
+        staged = Path(temporary)
+        hashes = {}
+        for relative in SOURCE_FILES:
+            source = ordinary_path(inputs.source / relative)
+            raw = source.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != inputs.hashes[source]:
+                raise ValueError("Historical harness input changed during staging")
+            if relative == HISTORICAL_CARD_PATH:
+                payload = historical_card_fixture(raw)
+            elif relative == CARD_RUNNER_PATH:
+                payload = card_runner_fixture(raw)
+            else:
+                payload = raw
+            target = staged / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            hashes[relative] = {"original_sha256": hashlib.sha256(raw).hexdigest(),
+                                "executed_sha256": hashlib.sha256(payload).hexdigest()}
+        changed = [name for name, values in hashes.items()
+                   if values["original_sha256"] != values["executed_sha256"]]
+        if set(changed) != {HISTORICAL_CARD_PATH, CARD_RUNNER_PATH} or len(changed) != 2:
+            raise ValueError("Historical fixture overlay must change only its Java fixture and card runner")
+        native_command = list(command)
+        native_command[1] = str(staged / SOURCE_FILES[0])
+        subprocess.run(native_command, check=True)
+        recheck(inputs)
+        if any(digest(staged / name) != values["executed_sha256"] for name, values in hashes.items()):
+            raise ValueError("Staged historical fixture changed during execution")
+        # Keep a separate provenance receipt; the GEO producer evidence still
+        # refers to the unchanged original producer probe and actual addon JAR.
+        with (inputs.work / "historical-card-fixture-overlay.json").open("x", encoding="utf-8") as receipt:
+            json.dump({"schema": 1, "official_source_commit": HISTORICAL_CARD_COMMIT,
+                       "official_addon_sha256": HISTORICAL_CARD_JAR_SHA,
+                       "core_commit": inputs.core_commit,
+                       "scope": "synthetic historical card fixture and disposable flat-world runner only",
+                       "card_runner": {"path": CARD_RUNNER_PATH,
+                                       "official_blob": CARD_RUNNER_ORIGINAL_BLOB,
+                                       "executed_source_commit": CARD_RUNNER_FIXED_COMMIT,
+                                       "executed_blob": CARD_RUNNER_FIXED_BLOB},
+                       "sources": hashes}, receipt, indent=2, sort_keys=True)
+            receipt.write("\n")
+
+
 def run_probe(args: argparse.Namespace, repository: Path = ROOT) -> dict:
     inputs = prepare(args, repository)
     core, server = inputs.doctor / "plugins/Slimefun.jar", inputs.doctor / "server.jar"
@@ -229,7 +384,7 @@ def run_probe(args: argparse.Namespace, repository: Path = ROOT) -> dict:
                "--java-home", str(inputs.java_home),
                "--kotlin-stdlib", str(inputs.libraries["kotlin-stdlib"]),
                "--kotlin-reflect", str(inputs.libraries["kotlin-reflect"]), "--timeout", "300"]
-    subprocess.run(command, check=True)
+    run_native_harness(inputs, command)
     recheck(inputs)
     installed = [("server.jar", server), ("plugins/Slimefun.jar", core),
                  ("plugins/InfinityExpansion2.jar", inputs.addon)]

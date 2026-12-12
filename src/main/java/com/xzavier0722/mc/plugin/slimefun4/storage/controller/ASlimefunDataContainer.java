@@ -31,7 +31,7 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
 
     protected void setWhilePendingRemove(String key, @Nullable String value) {
         synchronized (this) {
-            if (pendingRemove) {
+            if (pendingRemove && canMutateData()) {
                 Map<String, Optional<String>> map;
                 synchronized (capturedPendingRemoveData) {
                     map = capturedPendingRemoveData.computeIfAbsent(this, (k) -> new ConcurrentHashMap<>());
@@ -46,6 +46,14 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
             if (val) {
                 pendingRemove = true;
             } else {
+                if (!canMutateData()) {
+                    // An obsolete owner cannot replay into its successor. Discard its captured
+                    // changes without changing cached values, the removal flag or persistence.
+                    synchronized (capturedPendingRemoveData) {
+                        capturedPendingRemoveData.remove(this);
+                    }
+                    return;
+                }
                 // Replay changes only when removal is cancelled. Permanently removed containers
                 // stay weakly owned and never write their captured changes back to storage.
                 pendingRemove = false;
@@ -55,6 +63,11 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
                 }
                 if (map != null) {
                     for (var entry : map.entrySet()) {
+                        // A virtual setData override can retire this owner reentrantly during
+                        // replay. The remaining entries must not mutate or submit after that.
+                        if (!canMutateData()) {
+                            return;
+                        }
                         if (entry.getValue().isPresent()) {
                             setData(entry.getKey(), entry.getValue().get());
                         } else {
@@ -73,6 +86,9 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
     @ParametersAreNonnullByDefault
     public void setData(String key, String val) {
         synchronized (this) {
+            if (!canMutateData()) {
+                return;
+            }
             checkData();
             setCacheInternal(key, val, true);
             if (isPendingRemove()) {
@@ -88,6 +104,9 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
     @ParametersAreNonnullByDefault
     public void removeData(String key) {
         synchronized (this) {
+            if (!canMutateData()) {
+                return;
+            }
             if (removeCacheInternal(key) != null || !isDataLoaded()) {
                 if (isPendingRemove()) {
                     setWhilePendingRemove(key, null);
@@ -101,6 +120,16 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
     @ParametersAreNonnullByDefault
     public abstract void scheduleUpdateData(String key);
 
+    /**
+     * Checks this owner's admission before a cached mutation or pending-removal replay begins.
+     *
+     * <p>Called with this container's monitor held. Implementations must not load data, invoke callbacks or acquire
+     * persistence locks. The default preserves mutation behavior for universal and custom containers.
+     */
+    protected boolean canMutateData() {
+        return true;
+    }
+
     public ASlimefunDataContainer(String key, String sfId) {
         super(key);
         this.sfId = sfId;
@@ -108,6 +137,11 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
 
     public ASlimefunDataContainer(String key, ADataContainer other, String sfId) {
         super(key, other);
+        this.sfId = sfId;
+    }
+
+    protected ASlimefunDataContainer(String key, ADataContainer other, String sfId, boolean copyData) {
+        super(key, other, copyData);
         this.sfId = sfId;
     }
 }

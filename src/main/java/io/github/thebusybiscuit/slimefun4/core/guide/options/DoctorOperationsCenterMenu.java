@@ -61,7 +61,7 @@ final class DoctorOperationsCenterMenu {
 
         StorageRuntimeSnapshot storage = Slimefun.getStorageRuntimeService().getSnapshot();
         MachineRuntimeSnapshot machines = Slimefun.getMachineRuntimeService().getSnapshot();
-        ItemDoctorReport current = Slimefun.getItemDoctorService().getCurrentReport();
+        boolean doctorBusy = doctorBusy();
         ItemDoctorReport last = Slimefun.getItemDoctorService().getLastReport();
         ProxyDiagnosticsSnapshot proxy = new ProxyDiagnosticsService(Slimefun.instance()).inspect();
         ExternalResourcePackService packs = new ExternalResourcePackService(Slimefun.instance());
@@ -99,7 +99,7 @@ final class DoctorOperationsCenterMenu {
                         "&7Click a status card to inspect its lane.",
                         "",
                         "&7Current Doctor run: "
-                                + (current == null ? "&aIdle" : "&e" + current.getModeName() + " running"),
+                                + (doctorBusy ? "&eRunning" : "&aIdle"),
                         "&7Total attention signals: &e"
                                 + totalIssues(itemIssues, storageIssues, machineIssues, addonIssues, proxyIssues, packIssues)));
 
@@ -113,7 +113,12 @@ final class DoctorOperationsCenterMenu {
                         ? new String[] {"&7No completed server-wide Doctor scan yet.", "&eClick for targeted item tools"}
                         : new String[] {
                             "&7Unknown IDs: &e" + last.getUnknownIds(),
-                            "&7Model candidates: &e" + last.getItemModelCandidates(),
+                            "&7Model candidates: &e" + last.getItemModelCandidates()
+                                    + " &7| repairs: &a" + last.getItemModelRepairs(),
+                            "&7Readiness deferrals: &e" + last.getItemModelReadinessDeferrals(),
+                            "&7Owner deferrals (managed / unresolved): &e" + last.getItemModelManagedOwnerDeferrals()
+                                    + " / " + last.getItemModelUnresolvedOwnerDeferrals(),
+                            "&8Deferrals count encounters and can repeat.",
                             "&7Migration candidates: &e"
                                     + (last.getLegacyMigrationCandidates() + last.getSchemaMigrationCandidates()),
                             "&eClick for targeted item tools"
@@ -193,7 +198,7 @@ final class DoctorOperationsCenterMenu {
                 },
                 () -> openPackOwnership(player, returnGuide));
 
-        boolean restartReady = plannedRestartReady(storage);
+        boolean restartReady = plannedRestartReady(storage, doctorBusy);
         menu.addItem(
                 22,
                 menuItem(
@@ -203,7 +208,7 @@ final class DoctorOperationsCenterMenu {
                         "&7Storage ready: " + (storage.isReady() ? "&aYes" : "&cNo"),
                         "&7Pending writes: &e" + storage.getPendingWrites(),
                         "&7Backpack save chains: &e" + pendingBackpackSaves(),
-                        "&7Doctor traversal: " + (current == null ? "&aIdle" : "&eRunning"),
+                        "&7Doctor traversal: " + (doctorBusy ? "&eRunning" : "&aIdle"),
                         "",
                         restartReady
                                 ? "&aDoctor sees no outstanding persistence work."
@@ -481,8 +486,8 @@ final class DoctorOperationsCenterMenu {
         StorageRuntimeSnapshot storage = Slimefun.getStorageRuntimeService().getSnapshot();
         var backup = Slimefun.getBackupService();
         boolean backupEnabled = Slimefun.getCfg().getBoolean("options.backup-data");
-        ItemDoctorReport current = Slimefun.getItemDoctorService().getCurrentReport();
-        boolean restartReady = plannedRestartReady(storage);
+        boolean doctorBusy = doctorBusy();
+        boolean restartReady = plannedRestartReady(storage, doctorBusy);
         ChestMenu menu = subMenu("&e&lStorage & Persistence", 54);
 
         menu.addItem(
@@ -498,7 +503,7 @@ final class DoctorOperationsCenterMenu {
                         "&7Backpack save chains: &e" + pendingBackpackSaves(),
                         "&7Uncertain backpack baselines: &e" + uncertainBackpacks(),
                         "&7Previous clean shutdown: " + (storage.wasPreviousShutdownClean() ? "&aYes" : "&eNo"),
-                        "&7Doctor traversal: " + (current == null ? "&aIdle" : "&eRunning")));
+                        "&7Doctor traversal: " + (doctorBusy ? "&eRunning" : "&aIdle")));
 
         menu.addItem(
                 10,
@@ -508,7 +513,7 @@ final class DoctorOperationsCenterMenu {
                         "",
                         "&7Pending writes: &e" + storage.getPendingWrites(),
                         "&7Backpack saves: &e" + pendingBackpackSaves(),
-                        "&7Doctor traversal: " + (current == null ? "&aIdle" : "&eRunning"),
+                        "&7Doctor traversal: " + (doctorBusy ? "&eRunning" : "&aIdle"),
                         "",
                         "&8Wait for outstanding persistence work before",
                         "&8a planned restart or migration window."));
@@ -831,7 +836,7 @@ final class DoctorOperationsCenterMenu {
         }
         return report.getUnknownIds()
                 + report.getUnresolvedTemplates()
-                + report.getItemModelCandidates()
+                + (report.hasModelCandidatesToReview() ? 1L : 0L)
                 + report.getLegacyMigrationCandidates()
                 + report.getSchemaMigrationCandidates()
                 + report.getUnknownBlockIds()
@@ -859,11 +864,16 @@ final class DoctorOperationsCenterMenu {
         return total;
     }
 
-    private static boolean plannedRestartReady(@Nonnull StorageRuntimeSnapshot storage) {
+    private static boolean doctorBusy() {
+        var service = Slimefun.getItemDoctorService();
+        return service.getResourcePackDoctor().isSweepActive() || service.isServerRunActive();
+    }
+
+    private static boolean plannedRestartReady(@Nonnull StorageRuntimeSnapshot storage, boolean doctorBusy) {
         return storage.isReady()
                 && storage.getPendingWrites() == 0
                 && pendingBackpackSaves() == 0
-                && Slimefun.getItemDoctorService().getCurrentReport() == null;
+                && !doctorBusy;
     }
 
     private static int pendingBackpackSaves() {

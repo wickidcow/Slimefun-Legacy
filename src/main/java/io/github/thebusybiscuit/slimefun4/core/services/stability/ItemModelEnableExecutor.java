@@ -1,6 +1,8 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -15,7 +17,7 @@ import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.bukkit.Material;
-import org.bukkit.block.BlockState;
+import org.bukkit.NamespacedKey;
 import org.bukkit.block.Container;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -25,42 +27,56 @@ import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.components.CustomModelDataComponent;
+import org.bukkit.persistence.PersistentDataContainer;
+import org.bukkit.persistence.PersistentDataType;
 
 /**
- * Safely adopts Slimefun Legacy's bundled resource-pack model map on existing ItemStacks.
- *
- * <p>The executor adds the bundled value only when the first model-float lane is empty. A different
- * existing first float is treated as a conflict and left untouched. Other modern CustomModelData
- * lanes are preserved. This traversal is explicit-only and is never called by automatic Doctor repair.</p>
+ * Applies the selected model map to existing ItemStacks. Basic adoption fills only an empty lane.
+ * Numeric upgrades also recognize stored zeros and exact historical values for the same ID.
+ * Configured sync also checks the registered template during preview. All modes preserve other lanes.
  */
 final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
-    private static final int MAX_CONTAINER_DEPTH = 4;
+    static final int MAX_CONTAINER_DEPTH = 4;
+    static final String NESTED_DEPTH_DEFERRED = "nested storage depth limit reached";
+    static final NamespacedKey IE2_STORAGE_DISPLAY = new NamespacedKey("infinityexpansion2", "display_item");
+    static final NamespacedKey FLUFFY_STORAGE_DISPLAY = new NamespacedKey("fluffymachines", "fluffykey");
+    static final NamespacedKey IE2_MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
+    private static final NamespacedKey[] DANK_PRIVATE_KEYS = {
+        new NamespacedKey("danktech2", "dank_instance"), new NamespacedKey("danktech2", "trash_instance")
+    };
+    private static final NamespacedKey[] BETTER_CHESTS_PRIVATE_KEYS = {
+        new NamespacedKey("betterchests", "drawer_portable_item_v2"),
+        new NamespacedKey("betterchests", "drawer_portable_count_v2"),
+        new NamespacedKey("betterchests", "item"),
+        new NamespacedKey("betterchests", "stored"),
+        new NamespacedKey("betterchests", "display"),
+        new NamespacedKey("betterchests", "empty")
+    };
 
     private final boolean repair;
     private final Map<String, Integer> bundledModels;
+    private final NumericPackRefreshPlan refresh;
 
     ItemModelEnableExecutor(boolean repair) {
         this.repair = repair;
         this.bundledModels = loadBundledModels();
+        this.refresh = null;
+    }
+
+    ItemModelEnableExecutor(boolean repair, NumericPackRefreshPlan refresh) {
+        this.repair = repair;
+        this.refresh = refresh;
+        this.bundledModels = refresh.targets();
+    }
+
+    boolean isNumericRefresh() {
+        return refresh != null;
     }
 
     @Override
     boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report) {
-        return inspectInventory(inventory, report, 0);
-    }
-
-    private boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report, int depth) {
-        report.inventoryScanned();
-        boolean changed = false;
-        for (int slot = 0; slot < inventory.getSize(); slot++) {
-            ItemStack item = inventory.getItem(slot);
-            if (inspectItem(item, report, depth)) {
-                inventory.setItem(slot, item);
-                changed = true;
-            }
-        }
-        return changed;
+        return ResourcePackModelExecutor.inspectStandaloneInventory(this, inventory, report, null, null);
     }
 
     @Override
@@ -76,14 +92,36 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         report.stackScanned();
         boolean changed = false;
         try {
+            if (refresh != null && item.hasItemMeta()) {
+                String privateReason = privateStorageReason(item.getItemMeta().getPersistentDataContainer());
+                if (privateReason != null) {
+                    report.itemModelReadinessDeferred(privateReason);
+                    return false;
+                }
+            }
             Optional<String> storedId = Slimefun.getItemDataService().getItemData(item);
+            // Private display templates belong to their storage owner. The
+            // dedicated adapter must update the reserve identity and buffers
+            // together, not a generic inventory traversal.
+            if (refresh != null
+                    && item.hasItemMeta()
+                    && (item.getItemMeta().getPersistentDataContainer().has(IE2_STORAGE_DISPLAY)
+                            || item.getItemMeta().getPersistentDataContainer().has(FLUFFY_STORAGE_DISPLAY))) {
+                storedId.filter(bundledModels::containsKey).ifPresent(report::itemModelConflictFound);
+                return false;
+            }
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
                 changed = inspectCandidate(item, storedId.get(), report);
+            } else if (refresh != null && guideMode(item) != null) {
+                report.slimefunStackFound();
+                changed = inspectCandidate(item, "SLIMEFUN_GUIDE", report);
             }
 
             if (depth < MAX_CONTAINER_DEPTH) {
-                changed |= inspectNestedItems(item, report, depth + 1);
+                changed |= NestedModelItems.inspect(item, report, depth + 1, this::inspectItem);
+            } else if (refresh != null && hasStorageBeyondDepthLimit(item.getItemMeta())) {
+                report.itemModelReadinessDeferred(NESTED_DEPTH_DEFERRED);
             }
             return changed;
         } catch (RuntimeException | LinkageError exception) {
@@ -93,19 +131,82 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         }
     }
 
+    // Exact owner keys, including malformed/partial records: do not invoke an addon
+    // codec from a generic scan or update the outer model independently of its owner.
+    private static @Nullable String privateStorageReason(PersistentDataContainer data) {
+        for (NamespacedKey key : DANK_PRIVATE_KEYS) {
+            if (data.has(key)) {
+                return "DankTech2 private pack or filter requires owner migration";
+            }
+        }
+        for (NamespacedKey key : BETTER_CHESTS_PRIVATE_KEYS) {
+            if (data.has(key)) {
+                return "BetterChests private portable record or display requires owner migration";
+            }
+        }
+        return null;
+    }
+
+    private boolean allowsMapping(String id) {
+        var textures = Slimefun.getItemTextureService();
+        int configured = textures.getModelData(id);
+        if (!textures.hasExactModelData(id, configured)) {
+            return false;
+        }
+        if (refresh != null) {
+            return refresh.allowsConfig(id, configured, repair);
+        }
+        int bundled = bundledModels.getOrDefault(id, 0);
+        return bundled > 0 && (configured == 0 || configured == bundled);
+    }
+
     private boolean inspectCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
-        if (SlimefunItem.getById(slimefunId) == null) {
+        SlimefunItem definition = SlimefunItem.getById(slimefunId);
+        String guide = refresh != null && "SLIMEFUN_GUIDE".equals(slimefunId) ? guideMode(item) : null;
+        if (definition == null && guide == null) {
             return false;
         }
 
-        int bundledModel = bundledModels.getOrDefault(slimefunId, 0);
+        // Verify the saved ID before a generic IE2 card is resolved to its mob.
+        // The generic registration is a placeholder. Only the variant owns the material.
+        if (refresh != null
+                && refresh.configuredOnly()
+                && definition != null
+                && (definition.getState() != ItemState.ENABLED || !slimefunId.equals(definition.getId()))) {
+            report.itemModelConflictFound(slimefunId);
+            return false;
+        }
+
+        String modelId = slimefunId;
+        boolean genericCard = false;
+        if (MobCardModels.isCard(slimefunId)) {
+            var variant = MobCardModels.resolve(item, slimefunId);
+            genericCard = MobCardModels.GENERIC.equals(slimefunId);
+            if (variant == null || (genericCard && !allowsMapping(slimefunId))) {
+                report.itemModelConflictFound(slimefunId);
+                return false;
+            }
+            modelId = variant.getId();
+            definition = variant;
+        }
+
+        int bundledModel = bundledModels.getOrDefault(modelId, 0);
         if (bundledModel == 0) {
             return false;
         }
 
-        int configuredModel = Slimefun.getItemTextureService().getModelData(slimefunId);
-        if (configuredModel != 0 && configuredModel != bundledModel) {
+        if (!allowsMapping(modelId)) {
+            report.itemModelConflictFound(slimefunId);
             return false;
+        }
+        if (refresh != null) {
+            ItemStack template = definition == null ? guideTemplate(guide) : definition.getItem();
+            if (template == null
+                    || template.getType() != item.getType()
+                    || ((repair || refresh.configuredOnly()) && !hasModel(template, bundledModel))) {
+                report.itemModelConflictFound(slimefunId);
+                return false;
+            }
         }
 
         ItemMeta currentMeta = item.getItemMeta();
@@ -114,29 +215,60 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
         if (!floats.isEmpty()) {
             if (Float.compare(floats.get(0), (float) bundledModel) != 0) {
-                report.itemModelConflictFound(slimefunId);
+                // Older crafted cards can carry the official generic icon even
+                // though their mob PDC identifies a registered per-mob template.
+                int genericModel = bundledModels.getOrDefault(MobCardModels.GENERIC, 0);
+                float first = floats.get(0);
+                boolean knownGeneric = refresh != null
+                        && genericCard
+                        && genericModel > 0
+                        && (Float.compare(first, (float) genericModel) == 0
+                                || refresh.replaceable(MobCardModels.GENERIC, first));
+                if (refresh == null || (!refresh.replaceable(modelId, first) && !knownGeneric)) {
+                    report.itemModelConflictFound(slimefunId);
+                    if (refresh != null) report.numericConflictPreserved();
+                    return false;
+                }
+            } else {
+                if (refresh != null) report.exactModelMatched();
+                return false;
             }
-            return false;
         }
 
-        report.itemModelCandidateFound(slimefunId);
+        report.itemModelCandidateFound(refresh != null && refresh.configuredOnly() ? modelId : slimefunId);
         if (!repair) {
             return false;
         }
 
         ItemMeta originalMeta = currentMeta.clone();
         try {
-            floats.add((float) bundledModel);
+            if (floats.isEmpty()) {
+                floats.add((float) bundledModel);
+            } else {
+                floats.set(0, (float) bundledModel);
+            }
             component.setFloats(floats);
             currentMeta.setCustomModelDataComponent(component);
-            item.setItemMeta(currentMeta);
+            if (!item.setItemMeta(currentMeta)) {
+                throw new IllegalStateException("Server rejected numeric model metadata");
+            }
 
             Optional<String> resultingId = Slimefun.getItemDataService().getItemData(item);
-            if (resultingId.isEmpty() || !slimefunId.equals(resultingId.get())) {
+            if (refresh != null && !ResourcePackModelExecutor.sameNumericMeta(currentMeta, item.getItemMeta(), 0)) {
+                throw new IllegalStateException("Numeric model metadata could not be verified after preparation");
+            }
+            if ((guide != null
+                            ? !guide.equals(guideMode(item))
+                            : resultingId.isEmpty() || !slimefunId.equals(resultingId.get()))
+                    || (refresh != null
+                            && !originalMeta
+                                    .getPersistentDataContainer()
+                                    .equals(item.getItemMeta().getPersistentDataContainer()))) {
                 item.setItemMeta(originalMeta);
                 report.failure();
-                Slimefun.logger().warning(
-                        "Hosted-pack Doctor refused a repair because the Slimefun item ID changed unexpectedly.");
+                Slimefun.logger()
+                        .warning(
+                                "Hosted-pack Doctor refused a repair because the Slimefun item ID changed unexpectedly.");
                 return false;
             }
 
@@ -150,42 +282,59 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                 exception.addSuppressed(rollbackError);
             }
             report.failure();
-            Slimefun.logger().log(
-                    Level.WARNING,
-                    "Hosted-pack Doctor could not safely add the bundled model value to " + slimefunId + '.',
-                    exception);
+            Slimefun.logger()
+                    .log(
+                            Level.WARNING,
+                            "Doctor could not safely apply the numeric model to " + slimefunId + '.',
+                            exception);
             return false;
         }
     }
 
-    private boolean inspectNestedItems(ItemStack item, ItemDoctorReport report, int depth) {
-        boolean changed = false;
-
-        ItemMeta meta = item.getItemMeta();
-        if (meta instanceof BundleMeta bundleMeta && bundleMeta.hasItems()) {
-            List<ItemStack> contents = new ArrayList<>(bundleMeta.getItems());
-            boolean nestedChanged = false;
-            for (ItemStack nested : contents) {
-                nestedChanged |= inspectItem(nested, report, depth);
-            }
-            if (nestedChanged) {
-                bundleMeta.setItems(contents);
-                item.setItemMeta(bundleMeta);
-                changed = true;
+    // At the boundary, only establish whether a detached snapshot is empty.
+    // Never inspect its children, resolve loot or obtain a live inventory.
+    private static boolean hasStorageBeyondDepthLimit(@Nullable ItemMeta meta) {
+        if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
+            return true;
+        }
+        if (meta instanceof BlockStateMeta blockMeta
+                && blockMeta.hasBlockState()
+                && blockMeta.getBlockState() instanceof Container container) {
+            try {
+                if (DoctorPhysicalInventoryAccess.hasAttachedLootTable(container)) {
+                    return true;
+                }
+                Inventory snapshot = container.getSnapshotInventory();
+                return snapshot == null || !snapshot.isEmpty();
+            } catch (RuntimeException | LinkageError unavailable) {
+                // An unreadable snapshot is not evidence that the container is empty.
+                return true;
             }
         }
+        return false;
+    }
 
-        meta = item.getItemMeta();
-        if (meta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
-            BlockState blockState = blockStateMeta.getBlockState();
-            if (blockState instanceof Container container && inspectInventory(container.getInventory(), report, depth)) {
-                blockStateMeta.setBlockState(container);
-                item.setItemMeta(blockStateMeta);
-                changed = true;
-            }
+    private String guideMode(ItemStack item) {
+        if (!item.hasItemMeta() || Slimefun.getRegistry().getGuideDataKey() == null) {
+            return null;
         }
+        String mode = item.getItemMeta()
+                .getPersistentDataContainer()
+                .get(Slimefun.getRegistry().getGuideDataKey(), PersistentDataType.STRING);
+        return "SURVIVAL_MODE".equals(mode) || "CHEAT_MODE".equals(mode) ? mode : null;
+    }
 
-        return changed;
+    private ItemStack guideTemplate(String mode) {
+        var guide = Slimefun.getRegistry().getSlimefunGuide(SlimefunGuideMode.valueOf(mode));
+        return guide == null ? null : guide.getItem();
+    }
+
+    private boolean hasModel(ItemStack item, int model) {
+        if (!item.hasItemMeta()) {
+            return false;
+        }
+        List<Float> floats = item.getItemMeta().getCustomModelDataComponent().getFloats();
+        return !floats.isEmpty() && Float.compare(floats.get(0), (float) model) == 0;
     }
 
     private static Map<String, Integer> loadBundledModels() {
@@ -205,7 +354,8 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                 }
             }
         } catch (RuntimeException | java.io.IOException exception) {
-            Slimefun.logger().log(Level.SEVERE, "Hosted-pack Doctor could not load bundled item-model mappings.", exception);
+            Slimefun.logger()
+                    .log(Level.SEVERE, "Hosted-pack Doctor could not load bundled item-model mappings.", exception);
         }
 
         return Map.copyOf(models);

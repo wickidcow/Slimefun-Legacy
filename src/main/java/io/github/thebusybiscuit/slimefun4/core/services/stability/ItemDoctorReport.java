@@ -43,6 +43,12 @@ public final class ItemDoctorReport {
     private final AtomicLong itemModelCandidates = new AtomicLong();
     private final AtomicLong itemModelRepairs = new AtomicLong();
     private final AtomicLong itemModelConflicts = new AtomicLong();
+    private final AtomicLong exactModelMatches = new AtomicLong();
+    private final AtomicLong preservedNumericConflicts = new AtomicLong();
+    private final AtomicLong itemModelManagedOwnerDeferrals = new AtomicLong();
+    private final AtomicLong itemModelUnresolvedOwnerDeferrals = new AtomicLong();
+    private final AtomicLong itemModelReadinessDeferrals = new AtomicLong();
+    private final Map<String, AtomicLong> itemModelReadinessDeferralCounts = new ConcurrentHashMap<>();
     private final AtomicLong failures = new AtomicLong();
     private final AtomicLong identityObserved = new AtomicLong();
     private final AtomicLong identityTemplateMatches = new AtomicLong();
@@ -301,8 +307,47 @@ public final class ItemDoctorReport {
         return itemModelRepairs.get();
     }
 
+    /**
+     * Whether a finished traversal has model candidates to review. Counts are historical.
+     * A candidate can mean either adding or removing a model. It never authorizes a cleanup.
+     * The pack's database phase and deferred owners are tracked separately.
+     */
+    public boolean hasModelCandidatesToReview() {
+        long candidates = getItemModelCandidates();
+        return isComplete() && candidates > 0 && (!isRepairMode() || getItemModelRepairs() != candidates);
+    }
+
     public long getItemModelConflicts() {
         return itemModelConflicts.get();
+    }
+
+    void itemModelOwnerDeferred(boolean managed) {
+        (managed ? itemModelManagedOwnerDeferrals : itemModelUnresolvedOwnerDeferrals).incrementAndGet();
+    }
+
+    /** Counts encountered targets (live inventories or persisted rows), not items or unique machines. */
+    public long getItemModelManagedOwnerDeferrals() {
+        return itemModelManagedOwnerDeferrals.get();
+    }
+
+    public long getItemModelUnresolvedOwnerDeferrals() {
+        return itemModelUnresolvedOwnerDeferrals.get();
+    }
+
+    /** An inventory was not safely available; no mutation was attempted. */
+    long itemModelReadinessDeferred(String reason) {
+        itemModelReadinessDeferralCounts.computeIfAbsent(reason, ignored -> new AtomicLong()).incrementAndGet();
+        return itemModelReadinessDeferrals.incrementAndGet();
+    }
+
+    public long getItemModelReadinessDeferrals() {
+        return itemModelReadinessDeferrals.get();
+    }
+
+    public @Nonnull Map<String, Long> getItemModelReadinessDeferralCounts() {
+        Map<String, Long> counts = new java.util.TreeMap<>();
+        itemModelReadinessDeferralCounts.forEach((reason, count) -> counts.put(reason, count.get()));
+        return Collections.unmodifiableMap(counts);
     }
 
     public @Nonnull Map<String, Long> getItemModelCandidateCounts() {
@@ -510,11 +555,44 @@ public final class ItemDoctorReport {
             LegacyItemSchemaValidation.Status status,
             String detail) {}
 
+    void exactModelMatched() {
+        exactModelMatches.incrementAndGet();
+    }
+
+    long exactModelMatches() {
+        return exactModelMatches.get();
+    }
+
+    void numericConflictPreserved() {
+        preservedNumericConflicts.incrementAndGet();
+    }
+
+    long preservedNumericConflicts() {
+        return preservedNumericConflicts.get();
+    }
+
+    void recordVerifiedItemModelRepairs(long models, long stacks) {
+        if (models < 0L || stacks < 0L) {
+            throw new IllegalArgumentException("Negative verified repair counts");
+        }
+        this.itemModelRepairs.addAndGet(models);
+        this.repairedStacks.addAndGet(stacks);
+    }
+
     void mergeItemModels(ItemDoctorReport staged, boolean applied) {
+        this.inventories.addAndGet(staged.getInventories());
         this.scannedStacks.addAndGet(staged.getScannedStacks());
         this.slimefunStacks.addAndGet(staged.getSlimefunStacks());
         this.itemModelCandidates.addAndGet(staged.getItemModelCandidates());
         this.itemModelConflicts.addAndGet(staged.getItemModelConflicts());
+        this.exactModelMatches.addAndGet(staged.exactModelMatches());
+        this.preservedNumericConflicts.addAndGet(staged.preservedNumericConflicts());
+        this.itemModelManagedOwnerDeferrals.addAndGet(staged.getItemModelManagedOwnerDeferrals());
+        this.itemModelUnresolvedOwnerDeferrals.addAndGet(staged.getItemModelUnresolvedOwnerDeferrals());
+        this.itemModelReadinessDeferrals.addAndGet(staged.getItemModelReadinessDeferrals());
+        staged.getItemModelReadinessDeferralCounts().forEach((reason, count) ->
+                this.itemModelReadinessDeferralCounts.computeIfAbsent(reason, ignored -> new AtomicLong())
+                        .addAndGet(count));
         this.failures.addAndGet(staged.getFailures());
         staged.getItemModelCandidateCounts()
                 .forEach((id, count) -> this.itemModelCandidateCounts
@@ -525,8 +603,7 @@ public final class ItemDoctorReport {
                         .computeIfAbsent((String) id, ignored -> new AtomicLong())
                         .addAndGet((long) count));
         if (applied) {
-            this.itemModelRepairs.addAndGet(staged.getItemModelRepairs());
-            this.repairedStacks.addAndGet(staged.getRepairedStacks());
+            recordVerifiedItemModelRepairs(staged.getItemModelRepairs(), staged.getRepairedStacks());
         }
     }
 }

@@ -30,6 +30,25 @@ public class SlimefunChunkData extends ADataContainer {
     private final int chunkZ;
     private final WeakReference<Chunk> chunkRef;
     private final Map<String, SlimefunBlockData> sfBlocks;
+    // Keep SQL loader insertion out of a move's target handoff. Never hold this for a query or menu code.
+    private final Object blockPublicationLock = new Object();
+    // A removed owner may still be retained by a caller or a delayed-task snapshot.
+    private final Object persistenceLock = new Object();
+    private volatile boolean persistenceRetired;
+
+    Object persistenceLock() {
+        return persistenceLock;
+    }
+
+    boolean isPersistenceRetired() {
+        return persistenceRetired;
+    }
+
+    void retirePersistence() {
+        synchronized (persistenceLock) {
+            persistenceRetired = true;
+        }
+    }
 
     @ParametersAreNonnullByDefault
     SlimefunChunkData(Chunk chunk) {
@@ -69,21 +88,24 @@ public class SlimefunChunkData extends ADataContainer {
     @Nonnull
     @ParametersAreNonnullByDefault
     public SlimefunBlockData createBlockData(Location l, String sfId) {
-        Slimefun.getDatabaseManager().getBlockDataController().requireMutableBlockLocation(l);
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        controller.requireCurrentChunkOwner(this);
+        controller.requireMutableBlockLocation(l);
         var lKey = LocationUtils.getLocKey(l);
         if (getBlockCacheInternal(lKey) != null) {
             throw new IllegalStateException("There already a block in this location: " + lKey);
         }
         var re = new SlimefunBlockData(l, sfId);
         re.setIsDataLoaded(true);
+        // Register the parent before exposing this generation to a menu initializer
+        // or other cache consumer that can enqueue metadata/inventory writes.
+        controller.saveNewBlock(l, sfId);
         sfBlocks.put(lKey, re);
 
         var preset = BlockMenuPreset.getPreset(sfId);
         if (preset != null) {
             re.setBlockMenu(new BlockMenu(preset, l));
         }
-
-        Slimefun.getDatabaseManager().getBlockDataController().saveNewBlock(l, sfId);
 
         return re;
     }
@@ -99,11 +121,20 @@ public class SlimefunChunkData extends ADataContainer {
         return Slimefun.getDatabaseManager().getBlockDataController().removeChunkBlockData(this, l);
     }
 
+    Object blockPublicationLock() {
+        return blockPublicationLock;
+    }
+
     void addBlockCacheInternal(SlimefunBlockData data, boolean override) {
         if (override) {
             sfBlocks.put(data.getKey(), data);
         } else {
-            sfBlocks.putIfAbsent(data.getKey(), data);
+            synchronized (blockPublicationLock) {
+                // A chunk loader may have captured a cache hit before that owner moved away.
+                if (!data.isInventoryPersistenceRetired()) {
+                    sfBlocks.putIfAbsent(data.getKey(), data);
+                }
+            }
         }
     }
 

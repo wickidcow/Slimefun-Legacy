@@ -146,8 +146,20 @@ def main() -> int:
     require(controller, "while (pendingTask > 0", "database shutdown write drain")
     require(
         controller,
-        "lastShutdownClean = scheduledWriteTasks.isEmpty() && !writeFailureObserved;",
+        "return scheduledWriteTasks.size() + genericWriteTasks.size();",
+        "scoped and generic work included in the pending count",
+    )
+    require(
+        controller,
+        "lastShutdownClean = getPendingWriteTaskCount() == 0 && !writeFailureObserved;",
         "clean write-drain and failure verification",
+    )
+    require(
+        controller,
+        "if (getPendingWriteTaskCount() != 0 || writeFailureObserved) {\n"
+        "                lastShutdownClean = false;\n"
+        "            }",
+        "pending work and failures rechecked before adapter retirement",
     )
     require(controller, "writeFailureObserved = true;", "failed database write accounting")
 
@@ -157,6 +169,7 @@ def main() -> int:
     print("- exact inputs commit only after output capacity is available")
     print("- block break relies on real inventory items instead of snapshot refunds")
     print("- normal shutdown saves inventories and drains delayed database writes")
+    print("- generic write bodies remain included in pending work and clean-shutdown checks")
     return 0
 
 

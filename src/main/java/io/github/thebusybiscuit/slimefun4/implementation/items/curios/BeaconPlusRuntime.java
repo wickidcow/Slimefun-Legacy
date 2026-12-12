@@ -228,13 +228,12 @@ final class BeaconPlusRuntime {
         long energyStart = System.nanoTime();
         boolean powered = BeaconPlusEnergy.consumePulse(block, data, tiers);
         BeaconPlusPerformance.record(BeaconPlusPerformance.Section.ENERGY, System.nanoTime() - energyStart);
+        reconcileResolvedActivator(block, state, powered);
         if (!powered) {
             markUnpoweredAndReconcile(block);
-            reconcileActivator(block, 0);
             return;
         }
 
-        reconcileActivator(block, tiers.getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
         if (state.range() <= 0.0D) {
             markUnpoweredAndReconcile(block);
             return;
@@ -317,7 +316,11 @@ final class BeaconPlusRuntime {
         BeaconKey key = BeaconKey.from(block.getLocation());
         long gameTime = block.getWorld().getGameTime();
         ResolvedBeaconState cached = RESOLVED_STATES.get(key);
+        // The global OFF policy excludes Activator from the resolved tier map.
+        // Never reuse this snapshot after the operator enables it again.
+        boolean activatorEnabled = BeaconPlusChunkLoadingControl.isEnabled();
         if (cached != null
+                && cached.activatorEnabled() == activatorEnabled
                 && gameTime >= cached.resolvedGameTime()
                 && gameTime - cached.resolvedGameTime() < RESOLVED_STATE_CACHE_TICKS) {
             return cached;
@@ -336,7 +339,8 @@ final class BeaconPlusRuntime {
             }
         }
 
-        ResolvedBeaconState resolved = new ResolvedBeaconState(gameTime, profile, Map.copyOf(tiers), range);
+        ResolvedBeaconState resolved =
+                new ResolvedBeaconState(gameTime, profile, Map.copyOf(tiers), range, activatorEnabled);
         RESOLVED_STATES.put(key, resolved);
         BeaconPlusPerformance.record(BeaconPlusPerformance.Section.STATE, System.nanoTime() - started);
         return resolved;
@@ -461,7 +465,7 @@ final class BeaconPlusRuntime {
                     default -> BeaconPlusChunkMode.OFF;
                 };
         if (manager.getChunkMode(block.getLocation()) == desired) {
-            return true;
+            return !desired.isActive() || manager.resumeCoverage(block.getLocation());
         }
         UUID owner = getOwner(block.getLocation());
         return owner != null
@@ -470,7 +474,33 @@ final class BeaconPlusRuntime {
     }
 
     static boolean reconcileActivator(Block block) {
-        return reconcileActivator(block, getActiveTiers(block).getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
+        ResolvedBeaconState state = getResolvedState(block);
+        return reconcileResolvedActivator(block, state, isOperational(block, state.tiers()));
+    }
+
+    private static boolean reconcileResolvedActivator(Block block, ResolvedBeaconState state, boolean powered) {
+        if (!state.activatorEnabled() || !BeaconPlusChunkLoadingControl.isEnabled()) {
+            return true;
+        }
+        if (powered && state.profile().naturalPowerTier() > 0) {
+            return reconcileActivator(block, state.tiers().getOrDefault(BeaconPlusEffect.ACTIVATOR, 0));
+        }
+
+        // Vanilla may report tier zero until its first evaluation. An automatic OFF
+        // would erase a legacy beacon's only saved Activator setting. Explicit menu
+        // deactivation still uses reconcileActivator(block, 0) and persists OFF.
+        BeaconPlusManager manager = BeaconPlusManager.getInstance();
+        Location location = block.getLocation();
+        if (manager != null && manager.getChunkMode(location).isActive()) {
+            if (BeaconPlusChunkLoadingControl.shouldHoldTickets()) {
+                manager.suspendCoverage(location);
+            }
+            if (state.profile().naturalPowerTier() <= 0) {
+                // Only dormant Activators need to refresh at the normal pulse cadence.
+                invalidateResolvedState(location);
+            }
+        }
+        return true;
     }
 
     private static void purgeStaleObservedBeacons() {
@@ -490,7 +520,8 @@ final class BeaconPlusRuntime {
             long resolvedGameTime,
             BeaconPlusPyramid.Profile profile,
             Map<BeaconPlusEffect, Integer> tiers,
-            double range) {}
+            double range,
+            boolean activatorEnabled) {}
 
     private record BeaconKey(UUID worldId, int x, int y, int z) {
         private static BeaconKey from(Location location) {

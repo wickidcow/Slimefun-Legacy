@@ -1,0 +1,235 @@
+name: Paper 26.4 Integrated Preflight
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - '.github/workflows/build-sfl-addons-compat-bundle.yml'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/paper-26.4-integrated-rc2.json'
+      - 'compatibility/paper-26.4-experimental-runtime.json'
+      - 'compatibility/paper-26.4-final-build53.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'compatibility/paper-26.4-final-build59.json'
+      - 'compatibility/paper-26.4-final-build61.json'
+      - 'compatibility/paper-26.4-final-build63.json'
+      - 'compatibility/paper-26.4-final-build64.json'
+      - 'compatibility/resource-pack-doctor-runtimes.json'
+      - 'scripts/prepare_worldedit_26_4.py'
+      - 'scripts/test_prepare_worldedit_26_4.py'
+      - 'scripts/prepare_worldedit_runtime.py'
+      - 'scripts/verify_stack_26_4.py'
+      - 'scripts/test_verify_stack_26_4.py'
+      - 'scripts/verify_runtime_configuration.py'
+      - 'scripts/full_stack_runtime_smoke.sh'
+      - 'scripts/download_candidate_bundle.py'
+      - 'scripts/runtime_download.sh'
+      - 'scripts/verify_paper_26_4_final_pin.py'
+      - 'scripts/test_verify_paper_26_4_final_pin.py'
+      - 'scripts/paper_26_4_runtime_smoke.py'
+      - 'scripts/test_paper_26_4_runtime_smoke.py'
+      - 'scripts/test_paper_26_4_integrated_rc2.py'
+      - 'scripts/paper_candidate_versions.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'src/**'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'gradle.properties'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: paper-264-integrated-rc2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rc2:
+    name: Exact integrated core / Paper 26.4 RC2 and final alpha build 64
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Offline rejection controls
+        run: |
+          python3 -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+          python3 -O -m unittest scripts.test_paper_26_4_runtime_smoke scripts.test_paper_26_4_integrated_rc2 scripts.test_verify_paper_26_4_final_pin -v
+      - name: Build the real baseline API artifact from this integrated source
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$SOURCE_COMMIT")"
+          mkdir -p candidate
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/baseline-build.log -- ./gradlew clean shadowJar --no-daemon
+          mapfile -t jars < <(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar')
+          test "${#jars[@]}" -eq 1
+          python3 scripts/check_bytecode_target.py "${jars[0]}" --expected-java 21
+          python3 scripts/verify_release_artifact.py "${jars[0]}" --root .
+          cp "${jars[0]}" candidate/Slimefun.jar
+          printf '%s\n' "$SOURCE_COMMIT" > candidate/source.txt
+          sha256sum candidate/Slimefun.jar > candidate/core.sha256
+      - name: Pass this baseline core to the experimental addon tests
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: experimental-stack-core-264
+          path: |
+            candidate/Slimefun.jar
+            candidate/core.sha256
+            candidate/source.txt
+          if-no-files-found: error
+      - name: Compile against the published RC2 API and verify version recognition
+        run: |
+          set -euo pipefail
+          source scripts/runtime_download.sh
+          runtime_download 'https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml' candidate/maven-metadata.xml
+          API="$(python3 scripts/paper_candidate_versions.py --target 26.4-rc-2 < candidate/maven-metadata.xml)"
+          test -n "$API"
+          [[ "$API" =~ ^26\.4-rc-2\.build\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          printf '%s\n' "$API" > candidate/api-coordinate.txt
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/rc2-api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
+          sha256sum --check --strict candidate/core.sha256
+      - name: Fetch exact reviewed experimental launcher and run two native boots
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-integrated-rc2.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -r '.url' "$PIN")" candidate/paper.jar
+          test "$(stat -c %s candidate/paper.jar)" -eq "$(jq -r '.launcher_bytes' "$PIN")"
+          printf '%s  candidate/paper.jar\n' "$(jq -r '.sha256' "$PIN")" | sha256sum --check --strict
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin "$PIN" --launcher candidate/paper.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper264-integrated-rc2"
+          sha256sum --check --strict candidate/core.sha256
+      - name: Verify exact final Minecraft 26.4 build 64 inputs
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-final-build64.json
+          mkdir -p candidate/final
+          source scripts/runtime_download.sh
+          runtime_download 'https://fill.papermc.io/v3/projects/paper/versions/26.4/builds' candidate/final/builds.json
+          runtime_download "$(jq -er '.url' "$PIN")" candidate/final/paper.jar
+          python3 scripts/verify_paper_26_4_final_pin.py \
+            --pin "$PIN" --builds candidate/final/builds.json \
+            --maven candidate/maven-metadata.xml --launcher candidate/final/paper.jar \
+            > candidate/final/inputs.json
+          cat candidate/final/inputs.json
+      - name: Compile and test the exact final-version API against the same core source
+        run: |
+          set -euo pipefail
+          API="$(jq -er '.api_coordinate' compatibility/paper-26.4-final-build64.json)"
+          test "$API" = '26.4.build.64-alpha'
+          printf '%s\n' "$API" > candidate/final/api-coordinate.txt
+          python3 scripts/run_gradle_with_repository_retry.py --log candidate/final/api.log -- ./gradlew test -PpaperApiVersion="$API" --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion --no-daemon
+          sha256sum --check --strict candidate/core.sha256
+      - name: Reuse the identical baseline core for two final-version alpha boots
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4-final-build64.json
+          printf '%s  candidate/final/paper.jar\n' "$(jq -er '.sha256' "$PIN")" | sha256sum --check --strict
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin "$PIN" --launcher candidate/final/paper.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper264-final-build64"
+          sha256sum --check --strict candidate/core.sha256
+      - name: Retain exact experimental scope and source evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: paper264-integrated-rc2-evidence
+          path: |
+            candidate/*.log
+            candidate/*.txt
+            candidate/*.xml
+            candidate/core.sha256
+            compatibility/paper-26.4-integrated-rc2.json
+            ${{ runner.temp }}/paper264-integrated-rc2/*.log
+            ${{ runner.temp }}/paper264-integrated-rc2/evidence.json
+          if-no-files-found: warn
+      - name: Retain separate final Minecraft 26.4 alpha evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: paper264-final-build64-evidence
+          path: |
+            candidate/final/*.json
+            candidate/final/*.log
+            candidate/final/*.txt
+            candidate/maven-metadata.xml
+            candidate/source.txt
+            candidate/core.sha256
+            compatibility/paper-26.4-final-build64.json
+            ${{ runner.temp }}/paper264-final-build64/*.log
+            ${{ runner.temp }}/paper264-final-build64/evidence.json
+          if-no-files-found: warn
+
+  experimental-stack:
+    name: Experimental ${{ matrix.software }} 26.4 with the PR addon bundle
+    if: github.event_name == 'pull_request'
+    needs: rc2
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        software: [paper, purpur]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: experimental-stack-core-264
+          path: candidate
+      - name: Verify inputs and test rejection cases
+        run: |
+          set -euo pipefail
+          test "$(cat candidate/source.txt)" = "$GITHUB_SHA"
+          sha256sum --check --strict candidate/core.sha256
+          for mode in -B -OB; do
+            PYTHONPATH=scripts python3 "$mode" -m unittest test_verify_stack_26_4 test_prepare_worldedit_26_4
+          done
+      - name: Resolve the exact PR bundle without a release fallback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p bundle
+          python3 scripts/download_candidate_bundle.py --repository "$GITHUB_REPOSITORY" \
+            --head "$PR_HEAD_SHA" --source "$GITHUB_SHA" --output bundle --timeout 3600
+      - name: Start twice with every manifest addon and the pinned 26.4 WorldEdit snapshot
+        env:
+          SERVER_SOFTWARE: ${{ matrix.software }}
+          SERVER_MINECRAFT_VERSION: '26.4'
+          SFL_EXPERIMENTAL_26_4: 'true'
+        run: |
+          bash scripts/full_stack_runtime_smoke.sh candidate/Slimefun.jar \
+            bundle/SF_Addons_1.21.11-26.3.zip "$RUNNER_TEMP/stack264"
+      - name: Keep experimental boot evidence separate from release qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: experimental-stack-264-${{ matrix.software }}
+          path: |
+            bundle/bundle-source.txt
+            candidate/source.txt
+            candidate/core.sha256
+            ${{ runner.temp }}/stack264/*.log
+            ${{ runner.temp }}/stack264/*.txt
+            ${{ runner.temp }}/stack264/plugins/worldedit-runtime.json
+            ${{ runner.temp }}/stack264/stack-inputs.json
+          if-no-files-found: warn

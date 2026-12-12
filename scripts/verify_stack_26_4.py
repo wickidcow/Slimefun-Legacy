@@ -1,0 +1,117 @@
+"""Experimental PR boots only. Never use a successful smoke run as release evidence."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from prepare_worldedit_runtime import object_json
+from verify_runtime_configuration import configuration_failures
+
+PINS = Path(__file__).resolve().parents[1] / "compatibility/resource-pack-doctor-runtimes.json"
+SERVERS = {"paper": ("Paper", "64", "alpha"), "purpur": ("Purpur", "2664", "experimental")}
+
+
+def pin(software, path=PINS):
+    name, build, channel = SERVERS[software]
+    label = f"{software}-26.4-{build}-{channel}"
+    data = object_json(path.read_bytes(), "server pins")
+    rows = [row for row in data["additional_numeric_runtimes"] if row["label"] == label]
+    if len(rows) != 1:
+        raise ValueError("Missing or ambiguous 26.4 runtime pin")
+    row = rows[0]
+    sha = row["sha256"]
+    url = (f"https://fill-data.papermc.io/v1/objects/{sha}/paper-26.4-{build}.jar" if name == "Paper"
+           else f"https://api.purpurmc.org/v2/purpur/26.4/{build}/download")
+    if (row["url"] != url or row["java"] != "25" or row["experimental"] is not True
+            or not re.fullmatch("[0-9a-f]{64}", sha) or type(row["size"]) is not int or row["size"] <= 0):
+        raise ValueError("Unexpected 26.4 server pin")
+    return row
+
+
+def digest(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Unverified runtime input " + path.name)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def inspect_stack(root, server):
+    launcher = root / "server.jar"
+    if launcher.stat().st_size != server["size"] or digest(launcher) != server["sha256"]:
+        raise ValueError("26.4 launcher digest or size mismatch")
+    plugins = root / "plugins"
+    manifest = root / "bundle/SF_ADDON_MANIFEST.json"
+    records = object_json(manifest.read_bytes(), "addon manifest")["addons"]
+    names = {}
+    for line in (root / "expected-addons.txt").read_text(encoding="utf-8").splitlines():
+        file, name = line.split("\t")
+        if not name or name.casefold() in {v.casefold() for v in names.values()} or file in names:
+            raise ValueError("Duplicate addon name or file")
+        names[file] = name
+    if (len(records) != 45 or len(names) != 45 or {r["jar"] for r in records} != set(names)
+            or (root / "dependency-gated-addons.txt").read_bytes()):
+        raise ValueError("All 45 manifest addons must be required")
+    for row in records:
+        file = row["jar"]
+        if Path(file).name != file or not file.endswith(".jar") or digest(plugins / file) != row["sha256"]:
+            raise ValueError("Installed addon differs from manifest")
+    core = "Slimefun-Legacy-full-stack.jar"
+    provider = "WorldEdit-runtime.jar"
+    if {p.name for p in plugins.glob("*.jar")} != set(names) | {core, provider}:
+        raise ValueError("Unexpected top-level plugin set")
+    return {"server": server, "core_sha256": digest(plugins / core), "provider_sha256": digest(plugins / provider),
+            "manifest_sha256": digest(manifest), "addons": names}
+
+
+def verify_boot(text, software, addons, second):
+    name, build, _ = SERVERS[software]
+    if (configuration_failures(text)
+            or re.search(r"\[[^\n\]]*(?:ERROR|FATAL)\]|Watchdog|Accessing poi chunk off-main|"
+                         r"Error occurred while (?:enabling|disabling)|NoClassDefFoundError|"
+                         r"NoSuchMethodError|AbstractMethodError|IncompatibleClassChangeError", text, re.I)):
+        raise ValueError("Configuration, runtime or shutdown failure")
+    lines = re.findall(r"^\[\d\d:\d\d:\d\d INFO\]: (.+)$", text, re.M)
+    if lines.count("Stopping server") != 1:
+        raise ValueError("Missing or duplicate clean stop")
+    live = lines[:lines.index("Stopping server")]
+    starts = [line for line in live if line.startswith("[bootstrap] Loading ")]
+    if (len(starts) != 1 or not starts[0].startswith(f"[bootstrap] Loading {name} 26.4-{build}-")
+            or not starts[0].endswith("for Minecraft 26.4")):
+        raise ValueError("Wrong runtime or mixed boot logs")
+    if (sum(line.startswith("Done (") for line in live) != 1 or "Pending database writes: 0" not in live
+            or "Currently failing machines: 0" not in live or second and "Previous clean shutdown: Yes" not in live):
+        raise ValueError("Missing Doctor or restart evidence")
+    for plugin in ["Slimefun", "WorldEdit", *addons]:
+        if (sum(f"] Enabling {plugin} v" in line for line in live) != 1
+                or any(f"] Disabling {plugin} v" in line for line in live)):
+            raise ValueError(f"Missing, duplicate or disabled plugin: {plugin}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("software", choices=SERVERS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pin", action="store_true")
+    mode.add_argument("--log", type=Path)
+    args = parser.parse_args()
+    server = pin(args.software)
+    if args.pin:
+        print(*SERVERS[args.software][1:], server["url"], sep="\t")
+        return
+    inputs = inspect_stack(args.root, server)
+    proof = args.root / "stack-inputs.json"
+    if args.log is None:
+        with proof.open("x", encoding="utf-8") as stream:
+            json.dump(inputs, stream, sort_keys=True, indent=2)
+        return
+    if proof.is_symlink() or object_json(proof.read_bytes(), "initial stack") != inputs:
+        raise ValueError("Installed stack changed during test")
+    if args.log not in (args.root / "first.normalized.log", args.root / "second.normalized.log"):
+        raise ValueError("Expected the corresponding disposable boot log")
+    verify_boot(args.log.read_text(encoding="utf-8"), args.software, inputs["addons"].values(),
+                args.log.name == "second.normalized.log")
+
+
+if __name__ == "__main__":
+    main()

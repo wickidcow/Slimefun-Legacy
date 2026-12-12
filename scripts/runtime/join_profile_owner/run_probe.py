@@ -312,13 +312,23 @@ def inspect_log(text: str, data: dict) -> dict:
             "external_auth_key_dns_failures": len(environment), "environment": environment}
 
 
+def disconnect_ready(proof: Path, client_log: Path) -> bool:
+    # Paper can publish both server markers before the wire client processes its login packet.
+    if not (proof / "disconnect-ready.json").is_file() or not (proof / "disconnect-gate.json").is_file():
+        return False
+    login = "JOIN_PROFILE_CLIENT_LOGIN " + PLAYERS["disconnect"]
+    return client_log.read_text(errors="replace").splitlines().count(login) == 1
+
+
 def validate_clients(text: str, wire: str) -> None:
-    require(text.count(f"JOIN_PROFILE_CLIENT_READY {wire} minecraft-protocol=1.68.0") == 1,
+    lines = text.splitlines()
+    require(lines.count(f"JOIN_PROFILE_CLIENT_READY {wire} minecraft-protocol=1.68.0") == 1,
             "Pinned real client initialization missing")
     require(not re.search(r"JOIN_PROFILE_CLIENT_(?:ERROR|KICK|UNEXPECTED_END)", text), "Actual client failed")
     for name in PLAYERS.values():
-        require(text.count("JOIN_PROFILE_CLIENT_LOGIN " + name) == 1
-                and text.count("JOIN_PROFILE_CLIENT_END " + name) == 1, "Missing actual client login/normal close")
+        login, end = "JOIN_PROFILE_CLIENT_LOGIN " + name, "JOIN_PROFILE_CLIENT_END " + name
+        require(lines.count(login) == 1 and lines.count(end) == 1 and lines.index(login) < lines.index(end),
+                "Missing or misordered client login/normal close for " + name)
 
 
 def validate_shutdown(data: dict, token: str, exit_code: int) -> None:
@@ -460,8 +470,8 @@ def run(args) -> dict:
             for name in ("warm", "cold", "disconnect"):
                 send(client, json.dumps({"action": "connect", "name": PLAYERS[name]}))
                 if name == "disconnect":
-                    wait_until(lambda: (proof / "disconnect-ready.json").is_file()
-                               and (proof / "disconnect-gate.json").is_file(), [server, client], work, "gated real quit")
+                    wait_until(lambda: disconnect_ready(proof, client_log), [server, client], work,
+                               "disconnect client login and blocked profile load")
                     send(client, json.dumps({"action": "close", "name": PLAYERS[name]}))
                 wait_until(lambda: (proof / (name + "-result.json")).is_file(), [server, client], work, name + " case")
             wait_until(lambda: (proof / "result.json").is_file()

@@ -1,0 +1,213 @@
+package io.github.thebusybiscuit.slimefun4.core.services.stability;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
+import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.logging.Logger;
+import org.bukkit.Bukkit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class TestNetworksDrawerResume {
+    @Test
+    void recoveryRequiresAnIsolatedOwnerAndTheOriginalMarkerBeforeLoadingInventories(@TempDir Path root)
+            throws Exception {
+        var plan = NumericPackRefreshPlan.load();
+        var backup = ResourcePackDoctorBackup.create(root, "refresh").directory();
+        Files.writeString(backup.resolve("numeric-refresh.sha256"), plan.fingerprint());
+        Files.writeString(
+                root.resolve("resource-pack-doctor.yml"),
+                "schema: 1\noperation: refresh\nphase: active\nbackup: " + backup.getFileName() + "\n");
+        var marker = root.resolve("networks-drawers.pending");
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var core = mockStatic(Slimefun.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            when(Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized())
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            service.register();
+            assertTrue(service.enableLiveRefresh().accepted());
+            assertTrue(service.registerNetworksDrawerMaintenance(plugin, grant -> fail()));
+            assertFalse(service.resume(result -> fail()).accepted());
+            assertTrue(service.isNumericStorageRefreshActive());
+            assertTrue(service.disableLiveRefresh().accepted());
+
+            service.unregisterNetworksDrawerMaintenance(plugin);
+            var session = new NetworksDrawerSession(null, plan, backup, marker, "refresh");
+            session.arm();
+            String id = Files.readString(marker);
+            assertFalse(service.resume(result -> fail()).accepted());
+            assertTrue(service.registerNetworksDrawerMaintenance(plugin, grant -> fail()));
+            Files.writeString(marker, "another-checkpoint");
+            assertFalse(service.resume(result -> fail()).accepted());
+            assertEquals("another-checkpoint", Files.readString(marker));
+            Files.delete(marker);
+            assertFalse(service.resume(result -> fail()).accepted());
+            assertFalse(Files.exists(marker));
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+
+            Files.writeString(marker, id);
+            service.resume(result -> fail());
+            verify(doctor).startResourcePackRun(any(), any(), any());
+            assertEquals(id, Files.readString(marker));
+        }
+    }
+
+    enum Outcome {
+        VERIFIED,
+        EXPIRED,
+        OWNER_LOST,
+        POLICY_CHANGED,
+        REGISTRY_UNAVAILABLE,
+        MARKER_CHANGED,
+        CHANGED_AFTER_COMPLETION,
+        UNREGISTER_AFTER_DELETE,
+        SHUTDOWN_AFTER_DELETE,
+        FOREIGN_MARKER_AFTER_DELETE
+    }
+
+    @ParameterizedTest
+    @EnumSource(Outcome.class)
+    void scheduledReviewRechecksAuthorityBeforeRenewalAndRetirement(Outcome outcome, @TempDir Path root)
+            throws Exception {
+        var models = Map.of("CUSTOM", 700);
+        var plan = NumericPackRefreshPlan.load().forConfiguredModels(models);
+        var backup = ResourcePackDoctorBackup.create(root, "sync").directory();
+        Files.writeString(backup.resolve("numeric-refresh.sha256"), plan.fingerprint());
+        Files.writeString(
+                root.resolve("resource-pack-doctor.yml"),
+                "schema: 1\noperation: sync\nphase: active\nbackup: " + backup.getFileName() + "\n");
+        var marker = root.resolve("networks-drawers.pending");
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        var scheduler = mock(SlimefunScheduler.class);
+        var queue = new ArrayDeque<Runnable>();
+        var handle = mock(TaskHandle.class);
+        var captured = new AtomicReference<ResourcePackPassProgress>();
+        var completed = new AtomicReference<ResourcePackDoctorService.SweepResult>();
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        when(doctor.startResourcePackRun(any(), any(), any())).thenAnswer(call -> {
+            captured.set(call.getArgument(1));
+            return true;
+        });
+        org.mockito.stubbing.Answer<TaskHandle> enqueue = call -> {
+            queue.add(call.getArgument(0));
+            return handle;
+        };
+        when(scheduler.run(any())).thenAnswer(enqueue);
+        when(scheduler.runAsync(any())).thenAnswer(enqueue);
+        when(scheduler.runLater(any(), eq(5L))).thenAnswer(enqueue);
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var core = mockStatic(Slimefun.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            core.when(Slimefun::getSchedulerService).thenReturn(scheduler);
+            var registry = Slimefun.getRegistryRuntimeService().getSnapshot();
+            var textures = Slimefun.getItemTextureService();
+            when(registry.isInitialRegistrationFinalized()).thenReturn(true);
+            when(textures.snapshotConfiguredModels()).thenReturn(models);
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(plugin))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(plugin, doctor);
+            service.register();
+            assertTrue(service.registerNetworksDrawerMaintenance(plugin, grant -> fail("Duplicate dispatch")));
+            assertTrue(service.resume(completed::set).accepted());
+            var pass = captured.get();
+            var session = spy(pass.drawers);
+            pass.drawers = session;
+            boolean lostDuringRetirement = outcome == Outcome.UNREGISTER_AFTER_DELETE
+                    || outcome == Outcome.SHUTDOWN_AFTER_DELETE
+                    || outcome == Outcome.FOREIGN_MARKER_AFTER_DELETE;
+            if (lostDuringRetirement) {
+                doAnswer(call -> {
+                            call.callRealMethod();
+                            assertFalse(Files.exists(marker));
+                            if (outcome == Outcome.SHUTDOWN_AFTER_DELETE) {
+                                service.shutdown();
+                            } else {
+                                service.unregisterNetworksDrawerMaintenance(plugin);
+                            }
+                            if (outcome == Outcome.FOREIGN_MARKER_AFTER_DELETE) {
+                                Files.writeString(marker, "another-owner");
+                            }
+                            return null;
+                        })
+                        .when(session)
+                        .retire();
+            }
+            session.arm();
+            var now = new AtomicLong();
+            var grant = new NetworksDrawerGrant(Files.readString(marker), () -> true, now::get);
+            session.grant = grant;
+            now.set(TimeUnit.SECONDS.toNanos(70));
+            assertTrue(grant.reportProgress(1));
+            var result =
+                    new ResourcePackDoctorService.SweepResult(pass.loaded, new ItemDoctorReport(true), 0, 0, 0, false);
+            var await = ResourcePackDoctorService.class.getDeclaredMethod(
+                    "awaitDrawers",
+                    ResourcePackPassProgress.class,
+                    ResourcePackDoctorService.SweepResult.class,
+                    Consumer.class);
+            await.setAccessible(true);
+            await.invoke(service, pass, result, (Consumer<ResourcePackDoctorService.SweepResult>) completed::set);
+            assertEquals(1, queue.size());
+            if (outcome == Outcome.MARKER_CHANGED) Files.writeString(marker, "another-owner");
+            queue.remove().run(); // Journal check on the worker.
+            switch (outcome) {
+                case EXPIRED -> now.set(TimeUnit.MINUTES.toNanos(2));
+                case REGISTRY_UNAVAILABLE ->
+                    when(registry.isInitialRegistrationFinalized()).thenReturn(false);
+                case OWNER_LOST -> service.unregisterNetworksDrawerMaintenance(plugin);
+                case POLICY_CHANGED -> when(textures.snapshotConfiguredModels()).thenReturn(Map.of("CUSTOM", 701));
+                default -> {}
+            }
+            queue.remove().run(); // Primary thread validation or completion of a failed journal check.
+            if (outcome == Outcome.VERIFIED || outcome == Outcome.CHANGED_AFTER_COMPLETION || lostDuringRetirement) {
+                now.set(TimeUnit.SECONDS.toNanos(141));
+                assertTrue(grant.complete());
+                assertTrue(Files.exists(marker));
+                if (outcome == Outcome.CHANGED_AFTER_COMPLETION) {
+                    when(textures.snapshotConfiguredModels()).thenReturn(Map.of("CUSTOM", 702));
+                }
+            }
+            for (int i = 0; i < 8 && !queue.isEmpty(); i++) queue.remove().run();
+            assertTrue(queue.isEmpty());
+            assertSame(result, completed.get());
+            assertEquals(outcome == Outcome.VERIFIED ? 0 : 1, result.persisted().getFailures());
+            assertEquals(outcome != Outcome.VERIFIED, Files.exists(marker));
+            assertFalse(grant.getAsBoolean());
+            assertEquals(outcome == Outcome.VERIFIED, grant.isRetirementAcknowledged());
+            if (lostDuringRetirement) {
+                var restarted = new ResourcePackDoctorService(plugin, doctor);
+                restarted.register();
+                assertTrue(restarted.isNetworksMaintenancePending(plugin));
+                if (outcome == Outcome.FOREIGN_MARKER_AFTER_DELETE) {
+                    assertEquals("another-owner", Files.readString(marker));
+                    assertThrows(java.io.IOException.class, session::requireRecovery);
+                } else {
+                    assertEquals(grant.authorization(), Files.readString(marker));
+                    session.requireRecovery();
+                }
+            }
+        }
+    }
+}

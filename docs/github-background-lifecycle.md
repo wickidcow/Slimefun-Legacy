@@ -24,6 +24,12 @@ commits. HTTP requests and waits for UUID/skin futures execute outside that gate
 result is discarded. Interrupted requests preserve the interrupt flag and do not publish cached fallback data or
 schedule a retry.
 
+The GitHub connector also registers each HTTP response future with the owning service before waiting.
+On shutdown the service cancels its pending requests outside the publication lock. This releases waiting
+Bukkit workers so that a slow release check does not hold up world saving. If shutdown wins the registration
+race, the connector cancels the new request before waiting. A completed request is removed in a finally block.
+Cancelling a request does not authorize fallback publication after shutdown or stop another plugin's requests.
+
 The service tracks its own scheduled handles. Shutdown cancels those handles; completed one-shot work and retired entity
 tasks remove their entries. Registration handles completion or retirement before the native scheduler returns a handle,
 and cancels a handle returned after a reentrant stop. A scheduler rejection is ignored only when a fresh lifecycle check

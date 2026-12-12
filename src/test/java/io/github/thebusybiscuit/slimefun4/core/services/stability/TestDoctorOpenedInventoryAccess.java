@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -280,6 +281,107 @@ class TestDoctorOpenedInventoryAccess {
         assertFalse(DoctorOpenedInventoryAccess.isPlayerAvailable(player, scheduler));
         verify(player, never()).isValid();
         verify(player, never()).isOnline();
+    }
+
+    @Test
+    void maintenanceCannotBypassOpenOrSharedViewerGuardsOrReclaimAClosedVisit() {
+        var backpack = mock(PlayerBackpack.class);
+        when(backpack.getInventory()).thenReturn(opened);
+        var report = new ItemDoctorReport(true);
+        for (var viewers : List.of(List.of(player), List.of(player, mock(Player.class)))) {
+            when(opened.getViewers()).thenReturn(List.of());
+            var guard = DoctorOpenedInventoryAccess.maintenanceGuard(backpack, opened, () -> true, report);
+            assertTrue(guard.getAsBoolean());
+            when(opened.getViewers()).thenReturn(new java.util.ArrayList<>(viewers));
+            assertFalse(guard.getAsBoolean());
+            when(opened.getViewers()).thenReturn(List.of());
+            assertFalse(guard.getAsBoolean());
+        }
+        var current = DoctorOpenedInventoryAccess.maintenanceGuard(backpack, opened, () -> true, report);
+        assertTrue(current.getAsBoolean());
+        when(backpack.getInventory()).thenReturn(mock(Inventory.class));
+        assertFalse(current.getAsBoolean());
+        assertEquals(3, report.getItemModelUnresolvedOwnerDeferrals());
+    }
+
+    @Test
+    void numericViewsRejectAdvertisedOwnersAndRequireRealBackingOnBothSchedulers() {
+        when(player.isOnline()).thenReturn(true);
+        when(player.isValid()).thenReturn(true);
+        when(player.getInventory()).thenReturn(mock(org.bukkit.inventory.PlayerInventory.class));
+        Inventory other = mock(Inventory.class);
+        for (boolean folia : List.of(false, true)) {
+            when(scheduler.isFolia()).thenReturn(folia);
+            when(opened.getLocation()).thenReturn(location);
+            when(opened.getHolder(false)).thenReturn(null);
+            assertFalse(capture().canRepairNumeric(player, scheduler, () -> controller));
+            when(opened.getLocation()).thenReturn(null);
+            when(opened.getHolder(false)).thenReturn(player);
+            when(player.getEnderChest()).thenReturn(other);
+            assertFalse(capture().canRepairNumeric(player, scheduler, () -> controller));
+            when(player.getEnderChest()).thenReturn(opened);
+            assertTrue(capture().canRepairNumeric(player, scheduler, () -> controller));
+        }
+        verify(opened, never()).getItem(anyInt());
+    }
+
+    @Test
+    void numericBackpackRequiresExactBackingSingleViewerAndOnlineOwner() {
+        var backpack = mock(PlayerBackpack.class);
+        var other = mock(Player.class);
+        var wrong = mock(Inventory.class);
+        when(opened.getHolder(false)).thenReturn(backpack);
+        when(player.isValid()).thenReturn(true);
+        var target = capture();
+        for (boolean folia : List.of(false, true)) {
+            when(scheduler.isFolia()).thenReturn(folia);
+            when(player.isOnline()).thenReturn(true);
+            when(backpack.getInventory()).thenReturn(opened);
+            when(opened.getViewers()).thenReturn(List.of(player));
+            assertTrue(target.canRepairNumeric(player, scheduler, () -> controller));
+            when(opened.getViewers()).thenReturn(List.of(player, other));
+            assertFalse(target.canRepairNumeric(player, scheduler, () -> controller));
+            when(opened.getViewers()).thenReturn(List.of(other));
+            assertFalse(target.canRepairNumeric(player, scheduler, () -> controller));
+            when(opened.getViewers()).thenReturn(List.of(player));
+            when(backpack.getInventory()).thenReturn(wrong);
+            assertFalse(target.canRepairNumeric(player, scheduler, () -> controller));
+            when(backpack.getInventory()).thenReturn(opened);
+            when(player.isOnline()).thenReturn(false);
+            assertFalse(target.canRepairNumeric(player, scheduler, () -> controller));
+        }
+        verify(opened, never()).getItem(anyInt());
+    }
+
+    @Test
+    void numericVisitCannotResumeAfterClosingViewOrLosingRegionEvenIfSameBackingReturns() {
+        chest();
+        when(player.isOnline()).thenReturn(true);
+        when(player.isValid()).thenReturn(true);
+        var target = capture();
+        var report = new ItemDoctorReport(true);
+        var active = new java.util.concurrent.atomic.AtomicBoolean(true);
+        for (String reason : List.of("close", "region", "off", "replace", "foreign")) {
+            var guard = target.numericGuard(player, scheduler, () -> controller, active::get, report);
+            assertTrue(guard.getAsBoolean());
+            if (reason.equals("close")) when(view.getTopInventory()).thenReturn(null);
+            if (reason.equals("region"))
+                when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(false);
+            if (reason.equals("foreign"))
+                when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(false);
+            if (reason.equals("off")) active.set(false);
+            if (reason.equals("replace")) when(block.getState(false)).thenReturn(null);
+            assertFalse(guard.getAsBoolean(), reason);
+            when(view.getTopInventory()).thenReturn(opened);
+            when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(true);
+            when(scheduler.isOwnedByCurrentRegion(player)).thenReturn(true);
+            active.set(true);
+            chest();
+            clearInvocations(opened, player, scheduler, block);
+            assertFalse(guard.getAsBoolean(), reason);
+            verifyNoInteractions(opened, player, scheduler, block);
+        }
+        assertEquals(5L, report.getItemModelUnresolvedOwnerDeferrals());
     }
 
     private Chest chest() {

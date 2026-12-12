@@ -14,7 +14,9 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -50,6 +52,139 @@ def commit_fixture(path: Path) -> tuple[str, str]:
                     "commit", "--quiet", "--allow-empty", "-m", "Synthetic unit fixture"],
                    check=True, capture_output=True)
     return probe.git(path, "rev-parse", "HEAD"), probe.git(path, "rev-parse", "HEAD^{tree}")
+
+
+class CardRunnerFixtureTest(unittest.TestCase):
+    """Exercise the actual official runner bytes and the separately pinned donor."""
+
+    def setUp(self):
+        self.original = (probe.ROOT / "scripts/ie2-probe-tests/mob-card-runner-official.py.txt").read_bytes()
+
+    def module(self):
+        namespace = {"__name__": "reviewed_card_runner_fixture"}
+        exec(compile(probe.card_runner_fixture(self.original), "<reviewed-card-runner>", "exec"), namespace)
+        return namespace
+
+    def test_output_is_the_exact_published_addon_donor(self):
+        fixed = probe.card_runner_fixture(self.original)
+        self.assertEqual("ca0ab59f8f45b992807b5bdd7364216c0d9098f51a145ab0c07a46836e766c03", sha(fixed))
+        self.assertEqual(6736, len(fixed))
+        self.assertEqual("14d45f3c77f6f9583d60eed1a83490ca42d1ca7e5490f68b9dc6ff6557aa3140",
+                         sha(self.original))
+        self.assertEqual("bb72091164591079308d133faf42febc2bd42995", probe.CARD_RUNNER_FIXED_COMMIT)
+
+    def test_unknown_original_and_unknown_output_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "runner blob differs"):
+            probe.card_runner_fixture(self.original + b"\n")
+        with patch.object(probe, "CARD_RUNNER_FIXED_BLOB", "0" * 40):
+            with self.assertRaisesRegex(ValueError, "pinned addon-owned donor"):
+                probe.card_runner_fixture(self.original)
+
+    def test_ambiguous_or_missing_replacement_layout_is_rejected(self):
+        for raw in (b"unexpected source", self.original + b"\ndef main() -> int:\n"):
+            blob = hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\x00" + raw).hexdigest()
+            with self.subTest(source=raw[:20]), patch.object(probe, "CARD_RUNNER_ORIGINAL_BLOB", blob):
+                with self.assertRaisesRegex(ValueError, "runner layout differs"):
+                    probe.card_runner_fixture(raw)
+
+    def test_exact_runner_declares_valid_flat_layers(self):
+        module = self.module()
+        settings = json.loads(module["FLAT_WORLD_SETTINGS"])
+        self.assertEqual("minecraft:plains", settings["biome"])
+        self.assertEqual([{"block": "minecraft:bedrock", "height": 1},
+                          {"block": "minecraft:dirt", "height": 2},
+                          {"block": "minecraft:grass_block", "height": 1}], settings["layers"])
+        self.assertIs(settings["features"], False)
+        self.assertIs(settings["lakes"], False)
+        self.assertEqual([], settings["structure_overrides"])
+        self.assertNotIn("\n", module["FLAT_WORLD_SETTINGS"])
+
+    def test_actual_donor_log_guard_rejects_codec_error_before_or_after_success(self):
+        check = self.module()["verify_flat_world_log"]
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / "console.log"
+            for output in ("No key layers in MapLike[{}]\nPASS\n",
+                           "PASS\nStopping server\nNo key layers in MapLike[{}]\n"):
+                log.write_text(output, encoding="utf-8")
+                with self.subTest(output=output), self.assertRaisesRegex(RuntimeError, "Flat-world settings"):
+                    check(log)
+            log.write_text("Done\nPASS\nStopping server\n", encoding="utf-8")
+            check(log)
+
+    def test_actual_donor_log_guard_requires_nonempty_completed_evidence(self):
+        check = self.module()["verify_flat_world_log"]
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / "console.log"
+            with self.assertRaisesRegex(RuntimeError, "Missing or empty"):
+                check(log)
+            log.touch()
+            with self.assertRaisesRegex(RuntimeError, "Missing or empty"):
+                check(log)
+
+    def run_staged(self, temporary, *, alter_after_run=False):
+        root = Path(temporary)
+        source = root / "official-source"
+        work = root / "runtime"
+        originals = {}
+        for relative in probe.SOURCE_FILES:
+            path = source / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            raw = self.original if relative == probe.CARD_RUNNER_PATH else b"unchanged synthetic source\n"
+            path.write_bytes(raw)
+            originals[path] = raw
+        addon = root / "official.jar"
+        addon.write_bytes(b"Synthetic official binary for staging controls")
+        inputs = SimpleNamespace(source=source, work=work, addon=addon,
+                                 row={"source_commit": probe.HISTORICAL_CARD_COMMIT},
+                                 core_commit="1" * 40,
+                                 hashes={path: sha(raw) for path, raw in originals.items()})
+        command = [sys.executable, str(source / probe.SOURCE_FILES[0])]
+
+        def invoke(actual, *, check):
+            self.assertTrue(check)
+            staged = Path(actual[1]).parents[3]
+            for relative in probe.SOURCE_FILES:
+                payload = (staged / relative).read_bytes()
+                if relative == probe.CARD_RUNNER_PATH:
+                    self.assertEqual(probe.card_runner_fixture(self.original), payload)
+                elif relative == probe.HISTORICAL_CARD_PATH:
+                    self.assertEqual(b"reviewed synthetic historical Java correction\n", payload)
+                else:
+                    self.assertEqual(originals[source / relative], payload)
+            work.mkdir()
+            if alter_after_run:
+                (staged / probe.CARD_RUNNER_PATH).write_text("unexpected post-launch mutation")
+            return subprocess.CompletedProcess(actual, 0)
+
+        with patch.object(probe, "HISTORICAL_CARD_JAR_SHA", sha(addon.read_bytes())), patch.object(
+                probe, "historical_card_fixture", return_value=b"reviewed synthetic historical Java correction\n"), \
+                patch.object(probe.subprocess, "run", side_effect=invoke) as launched, \
+                patch.object(probe, "recheck") as recheck:
+            try:
+                probe.run_native_harness(inputs, command)
+            finally:
+                launched.assert_called_once()
+                recheck.assert_called_once_with(inputs)
+                self.assertTrue(all(path.read_bytes() == raw for path, raw in originals.items()))
+        return json.loads((work / "historical-card-fixture-overlay.json").read_text())
+
+    def test_staging_changes_exactly_two_files_and_records_separate_donor_provenance(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = self.run_staged(temporary)
+        self.assertEqual({probe.HISTORICAL_CARD_PATH, probe.CARD_RUNNER_PATH},
+                         {name for name, row in receipt["sources"].items()
+                          if row["original_sha256"] != row["executed_sha256"]})
+        self.assertEqual(probe.HISTORICAL_CARD_COMMIT, receipt["official_source_commit"])
+        self.assertEqual({"path": probe.CARD_RUNNER_PATH,
+                          "official_blob": probe.CARD_RUNNER_ORIGINAL_BLOB,
+                          "executed_source_commit": probe.CARD_RUNNER_FIXED_COMMIT,
+                          "executed_blob": probe.CARD_RUNNER_FIXED_BLOB}, receipt["card_runner"])
+
+    def test_staged_mutation_cannot_publish_a_provenance_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(ValueError, "changed during execution"):
+                self.run_staged(temporary, alter_after_run=True)
+            self.assertFalse((Path(temporary) / "runtime/historical-card-fixture-overlay.json").exists())
 
 
 class DoctorIe2GeoProbeTest(unittest.TestCase):
@@ -205,6 +340,42 @@ class DoctorIe2GeoProbeTest(unittest.TestCase):
         with self.assertRaisesRegex((ValueError, OSError), message):
             self.execute()
         self.assertEqual([], self.native_calls)
+        self.assert_no_accepted_report()
+
+    def test_historical_fixture_overlay_is_exact_and_preserves_original(self):
+        original = (
+            '    private ItemStack stale(String id, Material material, boolean generic) {\n'
+            '        ItemStack item = template(id).withType(material);\n'
+            '        ItemMeta meta = item.getItemMeta();\n'
+            '        if (generic) preserveIdentity(meta);\n'
+            '        item.setItemMeta(meta);\n'
+            '        return item;\n'
+            '    }\n'
+            '    private static void set(\n'
+        ).encode()
+        blob = hashlib.sha1(b"blob " + str(len(original)).encode("ascii") + b"\x00" + original).hexdigest()
+        with patch.object(probe, "HISTORICAL_CARD_BLOB", blob):
+            corrected = probe.historical_card_fixture(original)
+            self.assertIn(b"meta.setCustomModelDataComponent(null);", corrected)
+            self.assertIn(b"Historical fixture must not inherit", corrected)
+            self.assertIn(b"if (generic) preserveIdentity(meta);", corrected)
+            self.assertNotIn(b"setCustomModelDataComponent", original)
+            with self.assertRaisesRegex(ValueError, "blob differs"):
+                probe.historical_card_fixture(original + b"\n")
+        wrong = b"wrong shape"
+        wrong_blob = hashlib.sha1(b"blob " + str(len(wrong)).encode("ascii") + b"\x00" + wrong).hexdigest()
+        with patch.object(probe, "HISTORICAL_CARD_BLOB", wrong_blob):
+            with self.assertRaisesRegex(ValueError, "layout differs"):
+                probe.historical_card_fixture(wrong)
+
+    def test_historical_overlay_rejects_wrong_binary_before_launch(self):
+        inputs = probe.prepare(self.args, self.repository)
+        command = [sys.executable, str(self.source / probe.SOURCE_FILES[0])]
+        with patch.object(probe, "HISTORICAL_CARD_COMMIT", inputs.row["source_commit"]), patch.object(
+                probe.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "exact published IE2 binary"):
+                probe.run_native_harness(inputs, command)
+        launch.assert_not_called()
         self.assert_no_accepted_report()
 
     def test_success_executes_original_harness_and_actual_coverage_cli(self):

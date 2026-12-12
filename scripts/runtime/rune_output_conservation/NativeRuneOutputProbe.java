@@ -20,6 +20,7 @@ import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -105,8 +106,17 @@ public final class NativeRuneOutputProbe extends JavaPlugin implements Listener 
         started = true;
         World world = Bukkit.getWorld(WORLD);
         Runnable run = () -> {
+            Map<String, Object> ticket = new LinkedHashMap<>();
+            Chunk chunk = null;
+            boolean acquired = false;
+            boolean released = false;
             try {
-                world.getChunkAt(0, 0).addPluginChunkTicket(this);
+                chunk = world.getChunkAt(0, 0);
+                ticket.put("world", chunk.getWorld().getName());
+                ticket.put("x", chunk.getX());
+                ticket.put("z", chunk.getZ());
+                acquired = chunk.addPluginChunkTicket(this);
+                require(acquired, "Rune probe chunk ticket was not acquired");
                 for (String ritual : List.of("enchantment", "soulbound")) {
                     for (String mode : List.of("cancelled", "accepted_one", "accepted_many", "remove_listener")) {
                         trial(ritual, mode, new Location(world, 8.5, 80, 8.5));
@@ -117,7 +127,21 @@ public final class NativeRuneOutputProbe extends JavaPlugin implements Listener 
                 getLogger().log(java.util.logging.Level.SEVERE, "RUNE_OUTPUT_PROBE unexpected failure", failure);
             } finally {
                 current = null;
-                writeResult();
+                // Release on the owning callback, including on trial failure. Keep both failures
+                // if cleanup also fails. The runner still inspects both logs after shutdown.
+                if (acquired) {
+                    try {
+                        released = chunk.removePluginChunkTicket(this);
+                        require(released, "Rune probe chunk ticket was not released");
+                    } catch (Throwable failure) {
+                        failures.add("Chunk ticket release: " + failure);
+                        getLogger()
+                                .log(java.util.logging.Level.SEVERE, "RUNE_OUTPUT_PROBE ticket release failed", failure);
+                    }
+                }
+                ticket.put("acquired", acquired);
+                ticket.put("released_before_result", released);
+                writeResult(ticket);
             }
         };
         if (Slimefun.getSchedulerService().isFolia()) {
@@ -273,7 +297,7 @@ public final class NativeRuneOutputProbe extends JavaPlugin implements Listener 
         return bytes;
     }
 
-    private void writeResult() {
+    private void writeResult(Map<String, Object> ticket) {
         Map<String, Object> result = new LinkedHashMap<>();
         String status = failures.isEmpty() && cases.size() == 8 ? "PASS" : "FAIL";
         result.put("schema", 1);
@@ -286,6 +310,7 @@ public final class NativeRuneOutputProbe extends JavaPlugin implements Listener 
         result.put("server_version", Bukkit.getVersion());
         result.put("folia", Slimefun.getSchedulerService().isFolia());
         result.put("scope", "native_shared_rune_output_transaction");
+        result.put("chunk_ticket", ticket);
         result.put("cases", cases);
         result.put("captures", captures);
         result.put("failures", failures);

@@ -156,17 +156,21 @@ stability:
     # Repairs only visible names and lore. Slimefun IDs, PDC/NBT, enchantments,
     # attributes, custom model data, inventory contents, and functional state are preserved.
     enabled: true
-    repair-player-on-join: true
-    repair-opened-inventories: true
-    repair-chunks-on-load: true
-    # Pickup recovery repairs every safely recoverable presentation field immediately.
+    # Leave the four event options off for a new world. Manual Doctor commands remain available.
+    # On an upgraded server, enable only the events needed to recover older names and lore.
+    # Numeric texture migration requires its own resource-pack refresh confirmation.
+    repair-player-on-join: false
+    repair-opened-inventories: false
+    repair-chunks-on-load: false
+    # If enabled, pickup recovery repairs every safely recoverable presentation field immediately.
     # If addon lore contains unknown state, the English name is still repaired independently.
-    repair-picked-up-items: true
+    repair-picked-up-items: false
     # If an addon has been removed, Doctor can still replace a Chinese display name with
     # an English name derived from the stored Slimefun ID. Lore is never guessed or removed.
     repair-orphaned-item-names: true
     # Number of top-level inventories or dropped items processed per server tick
-    # during /slimefun doctor scan or repair confirm.
+    # during /slimefun doctor scan or repair confirm. Numeric texture scans and repairs
+    # dispatch up to four targets per tick, including outstanding work in that limit.
     inventories-per-tick: 12
     # Optional continuous READ-ONLY identity observations, independent of the repair options above.
     # Samples online players' 36 ordinary storage slots on their owning entity scheduler.

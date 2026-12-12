@@ -35,8 +35,23 @@ public abstract class ADataContainer {
      */
     @ParametersAreNonnullByDefault
     public ADataContainer(String key, ADataContainer other) {
+        this(key, other, false);
+    }
+
+    /**
+     * Constructs a container with either the historical shared cache or an independent copy.
+     *
+     * <p>Callers requesting a copy must hold the source container's mutation monitor while copying and through any
+     * accompanying ownership transfer. This constructor does not acquire another container or persistence lock.
+     *
+     * @param key the new container key
+     * @param other the source container
+     * @param copyData whether to copy the cache instead of sharing it
+     */
+    @ParametersAreNonnullByDefault
+    protected ADataContainer(String key, ADataContainer other, boolean copyData) {
         this.key = key;
-        this.data = other.data;
+        this.data = copyData ? new ConcurrentHashMap<>(other.data) : other.data;
         this.isDataLoaded = other.isDataLoaded;
     }
 

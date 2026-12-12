@@ -11,6 +11,9 @@ on:
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/install_maven_3_10.sh'
+      - 'scripts/prime_maven_install_plugin.py'
+      - 'scripts/test_prime_maven_install_plugin.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_retired_addon_exclusion.py'
       - 'scripts/paper_candidate_versions.py'
@@ -26,6 +29,9 @@ on:
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/install_maven_3_10.sh'
+      - 'scripts/prime_maven_install_plugin.py'
+      - 'scripts/test_prime_maven_install_plugin.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_retired_addon_exclusion.py'
       - 'scripts/paper_candidate_versions.py'
@@ -52,6 +58,7 @@ jobs:
       - name: Verify Maven and Gradle normalization
         run: |
           python3 scripts/test_compile_addon_paper_26_3.py
+          python3 -m unittest scripts.test_prime_maven_install_plugin -v
           python3 scripts/test_paper_candidate_versions.py
           python3 scripts/test_retired_addon_exclusion.py
 
@@ -165,7 +172,7 @@ jobs:
           set -euo pipefail
           echo "Building Slimefun Legacy against $PROBE_LABEL API $PAPER_API_VERSION"
           chmod +x gradlew
-          ./gradlew clean shadowJar -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log build-retry-logs/core.log -- ./gradlew clean shadowJar -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon
       - name: Verify candidate JAR
         run: |
           set -euo pipefail
@@ -181,6 +188,27 @@ jobs:
             !build/libs/*-sources.jar
             !build/libs/*-javadoc.jar
           if-no-files-found: error
+
+      - name: Install checksum-pinned Maven for dependency bootstrap
+        run: bash scripts/install_maven_3_10.sh
+      - name: Prime exact Maven install, resources and compiler dependency closure
+        run: python3 scripts/prime_maven_install_plugin.py prepare "$RUNNER_TEMP/paper-candidate-maven-seed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paper-candidate-maven-seed
+          path: |
+            ${{ runner.temp }}/paper-candidate-maven-seed/repository/
+            ${{ runner.temp }}/paper-candidate-maven-seed/manifest.json
+          if-no-files-found: error
+      - name: Retain dependency bootstrap and build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paper-candidate-dependency-logs
+          path: |
+            build-retry-logs/*.log
+            ${{ runner.temp }}/paper-candidate-maven-seed/*.log
+          if-no-files-found: warn
 
   prepare-addon-matrix:
     name: Prepare maintained SF_ compile matrix
@@ -297,6 +325,12 @@ jobs:
         with:
           name: paper-candidate-slimefun-core
           path: build/core
+      - uses: actions/download-artifact@v8
+        with:
+          name: paper-candidate-maven-seed
+          path: ${{ runner.temp }}/paper-candidate-maven-seed
+      - name: Verify and restore exact same-run Maven dependency seed
+        run: python3 preflight-tools/scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/paper-candidate-maven-seed" "$HOME/.m2/repository"
       - name: Clone maintained addon
         env:
           ADDON_REPOSITORY: ${{ matrix.repository }}
