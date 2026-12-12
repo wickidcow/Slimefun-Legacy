@@ -39,11 +39,18 @@ def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 
     explosive = read(root, "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/tools/ExplosiveTool.java")
-    event_boundary = "if (!event.isCancelled()) {"
-    custom_remove = "CustomBlock.remove(block.getLocation());"
-    custom_loot = "drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());"
+    event_boundary = "if (event.isCancelled()) {\n            return;\n        }"
+    custom_remove = "CustomBlock.remove(block.getLocation())"
+    custom_loot = "CustomBlock.byAlreadyPlaced(block).getLoot()"
 
     require(explosive, "ExplosiveToolBreakBlocksEvent event = new ExplosiveToolBreakBlocksEvent", "explosive-tool cancellable event")
+    require_after(explosive, event_boundary, "callEvent(event);", "post-dispatch cancellation guard")
+    require_after(explosive, "collectRemovedCustomBlockDrops(", event_boundary, "custom loot staging")
+    require(explosive, "static void collectRemovedCustomBlockDrops(", "custom loot staging helper")
+    helper = explosive.split("static void collectRemovedCustomBlockDrops(", 1)[1].split("\n    }", 1)[0]
+    require(helper, "new ArrayList<>(loot)", "detached custom loot")
+    forbid_before(helper, "remove.run();", "new ArrayList<>(loot)", "custom block removal")
+    require_after(helper, "drops.addAll(staged);", "remove.run();", "custom loot publication")
     forbid_before(explosive, custom_remove, event_boundary, "ItemsAdder custom-block removal")
     forbid_before(explosive, custom_loot, event_boundary, "ItemsAdder custom-block loot mutation")
     require_after(explosive, custom_remove, event_boundary, "ItemsAdder custom-block removal")

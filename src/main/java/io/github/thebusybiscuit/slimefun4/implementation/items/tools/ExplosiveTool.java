@@ -126,8 +126,10 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
             }
 
             if (Slimefun.getIntegrations().isCustomBlock(block)) {
-                drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());
-                CustomBlock.remove(block.getLocation());
+                collectRemovedCustomBlockDrops(
+                        drops,
+                        CustomBlock.byAlreadyPlaced(block).getLoot(),
+                        () -> CustomBlock.remove(block.getLocation()));
             }
 
             breakBlock(e, p, item, block, drops);
@@ -248,6 +250,13 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
         return Slimefun.getDatabaseManager()
                 .getBlockDataController()
                 .isInventoryMutationBlocked(block.getLocation());
+    }
+
+    @ParametersAreNonnullByDefault
+    static void collectRemovedCustomBlockDrops(List<ItemStack> drops, Collection<ItemStack> loot, Runnable remove) {
+        List<ItemStack> staged = new ArrayList<>(loot);
+        remove.run();
+        drops.addAll(staged);
     }
 
     @ParametersAreNonnullByDefault

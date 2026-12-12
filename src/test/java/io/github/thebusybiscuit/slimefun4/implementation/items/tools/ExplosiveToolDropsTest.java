@@ -132,6 +132,36 @@ class ExplosiveToolDropsTest {
     }
 
     @Test
+    void customBlockRemovalFailureDoesNotPublishLoot() {
+        ItemStack previous = mock(ItemStack.class);
+        ItemStack custom = mock(ItemStack.class);
+        List<ItemStack> drops = new ArrayList<>(List.of(previous));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> ExplosiveTool.collectRemovedCustomBlockDrops(drops, List.of(custom), () -> {
+                    throw new IllegalStateException("Custom block removal failed");
+                }));
+
+        assertEquals(List.of(previous), drops);
+    }
+
+    @Test
+    void customBlockLootIsCapturedBeforeRemovalAndPublishedAfterwards() {
+        ItemStack previous = mock(ItemStack.class);
+        ItemStack custom = mock(ItemStack.class);
+        List<ItemStack> drops = new ArrayList<>(List.of(previous));
+        List<ItemStack> loot = new ArrayList<>(List.of(custom));
+
+        ExplosiveTool.collectRemovedCustomBlockDrops(drops, loot, () -> {
+            assertEquals(List.of(previous), drops);
+            loot.clear();
+        });
+
+        assertEquals(List.of(previous, custom), drops);
+    }
+
+    @Test
     void failedCommitDoesNotPublishTentativeDrops() {
         BlockBreakEvent event = mock(BlockBreakEvent.class);
         ItemStack previous = mock(ItemStack.class);
