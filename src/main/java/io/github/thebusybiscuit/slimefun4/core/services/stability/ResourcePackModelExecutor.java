@@ -473,7 +473,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     report,
                     identity + ":" + slot);
         }
-        return changed;
+        // A persisted menu save snapshots more than the filter slots. A retired filter
+        // cannot authorize that snapshot even after an earlier verified replacement.
+        return changed && visit.getAsBoolean();
     }
 
     @Override

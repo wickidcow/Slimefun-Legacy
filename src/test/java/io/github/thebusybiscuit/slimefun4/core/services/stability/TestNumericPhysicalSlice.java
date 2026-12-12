@@ -9,9 +9,11 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -35,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
@@ -578,6 +581,33 @@ class TestNumericPhysicalSlice {
         assertFalse(numericExecutor(true).inspectInventory(backing, report, identity));
         verify(backing, never()).getItem(anyInt());
         assertEquals(0, report.getInventories());
+        assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 20, 21, 28, 29, 30, 37, 38, 39})
+    void earlierFilterRepairCannotAuthorizeSavingARetiredCargoMenu(int retirementSlot) {
+        var virtual = mock(Inventory.class);
+        when(virtual.getSize()).thenReturn(54);
+        var identity = bindStoredInventory(virtual, false, true);
+        var data = blocks.getBlockDataFromCache(new Location(Bukkit.getWorld("slice"), 8, 60, 8));
+        var menu = data.getBlockMenu();
+        var locked = new AtomicBoolean();
+        // Even a transient loss of ownership retires this visit.
+        when(menu.locked()).thenAnswer(call -> locked.getAndSet(false));
+        when(virtual.getItem(anyInt())).thenAnswer(call -> {
+            locked.set(call.<Integer>getArgument(0) == retirementSlot);
+            return null;
+        });
+        var executor = spy(numericExecutor(true));
+        // The first slot already completed. Exercise the real owner checks on all later slots.
+        doReturn(true).when(executor).inspectOwnedNumericStack(any(), any(), any(), any(), eq(identity + ":19"));
+
+        boolean save = executor.inspectInventory(virtual, report, identity);
+        assertEquals(retirementSlot < 0, save);
+        verify(virtual).getItem(20);
+        verify(virtual, times(retirementSlot < 0 || retirementSlot == 39 ? 1 : 0)).getItem(39);
+        assertEquals(retirementSlot < 0 ? 0 : 1, report.getItemModelUnresolvedOwnerDeferrals());
         assertEquals(0, report.getFailures());
     }
 
