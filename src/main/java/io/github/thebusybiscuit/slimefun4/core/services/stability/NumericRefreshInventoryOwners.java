@@ -16,12 +16,13 @@ import javax.annotation.Nullable;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Location;
 import org.bukkit.block.Container;
+import org.bukkit.block.DoubleChest;
 import org.bukkit.entity.Entity;
 import org.bukkit.inventory.DoubleChestInventory;
 import org.bukkit.inventory.Inventory;
 
 /**
- * Fail-closed owner policy for the explicit numeric refresh only. Private
+ * Owner policy for numeric refresh and protected physical item-model operations. Private
  * templates, physical buffers and caches must be migrated together by their
  * actual addon owner. A registered ID is not itself a complete storage proof.
  */
@@ -81,15 +82,19 @@ final class NumericRefreshInventoryOwners {
      */
     static @Nullable CargoFilterOwner findCargoFilterOwner(Inventory inventory, String identity) {
         try {
-            var holder = inventory.getHolder();
+            // A real container must pass the physical stock policy. Even a registered cargo
+            // menu cannot turn its backing chest into nine virtual filter slots.
+            if (inventory instanceof DoubleChestInventory || identity.startsWith(UNIVERSAL)) return null;
+            if (identity.startsWith(BLOCK) && inventory.getLocation() != null) return null;
+            var holder = inventory.getHolder(false);
+            if (holder instanceof Container || holder instanceof DoubleChest) return null;
             Location location;
             if (holder instanceof BlockMenu menu) {
                 location = menu.getLocation();
-                if (identity.startsWith(UNIVERSAL)
-                        || (identity.startsWith(BLOCK)
-                                && (location == null || !identity.equals(BLOCK + LocationUtils.getLocKey(location)))))
+                if (identity.startsWith(BLOCK)
+                        && (location == null || !identity.equals(BLOCK + LocationUtils.getLocKey(location))))
                     return null;
-            } else if (identity.startsWith(BLOCK)) {
+            } else if (holder == null && identity.startsWith(BLOCK)) {
                 location = LocationUtils.toLocation(identity.substring(BLOCK.length()));
             } else {
                 return null;
@@ -126,7 +131,14 @@ final class NumericRefreshInventoryOwners {
 
     static boolean allowsInventory(Inventory inventory, String identity, ItemDoctorReport report) {
         try {
-            var holder = inventory.getHolder();
+            if (inventory instanceof DoubleChestInventory) return report(Decision.UNRESOLVED, report);
+            boolean stored = identity.startsWith(BLOCK) || identity.startsWith(UNIVERSAL);
+            // A BlockMenu can adopt a caller-supplied inventory. Its database identity proves
+            // neither ownership of the backing tile nor permission to change shop stock.
+            // Check the live region before obtaining a tile holder, including on every reread.
+            Location backing = stored ? inventory.getLocation() : null;
+            if (backing != null && !ownsLoadedLocation(backing)) return report(Decision.UNRESOLVED, report);
+            var holder = stored ? inventory.getHolder(false) : inventory.getHolder();
             // Authoritative menu holders are checked even when inventory-open or
             // chunk callbacks do not carry an explicit database identity.
             if (holder instanceof BlockMenu menu) {
@@ -148,6 +160,9 @@ final class NumericRefreshInventoryOwners {
             }
             // A stored menu may adopt an externally supplied Bukkit inventory
             // rather than being that inventory's holder. Do not bypass its owner.
+            if (stored
+                    && (backing != null || holder instanceof Container || holder instanceof DoubleChest)
+                    && !allowsPhysicalSlice(inventory, backing, report)) return false;
             if (identity.startsWith(BLOCK)) {
                 return checkBlock(
                         inventory, LocationUtils.toLocation(identity.substring(BLOCK.length())), true, report);
