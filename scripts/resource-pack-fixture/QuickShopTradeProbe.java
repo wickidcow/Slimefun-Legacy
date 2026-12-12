@@ -37,6 +37,7 @@ final class QuickShopTradeProbe {
     private final ItemStack sale;
     private final ItemStack[] stock;
     private final boolean shopBuys;
+    private final Class<?> meowApi;
     private final long price;
 
     private QuickShopTradeProbe(ResourcePackDoctorProbe plugin, Player player, ClassLoader loader,
@@ -70,10 +71,19 @@ final class QuickShopTradeProbe {
         var instance = service.getMethod("getInstance").invoke(null);
         var economies = service.getMethod("getEconomyManager").invoke(instance);
         economy = api("economy.EconomyManager").getMethod("provider").invoke(economies);
+        boolean ci = "26.4".equals(Bukkit.getMinecraftVersion());
+        String provider = ci ? "MeowEco" : "banco";
         require(economy != null && (boolean) economyApi.getMethod("valid").invoke(economy)
                         && "BuiltIn-VaultUnlocked".equals(economyApi.getMethod("name").invoke(economy))
-                        && "banco".equals(economyApi.getMethod("providerName").invoke(economy)),
-                "Expected Hikari's active Banco provider through VaultUnlocked");
+                        && provider.equals(economyApi.getMethod("providerName").invoke(economy)),
+                "Expected Hikari's active " + provider + " provider through VaultUnlocked");
+        if (ci) {
+            var meow = Bukkit.getPluginManager().getPlugin("MeowEco");
+            require(meow != null && meow.isEnabled(), "Missing MeowEco plugin");
+            meowApi = Class.forName("com.xiaoyiluck.meoweco.api.MeowEcoAPI", true, meow.getClass().getClassLoader());
+        } else {
+            meowApi = null;
+        }
     }
 
     private Class<?> implementation(String name) throws Exception {
@@ -97,8 +107,17 @@ final class QuickShopTradeProbe {
     }
 
     private long balance(Object user) throws Exception {
-        return cents((BigDecimal) economyApi.getMethod("balance", userApi, String.class, String.class)
+        long amount = cents((BigDecimal) economyApi.getMethod("balance", userApi, String.class, String.class)
                 .invoke(economy, user, location.getWorld().getName(), null));
+        if (meowApi != null) {
+            // Read both accounts directly through MeowEco as well as Hikari's VaultUnlocked bridge.
+            var ledger = meowApi.getMethod("get").invoke(null);
+            require(ledger != null, "Missing MeowEco public economy service");
+            double coins = (double) meowApi.getMethod("getBalance", UUID.class, String.class)
+                    .invoke(ledger, uuid(user), "coins");
+            require(cents(BigDecimal.valueOf(coins)) == amount, "MeowEco and Hikari balances disagree");
+        }
+        return amount;
     }
 
     private void accounts(boolean seed) throws Exception {
@@ -109,9 +128,9 @@ final class QuickShopTradeProbe {
                         && (boolean) exists.invoke(bridge, player.getUniqueId()), "Missing VaultUnlocked player account");
         if (seed && !(boolean) exists.invoke(bridge, OWNER)) {
             require((boolean) vault.getMethod("createAccount", UUID.class, String.class)
-                    .invoke(bridge, OWNER, "DoctorSynthetic"), "Could not create offline Banco owner");
+                    .invoke(bridge, OWNER, "DoctorSynthetic"), "Could not create offline shop owner");
         }
-        require((boolean) exists.invoke(bridge, OWNER), "Missing offline Banco owner");
+        require((boolean) exists.invoke(bridge, OWNER), "Missing offline shop owner");
     }
 
     /** Seed once before forking. Both forks start with identical native player slots and account balances. */
@@ -125,11 +144,12 @@ final class QuickShopTradeProbe {
         // The disposable bot may have received a first-join guide.
         var inventory = player.getInventory();
         inventory.setContents(probe.playerStock(false));
-        if (probe.shopBuys) {
+        if (probe.shopBuys || probe.meowApi != null) {
             require((boolean) probe.economyApi.getMethod("deposit", probe.userApi, String.class,
                             String.class, BigDecimal.class)
-                    .invoke(probe.economy, probe.owner, probe.location.getWorld().getName(), null,
-                            BigDecimal.valueOf(probe.price * 36, 2)), "Could not fund the offline shop");
+                    .invoke(probe.economy, probe.shopBuys ? probe.owner : probe.customer,
+                            probe.location.getWorld().getName(), null,
+                            BigDecimal.valueOf(probe.price * 36, 2)), "Could not fund the buying account");
         } else {
             // Banco counts physical emerald blocks as nine units each. Fund 36 items (981 units).
             inventory.setItem(30, new ItemStack(Material.EMERALD_BLOCK, 64));
@@ -187,7 +207,7 @@ final class QuickShopTradeProbe {
         var matches = shopApi.getMethod("matches", ItemStack.class);
         for (int i = 0; i < actual.length; i++) {
             var stack = actual[i];
-            if (bot && expected[i] == null && stack != null
+            if (bot && meowApi == null && expected[i] == null && stack != null
                     && (stack.getType() == Material.EMERALD || stack.getType() == Material.EMERALD_BLOCK)) {
                 require(i < 36 && !stack.hasItemMeta(), "Unexpected Banco tender");
                 wallet += stack.getAmount() * (stack.getType() == Material.EMERALD ? 100L : 900L);
@@ -218,7 +238,8 @@ final class QuickShopTradeProbe {
         long playerMoney = balance(customer), ownerMoney = balance(owner);
         long payment = settled ? price * QUANTITY : 0;
         long funding = price * 36;
-        require(playerMoney == bot.wallet() && playerMoney == (shopBuys ? payment : funding - payment)
+        require((meowApi == null ? playerMoney == bot.wallet() : bot.wallet() == 0)
+                        && playerMoney == (shopBuys ? payment : funding - payment)
                         && ownerMoney == (shopBuys ? funding - payment : payment),
                 "Unexpected player or offline owner balance");
         // With the tax account disabled, the measured sink is the loss from both seeded balances.

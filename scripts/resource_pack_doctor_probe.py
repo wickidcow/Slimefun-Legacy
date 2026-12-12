@@ -248,11 +248,50 @@ QUICKSHOP_ECONOMY = {
     "banco.jar": "d4cbef102f5bb04f3bbfa4f7c339bf9220fad008f36e57c54bd06fce4eee12d2",
 }
 
-
+QUICKSHOP_26_4_ECONOMY = {
+    "VaultUnlocked.jar": QUICKSHOP_ECONOMY["VaultUnlocked.jar"],
+    "MeowEco.jar": "f7609aeb705d4a1477a8979e9c19991679f59a32e6ebbf95da89190011c5929b",
+}
+HIKARI_RELEASE = "ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d"
+HIKARI_26_4_CI = "388f5a78ddd561943584b14e9e19c1537050311c373f974d8a6437f2907332bc"
+PAPER_26_4_CI = "0836f9303b8a4e5b251c6029965f81447105d6123247a9e53ed9c212a47a6bea"
 COMMERCE_SERVER = "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364"
 
 
-def configure_quickshop_commerce(plugins: Path) -> None:
+def require_quickshop_ci_inputs(root: Path) -> None:
+    """Verify the active branch, including a cold-copied commerce baseline, before each boot."""
+    pins = {"server.jar": PAPER_26_4_CI, "plugins/QuickShop-Hikari.jar": HIKARI_26_4_CI}
+    pins.update({"plugins/" + name: pin for name, pin in QUICKSHOP_26_4_ECONOMY.items()})
+    for name, expected in pins.items():
+        source = root / name
+        if source.is_symlink() or not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+            raise RuntimeError("Pinned Hikari 26.4 input changed before boot: " + name)
+
+
+def require_quickshop_provider(log: Path, *, ci_26_4: bool) -> None:
+    output = log.read_text(encoding="utf-8")
+    expected = {"Using economy system": "MeowEco" if ci_26_4 else "banco",
+                "Selected economy bridge": "BuiltIn-VaultUnlocked"}
+    for key, value in expected.items():
+        prefix = "[QuickShop-Hikari] " + key + ": "
+        if prefix + value not in output:
+            raise RuntimeError("Missing pinned Hikari economy initialization")
+        if ci_26_4 and [line.partition(prefix)[2] for line in output.splitlines() if prefix in line] != [value]:
+            raise RuntimeError("Ambiguous Hikari 26.4 economy initialization: " + key)
+
+
+def configure_quickshop_commerce(plugins: Path, *, ci_26_4: bool = False) -> None:
+    if ci_26_4:
+        with zipfile.ZipFile(plugins / "MeowEco.jar") as jar:
+            config = jar.read("config.yml").decode("utf-8").replace("\r\n", "\n")
+        lines = config.splitlines(keepends=True)
+        default = "    initial-balance: 100.0\n"
+        if lines.count(default) != 1:
+            raise RuntimeError("Unexpected MeowEco starting balance")
+        folder = plugins / "MeowEco"
+        folder.mkdir()
+        lines[lines.index(default)] = "    initial-balance: 0.0\n"
+        (folder / "config.yml").write_text("".join(lines), encoding="utf-8")
     with zipfile.ZipFile(plugins / "QuickShop-Hikari.jar") as jar:
         config = jar.read("config.yml").decode("utf-8").replace("\r\n", "\n")
     for original, replacement in (("  account: tax", '  account: ""'), ("    rate: 0.05", "    rate: 0.0"),
@@ -298,23 +337,24 @@ def verify_commerce_counts(receipts: dict, side: str) -> None:
     check_case(case, player_buys=side == "SELLING")
 
 
-def install_quickshop_economy(source: Path, plugins: Path) -> dict:
+def install_quickshop_economy(source: Path, plugins: Path, *, ci_26_4: bool = False) -> dict:
     """Load only the pinned economy dependencies for this disposable stock test."""
+    pins = QUICKSHOP_26_4_ECONOMY if ci_26_4 else QUICKSHOP_ECONOMY
     if not source.is_dir() or source.is_symlink():
         raise RuntimeError("Missing QuickShop economy input directory")
-    for name, expected in QUICKSHOP_ECONOMY.items():
+    for name, expected in pins.items():
         jar = source / name
         target = plugins / name
         if (not jar.is_file() or jar.is_symlink() or target.exists() or target.is_symlink()
                 or hashlib.sha256(jar.read_bytes()).hexdigest() != expected):
             raise RuntimeError("Missing, stale or unverified QuickShop dependency " + name)
-    for name, expected in QUICKSHOP_ECONOMY.items():
+    for name, expected in pins.items():
         dest = plugins / name
         with dest.open("xb") as dst, (source / name).open("rb") as origin:
             shutil.copyfileobj(origin, dst)
         if hashlib.sha256(dest.read_bytes()).hexdigest() != expected:
             raise RuntimeError("QuickShop dependency changed during installation")
-    return dict(QUICKSHOP_ECONOMY)
+    return dict(pins)
 
 
 def require_quickshop_numeric(proof: Path, captured: dict, *, side: str = "SELLING") -> None:
@@ -543,6 +583,8 @@ def main() -> None:
                         help="Four fresh JVMs for one synthetic Hikari sale and stock round trip")
     parser.add_argument("--quickshop-commerce-only", action="store_true",
                         help="Compare connected Hikari trades on original and migrated copies of one shop")
+    parser.add_argument("--quickshop-26-4-ci", action="store_true",
+                        help="Use only Paper 26.4-64, upstream Hikari 164ae744, VaultUnlocked and MeowEco")
     parser.add_argument("--quickshop-side", choices=tuple(SHOP_TYPES),
                         help="Listing to create in the isolated numeric or paired Hikari fixture (default SELLING)")
     parser.add_argument("--quickshop-economy-dir", type=Path,
@@ -552,6 +594,8 @@ def main() -> None:
     shop_mode = modes == 1
     if modes > 1:
         parser.error("Choose only one isolated Hikari shop fixture")
+    if args.quickshop_26_4_ci and not shop_mode:
+        parser.error("--quickshop-26-4-ci requires a numeric, paired or commerce Hikari fixture")
     if args.quickshop_side and not shop_mode:
         parser.error("--quickshop-side requires a numeric or paired Hikari fixture")
     side = args.quickshop_side or "SELLING"
@@ -561,10 +605,18 @@ def main() -> None:
                       or args.protocol_module or args.verify_paxel_player
                       or args.fresh_model_defaults_only or args.numeric_refresh_only):
         parser.error("Choose one QuickShop fixture with --quickshop-jar and its own disposable Paper runtime")
+    expected_hikari = HIKARI_26_4_CI if args.quickshop_26_4_ci else HIKARI_RELEASE
     if shop_mode and (args.quickshop_jar.is_symlink() or not args.quickshop_jar.is_file()
-            or hashlib.sha256(args.quickshop_jar.read_bytes()).hexdigest()
-            != "ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d"):
+            or hashlib.sha256(args.quickshop_jar.read_bytes()).hexdigest() != expected_hikari):
+        if args.quickshop_26_4_ci:
+            parser.error("Paper 26.4 requires the pinned QuickShop-Hikari 164ae744 CI artifact")
         parser.error("Numeric and paired tests require the approved QuickShop-Hikari 6.3.0.4 JAR")
+    profile = {}
+    if args.quickshop_26_4_ci:
+        source = args.server_template / "server.jar" if args.server_template else args.server_jar
+        if source.is_symlink() or not source.is_file() or hashlib.sha256(source.read_bytes()).hexdigest() != PAPER_26_4_CI:
+            parser.error("Hikari 26.4 CI requires the pinned Paper 26.4-64 build")
+        profile = {"quickshop_ci_commit": "164ae744ce692387f49d97057bdec1fdd253e611"}
     numeric_mode = args.numeric_refresh_only or args.quickshop_numeric_only
     if args.fresh_model_defaults_only and (args.numeric_refresh_only or args.expect_folia
                                             or args.protocol_module or args.verify_paxel_player
@@ -589,7 +641,7 @@ def main() -> None:
         root = work / "candidate"
         root.mkdir()
         source = args.server_template / "server.jar" if args.server_template else args.server_jar
-        if hashlib.sha256(source.read_bytes()).hexdigest() != COMMERCE_SERVER:
+        if not args.quickshop_26_4_ci and hashlib.sha256(source.read_bytes()).hexdigest() != COMMERCE_SERVER:
             parser.error("Connected Hikari commerce requires the pinned Paper 26.3-273 build")
     repo = Path(__file__).resolve().parent.parent
     if args.server_template:
@@ -623,14 +675,15 @@ def main() -> None:
     if args.quickshop_jar:
         shutil.copy2(args.quickshop_jar.resolve(), root / "plugins/QuickShop-Hikari.jar")
     if shop_mode:
-        economy_hashes = install_quickshop_economy(args.quickshop_economy_dir, root / "plugins")
+        economy_hashes = install_quickshop_economy(
+            args.quickshop_economy_dir, root / "plugins", ci_26_4=args.quickshop_26_4_ci)
         proof.mkdir()
         (proof / "disposable-shop-side.txt").write_text(side + "\n", encoding="utf-8")
     if args.quickshop_transaction_only or args.quickshop_commerce_only:
         (proof / "disposable-pair.enabled").write_text("single-synthetic-shop-v1\n", encoding="utf-8")
     if args.quickshop_commerce_only:
         (proof / "disposable-trade.enabled").write_text("loopback-commerce-v1\n", encoding="utf-8")
-        configure_quickshop_commerce(root / "plugins")
+        configure_quickshop_commerce(root / "plugins", ci_26_4=args.quickshop_26_4_ci)
     port = 0
     if args.protocol_module or args.quickshop_commerce_only:
         with socket.socket() as reservation:
@@ -672,6 +725,8 @@ def main() -> None:
         wait_for_native_probe(predicate, process, log, timeout)
 
     def boot(number):
+        if args.quickshop_26_4_ci:
+            require_quickshop_ci_inputs(root)
         path = root / f"console-{number}.log"
         log = path.open("w", encoding="utf-8")
         process = subprocess.Popen([str(runtime_java), "-Xms256M", "-Xmx768M",
@@ -821,7 +876,8 @@ def main() -> None:
                     path = root / f"client-{number}.log"
                     with path.open("x", encoding="utf-8") as client_log:
                         client = subprocess.Popen([sys.executable, "-u", str(repo / "scripts/quickshop_client.py"),
-                                                   str(port)], stdin=subprocess.PIPE, stdout=client_log,
+                                                   str(port), "--protocol", "778" if args.quickshop_26_4_ci else "777"],
+                                                  stdin=subprocess.PIPE, stdout=client_log,
                                                   stderr=subprocess.STDOUT, text=True)
                         clients.append(client)
                         wait_for_player_probe(lambda: "CONNECTED" in path.read_text().splitlines()
@@ -834,10 +890,7 @@ def main() -> None:
                             raise RuntimeError("Connected Hikari test client exited unexpectedly")
                     wait(lambda: "SFLShopBot left the game" in Path(log.name).read_text(), process, Path(log.name))
                 stop(process, log)
-                complete = Path(log.name).read_text(encoding="utf-8")
-                for marker in ("Using economy system: banco", "Selected economy bridge: BuiltIn-VaultUnlocked"):
-                    if "[QuickShop-Hikari] " + marker not in complete:
-                        raise RuntimeError("Missing pinned Hikari economy initialization")
+                require_quickshop_provider(Path(log.name), ci_26_4=args.quickshop_26_4_ci)
                 require_quickshop_pair(proof, captured, side=side, through=next(reversed(captured)))
                 if trade:
                     reference = captured["reopen" if branch == "candidate" and trade != "seed" else "prepare"]
@@ -855,7 +908,7 @@ def main() -> None:
                     "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                     "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                     "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
-                    "economy_inputs": economy_hashes,
+                    **profile, "economy_inputs": economy_hashes,
                 }
                 (work / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
                 print("PASS connected Hikari commerce and restart: " + side, flush=True)
@@ -869,7 +922,7 @@ def main() -> None:
                 "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                 "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                 "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
-                "economy_inputs": economy_hashes, "phases": captured,
+                **profile, "economy_inputs": economy_hashes, "phases": captured,
             }
             (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
             result = "PASS: paired restarts and reversible 24-item Hikari inventory transfers verified."
@@ -924,6 +977,8 @@ def main() -> None:
                         require_quickshop_sql(proof)
                         captured[phase] = read_quickshop_snapshot(proof, phase, numeric=True, side=side)
                     stop(process, log)
+                    if args.quickshop_26_4_ci:
+                        require_quickshop_provider(Path(log.name), ci_26_4=True)
                 require_quickshop_numeric(proof, captured, side=side)
                 evidence = {
                     "result": "PASS", "mode": "quickshop-numeric-deferral", "boots": len(SHOP_NUMERIC_BOOTS),
@@ -932,7 +987,7 @@ def main() -> None:
                     "core_sha256": hashlib.sha256(core.read_bytes()).hexdigest(),
                     "server_sha256": hashlib.sha256((root / "server.jar").read_bytes()).hexdigest(),
                     "quickshop_sha256": hashlib.sha256((root / "plugins/QuickShop-Hikari.jar").read_bytes()).hexdigest(),
-                    "economy_inputs": economy_hashes, "phases": captured,
+                    **profile, "economy_inputs": economy_hashes, "phases": captured,
                 }
                 (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
                 result = "PASS: managed Hikari stock deferred, unowned control refreshed once across three boots."
