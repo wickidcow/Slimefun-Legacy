@@ -4,16 +4,29 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import zipfile
 
+if __package__:
+    from .verify_v84_ie2_targets import unique_json
+else:
+    from verify_v84_ie2_targets import unique_json
+
 TARGET = "4.1.84"
+ALIASES = "item-model-refresh-aliases.properties"
+HEADS = {
+    "IE_ADVANCED_GEO_MINER": (2305114, 2302006),
+    "IE_ADVANCED_NETHER_STAR_REACTOR": (2305117, 2302008),
+    "IE_INFINITY_CAPACITOR": (2305107, 2302046),
+    "IE_VOID_CAPACITOR": (2305106, 2302198),
+}
 REQUIREMENTS = {"head_rendering", "ie2_models", "missing_datacards",
                 "four_missing_heads", "client_rendering"}
 BASELINE = "794f4d325ad09f2a6984e2cb3830edeba4994022e582992e4d1de1014aaa79b7"
-LAYERS = ("", "sfl_26_1_plus/")
+LAYERS = ("", "sfl_26_1_plus/", "sfl_26_2_plus/")
 ID = re.compile(r"[A-Z0-9_]+")
 RESOURCE = re.compile(r"[a-z0-9_.-]+:[a-z0-9_./-]+")
 
@@ -51,6 +64,10 @@ def qualified_requirements(lock):
     for key in ("approved_pack_sha256", "approved_model_map_sha256"):
         require(re.fullmatch(r"[0-9a-f]{64}", str(lock.get(key))) is not None,
                 "Missing approved exact digest: " + key)
+    return roster(lock)
+
+
+def roster(lock):
     original = lock["initial_ie2_mappings"]
     require(len(original) == 106 and set(original.values()) == set(range(2302000, 2302211, 2)),
             "Initial IE2 mapping roster changed without a new reviewed contract")
@@ -61,13 +78,18 @@ def qualified_requirements(lock):
             and all(ID.fullmatch(k) and k.startswith("IE_MOB_DATA_CARD_") for k in cards),
             "Missing modern mob datacard roster")
     heads = lock["missing_head_ids"]
-    require(len(heads) == 4 and len(set(heads)) == 4 and all(ID.fullmatch(k) for k in heads),
-            "Identify all four missing heads explicitly")
+    require(len(heads) == 4 and set(heads) == HEADS.keys(), "Identify all four missing heads explicitly")
     machines = lock["four_machine_head_ids"]
-    require(set(machines) == {"IE_ADVANCED_GEO_MINER", "IE_ADVANCED_NETHER_STAR_REACTOR",
-                              "IE_INFINITY_CAPACITOR", "IE_VOID_CAPACITOR"},
-            "Missing machine-head correction")
+    require(len(machines) == 4 and set(machines) == set(heads)
+            and all(original.get(k) == v[1] for k, v in HEADS.items()), "Missing machine-head correction")
     return original, cards, heads
+
+
+def effective_path(names, layer, path):
+    for prefix in reversed(LAYERS[:LAYERS.index(layer) + 1]):
+        if prefix + path in names:
+            return prefix + path
+    raise ValueError("Missing pack resource: " + path)
 
 
 def resolve_resource(names, layer, resource):
@@ -75,10 +97,7 @@ def resolve_resource(names, layer, resource):
             "Invalid expected model resource: " + resource)
     namespace, name = resource.split(":", 1)
     path = f"assets/{namespace}/models/{name}.json"
-    if layer + path in names:
-        return layer + path
-    require(path in names, "Missing referenced model: " + resource)
-    return path
+    return effective_path(names, layer, path)
 
 
 def model_routes(node, model_data):
@@ -109,20 +128,74 @@ def model_refs(node):
                 yield from model_refs(value)
 
 
+def verify_heads(archive, names, rows, aliases):
+    """Check the four historical gaps, their exact replacements and the next-value resets."""
+    effective = {}
+    for layer in LAYERS:
+        for path in names:
+            if path.startswith(layer + "assets/"):
+                effective[path[len(layer):]] = path
+        selector = unique_json(archive.read(effective["assets/minecraft/items/player_head.json"]))["model"]
+        fallback = selector.get("fallback", {})
+        require(selector.get("type", "").removeprefix("minecraft:") == "range_dispatch"
+                and selector.get("property", "").removeprefix("minecraft:") == "custom_model_data"
+                and selector.get("index", 0) == 0 and selector.get("scale", 1) == 1
+                and fallback.get("base") == "minecraft:item/template_skull"
+                and fallback.get("type") == "minecraft:special"
+                and fallback.get("model") == {"type": "minecraft:player_head"}, "Invalid player-head selector")
+        entries = {}
+        for entry in selector["entries"]:
+            entries.setdefault(entry["threshold"], []).append(entry["model"])
+        for name, (old, current) in HEADS.items():
+            declaration = f"{name}={old},{current}"
+            require([line for line in aliases if line.partition("=")[0].strip() == name] == [declaration],
+                    "Incorrect Doctor alias for " + name)
+            row = rows[name]
+            slug = "item/sf_expansion/" + name.removeprefix("IE_").lower()
+            target = "infinityexpansion2:" + slug
+            require(row["carrier"] == "player_head" and row["base_model"] == row["overlay_model"] == target,
+                    "Wrong machine-head binding for " + name)
+            require(entries.get(current) == [{"type": "minecraft:model", "model": target}]
+                    and entries.get(current + 1) == [fallback], "Wrong machine-head route or reset for " + name)
+            model = "assets/infinityexpansion2/models/" + slug + ".json"
+            texture = "assets/infinityexpansion2/textures/" + slug + ".png"
+            require(model in effective and texture in effective, "Missing machine artwork for " + name)
+            definition = unique_json(archive.read(effective[model]))
+            require(definition.get("parent") in ("item/generated", "minecraft:item/generated")
+                    and definition.get("textures", {}).get("layer0") == target
+                    and sha(archive.read(effective[texture])) == row.get("texture_sha256"),
+                    "Machine-head texture changed for " + name)
+            if name == "IE_VOID_CAPACITOR":
+                metadata = texture + ".mcmeta"
+                require(metadata in effective and unique_json(archive.read(effective[metadata])) ==
+                        {"animation": {"frametime": 3}}, "Missing Void Capacitor animation")
+
+
 def verify(root, lock, pin, jar, pack):
-    original, cards, heads = qualified_requirements(lock)
+    qualified_requirements(lock)
     require(pin.get("release_tag") != "v4.0.3" and pin.get("stability") == "stable"
             and pin.get("sha256") != BASELINE,
             "The prior v4.0.3 head-only pack cannot satisfy v84")
     raw = pack.read_bytes()
     require(len(raw) == pin["size"] and sha(raw) == pin["sha256"] == lock["approved_pack_sha256"],
             "Final staged pack differs from approved exact official pack")
+    verify_routes(root, lock, jar, io.BytesIO(raw))
+    print("v84 coordinated texture bundle verified: exact embedded map, official pack and required numeric routes")
+
+
+def verify_routes(root, lock, jar, pack):
+    """Static checks usable in staging. No source, rights or client approval is inferred."""
+    original, cards, heads = roster(lock)
     source = (root / "src/main/resources/item-models.yml").read_bytes()
+    aliases = (root / "src/main/resources" / ALIASES).read_bytes()
     with zipfile.ZipFile(jar) as archive:
         require(archive.namelist().count("item-models.yml") == 1,
                 "Missing or duplicate bundled item-models.yml")
         embedded = archive.read("item-models.yml")
-    require(embedded == source and sha(embedded) == lock["approved_model_map_sha256"],
+        require(archive.namelist().count(ALIASES) == 1 and archive.read(ALIASES) == aliases,
+                "Bundled Doctor aliases differ from reviewed source bytes")
+    require(embedded == source and (lock.get("approved_model_map_sha256") is None
+                                    or sha(embedded) == lock["approved_model_map_sha256"]),
             "Core-embedded item-models.yml differs from reviewed source bytes")
     mappings = read_models(embedded)
     for name, value in original.items():
@@ -148,20 +221,21 @@ def verify(root, lock, pin, jar, pack):
             carrier = row["carrier"]
             require(re.fullmatch(r"[a-z0-9_]+", carrier) is not None, "Invalid item carrier")
             require(row["model_data"] == mappings[name], "Pack/model map identity differs: " + name)
-            for layer, field in zip(LAYERS, ("base_model", "overlay_model")):
+            for layer in LAYERS:
+                field = "overlay_model" if layer else "base_model"
                 path = f"assets/minecraft/items/{carrier}.json"
-                chosen = layer + path if layer + path in names else path
-                require(chosen in names, "Missing carrier definition: " + chosen)
+                chosen = effective_path(names, layer, path)
                 if chosen not in parsed:
-                    parsed[chosen] = json.loads(archive.read(chosen))
+                    parsed[chosen] = unique_json(archive.read(chosen))
                 refs = set()
                 for route in model_routes(parsed[chosen], mappings[name]):
                     refs.update(model_refs(route))
                 expected = row[field]
                 require(expected in refs, "Missing exact CMD route: " + name + " " + chosen)
                 model = resolve_resource(names, layer, expected)
-                json.loads(archive.read(model))
-    print("v84 coordinated texture bundle verified: exact embedded map, official pack and required numeric routes")
+                unique_json(archive.read(model))
+        verify_heads(archive, names, indexed, aliases.decode("utf-8").splitlines())
+    return len(required)
 
 
 def main():
