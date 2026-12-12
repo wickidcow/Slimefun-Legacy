@@ -55,6 +55,10 @@ public final class ResourcePackDoctorService {
     private volatile NumericPackRefreshPlan activeNumericPlan;
     private volatile NetworksDrawerSession.Registration drawerOwner;
     private volatile boolean drawersPending;
+    private volatile boolean checkpointRead;
+    private static final String CHECKPOINT_UNAVAILABLE =
+            "Live upgrade repair OFF. Doctor could not read resource-pack-doctor.yml. "
+                    + "Keep the file and backups, check the startup log and restart after correcting the problem.";
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
         this.plugin = plugin;
@@ -64,12 +68,17 @@ public final class ResourcePackDoctorService {
     void register() {
         Bukkit.getPluginManager()
                 .registerEvents((Listener) new ResourcePackDoctorListener(this.plugin, this), (Plugin) this.plugin);
-        drawersPending = !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS);
-        Path state = this.stateFile();
-        if (!Files.exists(state, new LinkOption[0])) {
-            return;
-        }
+        checkpointRead = false;
         try {
+            drawersPending = drawerMarkerNotProvenAbsent(drawerMarker());
+            Path state = this.stateFile();
+            if (Files.notExists(state, LinkOption.NOFOLLOW_LINKS)) {
+                checkpointRead = true;
+                return;
+            }
+            if (!Files.isRegularFile(state, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Missing or unreadable regular Doctor checkpoint");
+            }
             YamlConfiguration yaml = new YamlConfiguration();
             yaml.load(state.toFile());
             if (yaml.getInt("schema") != 1) {
@@ -100,6 +109,8 @@ public final class ResourcePackDoctorService {
             Job pending = this.job;
             if (isNumeric(operation) && !checkpointReferencesCurrentMap(backup, operation)) {
                 incompatibleCheckpoint = backup;
+                // The checkpoint was readable. A new preview can supersede an obsolete model map.
+                checkpointRead = true;
                 this.plugin.getLogger().warning(checkpointAdvice(pending));
                 return;
             }
@@ -109,6 +120,7 @@ public final class ResourcePackDoctorService {
                 this.plugin.getLogger().info(
                         "Numeric upgrade is idle. Live repair is OFF. Use /sf doctor rp status to review.");
             }
+            checkpointRead = true;
         } catch (Exception | LinkageError failure) {
             this.plugin
                     .getLogger()
@@ -178,6 +190,9 @@ public final class ResourcePackDoctorService {
     }
 
     public synchronized BeginResult begin(String operation, Consumer<SweepResult> completion) {
+        if (!checkpointRead) {
+            return new BeginResult(false, CHECKPOINT_UNAVAILABLE, backupPath());
+        }
         if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
             return new BeginResult(false, "Unknown resource-pack operation.", null);
         }
@@ -191,7 +206,7 @@ public final class ResourcePackDoctorService {
                 && !this.job.operation().equals("sync") && !this.job.phase().equals("active")) {
             return new BeginResult(false, "Finish the pending pack setup before syncing inventories.", backupPath());
         }
-        if (drawersPending || !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS)) {
+        if (hasPendingDrawerRecovery()) {
             return new BeginResult(
                     false,
                     "Networks drawer recovery pending. Preserve the backup and resume the same pass.",
@@ -243,6 +258,9 @@ public final class ResourcePackDoctorService {
     }
 
     public synchronized BeginResult resume(Consumer<SweepResult> completion) {
+        if (!checkpointRead) {
+            return new BeginResult(false, CHECKPOINT_UNAVAILABLE, backupPath());
+        }
         if (this.job == null) {
             return new BeginResult(false, "No saved resource-pack operation exists.", null);
         }
@@ -259,7 +277,7 @@ public final class ResourcePackDoctorService {
             return new BeginResult(false, "Use /sf doctor rp off before resuming Networks maintenance.", backupPath());
         }
         try {
-            if (drawersPending || !Files.notExists(drawerMarker(), LinkOption.NOFOLLOW_LINKS)) {
+            if (hasPendingDrawerRecovery()) {
                 drawersPending = true;
                 var registration = drawerOwner;
                 String operation = this.job.operation();
@@ -381,7 +399,11 @@ public final class ResourcePackDoctorService {
     public synchronized boolean isLegacyModelChangeBlocked() {
         Job current = this.job;
         return blocksLegacyChange(
-                stopping || drawersPending || isSweepActive() || doctor.isServerRunActive(),
+                !checkpointRead
+                        || stopping
+                        || isSweepActive()
+                        || doctor.isServerRunActive()
+                        || hasPendingDrawerRecovery(),
                 isNumericStorageRefreshActive(),
                 current == null ? null : current.phase());
     }
@@ -393,9 +415,10 @@ public final class ResourcePackDoctorService {
 
     /** Menu hint only. Confirmation checks the current job again, including registration and fingerprint. */
     public synchronized boolean isLiveUpgradeReady() {
-        return hasLiveCheckpoint(this.job)
-                && !drawersPending
+        return checkpointRead
+                && hasLiveCheckpoint(this.job)
                 && !stopping
+                && !hasPendingDrawerRecovery()
                 && !isSweepActive()
                 && !doctor.isServerRunActive();
     }
@@ -408,6 +431,9 @@ public final class ResourcePackDoctorService {
 
     /** Explicit upgrade window. Its authorization is never written to disk. */
     public synchronized BeginResult enableLiveRefresh() {
+        if (!checkpointRead) {
+            return new BeginResult(false, CHECKPOINT_UNAVAILABLE, backupPath());
+        }
         Job current = this.job;
         if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
@@ -415,7 +441,7 @@ public final class ResourcePackDoctorService {
         if (requiresNewPreview(current)) {
             return new BeginResult(false, checkpointAdvice(current), backupPath());
         }
-        if (drawersPending) {
+        if (hasPendingDrawerRecovery()) {
             return new BeginResult(
                     false, "Resolve Networks drawer recovery before enabling live repair.", backupPath());
         }
@@ -1232,15 +1258,62 @@ public final class ResourcePackDoctorService {
         return plugin.getDataFolder().toPath().resolve("networks-drawers.pending");
     }
 
+    // Only operator and startup paths use this check. Never add filesystem probes to item or ticker hot paths.
+    private boolean hasPendingDrawerRecovery() {
+        return drawersPending || drawerMarkerNotProvenAbsent(drawerMarker());
+    }
+
+    static boolean drawerMarkerNotProvenAbsent(Path marker) {
+        try {
+            return !Files.notExists(marker, LinkOption.NOFOLLOW_LINKS);
+        } catch (SecurityException failure) {
+            return true;
+        }
+    }
+
     /** Startup hint only. Keep unresolved receipts sealed. This never authorizes a database operation. */
     public synchronized boolean isNetworksMaintenancePending(Plugin owner) {
         if (stopping || !NetworksDrawerSession.Registration.eligible(owner)) return false;
-        return drawersPending
+        return hasPendingDrawerRecovery()
                 || (job != null
                         && !requiresNewPreview(job)
                         && job.operation().equals("refresh")
                         && job.phase().equals("awaiting-restart")
                         && !job.backup().directory().equals(refreshRestartRequired));
+    }
+
+    /**
+     * Read-only startup observation for the optional Networks owner. Unlike the legacy boolean hint,
+     * unavailable authority or unreadable state cannot be mistaken for an absent checkpoint.
+     * NO_PENDING_CHECKPOINT is not a grant, an admission decision or proof of completed migration.
+     * The owner must still reconcile its own receipts, lifecycle and exclusive database lease.
+     */
+    public synchronized NetworksMaintenanceStatus getNetworksMaintenanceStatus(Plugin owner) {
+        try {
+            if (stopping || !NetworksDrawerSession.Registration.eligible(owner)) {
+                return NetworksMaintenanceStatus.UNAVAILABLE;
+            }
+            if (hasPendingDrawerRecovery()) {
+                return NetworksMaintenanceStatus.PENDING;
+            }
+            if (!checkpointRead || isSweepActive() || doctor.isServerRunActive()) {
+                return NetworksMaintenanceStatus.UNAVAILABLE;
+            }
+            var current = job;
+            if (current != null && isNumeric(current.operation())) {
+                if (requiresNewPreview(current)
+                        || current.phase().equals("prepared")
+                        || current.backup().directory().equals(refreshRestartRequired)) {
+                    return NetworksMaintenanceStatus.UNAVAILABLE;
+                }
+                if (current.operation().equals("refresh") && current.phase().equals("awaiting-restart")) {
+                    return NetworksMaintenanceStatus.PENDING;
+                }
+            }
+            return NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT;
+        } catch (RuntimeException | LinkageError failure) {
+            return NetworksMaintenanceStatus.UNAVAILABLE;
+        }
     }
 
     /** Register before starting a sweep. The callback must schedule rather than block on database work. */
@@ -1532,7 +1605,13 @@ public final class ResourcePackDoctorService {
         var lines = new ArrayList<String>();
         var pass = activePass.get();
         lines.addAll(pass == null ? lastPass : pass.running(System.nanoTime()));
-        if (drawersPending) lines.add("Networks drawer verification pending. Keep the current backup and receipts.");
+        if (!checkpointRead) {
+            lines.add(CHECKPOINT_UNAVAILABLE);
+            return List.copyOf(lines);
+        }
+        if (hasPendingDrawerRecovery()) {
+            lines.add("Networks drawer verification pending. Keep the current backup and receipts.");
+        }
         Job current = this.job;
         if (current == null) {
             lines.add("Live upgrade repair OFF. No saved resource-pack operation.");

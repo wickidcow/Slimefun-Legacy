@@ -3,8 +3,10 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
@@ -18,7 +20,9 @@ import static org.mockito.Mockito.when;
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunChunkData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunUniversalData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.event.SlimefunChunkDataLoadEvent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
@@ -28,9 +32,12 @@ import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunSched
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.cargo.CargoInputNode;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -51,6 +58,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 class TestNumericPhysicalSlice {
@@ -464,11 +472,66 @@ class TestNumericPhysicalSlice {
         assertFalse(numericExecutor(true).inspectInventory(inventory, report, identity));
         assertFalse(ResourcePackModelExecutor.inspectStandaloneInventory(
                 new ItemModelEnableExecutor(true), inventory, report, null, identity));
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {});
+        assertFalse(cleanup.inspectInventory(inventory, report, identity));
         verify(inventory, never()).getHolder();
         verify(inventory, never()).getHolder(false);
         verify(inventory, never()).getItem(anyInt());
-        assertEquals(2, report.getItemModelUnresolvedOwnerDeferrals());
+        assertEquals(3, report.getItemModelUnresolvedOwnerDeferrals());
         assertEquals(0, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void installAndUninstallCannotTreatMissingPhysicalHoldersAsVirtualMenus(boolean universal) {
+        var identity = bindStoredInventory(inventory, universal, false);
+        when(inventory.getHolder(false)).thenReturn(null);
+        when(inventory.getSize()).thenReturn(1);
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {});
+        assertFalse(cleanup.inspectInventory(inventory, report, identity));
+        verify(inventory, never()).getItem(anyInt());
+        assertEquals(1, report.getItemModelUnresolvedOwnerDeferrals());
+        assertEquals(0, report.getInventories());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void deferredCleanupDoesNotSnapshotProtectedOrForeignStock(boolean owned) {
+        bindStoredInventory(inventory, false, false);
+        var stored = new Location(Bukkit.getWorld("slice"), 8, 60, 8);
+        var data = blocks.getBlockDataFromCache(stored);
+        when(data.getLocation()).thenReturn(stored);
+        var loaded = mock(Chunk.class);
+        when(loaded.isLoaded()).thenReturn(true);
+        when(loaded.getBlock(0, 0, 0)).thenReturn(block);
+        when(block.getLocation()).thenReturn(stored);
+        var chunk = mock(SlimefunChunkData.class);
+        when(chunk.getChunk()).thenReturn(loaded);
+        when(chunk.getAllBlockData()).thenReturn(Set.of(data));
+        when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(owned);
+        when(markers.has(new NamespacedKey("quickshop", "chest_shop"))).thenReturn(true);
+        when(inventory.getSize()).thenReturn(1);
+        when(blocks.saveBlockInventoryAsync(data)).thenReturn(CompletableFuture.completedFuture(null));
+        var service = mock(ResourcePackDoctorService.class);
+        var cleanup = new ResourcePackModelExecutor(true, (key, before) -> {});
+        when(service.deferredExecutor()).thenReturn(cleanup);
+
+        var listener = new ResourcePackDoctorListener(mock(Slimefun.class), service);
+        listener.onSlimefunChunkLoad(new SlimefunChunkDataLoadEvent(chunk));
+        var task = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).runAtLater(any(Location.class), task.capture(), eq(2L));
+        task.getValue().run();
+
+        // Both save paths synchronously snapshot getMenuContents() before queueing persistence.
+        verify(blocks, never()).saveBlockInventoryAsync(data);
+        verify(blocks, never()).saveCurrentBlockInventoryAsync(data);
+        if (owned) {
+            verify(markers).has(new NamespacedKey("quickshop", "chest_shop"));
+        } else {
+            verify(inventory, never()).getHolder(false);
+        }
+        verify(inventory, never()).getHolder();
+        verify(inventory, never()).getItem(anyInt());
     }
 
     @ParameterizedTest
