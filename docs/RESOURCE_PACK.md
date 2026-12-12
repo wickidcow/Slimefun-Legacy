@@ -147,6 +147,12 @@ ADVENTURERS_PAXEL: 2201302
 
 The IDs remain distinct to avoid a Slimefun registration collision when FluffyMachines and Adventurer's Curios are both installed/enabled.
 
+The v84 pack also uses `2201302` for the 3×3, 5×5 and 9×9 Deepcore Paxels. The client selects the netherite artwork for all three tool forms. Startup preserves your saved numbers even if you only copied a few entries into your own file. Older versions could reset these three numbers when the previous migration marker was missing. Existing zeros stay off.
+
+With the official number, Doctor recognizes the core Adventurer’s Paxel in its diamond or netherite pickaxe, axe and shovel forms. Deepcore Paxels use only the three netherite forms. Doctor updates the model while keeping the tool in its current form. For a custom model number, a different tool form still counts as a conflict.
+
+If you installed an earlier v84 test build, check the three `ADVENTURERS_DEEPCORE_PAXEL_` entries. If you want the bundled artwork and they are zero, back up the file, stop the server, set just those three numbers to `2201302`, then restart and test a new item. Preview `/sf doctor rp sync scan` for older copies. Leave intentional overrides alone.
+
 ## AdvanceTexture
 
 The optional sender and model-mapping workflow were designed with the same server-owner use case addressed by the community AdvanceTexture project (`m1919810/AdvanceTexture`), but Slimefun Legacy does not bundle or require that plugin. The Legacy implementation uses its own existing custom-texture service and current Paper APIs so the feature can remain optional and dependency-free.

@@ -107,7 +107,10 @@ require("MAX_CONTAINER_DEPTH = 4" in enable_executor
 
 reject("migrateHostedPackModels" in textures,
        "item-model startup must never force-upgrade existing zero mappings to bundled hosted-pack values")
-startup_defaults = textures[textures.find("private void loadDefaultValues()"):textures.find("private void migrateAccidentalDeepcorePaxelMappings()")]
+start = textures.index("private void loadDefaultValues()")
+startup_defaults = textures[start:textures.index("public boolean wasHostedPackModelMigrationApplied()", start)]
+reject("migrateAccidentalDeepcorePaxelMappings" in textures or "DEEPCORE_PAXEL_VISUAL_SEPARATION" in textures,
+       "the bundled Deepcore model is valid on partial maps and startup must preserve existing migration metadata")
 require("if (!config.contains(key))" in startup_defaults
         and "seedBundledModels ? cfg.getInt(key) : 0" in startup_defaults,
         "only missing mappings on verified fresh installs may receive bundled model numbers")

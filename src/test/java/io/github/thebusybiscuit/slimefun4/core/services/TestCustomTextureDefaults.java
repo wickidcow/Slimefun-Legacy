@@ -3,6 +3,8 @@ package io.github.thebusybiscuit.slimefun4.core.services;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.bakedlibs.dough.config.Config;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -65,16 +67,112 @@ class TestCustomTextureDefaults {
 
         ItemStack item = new ModernMetaStack(identifiedItem());
         service.setTexture(item, "STEEL_INGOT");
-        assertEquals(List.of(2200080F), item.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(2200080F),
+                item.getItemMeta().getCustomModelDataComponent().getFloats());
         assertEquals(32, item.getAmount());
         assertEquals(
                 "STEEL_INGOT",
-                item.getItemMeta().getPersistentDataContainer()
+                item.getItemMeta()
+                        .getPersistentDataContainer()
                         .get(NamespacedKey.fromString("slimefun:slimefun_item"), PersistentDataType.STRING));
 
         CustomTextureService restarted = new CustomTextureService(new Config(config.getFile()));
         assertEquals(2200080, restarted.getModelData("STEEL_INGOT"));
         assertEquals(2200003, restarted.getModelData("_UI_BACK"));
+    }
+
+    private YamlConfiguration bundledModels() throws Exception {
+        try (var reader =
+                new InputStreamReader(getClass().getResourceAsStream("/item-models.yml"), StandardCharsets.UTF_8)) {
+            return YamlConfiguration.loadConfiguration(reader);
+        }
+    }
+
+    @Test
+    void allFreshModelNumbersSurviveFirstSaveAndRestart() throws Exception {
+        var bundled = bundledModels();
+        Config config = configuration();
+        var fresh = new CustomTextureService(config, true);
+        var restarted = new CustomTextureService(new Config(config.getFile()));
+        assertEquals(2201302, bundled.getInt("ADVENTURERS_DEEPCORE_PAXEL_3X3"));
+        for (String id : bundled.getKeys(false)) {
+            assertEquals(bundled.getInt(id), fresh.getModelData(id), id);
+            assertEquals(bundled.getInt(id), restarted.getModelData(id), id);
+        }
+    }
+
+    @Test
+    void completeReplacementMapPreservesDeepcoreAndOperatorOverrides() throws Exception {
+        var bundled = bundledModels();
+        bundled.set("ADVENTURERS_DEEPCORE_PAXEL_5X5", 0);
+        bundled.set("ADVENTURERS_DEEPCORE_PAXEL_9X9", 99123);
+        bundled.set("EXTERNAL_ADDON_ITEM", 87654);
+        var file = directory.resolve("item-models.yml").toFile();
+        bundled.save(file);
+        var config = new Config(file);
+        var service = new CustomTextureService(config);
+        assertEquals(2201302, service.getModelData("ADVENTURERS_DEEPCORE_PAXEL_3X3"));
+        assertEquals(0, service.getModelData("ADVENTURERS_DEEPCORE_PAXEL_5X5"));
+        assertEquals(99123, service.getModelData("ADVENTURERS_DEEPCORE_PAXEL_9X9"));
+        assertEquals(87654, service.getModelData("EXTERNAL_ADDON_ITEM"));
+        config.save();
+        assertEquals(
+                2201302, new CustomTextureService(new Config(file)).getModelData("ADVENTURERS_DEEPCORE_PAXEL_3X3"));
+    }
+
+    @Test
+    void partialMapKeepsEnabledDisabledAndCustomDeepcoreValues() {
+        Config config = configuration();
+        String three = "ADVENTURERS_DEEPCORE_PAXEL_3X3";
+        String five = "ADVENTURERS_DEEPCORE_PAXEL_5X5";
+        String nine = "ADVENTURERS_DEEPCORE_PAXEL_9X9";
+        config.setValue(three, 2201302);
+        config.setValue(five, 0);
+        config.setValue(nine, 99123);
+        var service = new CustomTextureService(config);
+        assertEquals(2201302, service.getModelData(three));
+        assertEquals(0, service.getModelData(five));
+        assertEquals(99123, service.getModelData(nine));
+        assertFalse(config.contains("_SLIMEFUN_LEGACY_MIGRATIONS"));
+        config.save();
+        assertEquals(2201302, new CustomTextureService(new Config(config.getFile())).getModelData(three));
+    }
+
+    @Test
+    void oneUnrelatedMissingMappingDoesNotInvalidateTheWholePack() throws Exception {
+        var bundled = bundledModels();
+        assertTrue(bundled.isInt("PIGLIN_ATTRACTOR"));
+        bundled.set("PIGLIN_ATTRACTOR", null);
+        var file = directory.resolve("item-models.yml").toFile();
+        bundled.save(file);
+        var config = new Config(file);
+        var service = new CustomTextureService(config);
+        config.save();
+        var restarted = new CustomTextureService(new Config(file));
+        assertEquals(0, restarted.getModelData("PIGLIN_ATTRACTOR"));
+        for (String id : bundled.getKeys(false)) {
+            assertEquals(bundled.getInt(id), service.getModelData(id), id);
+            assertEquals(bundled.getInt(id), restarted.getModelData(id), id);
+        }
+    }
+
+    @Test
+    void preserveExistingMigrationMarkersAndTheirTypes() {
+        String root = "_SLIMEFUN_LEGACY_MIGRATIONS";
+        String marker = root + ".DEEPCORE_PAXEL_VISUAL_SEPARATION";
+        for (Object value : List.of(true, false, "true", "external")) {
+            var config = configuration();
+            config.setValue(marker, value);
+            config.setValue(root + ".HOSTED_PACK_MODEL_MAP_2026_09", true);
+            var service = new CustomTextureService(config);
+            assertTrue(service.wasHostedPackModelMigrationApplied());
+            assertEquals(value, config.getConfiguration().get(marker));
+        }
+        var config = configuration();
+        config.setValue(root, "existing metadata");
+        new CustomTextureService(config);
+        assertEquals("existing metadata", config.getConfiguration().get(root));
     }
 
     @Test
@@ -162,7 +260,9 @@ class TestCustomTextureDefaults {
         meta.setCustomModelDataComponent(component);
         item.setItemMeta(meta);
         ItemStack before = item.clone();
-        assertEquals(List.of(9123F, 7F), before.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(9123F, 7F),
+                before.getItemMeta().getCustomModelDataComponent().getFloats());
         service.setTexture(item, "STEEL_INGOT");
         assertEquals(before, item);
         var preserved = item.getItemMeta().getCustomModelDataComponent();
