@@ -53,6 +53,22 @@ class ExplosiveToolDropsTest {
     }
 
     @Test
+    void inventoryBlockedDuringDropCollectionDoesNotPublish() {
+        BlockBreakEvent event = mock(BlockBreakEvent.class);
+        when(event.isCancelled()).thenReturn(false, true);
+        ItemStack previous = mock(ItemStack.class);
+        ItemStack extra = mock(ItemStack.class);
+        List<ItemStack> drops = new ArrayList<>(List.of(previous));
+
+        ExplosiveTool.collectAcceptedBlockDrops(event, drops, staged -> staged.add(extra), staged -> {
+            staged.add(extra);
+            event.setCancelled(true);
+        });
+
+        assertEquals(List.of(previous), drops);
+    }
+
+    @Test
     void failedCommitDoesNotPublishTentativeDrops() {
         BlockBreakEvent event = mock(BlockBreakEvent.class);
         ItemStack previous = mock(ItemStack.class);

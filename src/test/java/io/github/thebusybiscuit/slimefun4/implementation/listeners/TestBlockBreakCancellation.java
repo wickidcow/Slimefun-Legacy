@@ -21,7 +21,9 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.config.SlimefunDatabaseManager;
 import io.github.thebusybiscuit.slimefun4.core.handlers.BlockBreakHandler;
+import io.github.thebusybiscuit.slimefun4.core.handlers.ToolUseHandler;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.items.tools.ExplosivePickaxe;
 import io.github.thebusybiscuit.slimefun4.integrations.IntegrationsManager;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +31,7 @@ import java.util.function.Consumer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
@@ -124,6 +127,32 @@ class TestBlockBreakCancellation {
             verify(block, never()).getWorld();
             verifyNoInteractions(normal);
         }
+    }
+
+    @Test
+    void independentlyRemovedNeighborSurvivesCenterVeto() {
+        var neighborTool = mock(ExplosivePickaxe.class);
+        var world = mock(World.class);
+        var completed = mock(ItemStack.class);
+        when(completed.getType()).thenReturn(Material.STONE);
+        when(block.getLocation()).thenReturn(location);
+        when(block.getWorld()).thenReturn(world);
+        when(neighborTool.canUse(event.getPlayer(), true)).thenReturn(true);
+        when(neighborTool.callItemHandler(eq(ToolUseHandler.class), any())).thenAnswer(invocation -> {
+            Consumer<ToolUseHandler> dispatch = invocation.getArgument(1);
+            dispatch.accept((e, held, fortune, queued) -> queued.add(completed));
+            return true;
+        });
+        try (var items = mockStatic(SlimefunItem.class)) {
+            items.when(() -> SlimefunItem.getByItem(tool)).thenReturn(neighborTool);
+            BlockListener.callToolHandler(event, tool, 1, drops);
+        }
+        simulateHandler(() -> event.setCancelled(true));
+        assertFalse(attempt(data, data));
+        assertTrue(event.isCancelled());
+        verify(world).dropItemNaturally(location, completed);
+        verify(completed).setAmount(0);
+        verifyNoInteractions(extra, normal);
     }
 
     @Test

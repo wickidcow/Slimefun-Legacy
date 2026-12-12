@@ -117,7 +117,7 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
         if (!event.isCancelled()) {
             for (Block block : blocksToDestroy) {
                 // Event listeners may have changed the candidate list or storage state.
-                if (isInventoryMutationBlocked(block)) {
+                if (block.equals(b) || isInventoryMutationBlocked(block)) {
                     continue;
                 }
 
@@ -185,7 +185,9 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
         handler.accept(blockDrops);
         if (!event.isCancelled()) {
             accepted.accept(blockDrops);
-            drops.addAll(blockDrops);
+            if (!event.isCancelled()) {
+                drops.addAll(blockDrops);
+            }
         }
     }
 
@@ -211,6 +213,15 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                      * 此前将 blocks 进行排序，以确保头颅为最先处理的对象，检查头颅的 Y - 1 方块是否为叶子，
                      * 若为叶子则尝试获取该处的 SlimefunItem，若能获取得到则此处应为异域花园植物，将叶子处直接设置为 AIR 并移除该处 Slimefun 方块数据。
                      */
+                    var owner = StorageCacheUtils.getDataContainer(blockLocation);
+                    if (owner == null || owner.isPendingRemove()) {
+                        return;
+                    }
+                    if (!owner.isDataLoaded()) {
+                        StorageCacheUtils.requestLoad(owner);
+                        return;
+                    }
+
                     if (Bukkit.getPluginManager().isPluginEnabled("ExoticGarden")
                             && block.getType().equals(Material.PLAYER_HEAD)) {
                         Location leavesLocation = blockLocation.clone();
@@ -220,6 +231,9 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                         Material leaveBlockType = leaveBlock.getType();
 
                         if (Tag.LEAVES.isTagged(leaveBlockType)) {
+                            if (isInventoryMutationBlocked(leaveBlock)) {
+                                return;
+                            }
                             Optional<SlimefunItem> optionalLeavesBlockSfItem =
                                     Optional.ofNullable(StorageCacheUtils.getSlimefunItem(leavesLocation));
 
@@ -262,9 +276,23 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                                 drops,
                                 blockDrops -> sfItem.callItemHandler(
                                         BlockBreakHandler.class,
-                                        handler -> handler.onPlayerBreak(dummyEvent, item, blockDrops)),
+                                        handler -> {
+                                            try {
+                                                handler.onPlayerBreak(dummyEvent, item, blockDrops);
+                                            } catch (RuntimeException | LinkageError failure) {
+                                                dummyEvent.setCancelled(true);
+                                                throw failure;
+                                            }
+                                        }),
                                 blockDrops -> {
                                     blockDrops.addAll(sfItem.getDrops(player));
+                                    if (isInventoryMutationBlocked(block)
+                                            || StorageCacheUtils.getDataContainer(blockLocation) != owner
+                                            || owner.isPendingRemove()
+                                            || !owner.isDataLoaded()) {
+                                        dummyEvent.setCancelled(true);
+                                        return;
+                                    }
                                     block.setType(Material.AIR);
                                     Slimefun.getDatabaseManager()
                                             .getBlockDataController()

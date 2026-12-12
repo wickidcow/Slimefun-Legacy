@@ -19,6 +19,8 @@ import io.github.thebusybiscuit.slimefun4.core.handlers.BlockBreakHandler;
 import io.github.thebusybiscuit.slimefun4.core.handlers.BlockPlaceHandler;
 import io.github.thebusybiscuit.slimefun4.core.handlers.ToolUseHandler;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.items.tools.ExplosivePickaxe;
+import io.github.thebusybiscuit.slimefun4.implementation.items.tools.ExplosiveShovel;
 import io.github.thebusybiscuit.slimefun4.utils.tags.SlimefunTag;
 import java.util.ArrayList;
 import java.util.List;
@@ -258,15 +260,27 @@ public class BlockListener implements Listener {
     }
 
     @ParametersAreNonnullByDefault
-    private void callToolHandler(BlockBreakEvent e, ItemStack item, int fortune, List<ItemStack> drops) {
+    static void callToolHandler(BlockBreakEvent e, ItemStack item, int fortune, List<ItemStack> drops) {
         SlimefunItem tool = SlimefunItem.getByItem(item);
 
-        if (tool != null) {
-            if (tool.canUse(e.getPlayer(), true)) {
-                tool.callItemHandler(ToolUseHandler.class, handler -> handler.onToolUse(e, item, fortune, drops));
-            } else {
-                e.setCancelled(true);
+        if (tool == null) {
+            return;
+        }
+        if (!tool.canUse(e.getPlayer(), true)) {
+            e.setCancelled(true);
+            return;
+        }
+
+        // These two core handlers skip the center and commit neighboring blocks independently.
+        // Addon tools keep their original drop list and the center block's cancellation policy.
+        if (tool.getClass() == ExplosivePickaxe.class || tool.getClass() == ExplosiveShovel.class) {
+            List<ItemStack> completed = new ArrayList<>();
+            tool.callItemHandler(ToolUseHandler.class, handler -> handler.onToolUse(e, item, fortune, completed));
+            if (e.isDropItems()) {
+                spawnDrops(e, e.getBlock(), completed);
             }
+        } else {
+            tool.callItemHandler(ToolUseHandler.class, handler -> handler.onToolUse(e, item, fortune, drops));
         }
     }
 
@@ -345,16 +359,19 @@ public class BlockListener implements Listener {
                     e.setDropItems(false);
                 }
 
-                // The list only contains other drops, not those from the block itself, so we still need to handle those
-                for (ItemStack drop : drops) {
-                    // Prevent null or air from being dropped
-                    if (drop != null && drop.getType() != Material.AIR) {
-                        if (e.getPlayer().getGameMode() != GameMode.CREATIVE
-                                || Slimefun.getCfg().getBoolean("options.drop-block-creative")) {
-                            block.getWorld().dropItemNaturally(block.getLocation(), drop);
-                            drop.setAmount(0);
-                        }
-                    }
+                spawnDrops(e, block, drops);
+            }
+        }
+    }
+
+    @ParametersAreNonnullByDefault
+    private static void spawnDrops(BlockBreakEvent e, Block block, List<ItemStack> drops) {
+        for (ItemStack drop : drops) {
+            if (drop != null && drop.getType() != Material.AIR) {
+                if (e.getPlayer().getGameMode() != GameMode.CREATIVE
+                        || Slimefun.getCfg().getBoolean("options.drop-block-creative")) {
+                    block.getWorld().dropItemNaturally(block.getLocation(), drop);
+                    drop.setAmount(0);
                 }
             }
         }
