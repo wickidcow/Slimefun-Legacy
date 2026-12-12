@@ -4,6 +4,8 @@ This private v4.1.84 harness supports Paper 26.3 build 273 and the pinned experi
 
 ## What it exercises
 
+The disposable flat world uses peaceful difficulty. A hostile slime can kill a stationary player between checks and drop the inventory. Every join verifies difficulty and player health before the existing slot and journal checks run.
+
 The default 26.3 run uses the locked Node 24 Minecraft 26.1 clients and two test-only bridges. In native 26.4 mode, two Python clients connect over protocol 778. Both modes use real network logins. The fixture fills 36 storage slots, one offhand slot and 27 Ender Chest slots per player. It checks 4,160 items in 128 stacks, including two already-current stacks and two with deliberately different model IDs. Exact item comparisons include quantity, opaque binary data, owner, charge, model flags, strings, colors, lore and display name.
 
 1. The first boot seeds both players, disconnects them and uses the actual scan and confirmation commands.
