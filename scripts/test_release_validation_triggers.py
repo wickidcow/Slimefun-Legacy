@@ -143,6 +143,24 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
             self.assertLess(source.index('export SOURCE_COMMIT='), source.index(command))
             self.assertLess(source.index(command), source.index('python3 scripts/verify_release_artifact.py'))
 
+    def test_expensive_native_and_addon_waits_reject_stale_release_metadata_first(self):
+        full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
+        for path in (BUNDLE, full_stack):
+            with self.subTest(workflow=path.name):
+                source = path.read_text(encoding="utf-8")
+                self.assertEqual(1, source.count("Fail fast on stale release metadata before expensive builds"))
+                self.assertEqual(1, source.count("python3 scripts/verify_core_platform_phase1d.py"))
+                self.assertEqual(1, source.count("python3 -m unittest scripts.test_release_candidate_metadata -v"))
+                self.assertEqual(1, source.count("if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then"))
+                self.assertLess(source.index("Fail fast on stale release metadata before expensive builds"),
+                                source.index("python3 scripts/run_gradle_with_repository_retry.py"))
+        source = full_stack.read_text(encoding="utf-8")
+        fetch = source.split("  fetch-bundle:\\n".replace("\\n", "\n"), 1)[1].split(
+            "  runtime:\\n".replace("\\n", "\n"), 1)[0]
+        self.assertIn("needs: [resolve-paper-26-3, build-core]", fetch)
+        self.assertLess(source.index("Fail fast on stale release metadata before expensive builds"),
+                        source.index("  fetch-bundle:"))
+
     def test_source_locks_trigger_release_validation(self):
         release = event_paths(WORKFLOW.read_text(encoding="utf-8"), "push")
         for item in RELEASE_INPUTS:
