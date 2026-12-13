@@ -14,7 +14,12 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTROLLER = "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java"
-SUBMISSION = "private ScopedWriteSubmission submitScopedWrite("
+SUBMISSION = ("private ScopedWriteSubmission submitScopedWrite("
+              "ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, "
+              "boolean individualReceipt, EndpointWriteFence admitted)")
+LEGACY_SUBMISSION = ("private ScopedWriteSubmission submitScopedWrite("
+                     "ScopeKey scopeKey, RecordKey key, Runnable task, "
+                     "boolean forceScopeKey, boolean individualReceipt)")
 ENQUEUE = "private static ScopedWriteSubmission enqueueWrite("
 LEGACY_RECEIPT = ("protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt("
                   "ScopeKey scopeKey, RecordKey key, Runnable task)")
@@ -42,6 +47,26 @@ class ScopedWriteSubmissionContractTest(unittest.TestCase):
     def test_actual_controller_and_shared_guard_pass(self):
         self.assertIs(inventory.verify_scoped_write_submission, container.verify_scoped_write_submission)
         inventory.verify_scoped_write_submission(self.source)
+
+    def test_legacy_scoped_route_must_delegate_through_guarded_implementation(self):
+        route = "return submitScopedWrite(scopeKey, key, task, forceScopeKey, individualReceipt, null);"
+        for replacement in (
+            "return submitScopedWrite(scopeKey, key, task, forceScopeKey, individualReceipt);",
+            "return submitScopedWrite(scopeKey, key, task, forceScopeKey, individualReceipt, fence);",
+            "return new ScopedWriteSubmission(CompletableFuture.completedFuture(null), null);",
+            "return null;",
+        ):
+            self.reject(route, replacement, LEGACY_SUBMISSION)
+
+    def test_writer_fence_must_be_checked_once_inside_the_same_submission_monitor(self):
+        fence = "requireWriteFenceAdmission(scopeKey, admitted);"
+        self.reject(fence, "", SUBMISSION)
+        self.reject(fence, fence + " " + fence, SUBMISSION)
+        held = ("synchronized (writeSubmissionLock) { checkDestroy(); " + fence
+                + " lock.lock(scopeKey);")
+        escaped = (fence + " synchronized (writeSubmissionLock) { checkDestroy();"
+                   " lock.lock(scopeKey);")
+        self.reject(held, escaped, SUBMISSION)
 
     def test_completion_modes_cannot_be_exchanged(self):
         self.reject("return submitScopedWrite(scopeKey, key, task, forceScopeKey, false).completion();",
