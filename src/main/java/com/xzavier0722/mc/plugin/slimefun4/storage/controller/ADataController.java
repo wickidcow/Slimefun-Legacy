@@ -54,7 +54,7 @@ public abstract class ADataController {
     // An aborted queue may still own a claimed database write. Keep its exact scope
     // visible to completion snapshots and admission until the body actually settles.
     private final Map<ScopeKey, QueuedWriteTask> abortingWriteTasks;
-    /** Generic bodies have unknown mutation scope and remain tracked even on executor fallback threads. */
+    /** Generic and direct bodies have unknown mutation scope and remain tracked through actual execution. */
     private final Set<GenericWriteTask> genericWriteTasks;
 
     private final ScopedLock lock;
@@ -691,6 +691,21 @@ public abstract class ADataController {
         }
     }
 
+    /**
+     * Direct adapter writes have unknown mutation scope just like generic queued bodies.
+     * Register an already-claimed body before releasing admission, then execute on the
+     * original caller thread. Shutdown must not cancel it as unstarted work.
+     */
+    private void runTrackedDirectWrite(Runnable body) {
+        var task = new GenericWriteTask(Objects.requireNonNull(body, "Write task cannot be null"));
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            task.state.set(GenericWriteState.CLAIMED);
+            genericWriteTasks.add(task);
+        }
+        task.runClaimedDirect();
+    }
+
     private enum GenericWriteState {
         QUEUED,
         CLAIMED,
@@ -728,6 +743,20 @@ public abstract class ADataController {
             }
             if (failure != null) {
                 logger.log(Level.SEVERE, "Exception thrown while executing generic database write task", failure);
+            }
+        }
+
+        private void runClaimedDirect() {
+            Throwable failure = null;
+            try {
+                body.run();
+            } catch (Throwable thrown) {
+                failure = thrown;
+                // Preserve the exact synchronous caller-visible failure.
+                throw thrown;
+            } finally {
+                state.set(GenericWriteState.SETTLED);
+                settle(failure);
             }
         }
 
@@ -823,7 +852,7 @@ public abstract class ADataController {
     }
 
     protected void setData(RecordKey key, RecordSet data) {
-        executeRecordWrite(key, data);
+        runTrackedDirectWrite(() -> executeRecordWrite(key, data));
     }
 
     private void executeRecordWrite(RecordKey key, RecordSet data) {
@@ -832,7 +861,7 @@ public abstract class ADataController {
     }
 
     protected void deleteData(RecordKey key) {
-        executeRecordDelete(key);
+        runTrackedDirectWrite(() -> executeRecordDelete(key));
     }
 
     private void executeRecordDelete(RecordKey key) {
