@@ -365,7 +365,7 @@ public abstract class ADataController {
                     return Optional.empty();
                 }
             }
-            var fence = new EndpointWriteFence(endpoints);
+            var fence = new EndpointWriteFence(source, target);
             endpointWriteFences.add(fence);
             return Optional.of(fence);
         }
@@ -383,20 +383,25 @@ public abstract class ADataController {
 
     /** A non-transferable admission token; release refuses unresolved or in-flight writes. */
     protected final class EndpointWriteFence implements AutoCloseable {
+        private final String source;
+        private final String target;
         private final Set<String> endpoints;
+        private boolean submitted;
         private int inFlightStagedWrites;
         private boolean uncertain;
         private boolean closed;
 
-        private EndpointWriteFence(Set<String> endpoints) {
-            this.endpoints = endpoints;
+        private EndpointWriteFence(String source, String target) {
+            this.source = source;
+            this.target = target;
+            this.endpoints = Set.of(source, target);
         }
 
         private void requireFor(OrdinaryRelocationJournal.PreparedIntent prepared) {
             if (closed
                     || !endpointWriteFences.contains(this)
-                    || !endpoints.contains(prepared.intent().source())
-                    || !endpoints.contains(prepared.intent().target())) {
+                    || !source.equals(prepared.intent().source())
+                    || !target.equals(prepared.intent().target())) {
                 throw new IllegalStateException("Relocation write fence does not own both exact endpoints");
             }
         }
@@ -971,7 +976,18 @@ public abstract class ADataController {
         key.addCondition(FieldKey.LOCATION, intent.source());
         synchronized (writeSubmissionLock) {
             checkDestroy();
+            // Check this controller's ownership before invoking methods on an inner-class token.
+            // A foreign token's methods inspect its own controller, not this submission monitor.
+            if (!endpointWriteFences.contains(fence)) {
+                throw new IllegalStateException("Relocation write fence belongs to another or retired controller");
+            }
             fence.requireFor(prepared);
+            // One fence authorizes one directed relocation attempt, not a retry or another intent.
+            // Even a returned or unclaimed outcome needs a new admission and journal reconciliation.
+            if (fence.submitted) {
+                throw new IllegalStateException("Relocation write fence has already admitted an intent");
+            }
+            fence.submitted = true;
             fence.inFlightStagedWrites++;
         }
         BlockRecordWriteReceipt receipt;

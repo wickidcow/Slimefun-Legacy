@@ -136,6 +136,7 @@ class ADataControllerExecutionReceiptTest {
             assertEquals(
                     State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
             controller.drain(intent.source());
+            assertThrows(IllegalStateException.class, () -> controller.staged(prepared, fence));
             fence.close();
             verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
             verifyNoMoreInteractions(capable);
@@ -268,6 +269,7 @@ class ADataControllerExecutionReceiptTest {
                 var receipt = controller.staged(prepared, fence);
                 assertTrue(started.await(5, TimeUnit.SECONDS));
                 assertEquals(State.CLAIMED, receipt.state());
+                assertThrows(IllegalStateException.class, () -> controller.staged(prepared, fence));
                 assertThrows(IllegalStateException.class, fence::close);
                 assertThrows(IllegalStateException.class, () -> controller.parentAt(intent.target(), () -> {}));
                 release.countDown();
@@ -297,6 +299,7 @@ class ADataControllerExecutionReceiptTest {
             var receipt = controller.staged(prepared, fence);
             assertEquals(
                     State.FAILED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+            assertThrows(IllegalStateException.class, () -> controller.staged(prepared, fence));
             assertThrows(IllegalStateException.class, fence::close);
             assertTrue(controller.fence(intent.source(), intent.target()).isEmpty());
             assertThrows(IllegalStateException.class, () -> controller.parentAt(intent.source(), () -> {}));
@@ -318,6 +321,54 @@ class ADataControllerExecutionReceiptTest {
             assertEquals(1, controller.getPendingWriteTaskCount());
             current.close();
             verifyNoMoreInteractions(capable);
+        }
+    }
+
+    @Test
+    void reversedIntentCannotUseDirectedFence() throws Exception {
+        try (var controller = new TestController(false)) {
+            var capable = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+            controller.replaceAdapter(capable);
+            var intent = stagedIntent();
+            var reversed = OrdinaryRelocationIntent.capture(
+                    UUID.randomUUID(),
+                    intent.target(),
+                    intent.source(),
+                    intent.targetChunk(),
+                    intent.sourceChunk(),
+                    intent.slimefunId(),
+                    Map.of("owner", "owner"),
+                    Map.of(4, new byte[] {1, 2, 3}));
+            var prepared = OrdinaryRelocationJournal.prepare(directory, reversed);
+            var fence = controller.fence(intent.source(), intent.target()).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.staged(prepared, fence));
+            fence.close();
+            verifyNoMoreInteractions(capable);
+        }
+    }
+
+    @Test
+    void foreignControllerCannotPoisonValidFence() throws Exception {
+        try (var owner = new TestController(false); var foreign = new TestController(false)) {
+            var ownerAdapter =
+                    mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+            var foreignAdapter =
+                    mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+            owner.replaceAdapter(ownerAdapter);
+            foreign.replaceAdapter(foreignAdapter);
+            var intent = stagedIntent();
+            var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+            var fence = owner.fence(intent.source(), intent.target()).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> foreign.staged(prepared, fence));
+            assertEquals(0, foreign.getPendingWriteTaskCount());
+            // A rejected foreign submission must not consume or mark the owner's token uncertain.
+            var receipt = owner.staged(prepared, fence);
+            assertEquals(
+                    State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+            owner.drain(intent.source());
+            fence.close();
+            verify((OrdinaryRelocationStore) ownerAdapter).relocateOrdinaryBlock(intent);
+            verifyNoMoreInteractions(ownerAdapter, foreignAdapter);
         }
     }
 
