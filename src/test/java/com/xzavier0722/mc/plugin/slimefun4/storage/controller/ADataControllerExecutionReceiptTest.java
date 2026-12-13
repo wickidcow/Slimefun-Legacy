@@ -153,7 +153,8 @@ class ADataControllerExecutionReceiptTest {
         var release = new CountDownLatch(1);
         try (var controller = new TestController(false)) {
             try {
-                var adapter = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+                var adapter =
+                        mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
                 controller.replaceAdapter(adapter);
                 var blocker = controller.parent(false, () -> {
                     claimed.countDown();
@@ -166,7 +167,9 @@ class ADataControllerExecutionReceiptTest {
                 assertEquals(State.QUEUED, staged.state());
                 Files.delete(directory.resolve(intent.id() + ".intent"));
                 release.countDown();
-                assertEquals(State.RETURNED, blocker.outcome().get(5, TimeUnit.SECONDS).state());
+                assertEquals(
+                        State.RETURNED,
+                        blocker.outcome().get(5, TimeUnit.SECONDS).state());
                 var outcome = staged.outcome().get(5, TimeUnit.SECONDS);
                 assertEquals(State.FAILED, outcome.state());
                 assertTrue(outcome.wasClaimed());
