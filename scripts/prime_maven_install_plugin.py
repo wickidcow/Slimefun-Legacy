@@ -55,6 +55,8 @@ ENFORCER_PLUGIN = "org/apache/maven/plugins/maven-enforcer-plugin/3.6.2/maven-en
 ENFORCER_GOAL = "org.apache.maven.plugins:maven-enforcer-plugin:3.6.2:enforce"
 HOTBAR_SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.5.4/maven-surefire-plugin-3.5.4"
 HOTBAR_SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test"
+FOXY_SUREFIRE_PLUGIN = "org/apache/maven/plugins/maven-surefire-plugin/3.5.2/maven-surefire-plugin-3.5.2"
+FOXY_SUREFIRE_GOAL = "org.apache.maven.plugins:maven-surefire-plugin:3.5.2:test"
 CRYSTAMAE_ENFORCER_PLUGIN = "org/apache/maven/plugins/maven-enforcer-plugin/3.5.0/maven-enforcer-plugin-3.5.0"
 CRYSTAMAE_ENFORCER_GOAL = "org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce"
 ENFORCER_REJECTION = "SFL Enforcer rejected invalid seed proof"
@@ -146,6 +148,8 @@ def inventory(repo):
             "Pinned Maven Enforcer plugin not in seed")
     require(HOTBAR_SUREFIRE_PLUGIN + ".jar" in entries and HOTBAR_SUREFIRE_PLUGIN + ".pom" in entries,
             "Pinned Maven HotbarPets Surefire plugin not in seed")
+    require(FOXY_SUREFIRE_PLUGIN + ".jar" in entries and FOXY_SUREFIRE_PLUGIN + ".pom" in entries,
+            "Pinned Maven FoxyMachines Surefire plugin not in seed")
     require(CRYSTAMAE_ENFORCER_PLUGIN + ".jar" in entries and CRYSTAMAE_ENFORCER_PLUGIN + ".pom" in entries,
             "Pinned Maven CrystamaeHistoria Enforcer plugin not in seed")
     require(SHADE_PLUGIN + ".jar" in entries and SHADE_PLUGIN + ".pom" in entries,
@@ -387,6 +391,18 @@ def prove_addon_test_plugins(install_command, output, original_pom):
         code = stream_maven_command(command, cwd=hotbar, env=dict(os.environ), log=log, **options)
     require(code == 0, f"HotbarPets Surefire plugin failed during {phase}")
     verify_surefire_run(hotbar)
+
+    foxy = pom.parent / f"foxy-surefire-{phase}"
+    (foxy / source.parent).mkdir(parents=True)
+    shutil.copyfile(pom.parent / source, foxy / source)
+    shutil.copyfile(pom, foxy / "pom.xml")
+    command = base + ["-Dmaven.compiler.release=21", "-DfailIfNoTests=true",
+                      TEST_COMPILER_GOAL, FOXY_SUREFIRE_GOAL]
+    command[pom_index] = str(foxy / "pom.xml")
+    with (output / f"foxy-surefire-{phase}.log").open("w+", encoding="utf-8") as log:
+        code = stream_maven_command(command, cwd=foxy, env=dict(os.environ), log=log, **options)
+    require(code == 0, f"FoxyMachines Surefire plugin failed during {phase}")
+    verify_surefire_run(foxy)
 
     crystamae = pom.parent / f"crystamae-enforcer-{phase}"
     crystamae.mkdir()
@@ -708,7 +724,7 @@ def prime(output):
         prove_addon_test_plugins(offline, output, original_pom)
         prove_addon_package(offline, output, original_pom, validation)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 11, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+        json.dumps({"schema": 12, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
                     "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
                     "alchimia_compiler_goal": ALCHIMIA_COMPILER_GOAL,
                     "hotbar_jar_goal": HOTBAR_JAR_GOAL, "exotic_exec_goal": EXOTIC_EXEC_GOAL,
@@ -716,6 +732,7 @@ def prime(output):
                     "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
                     "surefire_goal": SUREFIRE_GOAL, "enforcer_goal": ENFORCER_GOAL,
                     "hotbar_surefire_goal": HOTBAR_SUREFIRE_GOAL,
+                    "foxy_surefire_goal": FOXY_SUREFIRE_GOAL,
                     "crystamae_enforcer_goal": CRYSTAMAE_ENFORCER_GOAL,
                     "shade_goal": SHADE_GOAL, "jacoco_agent_goal": JACOCO_AGENT_GOAL,
                     "jacoco_report_goal": JACOCO_REPORT_GOAL,
@@ -729,7 +746,7 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 11 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 12 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
             and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
@@ -743,6 +760,7 @@ def restore(seed, destination):
             and manifest.get("surefire_goal") == SUREFIRE_GOAL
             and manifest.get("enforcer_goal") == ENFORCER_GOAL
             and manifest.get("hotbar_surefire_goal") == HOTBAR_SUREFIRE_GOAL
+            and manifest.get("foxy_surefire_goal") == FOXY_SUREFIRE_GOAL
             and manifest.get("crystamae_enforcer_goal") == CRYSTAMAE_ENFORCER_GOAL
             and manifest.get("shade_goal") == SHADE_GOAL
             and manifest.get("jacoco_agent_goal") == JACOCO_AGENT_GOAL

@@ -56,7 +56,8 @@ class MavenSeedTests(unittest.TestCase):
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
                            seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
                            seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
-                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN,
+                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.FOXY_SUREFIRE_PLUGIN,
+                           seed.CRYSTAMAE_ENFORCER_PLUGIN,
                            seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN,
                            seed.RELICS_SHADE_PLUGIN, seed.EXOTIC_EXEC_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
@@ -71,7 +72,7 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 11, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 12, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
             "alchimia_compiler_goal": seed.ALCHIMIA_COMPILER_GOAL,
             "hotbar_jar_goal": seed.HOTBAR_JAR_GOAL,
@@ -81,6 +82,7 @@ class MavenSeedTests(unittest.TestCase):
             "jar_goal": seed.JAR_GOAL, "antrun_goal": seed.ANTRUN_GOAL,
             "surefire_goal": seed.SUREFIRE_GOAL, "enforcer_goal": seed.ENFORCER_GOAL,
             "hotbar_surefire_goal": seed.HOTBAR_SUREFIRE_GOAL,
+            "foxy_surefire_goal": seed.FOXY_SUREFIRE_GOAL,
             "crystamae_enforcer_goal": seed.CRYSTAMAE_ENFORCER_GOAL,
             "shade_goal": seed.SHADE_GOAL, "jacoco_agent_goal": seed.JACOCO_AGENT_GOAL,
             "jacoco_report_goal": seed.JACOCO_REPORT_GOAL, "test_dependency": seed.TEST_DEPENDENCY,
@@ -94,7 +96,8 @@ class MavenSeedTests(unittest.TestCase):
         for coordinate in (seed.SUREFIRE_PLUGIN, seed.TEST_ARTIFACT,
                            seed.ADDON_COMPILER_PLUGIN, seed.ALCHIMIA_COMPILER_PLUGIN, seed.JAR_PLUGIN,
                            seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
-                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.CRYSTAMAE_ENFORCER_PLUGIN,
+                           seed.HOTBAR_SUREFIRE_PLUGIN, seed.FOXY_SUREFIRE_PLUGIN,
+                           seed.CRYSTAMAE_ENFORCER_PLUGIN,
                            seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN,
                            seed.RELICS_SHADE_PLUGIN, seed.EXOTIC_EXEC_PLUGIN):
             for suffix in (".jar", ".pom"):
@@ -146,6 +149,7 @@ class MavenSeedTests(unittest.TestCase):
 
     def test_addon_plugins_require_both_pinned_jar_and_pom(self):
         self.assert_missing_pinned_artifact_rejected(seed.HOTBAR_SUREFIRE_PLUGIN, "HotbarPets Surefire plugin")
+        self.assert_missing_pinned_artifact_rejected(seed.FOXY_SUREFIRE_PLUGIN, "FoxyMachines Surefire plugin")
         self.assert_missing_pinned_artifact_rejected(seed.CRYSTAMAE_ENFORCER_PLUGIN, "CrystamaeHistoria Enforcer plugin")
         self.assert_missing_pinned_artifact_rejected(seed.HOTBAR_JAR_PLUGIN, "HotbarPets JAR plugin")
         self.assert_missing_pinned_artifact_rejected(seed.RELICS_COMPILER_PLUGIN, "RelicsOfCthonia compiler plugin")
@@ -192,7 +196,7 @@ class MavenSeedTests(unittest.TestCase):
 
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        for schema in (4, 5, 6, 7, 8, 9, 10):
+        for schema in (4, 5, 6, 7, 8, 9, 10, 11):
             with self.subTest(schema=schema):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -220,7 +224,8 @@ class MavenSeedTests(unittest.TestCase):
                            ("relics_compiler_goal", seed.ALCHIMIA_COMPILER_GOAL), ("relics_compiler_goal", None),
                            ("relics_shade_goal", seed.SHADE_GOAL), ("relics_shade_goal", None),
                            ("exotic_exec_goal", "org.codehaus.mojo:exec-maven-plugin:3.6.2:java"),
-                           ("exotic_exec_goal", None), ("jar_goal", None)):
+                           ("exotic_exec_goal", None), ("foxy_surefire_goal", None),
+                           ("foxy_surefire_goal", seed.HOTBAR_SUREFIRE_GOAL), ("jar_goal", None)):
             with self.subTest(key=key, value=value):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -452,7 +457,7 @@ class AddonPluginProofTests(unittest.TestCase):
             rejected = "-Dslimefun.seed.proof=rejected" in command
             self.assertEqual(1 if offline or rejected else 5, max_attempts)
             calls.append((cwd, command[-1], offline))
-            if command[-1] == "org.apache.maven.plugins:maven-surefire-plugin:3.5.4:test":
+            if command[-1] in (seed.HOTBAR_SUREFIRE_GOAL, seed.FOXY_SUREFIRE_GOAL):
                 self.assertTrue((cwd / "src/test/java/SurefireBootstrapTest.java").is_file())
                 self.assertIn("-DfailIfNoTests=true", command)
                 self.assertEqual(seed.TEST_COMPILER_GOAL, command[-2])
@@ -484,10 +489,31 @@ class AddonPluginProofTests(unittest.TestCase):
         with patch.object(seed, "stream_maven_command", side_effect=execute):
             for command in (self.command, offline):
                 seed.prove_addon_test_plugins(command, self.root, "<project></project>")
-        self.assertEqual(4, len({row[0] for row in calls}))
+        self.assertEqual(6, len({row[0] for row in calls}))
         self.assertEqual([(goal, mode) for mode in (False, True) for goal in
-                          (seed.HOTBAR_SUREFIRE_GOAL, seed.CRYSTAMAE_ENFORCER_GOAL, seed.CRYSTAMAE_ENFORCER_GOAL)],
+                          (seed.HOTBAR_SUREFIRE_GOAL, seed.FOXY_SUREFIRE_GOAL,
+                           seed.CRYSTAMAE_ENFORCER_GOAL, seed.CRYSTAMAE_ENFORCER_GOAL)],
                          [row[1:] for row in calls])
+
+    def test_foxy_plugin_failure_cannot_be_mistaken_for_a_valid_seed(self):
+        def failed_foxy(command, *, cwd, env, log, max_attempts=5):
+            if command[-1] == seed.HOTBAR_SUREFIRE_GOAL:
+                self.assertIn("-DfailIfNoTests=true", command)
+                output = cwd / "target"
+                (output / "test-classes").mkdir(parents=True)
+                (output / "test-classes/SurefireBootstrapTest.class").write_bytes(b"\xca\xfe\xba\xbe")
+                (output / "surefire-proof.txt").write_text("SFL Surefire seed proof\n", encoding="utf-8")
+                (output / "surefire-reports").mkdir()
+                (output / "surefire-reports/TEST-SurefireBootstrapTest.xml").write_text(
+                    '<testsuite name="SurefireBootstrapTest" tests="1" failures="0" errors="0" skipped="0">'
+                    '<testcase classname="SurefireBootstrapTest" name="runsPinnedProvider"/>'
+                    '</testsuite>', encoding="utf-8")
+                return 0
+            self.assertEqual(seed.FOXY_SUREFIRE_GOAL, command[-1])
+            return 1
+        with patch.object(seed, "stream_maven_command", side_effect=failed_foxy):
+            with self.assertRaisesRegex(RuntimeError, "FoxyMachines Surefire plugin failed"):
+                seed.prove_addon_test_plugins(self.command, self.root, "<project></project>")
 
     def test_missing_outputs_and_failed_download_are_terminal(self):
         for code, reason in ((0, "not compiled"), (1, "HotbarPets Surefire")):
