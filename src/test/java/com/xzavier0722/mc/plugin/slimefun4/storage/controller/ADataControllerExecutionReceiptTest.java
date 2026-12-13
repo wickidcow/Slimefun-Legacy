@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -24,6 +25,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -129,9 +131,12 @@ class ADataControllerExecutionReceiptTest {
             controller.replaceAdapter(capable);
             var intent = stagedIntent();
             var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
-            var receipt = controller.staged(prepared);
+            var fence = controller.fence(intent.source(), intent.target()).orElseThrow();
+            var receipt = controller.staged(prepared, fence);
             assertEquals(
                     State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+            controller.drain(intent.source());
+            fence.close();
             verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
             verifyNoMoreInteractions(capable);
         }
@@ -140,8 +145,11 @@ class ADataControllerExecutionReceiptTest {
     @Test
     void unsupportedAdapterRefusesStagedRelocationBeforeQueueAdmission() throws Exception {
         try (var controller = new TestController(false)) {
-            var prepared = OrdinaryRelocationJournal.prepare(directory, stagedIntent());
-            assertThrows(UnsupportedOperationException.class, () -> controller.staged(prepared));
+            var intent = stagedIntent();
+            var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+            var fence = controller.fence(intent.source(), intent.target()).orElseThrow();
+            assertThrows(UnsupportedOperationException.class, () -> controller.staged(prepared, fence));
+            fence.close();
             assertEquals(0, controller.getPendingWriteTaskCount());
             verifyNoMoreInteractions(controller.adapter);
         }
@@ -156,14 +164,15 @@ class ADataControllerExecutionReceiptTest {
                 var adapter =
                         mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
                 controller.replaceAdapter(adapter);
-                var blocker = controller.parent(false, () -> {
+                var blocker = controller.parentAt("world;96:64:0", () -> {
                     claimed.countDown();
                     await(release);
                 });
                 assertTrue(claimed.await(5, TimeUnit.SECONDS));
                 var intent = stagedIntent();
                 var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
-                var staged = controller.staged(prepared);
+                var fence = controller.fence(intent.source(), intent.target()).orElseThrow();
+                var staged = controller.staged(prepared, fence);
                 assertEquals(State.QUEUED, staged.state());
                 Files.delete(directory.resolve(intent.id() + ".intent"));
                 release.countDown();
@@ -173,10 +182,127 @@ class ADataControllerExecutionReceiptTest {
                 var outcome = staged.outcome().get(5, TimeUnit.SECONDS);
                 assertEquals(State.FAILED, outcome.state());
                 assertTrue(outcome.wasClaimed());
+                assertThrows(IllegalStateException.class, fence::close);
+                assertTrue(controller.fence(intent.source(), intent.target()).isEmpty());
                 verifyNoMoreInteractions(adapter);
             } finally {
                 release.countDown();
             }
+        }
+    }
+
+
+    @Test
+    void endpointFenceRejectsNewScopedGenericAndDirectWritersWithoutBlockingUnrelatedOwners() throws Exception {
+        try (var controller = new TestController(false)) {
+            var fence = controller.fence("world;0:64:0", "world;32:64:0").orElseThrow();
+            assertEquals(1, controller.getPendingWriteTaskCount());
+            assertThrows(IllegalStateException.class, () -> controller.parentAt("world;0:64:0", () -> {}));
+            assertThrows(IllegalStateException.class, () -> controller.parentAt("world;32:64:0", () -> {}));
+            assertThrows(IllegalStateException.class, () -> controller.generic(() -> {}));
+            assertThrows(IllegalStateException.class, controller::direct);
+            assertTrue(controller.fence("world;0:64:0", "world;64:64:0").isEmpty());
+            var other = controller.fence("world;64:64:0", "world;96:64:0").orElseThrow();
+            other.close();
+            var unrelated = controller.parentAt("world;128:64:0", () -> {});
+            assertEquals(State.RETURNED, unrelated.outcome().get(5, TimeUnit.SECONDS).state());
+            fence.close();
+            assertEquals(State.RETURNED, controller.parentAt("world;0:64:0", () -> {})
+                    .outcome().get(5, TimeUnit.SECONDS).state());
+        }
+    }
+
+    @Test
+    void endpointFenceRequiresOutstandingQueuesToRetireWithoutSleepingOnOwnerThread() throws Exception {
+        var running = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var blocker = controller.parentAt("world;0:64:0", () -> {
+                    running.countDown();
+                    await(release);
+                });
+                assertTrue(running.await(5, TimeUnit.SECONDS));
+                assertTrue(controller.fence("world;0:64:0", "world;32:64:0").isEmpty());
+                // A disjoint scope may still enter while the source's writer is executing.
+                var disjoint = controller.fence("world;64:64:0", "world;96:64:0").orElseThrow();
+                disjoint.close();
+                release.countDown();
+                assertEquals(State.RETURNED, blocker.outcome().get(5, TimeUnit.SECONDS).state());
+                controller.drain("world;0:64:0");
+                var after = controller.fence("world;0:64:0", "world;32:64:0").orElseThrow();
+                after.close();
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void claimedStagedSqlWriteKeepsBothEndpointsFencedUntilItsExactReceiptSettles() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var capable = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+                controller.replaceAdapter(capable);
+                var intent = stagedIntent();
+                doAnswer(call -> {
+                    started.countDown();
+                    await(release);
+                    return null;
+                }).when((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
+                var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+                var fence = controller.fence(intent.source(), intent.target()).orElseThrow();
+                var receipt = controller.staged(prepared, fence);
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertEquals(State.CLAIMED, receipt.state());
+                assertThrows(IllegalStateException.class, fence::close);
+                assertThrows(IllegalStateException.class, () -> controller.parentAt(intent.target(), () -> {}));
+                release.countDown();
+                assertEquals(State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+                controller.drain(intent.source());
+                fence.close();
+                verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void claimedSqlFailureLeavesBothEndpointsUnderUncertainCustody() throws Exception {
+        try (var controller = new TestController(false)) {
+            var capable = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+            controller.replaceAdapter(capable);
+            var intent = stagedIntent();
+            doThrow(new IllegalStateException("commit outcome unknown"))
+                    .when((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
+            var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+            var fence = controller.fence(intent.source(), intent.target()).orElseThrow();
+            var receipt = controller.staged(prepared, fence);
+            assertEquals(State.FAILED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+            assertThrows(IllegalStateException.class, fence::close);
+            assertTrue(controller.fence(intent.source(), intent.target()).isEmpty());
+            assertThrows(IllegalStateException.class, () -> controller.parentAt(intent.source(), () -> {}));
+            verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
+        }
+    }
+
+    @Test
+    void staleOrForeignFenceCannotSubmitAnotherRelocation() throws Exception {
+        try (var controller = new TestController(false)) {
+            var capable = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+            controller.replaceAdapter(capable);
+            var intent = stagedIntent();
+            var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+            var old = controller.fence(intent.source(), intent.target()).orElseThrow();
+            old.close();
+            var current = controller.fence(intent.source(), intent.target()).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.staged(prepared, old));
+            assertEquals(1, controller.getPendingWriteTaskCount());
+            current.close();
+            verifyNoMoreInteractions(capable);
         }
     }
 
@@ -226,8 +352,31 @@ class ADataControllerExecutionReceiptTest {
             field.set(this, replacement);
         }
 
-        private BlockRecordWriteReceipt staged(OrdinaryRelocationJournal.PreparedIntent prepared) {
-            return submitStagedOrdinaryRelocation(prepared);
+        private Optional<EndpointWriteFence> fence(String source, String target) {
+            return tryFenceOrdinaryWriteEndpoints(source, target);
+        }
+
+        private BlockRecordWriteReceipt staged(OrdinaryRelocationJournal.PreparedIntent prepared,
+                EndpointWriteFence fence) {
+            return submitStagedOrdinaryRelocation(prepared, fence);
+        }
+
+        private CompletableFuture<Void> generic(Runnable action) {
+            return scheduleWriteTaskWithCompletion(action);
+        }
+
+        private void drain(String location) throws Exception {
+            getCurrentWriteCompletion(new LocationKey(DataScope.NONE, location)).get(5, TimeUnit.SECONDS);
+        }
+
+        private void direct() {
+            setData(new RecordKey(DataScope.BLOCK_RECORD), new RecordSet());
+        }
+
+        private BlockRecordWriteReceipt parentAt(String location, Runnable body) {
+            var key = new RecordKey(DataScope.BLOCK_RECORD);
+            key.addCondition(FieldKey.LOCATION, location);
+            return scheduleBlockRecordWriteWithExecutionReceipt(new LocationKey(DataScope.NONE, location), key, body);
         }
 
         private BlockRecordWriteReceipt parent(boolean recordSet, Runnable body) {

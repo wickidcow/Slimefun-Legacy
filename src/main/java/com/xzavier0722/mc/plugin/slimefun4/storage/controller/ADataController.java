@@ -22,9 +22,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -60,6 +62,8 @@ public abstract class ADataController {
 
     private final ScopedLock lock;
     private final Object writeSubmissionLock;
+    // Held under writeSubmissionLock: a reserved endpoint is closed to new external scoped/generic writers.
+    private final Set<EndpointWriteFence> endpointWriteFences = new HashSet<>();
 
     private volatile IDataSourceAdapter<?> dataAdapter;
     /**
@@ -336,14 +340,129 @@ public abstract class ADataController {
         return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
     }
 
+
+    /**
+     * Attempts an all-or-none, non-blocking admission fence for two exact block locations.
+     * Existing queued, aborting and unknown-scope writes must have completely retired first.
+     * The caller is responsible for holding this through durable SQL resolution and the final
+     * cache/world publication. This gate does not fence block loaders or physical world events.
+     */
+    protected final Optional<EndpointWriteFence> tryFenceOrdinaryWriteEndpoints(String source, String target) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(target, "target");
+        if (source.isBlank() || target.isBlank() || source.equals(target)) {
+            throw new IllegalArgumentException("A write fence requires two distinct nonempty endpoints");
+        }
+        var endpoints = Set.of(source, target);
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            if (!genericWriteTasks.isEmpty()
+                    || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), endpoints)
+                    || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), endpoints)) {
+                return Optional.empty();
+            }
+            for (var held : endpointWriteFences) {
+                if (!java.util.Collections.disjoint(held.endpoints, endpoints)) {
+                    return Optional.empty();
+                }
+            }
+            var fence = new EndpointWriteFence(endpoints);
+            endpointWriteFences.add(fence);
+            return Optional.of(fence);
+        }
+    }
+
+    // Unknown-scope work may touch any endpoint; it cannot be ignored when establishing custody.
+    private static boolean hasIntersectingQueuedWork(Set<ScopeKey> scopes, Set<String> endpoints) {
+        for (var scope : scopes) {
+            if (!(scope instanceof LocationKey location) || endpoints.contains(location.getLocationKey())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A non-transferable admission token; release refuses unresolved or in-flight writes. */
+    protected final class EndpointWriteFence implements AutoCloseable {
+        private final Set<String> endpoints;
+        private int inFlightStagedWrites;
+        private boolean uncertain;
+        private boolean closed;
+
+        private EndpointWriteFence(Set<String> endpoints) {
+            this.endpoints = endpoints;
+        }
+
+        private void requireFor(OrdinaryRelocationJournal.PreparedIntent prepared) {
+            if (closed || !endpointWriteFences.contains(this)
+                    || !endpoints.contains(prepared.intent().source())
+                    || !endpoints.contains(prepared.intent().target())) {
+                throw new IllegalStateException("Relocation write fence does not own both exact endpoints");
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (writeSubmissionLock) {
+                if (closed) {
+                    return;
+                }
+                if (inFlightStagedWrites != 0 || uncertain) {
+                    throw new IllegalStateException("Relocation write fence still has unsettled database custody");
+                }
+                if (!endpointWriteFences.remove(this)) {
+                    throw new IllegalStateException("Relocation write fence ownership changed");
+                }
+                closed = true;
+            }
+        }
+    }
+
+    // Checked only inside the same monitor used by ordinary, generic and direct write admission.
+    private void requireWriteFenceAdmission(ScopeKey scopeKey, EndpointWriteFence admitted) {
+        if (admitted != null) {
+            if (admitted.closed || !endpointWriteFences.contains(admitted)
+                    || !(scopeKey instanceof LocationKey location)
+                    || !admitted.endpoints.contains(location.getLocationKey())) {
+                throw new IllegalStateException("Staged relocation writer lacks an owned endpoint fence");
+            }
+        }
+        for (var held : endpointWriteFences) {
+            if (held == admitted) {
+                continue;
+            }
+            if (!(scopeKey instanceof LocationKey location)
+                    || held.endpoints.contains(location.getLocationKey())) {
+                throw new IllegalStateException("An ordinary relocation has reserved this database write scope");
+            }
+        }
+    }
+
+    private void requireNoActiveWriteFences() {
+        if (!endpointWriteFences.isEmpty()) {
+            throw new IllegalStateException("An ordinary relocation has reserved unknown-scope database writes");
+        }
+    }
+
     private record ScopedWriteSubmission(CompletableFuture<Void> completion, BlockRecordWriteReceipt receipt) {}
 
     private ScopedWriteSubmission submitScopedWrite(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, boolean individualReceipt) {
+        return submitScopedWrite(scopeKey, key, task, forceScopeKey, individualReceipt, null);
+    }
+
+    private ScopedWriteSubmission submitScopedWrite(
+            ScopeKey scopeKey,
+            RecordKey key,
+            Runnable task,
+            boolean forceScopeKey,
+            boolean individualReceipt,
+            EndpointWriteFence admitted) {
         checkDestroy();
         validateLiteralRecordKey(key);
         synchronized (writeSubmissionLock) {
             checkDestroy();
+            requireWriteFenceAdmission(scopeKey, admitted);
             lock.lock(scopeKey);
 
             // log.info("schedule write scope [{}], key [{}]", scopeKey, key);
@@ -505,7 +624,8 @@ public abstract class ADataController {
         checkDestroy();
         synchronized (writeSubmissionLock) {
             checkDestroy();
-            if (!genericWriteTasks.isEmpty()
+            if (!endpointWriteFences.isEmpty()
+                    || !genericWriteTasks.isEmpty()
                     || scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)
                     || abortingWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
                 return false;
@@ -529,7 +649,8 @@ public abstract class ADataController {
         checkDestroy();
         synchronized (writeSubmissionLock) {
             checkDestroy();
-            if (!genericWriteTasks.isEmpty()
+            if (!endpointWriteFences.isEmpty()
+                    || !genericWriteTasks.isEmpty()
                     || !scheduledWriteTasks.isEmpty()
                     || !abortingWriteTasks.isEmpty()
                     || !isExecutorIdle(writeExecutor)
@@ -633,6 +754,7 @@ public abstract class ADataController {
         var task = new GenericWriteTask(Objects.requireNonNull(run, "Write task cannot be null"));
         synchronized (writeSubmissionLock) {
             checkDestroy();
+            requireNoActiveWriteFences();
             genericWriteTasks.add(task);
         }
         try {
@@ -701,6 +823,7 @@ public abstract class ADataController {
         var task = new GenericWriteTask(Objects.requireNonNull(body, "Write task cannot be null"));
         synchronized (writeSubmissionLock) {
             checkDestroy();
+            requireNoActiveWriteFences();
             task.state.set(GenericWriteState.CLAIMED);
             genericWriteTasks.add(task);
         }
@@ -838,23 +961,52 @@ public abstract class ADataController {
      * and persisted the intent; this method does not establish those preconditions.
      */
     protected BlockRecordWriteReceipt submitStagedOrdinaryRelocation(
-            OrdinaryRelocationJournal.PreparedIntent prepared) {
+            OrdinaryRelocationJournal.PreparedIntent prepared, EndpointWriteFence fence) {
         Objects.requireNonNull(prepared, "prepared");
+        Objects.requireNonNull(fence, "fence");
         requireOrdinaryRelocationStore();
         var intent = prepared.intent();
         var scope = new LocationKey(DataScope.NONE, intent.source());
         var key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addCondition(FieldKey.LOCATION, intent.source());
-        return scheduleBlockRecordWriteWithExecutionReceipt(scope, key, () -> {
-            // Check on the actual worker, not only when the owner enqueues it. A lost,
-            // replaced or damaged journal must not reach the SQL adapter after a delay.
-            try {
-                prepared.requireStillPresent();
-            } catch (IOException failure) {
-                throw new UncheckedIOException("Verified relocation journal unavailable", failure);
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            fence.requireFor(prepared);
+            fence.inFlightStagedWrites++;
+        }
+        BlockRecordWriteReceipt receipt;
+        try {
+            receipt = submitScopedWrite(scope, key, () -> {
+                // The same fence cannot be closed while the exact claimed body executes.
+                synchronized (writeSubmissionLock) {
+                    fence.requireFor(prepared);
+                }
+                try {
+                    prepared.requireStillPresent();
+                } catch (IOException failure) {
+                    throw new UncheckedIOException("Verified relocation journal unavailable", failure);
+                }
+                requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent);
+            }, true, true, fence).receipt();
+        } catch (RuntimeException | Error failure) {
+            // A dispatch may have claimed the entry before reporting rejection.
+            // Preserve both endpoint holds instead of guessing that nothing ran.
+            synchronized (writeSubmissionLock) {
+                fence.inFlightStagedWrites--;
+                fence.uncertain = true;
             }
-            requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent);
+            throw failure;
+        }
+        receipt.outcome().whenComplete((outcome, failure) -> {
+            synchronized (writeSubmissionLock) {
+                fence.inFlightStagedWrites--;
+                if (failure != null || outcome == null
+                        || outcome.state() == BlockRecordWriteReceipt.State.FAILED) {
+                    fence.uncertain = true;
+                }
+            }
         });
+        return receipt;
     }
 
     /** Executes only inside a tracked writer task; the adapter must provide the atomic contract. */
@@ -901,9 +1053,13 @@ public abstract class ADataController {
     }
 
     public int getPendingWriteTaskCount() {
-        // During the short transfer a concurrent diagnostic can count the same
-        // queue twice, but must not report it absent while a claimed body runs.
-        return scheduledWriteTasks.size() + abortingWriteTasks.size() + genericWriteTasks.size();
+        // A held write fence is unsettled custody even if its scoped queue is currently empty.
+        synchronized (writeSubmissionLock) {
+            return scheduledWriteTasks.size()
+                    + abortingWriteTasks.size()
+                    + genericWriteTasks.size()
+                    + endpointWriteFences.size();
+        }
     }
 
     public boolean isShuttingDown() {
