@@ -1,0 +1,63 @@
+name: V84 Scoped Writer Source Guard Targeted Qualification
+on:
+  push:
+    branches: ['workbench/v84-directed-relocation-fence-20261213']
+    paths:
+      - '.github/workflows/v84-scoped-source-guard.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v84-scoped-verifier-contract
+  cancel-in-progress: false
+
+# A cheap source/negative-control regression only: no Java compile, addon bundle,
+# full-stack runtime, production mutations, release tag or PR-747 branch edit.
+jobs:
+  source-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: c5e36722aef0e20248e652fe25ad653674a3d5cc
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact tested verifier, negative controls and product source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = c5e36722aef0e20248e652fe25ad653674a3d5cc
+          test "$(git rev-parse HEAD^)" = bb8017fe51ce343139fb2663ec56bb70eabf7bf9
+          test "$(git rev-parse HEAD^{tree})" = ba24017c66beb3f5b2e10f5dc42bbf7192b21c05
+          test "$(git hash-object scripts/verify_inventory_persistence_correctness.py)" = e157d5262f17b0f4cae4e18a1ee14365edf7a410
+          test "$(git hash-object scripts/test_scoped_write_submission_contract.py)" = 8ddac38cbf1c32028f74d90b17ed6f6d4d3b62b3
+          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java)" = 41976cd2eec5a2033789704017c24daf11a22b7c
+          test -z "$(git status --porcelain)"
+          mkdir -p qualification
+          git show -s --format=fuller HEAD > qualification/source.txt
+      - name: Test all prior and new unsafe-mutant rejection cases, standard and optimized Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest scripts.test_scoped_write_submission_contract -v 2>&1 | tee qualification/negative-controls.log
+          python3 -O -m unittest scripts.test_scoped_write_submission_contract -v 2>&1 | tee qualification/negative-controls-optimized.log
+      - name: Enforce full inventory persistence source contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_inventory_persistence_correctness.py . 2>&1 | tee qualification/inventory.log
+      - name: Enforce independent container storage and addon-hook source contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_container_storage_correctness.py . 2>&1 | tee qualification/container.log
+      - name: Archive exact source and offline verifier receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: v84-scoped-write-verifier-negative-controls
+          retention-days: 14
+          if-no-files-found: warn
+          path: qualification/
