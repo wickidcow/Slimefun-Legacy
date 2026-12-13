@@ -93,9 +93,14 @@ class DependencyCiGuardsTest(unittest.TestCase):
             ("name: slimefun-baseline-jar", "name: missing-previous-stable-jar"),
         ):
             with self.subTest(previous=previous):
-                self.assertEqual(self.compat.count(previous), 1)
+                baseline = only_job(self.compat, "build-baseline-slimefun", "build-legacy-floor-slimefun")
+                self.assertEqual(baseline.count(previous), 1)
+                marker = "\n  build-baseline-slimefun:\n"
+                mutated = self.compat.replace(
+                    marker + baseline, marker + baseline.replace(previous, replacement, 1), 1
+                )
                 with self.assertRaises(ValueError):
-                    checked_ci(self.compat.replace(previous, replacement, 1), self.addon)
+                    checked_ci(mutated, self.addon)
 
     def test_baseline_does_not_accept_skipped_or_offline_comparison(self):
         needle = "    runs-on: ubuntu-latest\n    timeout-minutes: 30"
