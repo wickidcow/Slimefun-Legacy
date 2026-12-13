@@ -1,4 +1,4 @@
-name: V84 Detached External Database Qualification
+name: V84 Detached Endpoint Admission Qualification
 
 on:
   push:
@@ -13,153 +13,103 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
-# Native SQLite, controller and interruption cases run in the normal build.
-# This independent gate must execute both real external database cases.
+# Disposable exact-detached-source qualification; never publish or test production.
 jobs:
-  databases:
+  endpoint-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_DATABASE: migration_fixture
-          MYSQL_USER: migration_test
-          MYSQL_PASSWORD: local_test_only
-          MYSQL_ROOT_PASSWORD: local_root_test_only
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping --silent"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=20
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_DB: migration_fixture
-          POSTGRES_USER: migration_test
-          POSTGRES_PASSWORD: local_test_only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U migration_test -d migration_fixture"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=20
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: '93bba232f0f8640b9aa48ee79d92048fab4077e5'
+          ref: 'fa0d0a95ff86295bb46e4ef3af58fcdeeba553b6'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Verify source and prepare formatted test checkout
+      - name: Verify immutable candidate and changed source identities
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "93bba232f0f8640b9aa48ee79d92048fab4077e5"
-          test "$(git rev-parse HEAD^{tree})" = "d117c6dda440c645c1e99d17da713fefa38c047d"
+          test "$(git rev-parse HEAD)" = "fa0d0a95ff86295bb46e4ef3af58fcdeeba553b6"
+          test "$(git rev-parse HEAD^{tree})" = "e16eb36f8c56cf312974e91c352c48a52bfeb423"
           test -z "$(git status --porcelain)"
-          mkdir -p migration-db-evidence
-          git show -s --format=fuller HEAD > migration-db-evidence/source.txt
+          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java)" = "ce3e13e0076d0a37eecbad35c72fa6c083481cfd"
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java)" = "3b7236cf0660aaa1ce531fe45743d50a8b1e9545"
+          mkdir -p qualification
+          git show -s --format=fuller HEAD > qualification/source.txt
+          java -version 2>&1 | tee qualification/java.txt
+      - name: Compile and run exact endpoint and journal JUnit suites
+        shell: bash
+        run: |
+          set -euo pipefail
           chmod +x gradlew
-          python3 scripts/run_gradle_with_repository_retry.py --log migration-db-evidence/spotless.log -- ./gradlew spotlessApply --console=plain --no-daemon --no-configuration-cache
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
+            --tests '*OrdinaryRelocationReservationsTest' \
+            --tests '*OrdinaryRelocationJournalTest' \
+            --console=plain --no-daemon --no-configuration-cache
+      - name: Verify every required case actually ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          suite_dir = Path('build/test-results/test')
+          expected = {'OrdinaryRelocationReservationsTest': 10, 'OrdinaryRelocationJournalTest': 5}
+          results = {}
+          for short_name, test_count in expected.items():
+              name = 'com.xzavier0722.mc.plugin.slimefun4.storage.controller.' + short_name
+              found = []
+              for file in suite_dir.glob('TEST-*.xml'):
+                  root = ET.parse(file).getroot()
+                  if root.get('name') == name:
+                      found.append((file, root))
+              if len(found) != 1:
+                  raise SystemExit(f'Expected exactly one report for {name}, got {len(found)}')
+              file, root = found[0]
+              counts = {field: int(root.get(field, '0')) for field in ('tests', 'failures', 'errors', 'skipped')}
+              if counts != {'tests': test_count, 'failures': 0, 'errors': 0, 'skipped': 0}:
+                  raise SystemExit(f'Unqualified JUnit suite: {name} {counts}')
+              results[short_name] = {'file': str(file), **counts}
+          Path('qualification/suites.json').write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')
+          print(json.dumps(results, indent=2, sort_keys=True))
+          PY
+      - name: Capture scoped formatting differences without altering candidate
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          mkdir -p qualification
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessApply --console=plain --no-daemon --no-configuration-cache
+          git diff --binary --full-index -- \
+            src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java \
+            src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java \
+            > qualification/endpoint-format.patch
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
           scope = {
-              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlMigrationFixtures.java',
-              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlOrdinaryRelocationExternalDatabaseTest.java',
+              'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java',
+              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java',
           }
-          changed = subprocess.check_output(['git', 'diff', '--name-only', '-z', '--', 'src/main/java', 'src/test/java']).decode().split('\0')
-          other = sorted(set(filter(None, changed)) - scope)
-          # Only new test/fixture formatting is retained in this disposable checkout.
-          if other:
-              subprocess.run(['git', 'restore', '--worktree', '--', *other], check=True)
-          Path('migration-db-evidence/other-format-drift.txt').write_text('\n'.join(other) + '\n')
-          with Path('migration-db-evidence/test-format.patch').open('wb') as output:
-              subprocess.run(['git', 'diff', '--binary', '--full-index', '--', *sorted(scope)], stdout=output, check=True)
-          with Path('migration-db-evidence/test-source-blobs.txt').open('w') as output:
-              for path in sorted(scope):
-                  digest = subprocess.check_output(['git', 'hash-object', path], text=True).strip()
-                  print(digest, path, file=output)
-          residual = set(filter(None, subprocess.check_output(['git', 'diff', '--name-only', '-z', '--', 'src/main/java', 'src/test/java']).decode().split('\0')))
-          if residual - scope:
-              raise SystemExit(f'Unexpected Java changes: {residual - scope}')
+          changed = set(filter(None, subprocess.check_output(
+              ['git', 'diff', '--name-only', '-z', '--', 'src/main/java', 'src/test/java']).decode().split('\0')))
+          Path('qualification/endpoint-format-files.txt').write_text('\n'.join(sorted(changed & scope)) + '\n')
+          Path('qualification/other-format-files.txt').write_text('\n'.join(sorted(changed - scope)) + '\n')
+          print('Candidate formatting paths:', sorted(changed & scope))
+          print('Unrelated preexisting formatting debt paths:', len(changed - scope))
           PY
-      - name: Add MySQL driver only to this test run
-        shell: bash
-        run: |
-          cat > "$RUNNER_TEMP/migration-databases.init.gradle" <<'GRADLE'
-          gradle.projectsEvaluated {
-              gradle.rootProject.dependencies.add('testRuntimeOnly', 'com.mysql:mysql-connector-j:8.4.0')
-          }
-          GRADLE
-      - name: Run against real disposable MySQL and PostgreSQL databases
-        env:
-          LEGACY_MIGRATION_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/migration_fixture?useSSL=false&allowPublicKeyRetrieval=true
-          LEGACY_MIGRATION_MYSQL_USER: migration_test
-          LEGACY_MIGRATION_MYSQL_PASSWORD: local_test_only
-          LEGACY_MIGRATION_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/migration_fixture
-          LEGACY_MIGRATION_POSTGRES_USER: migration_test
-          LEGACY_MIGRATION_POSTGRES_PASSWORD: local_test_only
-        shell: bash
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          mkdir -p migration-db-evidence
-          python3 scripts/run_gradle_with_repository_retry.py --log migration-db-evidence/build.log -- ./gradlew -I "$RUNNER_TEMP/migration-databases.init.gradle" test \
-            --tests '*SqlUniversalBlockMigrationTest.explicitlyConfiguredExternalDatabasesUseTheSameAtomicContract' \
-            --tests '*SqlBackpackInventoryTransactionTest.explicitlyConfiguredExternalDatabasesCommitAndRollback' \
-            --tests '*SqlOrdinaryRelocationExternalDatabaseTest.explicitlyConfiguredExternalDatabasesVerifyOrdinaryRelocation' \
-            --console=plain --no-daemon --no-configuration-cache
-          python3 - <<'PYTHON'
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          # Gradle can shorten long filenames. Use exact suite identity in XML.
-          def suite_for(short_name):
-              expected_name = 'com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.' + short_name
-              matching = []
-              for report in sorted(Path('build/test-results/test').glob('TEST-*.xml')):
-                  parsed = ET.parse(report).getroot()
-                  if parsed.get('name') == expected_name:
-                      matching.append((report, parsed))
-              if len(matching) != 1:
-                  raise SystemExit(f'Expected one {short_name} XML report, found {len(matching)}: {[str(p) for p, _ in matching]}')
-              print('Verified report:', matching[0][0])
-              return matching[0][1]
-          suite = suite_for('SqlUniversalBlockMigrationTest')
-          assert int(suite.get('tests', '0')) == 2, suite.attrib
-          assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), suite.attrib
-          assert {case.get('name') for case in suite.findall('testcase')} == {'MYSQL commit, rollback and replay', 'POSTGRES commit, rollback and replay'}
-          backpack = suite_for('SqlBackpackInventoryTransactionTest')
-          assert int(backpack.get('tests', '0')) == 2, backpack.attrib
-          assert all(int(backpack.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), backpack.attrib
-          assert {case.get('name') for case in backpack.findall('testcase')} == {'MYSQL backpack commit, rollback and uncertain acknowledgement', 'POSTGRES backpack commit, rollback and uncertain acknowledgement'}
-          relocation = suite_for('SqlOrdinaryRelocationExternalDatabaseTest')
-          if int(relocation.get('tests', '0')) != 2 or any(int(relocation.get(key, '0')) for key in ('failures', 'errors', 'skipped')):
-              raise SystemExit(f'Ordinary relocation external database coverage incomplete: {relocation.attrib}')
-          expected = {'MYSQL ordinary relocation, rollback and readback', 'POSTGRES ordinary relocation, rollback and readback'}
-          actual = {case.get('name') for case in relocation.findall('testcase')}
-          if actual != expected:
-              raise SystemExit(f'Wrong relocation test cases: {actual}')
-          print('Actual ordinary relocation database cases:', relocation.attrib)
-          print('Actual backpack database cases:', backpack.attrib)
-          print('Actual external database cases:', suite.attrib)
-          for case in suite.findall('testcase'):
-              print(case.attrib)
-          PYTHON
-      - name: Preserve database evidence
+      - name: Preserve precise source, JUnit and formatting evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: migration-database-evidence
+          name: v84-endpoint-admission-evidence
           retention-days: 14
           path: |
-            migration-db-evidence/
+            qualification/
             build/test-results/test/TEST-*.xml
           if-no-files-found: warn
