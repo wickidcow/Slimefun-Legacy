@@ -62,11 +62,13 @@ jobs:
           from pathlib import Path
           import xml.etree.ElementTree as ET
           folder=Path('build/test-results/test')
+          # Include parameterized invocations (4 in receipt and 2+2 in barrier).
+          # Source-only @Test counts would silently misreport full JUnit execution.
           expected = {
-              'ADataControllerExecutionReceiptTest': 10,
+              'ADataControllerExecutionReceiptTest': 14,
               'OrdinaryRelocationJournalTest': 6,
               'OrdinaryRelocationReservationsTest': 10,
-              'ADataControllerFinalWriteBarrierTest': 2,
+              'ADataControllerFinalWriteBarrierTest': 6,
           }
           reports={}
           for suffix,n in expected.items():
