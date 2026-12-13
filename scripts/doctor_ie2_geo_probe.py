@@ -63,7 +63,7 @@ def verify_flat_world_log(log: Path) -> None:
 
 '''
 # Test-runner-only deterministic GEO controls, applied AFTER verifying the addon-owned flat-world fix.
-CARD_RUNNER_GEO_HELPERS = '''def install_deterministic_geo_config(data: Path, addon: Path) -> None:
+CARD_RUNNER_GEO_HELPERS = r'''def install_deterministic_geo_config(data: Path, addon: Path) -> None:
     """Use normal quarry output, excluding optional chance-based branches in a disposable fixture."""
     if data.is_symlink() or not data.is_dir() or addon.is_symlink() or not addon.is_file():
         raise RuntimeError("Unsafe disposable GEO fixture input")

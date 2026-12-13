@@ -70,6 +70,9 @@ class CardRunnerFixtureTest(unittest.TestCase):
         self.assertEqual(probe.CARD_RUNNER_DISPOSABLE_GEO_BLOB, hashlib.sha1(
             b"blob " + str(len(fixed)).encode("ascii") + b"\x00" + fixed).hexdigest())
         self.assertEqual(8169, len(fixed))
+        compile(fixed, "<v84-disposable-geo-runner>", "exec")
+        self.assertIn(b'geo-miner-discoveries:\\n    enabled: true\\n', fixed)
+        self.assertIn(b'rare-geo-drops:\\n    IE_ENDER_ESSENCE: 0.0005\\n', fixed)
         self.assertEqual("14d45f3c77f6f9583d60eed1a83490ca42d1ca7e5490f68b9dc6ff6557aa3140",
                          sha(self.original))
         self.assertEqual("bb72091164591079308d133faf42febc2bd42995", probe.CARD_RUNNER_FIXED_COMMIT)
