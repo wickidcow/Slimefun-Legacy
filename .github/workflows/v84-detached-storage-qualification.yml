@@ -1,0 +1,112 @@
+name: V84 Detached Storage Qualification
+
+on:
+  push:
+    branches: ['workbench/v84-storage-qualification-20261213']
+    paths:
+      - '.github/workflows/v84-detached-storage-qualification.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v84-detached-storage-qualification
+  cancel-in-progress: false
+
+jobs:
+  targeted-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE: 'aefae0243c7da17c38a2ce08ef168d869ee43e15'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 'aefae0243c7da17c38a2ce08ef168d869ee43e15'
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Verify exact detached source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "6f61e92bff4d747b5bee0b9b9abb4a2f881723c8"
+          test -z "$(git status --porcelain)"
+          mkdir -p qualification
+          git show -s --format=fuller HEAD > qualification/source.txt
+          java -version 2>&1 | tee qualification/java.txt
+          echo "SOURCE_COMMIT=$CANDIDATE" >> "$GITHUB_ENV"
+          echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+      - name: Compile and execute focused real repository tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
+            --tests 'com.xzavier0722.mc.plugin.slimefun4.storage.*' \
+            --tests '*TestDoctorNativeNbtRedactedGroups' \
+            --tests '*TestDoctorQuickShopReadOnly' \
+            --tests '*TestBlockMenuPresetHandlerOrder' \
+            --console=plain --no-daemon --no-configuration-cache
+      - name: Check required test suites actually ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          required = {
+              'SqlBlockRecordRelocationTest',
+              'ADataControllerExecutionReceiptTest',
+              'ADataControllerFinalWriteBarrierTest',
+              'ADataControllerScopedShutdownTest',
+              'InventoryLifecycleSafetyTest',
+              'OrdinaryRelocationJournalTest',
+              'OrdinaryRelocationReservationsTest',
+              'QueuedWriteTaskTest',
+              'TestDoctorNativeNbtRedactedGroups',
+              'TestDoctorQuickShopReadOnly',
+              'TestBlockMenuPresetHandlerOrder',
+          }
+          suites = {}
+          for path in Path('build/test-results/test').glob('TEST-*.xml'):
+              root = ET.parse(path).getroot()
+              name = root.get('name', '').rsplit('.', 1)[-1]
+              if name in required and name in suites:
+                  raise SystemExit(f'Duplicate required suite: {name}')
+              suites[name] = {
+                  field: int(root.get(field, '0'))
+                  for field in ('tests', 'failures', 'errors', 'skipped')
+              }
+          Path('qualification/suites.json').write_text(json.dumps(suites, indent=2, sort_keys=True) + '\n')
+          missing = required - suites.keys()
+          if missing:
+              raise SystemExit(f'Missing required test suites: {sorted(missing)}')
+          for name, counts in suites.items():
+              if counts['failures'] or counts['errors']:
+                  raise SystemExit(f'Failed suite: {name} {counts}')
+              if name in required and (counts['tests'] == 0 or counts['skipped']):
+                  raise SystemExit(f'Required suite not fully executed: {name} {counts}')
+          print(json.dumps(suites, indent=2, sort_keys=True))
+          PY
+      - name: Report source formatting without modifying candidate
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessCheck --console=plain --no-daemon --no-configuration-cache
+      - name: Preserve focused evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-detached-storage-qualification
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            qualification/
+            build/test-results/test/TEST-*.xml
