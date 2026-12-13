@@ -67,8 +67,9 @@ class CardRunnerFixtureTest(unittest.TestCase):
 
     def test_output_is_the_exact_published_addon_donor(self):
         fixed = probe.card_runner_fixture(self.original)
-        self.assertEqual("ca0ab59f8f45b992807b5bdd7364216c0d9098f51a145ab0c07a46836e766c03", sha(fixed))
-        self.assertEqual(6736, len(fixed))
+        self.assertEqual(probe.CARD_RUNNER_DISPOSABLE_GEO_BLOB, hashlib.sha1(
+            b"blob " + str(len(fixed)).encode("ascii") + b"\x00" + fixed).hexdigest())
+        self.assertEqual(8169, len(fixed))
         self.assertEqual("14d45f3c77f6f9583d60eed1a83490ca42d1ca7e5490f68b9dc6ff6557aa3140",
                          sha(self.original))
         self.assertEqual("bb72091164591079308d133faf42febc2bd42995", probe.CARD_RUNNER_FIXED_COMMIT)
@@ -98,6 +99,46 @@ class CardRunnerFixtureTest(unittest.TestCase):
         self.assertIs(settings["lakes"], False)
         self.assertEqual([], settings["structure_overrides"])
         self.assertNotIn("\n", module["FLAT_WORLD_SETTINGS"])
+
+    def test_disposable_geo_fixture_disables_only_optional_random_paths(self):
+        install = self.module()["install_deterministic_geo_config"]
+        default = ("quarry:\n"
+                   "  output-interval: 10\n"
+                   "  geo-miner-discoveries:\n"
+                   "    enabled: true\n"
+                   "    standard-chance: 0.0005\n"
+                   "  rare-geo-drops:\n"
+                   "    IE_ENDER_ESSENCE: 0.0005\n"
+                   "  pools: unchanged\n")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data = root / "plugins" / "InfinityExpansion2"
+            data.mkdir(parents=True)
+            addon = root / "official.jar"
+            addon.write_bytes(archive({"config.yml": default}))
+            install(data, addon)
+            updated = (data / "config.yml").read_text(encoding="utf-8")
+            self.assertEqual(default.replace("enabled: true", "enabled: false")
+                             .replace("IE_ENDER_ESSENCE: 0.0005", "IE_ENDER_ESSENCE: 0.0"), updated)
+            self.assertIn("  pools: unchanged", updated)
+            with self.assertRaisesRegex(RuntimeError, "Refusing preexisting"):
+                install(data, addon)
+            (data / "config.yml").unlink()
+            for changed in (
+                default.replace("enabled: true", "enabled: false"),
+                default.replace("IE_ENDER_ESSENCE: 0.0005", "IE_ENDER_ESSENCE: 0.0"),
+                default.replace("  rare-geo-drops:", "  other-drops:"),
+                default + default,
+            ):
+                addon.write_bytes(archive({"config.yml": changed}))
+                with self.subTest(config=changed[:110]), self.assertRaisesRegex(RuntimeError, "defaults changed"):
+                    install(data, addon)
+                self.assertFalse((data / "config.yml").exists())
+
+    def test_unknown_disposable_geo_runner_blob_is_rejected(self):
+        with patch.object(probe, "CARD_RUNNER_DISPOSABLE_GEO_BLOB", "0" * 40):
+            with self.assertRaisesRegex(ValueError, "Deterministic GEO runner"):
+                probe.card_runner_fixture(self.original)
 
     def test_actual_donor_log_guard_rejects_codec_error_before_or_after_success(self):
         check = self.module()["verify_flat_world_log"]
@@ -177,8 +218,10 @@ class CardRunnerFixtureTest(unittest.TestCase):
         self.assertEqual(probe.HISTORICAL_CARD_COMMIT, receipt["official_source_commit"])
         self.assertEqual({"path": probe.CARD_RUNNER_PATH,
                           "official_blob": probe.CARD_RUNNER_ORIGINAL_BLOB,
-                          "executed_source_commit": probe.CARD_RUNNER_FIXED_COMMIT,
-                          "executed_blob": probe.CARD_RUNNER_FIXED_BLOB}, receipt["card_runner"])
+                          "reviewed_donor_commit": probe.CARD_RUNNER_FIXED_COMMIT,
+                          "reviewed_donor_blob": probe.CARD_RUNNER_FIXED_BLOB,
+                          "executed_blob": probe.CARD_RUNNER_DISPOSABLE_GEO_BLOB,
+                          "geo_test_only_random_outputs_disabled": True}, receipt["card_runner"])
 
     def test_staged_mutation_cannot_publish_a_provenance_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:

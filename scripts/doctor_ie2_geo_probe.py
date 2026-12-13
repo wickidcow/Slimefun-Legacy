@@ -35,6 +35,7 @@ CARD_RUNNER_PATH = "scripts/runtime/mob_card_refresh/run.py"
 CARD_RUNNER_ORIGINAL_BLOB = "aab329b0077b22ec179fd0bdfcfaa367080d9d2b"
 CARD_RUNNER_FIXED_COMMIT = "bb72091164591079308d133faf42febc2bd42995"
 CARD_RUNNER_FIXED_BLOB = "d84cff80878215eefbf8440cd8aaa86733493abd"
+CARD_RUNNER_DISPOSABLE_GEO_BLOB = "5cdd3be118722c6999b435ad07bcbb890de8cd49"
 CARD_RUNNER_HELPERS = '''# Explicit vanilla classic-flat layers; an empty generator-settings object
 # produces a codec error on modern Paper even when the server falls back.
 FLAT_WORLD_SETTINGS = json.dumps({
@@ -58,6 +59,34 @@ def verify_flat_world_log(log: Path) -> None:
         for line in console:
             if "No key layers in MapLike" in line:
                 raise RuntimeError(f"Flat-world settings rejected by server: {log}: {line.strip()}")
+
+
+'''
+# Test-runner-only deterministic GEO controls, applied AFTER verifying the addon-owned flat-world fix.
+CARD_RUNNER_GEO_HELPERS = '''def install_deterministic_geo_config(data: Path, addon: Path) -> None:
+    """Use normal quarry output, excluding optional chance-based branches in a disposable fixture."""
+    if data.is_symlink() or not data.is_dir() or addon.is_symlink() or not addon.is_file():
+        raise RuntimeError("Unsafe disposable GEO fixture input")
+    with zipfile.ZipFile(addon) as jar:
+        default = jar.read("config.yml")
+    if not default or len(default) > 2 * 1024 * 1024:
+        raise RuntimeError("Invalid or oversized IE2 GEO default config")
+    text = default.decode("utf-8")
+    changes = (
+        ("  geo-miner-discoveries:\n    enabled: true\n",
+         "  geo-miner-discoveries:\n    enabled: false\n"),
+        ("  rare-geo-drops:\n    IE_ENDER_ESSENCE: 0.0005\n",
+         "  rare-geo-drops:\n    IE_ENDER_ESSENCE: 0.0\n"),
+    )
+    for previous, replacement in changes:
+        if text.count(previous) != 1:
+            raise RuntimeError("IE2 optional GEO drops defaults changed; refuse unreviewed fixture")
+        text = text.replace(previous, replacement, 1)
+    target = data / "config.yml"
+    if target.exists() or target.is_symlink():
+        raise RuntimeError("Refusing preexisting disposable GEO config")
+    target.write_text(text, encoding="utf-8")
+    print("Disposable fixture: optional GEO rare drops and discoveries disabled; normal quarry unchanged")
 
 
 '''
@@ -321,6 +350,24 @@ def card_runner_fixture(raw: bytes) -> bytes:
     executed = hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\x00" + payload).hexdigest()
     if executed != CARD_RUNNER_FIXED_BLOB:
         raise ValueError("Corrected card runner differs from the pinned addon-owned donor")
+    # The pinned donor fixes flat-world metadata but still permits two intentional
+    # randomized GEO outputs. This test only proves normal uranium production;
+    # never remove or relax the native assertion against unrelated stock.
+    source = payload.decode("utf-8")
+    changes = (
+        ("def main() -> int:\n", CARD_RUNNER_GEO_HELPERS + "def main() -> int:\n"),
+        ('    data = plugins / "InfinityExpansion2"\n    data.mkdir()\n',
+         '    data = plugins / "InfinityExpansion2"\n    data.mkdir()\n'
+         '    install_deterministic_geo_config(data, args.ie2)\n'),
+    )
+    for before, after in changes:
+        if source.count(before) != 1:
+            raise ValueError("Disposable GEO runner layout differs from reviewed addon donor")
+        source = source.replace(before, after, 1)
+    payload = source.encode("utf-8")
+    executed = hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\x00" + payload).hexdigest()
+    if executed != CARD_RUNNER_DISPOSABLE_GEO_BLOB:
+        raise ValueError("Deterministic GEO runner differs from reviewed fixture")
     return payload
 
 def run_native_harness(inputs: Inputs, command: list[str]) -> None:
@@ -366,11 +413,13 @@ def run_native_harness(inputs: Inputs, command: list[str]) -> None:
             json.dump({"schema": 1, "official_source_commit": HISTORICAL_CARD_COMMIT,
                        "official_addon_sha256": HISTORICAL_CARD_JAR_SHA,
                        "core_commit": inputs.core_commit,
-                       "scope": "synthetic historical card fixture and disposable flat-world runner only",
+                       "scope": "synthetic historical card fixture and disposable flat-world/GEO-option runner only",
                        "card_runner": {"path": CARD_RUNNER_PATH,
                                        "official_blob": CARD_RUNNER_ORIGINAL_BLOB,
-                                       "executed_source_commit": CARD_RUNNER_FIXED_COMMIT,
-                                       "executed_blob": CARD_RUNNER_FIXED_BLOB},
+                                       "reviewed_donor_commit": CARD_RUNNER_FIXED_COMMIT,
+                                       "reviewed_donor_blob": CARD_RUNNER_FIXED_BLOB,
+                                       "executed_blob": CARD_RUNNER_DISPOSABLE_GEO_BLOB,
+                                       "geo_test_only_random_outputs_disabled": True},
                        "sources": hashes}, receipt, indent=2, sort_keys=True)
             receipt.write("\n")
 
