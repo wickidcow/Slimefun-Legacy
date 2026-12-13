@@ -577,6 +577,79 @@ class InventoryLifecycleSafetyTest {
         assertSame(foreignData, controller.getBlockDataFromCache(foreign));
     }
 
+    @Test
+    void ordinaryOwnerLocationCannotBeChangedThroughAliases() {
+        Location expected = location.clone();
+        location.add(16, 0, 0).setWorld(server.getWorld("unrelated_world"));
+        data.getLocation().add(32, 0, 0).setWorld(server.getWorld("unrelated_world"));
+
+        assertEquals(expected, data.getLocation());
+        assertEquals(LocationUtils.getLocKey(expected), data.getKey());
+        assertEquals(LocationUtils.getChunkKey(expected), data.getOwnerChunkKey());
+        assertTrue(controller.isCurrentBlockData(data));
+        assertSame(data, controller.getBlockDataFromCache(expected));
+
+        Location destination = expected.clone().add(16, 0, 0);
+        Location expectedDestination = destination.clone();
+        var copy = new SlimefunBlockData(destination, data);
+        destination.add(16, 0, 0);
+        copy.getLocation().setWorld(server.getWorld("unrelated_world"));
+
+        assertEquals(expectedDestination, copy.getLocation());
+        assertEquals(LocationUtils.getLocKey(expectedDestination), copy.getKey());
+        assertEquals(expected, data.getLocation());
+    }
+
+    @Test
+    void asynchronousFutureUsesLocationAtSubmission() throws Exception {
+        Location requested = location.clone().add(32, 0, 0);
+        Location expected = requested.clone();
+        Location unrelated = requested.clone().add(16, 0, 0);
+        store.putOwner(expected, "LIFECYCLE_BLOCK");
+        store.putOwner(unrelated, "UNRELATED_BLOCK");
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+
+        var future = controller.getBlockDataAsync(requested);
+        requested.add(16, 0, 0);
+        assertEquals(1, reads.queued.size());
+        reads.queued.removeFirst().run();
+
+        var actual = future.get(5, TimeUnit.SECONDS);
+        assertEquals(expected, actual.getLocation());
+        assertEquals("LIFECYCLE_BLOCK", actual.getSfId());
+        assertSame(actual, controller.getBlockDataFromCache(expected));
+        assertNull(controller.getBlockDataFromCache(unrelated));
+    }
+
+    @Test
+    void asynchronousCallbackUsesLocationAtSubmission() throws Exception {
+        Location requested = location.clone();
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        var delivered = new AtomicReference<SlimefunBlockData>();
+
+        controller.getBlockDataAsync(requested, new IAsyncReadCallback<>() {
+            @Override
+            public void onResult(SlimefunBlockData result) {
+                delivered.set(result);
+            }
+
+            @Override
+            public void onResultNotFound() {
+                missingLoadCallbacks.incrementAndGet();
+            }
+        });
+        requested.add(1, 0, 0);
+        assertNull(reads.runNext());
+        drainCallbacks();
+
+        assertSame(data, delivered.get());
+        assertEquals(0, missingLoadCallbacks.get());
+    }
+
     private SlimefunChunkData replacementChunk() {
         controller.createBlock(location, "LIFECYCLE_BLOCK");
         var replacement = controller.getChunkDataFromCache(location);

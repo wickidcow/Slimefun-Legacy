@@ -619,7 +619,7 @@ public class BlockDataController extends ADataController {
         if (isShuttingDown() || isDestroyed() || blockData.isInventoryPersistenceRetired()) {
             return false;
         }
-        var chunk = loadedChunk.get(LocationUtils.getChunkKey(blockData.getLocation()));
+        var chunk = loadedChunk.get(blockData.getOwnerChunkKey());
         return chunk != null
                 && !chunk.isPersistenceRetired()
                 && chunk.getBlockCacheInternal(blockData.getKey()) == blockData;
@@ -687,20 +687,21 @@ public class BlockDataController extends ADataController {
 
     public CompletableFuture<SlimefunBlockData> getBlockDataAsync(Location l) {
         checkDestroy();
+        var requested = l.clone();
         if (chunkDataLoadMode.readCacheOnly()) {
-            return CompletableFuture.completedFuture(getBlockDataFromCache(l));
+            return CompletableFuture.completedFuture(getBlockDataFromCache(requested));
         }
 
-        var chunkData = getChunkDataCache(l, false);
+        var chunkData = getChunkDataCache(requested, false);
         // fix issue #935
         if (chunkData != null) {
-            var lKey = LocationUtils.getLocKey(l);
+            var lKey = LocationUtils.getLocKey(requested);
             var re = chunkData.getBlockCacheInternal(lKey);
             if (re != null || chunkData.hasBlockCache(lKey) || chunkData.isDataLoaded()) {
                 return CompletableFuture.completedFuture(re);
             }
         }
-        return CompletableFuture.supplyAsync(() -> loadBlockData(l), this.readExecutor);
+        return CompletableFuture.supplyAsync(() -> loadBlockData(requested), this.readExecutor);
     }
 
     /**
@@ -710,7 +711,8 @@ public class BlockDataController extends ADataController {
      * @param callback operation when block data fetched {@link IAsyncReadCallback}
      */
     public void getBlockDataAsync(Location l, IAsyncReadCallback<SlimefunBlockData> callback) {
-        scheduleReadTask(() -> invokeCallback(callback, getBlockData(l)));
+        var requested = l.clone();
+        scheduleReadTask(() -> invokeCallback(callback, getBlockData(requested)));
     }
 
     /**
