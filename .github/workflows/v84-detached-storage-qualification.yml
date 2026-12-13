@@ -1,4 +1,4 @@
-name: V84 Focused Networks Maintenance Generation Qualification
+name: V84 Focused Networks SQL Admission and Startup Generation
 
 on:
   push:
@@ -14,52 +14,56 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
-# Disposable exact-source addon/JUnit qualification; no publishing or real server use.
 jobs:
-  snapshot-generation:
+  focused-networks-sql-guard:
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v6
         with:
           repository: wickidcow/SF_NetworksExp
-          ref: 'd7d908c427b61e5f66d212727cb05e77178023ce'
+          ref: '322326dc7618f65fdc3dd9188105a1e355d5e627'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Reuse existing verified v84 core JAR
-        uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           name: sfl-26.3-candidate-core
           repository: wickidcow/Slimefun-Legacy
           run-id: 49056501919
           github-token: ${{ github.token }}
           path: qualification/core
-      - name: Verify unchanged v84 core, exact candidate/tree and four source blobs
+      - name: Verify exact detached commit, source tree, changed blobs and v84 core
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'd7d908c427b61e5f66d212727cb05e77178023ce'
-          test "$(git rev-parse HEAD^{tree})" = 'ef16bc20e10290c1350ce7be731ba58271d06018'
+          test "$(git rev-parse HEAD)" = '322326dc7618f65fdc3dd9188105a1e355d5e627'
+          test "$(git rev-parse HEAD^{tree})" = '49fbd068638956ebc847c6409a1678000cefc2af'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DataSource.java)" = 'e07c4ca1e0e6ef9b8bb6f228a3c085412d41859e'
+          test "$(git hash-object src/main/java/io/github/sefiraat/networks/Networks.java)" = 'bde127f777dd8124e30038a47259463edb58405a'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerAbsentOwnerAdmissionTest.java)" = '082e489f1eb302eb89403c9a4d5f9f7dafa675e0'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReviewSnapshot.java)" = '26fc8fe53c8d5bf5551cbcf126c8d4ba562d869c'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureMaintenanceRun.java)" = 'c3366c7ae1a4ed5562449e680cbd980dafad334d'
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureTransactionSqliteTest.java)" = '6088c98d4ad39d5bf808b8e4bc7972cab3fbbd25'
           test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureSnapshotGenerationTest.java)" = '2fcddcc69ab7861fa7452803fbcb5c2e57d4ec59'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureTransactionSqliteTest.java)" = '6088c98d4ad39d5bf808b8e4bc7972cab3fbbd25'
           test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = 'f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115'
           test -z "$(git status --porcelain)"
           mkdir -p qualification/receipt
           git show -s --format=fuller HEAD > qualification/receipt/source.txt
           sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core.sha256
           java -version > qualification/receipt/java.txt 2>&1
-      - name: Run startup-generation, SQLite migration and receipt-regression suites
+      - name: Run focused SQL startup admission, ownership, receipt and lifecycle JUnit suites
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
+            --tests '*DrawerAbsentOwnerAdmissionTest' \
+            --tests '*DrawerLifecycleAdmissionTest' \
+            --tests '*DrawerRuntimeTransactionTest' \
             --tests '*DrawerTextureSnapshotGenerationTest' \
             --tests '*DrawerTextureTransactionSqliteTest' \
             --tests '*DrawerTextureCandidateReviewTest' \
@@ -69,46 +73,48 @@ jobs:
             --tests '*DrawerTextureRetirementGateTest' \
             --console=plain --no-daemon --no-configuration-cache \
             2>&1 | tee qualification/receipt/tests.log
-      - name: Reject missing, failed or skipped required suites
+      - name: Require all ten exact JUnit suite reports and zero failures or skips
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import json
-          import xml.etree.ElementTree as ET
           from pathlib import Path
-          suites = {
+          import xml.etree.ElementTree as ET
+          required = {
+              'DrawerAbsentOwnerAdmissionTest': 8,
+              'DrawerLifecycleAdmissionTest': 11,
+              'DrawerRuntimeTransactionTest': 10,
               'DrawerTextureSnapshotGenerationTest': 5,
-              'DrawerTextureTransactionSqliteTest': None,
-              'DrawerTextureCandidateReviewTest': None,
-              'DrawerTexturePassDriverTest': None,
-              'DrawerTextureTransactionTest': None,
-              'DrawerTextureReceiptRecoveryTest': None,
-              'DrawerTextureRetirementGateTest': None,
+              'DrawerTextureTransactionSqliteTest': 8,
+              'DrawerTextureCandidateReviewTest': 4,
+              'DrawerTexturePassDriverTest': 4,
+              'DrawerTextureTransactionTest': 7,
+              'DrawerTextureReceiptRecoveryTest': 14,
+              'DrawerTextureRetirementGateTest': 4
           }
-          results = {}
-          for name, expected in suites.items():
+          details = {}
+          for name, count in required.items():
               full = 'com.ytdd9527.networksexpansion.utils.databases.' + name
-              found = []
-              for path in Path('build/test-results/test').glob('TEST-*.xml'):
-                  root = ET.parse(path).getroot()
-                  if root.get('name') == full:
-                      found.append((path, root))
-              if len(found) != 1:
-                  raise SystemExit(f'Expected exactly one {full} report, got {len(found)}')
-              path, root = found[0]
-              counts = {key: int(root.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
-              if counts['tests'] <= 0 or counts['failures'] or counts['errors'] or counts['skipped'] or (expected is not None and counts['tests'] != expected):
-                  raise SystemExit(f'Unqualified required suite {full}: {counts}')
-              results[name] = {'file': str(path), **counts}
-          Path('qualification/receipt/suites.json').write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')
-          print(json.dumps(results, indent=2, sort_keys=True))
+              matches = []
+              for file in Path('build/test-results/test').glob('TEST-*.xml'):
+                  root = ET.parse(file).getroot()
+                  if root.get('name') == full: matches.append((file, root))
+              if len(matches) != 1:
+                  raise SystemExit(f'Expected one exact {full} suite, got {len(matches)}')
+              file, report = matches[0]
+              stats = {k: int(report.get(k, '0')) for k in ('tests', 'failures', 'errors', 'skipped')}
+              if stats != {'tests':count,'failures':0,'errors':0,'skipped':0}:
+                  raise SystemExit(f'Unqualified {full}: {stats}')
+              details[name] = {'xml':str(file), **stats}
+          Path('qualification/receipt/suites.json').write_text(json.dumps(details,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(details,indent=2,sort_keys=True))
           PY
-      - name: Save pinned source and JUnit evidence without publishing plugin
+      - name: Preserve test logs, source identity and XML even on failure
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-snapshot-generation-evidence
+          name: v84-networks-lifecycle-admission-focused
           retention-days: 14
           path: |
             qualification/receipt/
