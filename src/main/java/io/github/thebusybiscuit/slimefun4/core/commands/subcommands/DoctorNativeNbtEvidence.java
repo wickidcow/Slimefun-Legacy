@@ -5,11 +5,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.zip.GZIPInputStream;
+import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 import org.bukkit.inventory.ItemStack;
 
 /**
@@ -256,13 +260,7 @@ final class DoctorNativeNbtEvidence {
                 || nativeBytes.length > MAX_COMPRESSED_BYTES) {
             throw new IOException("Untrusted or oversized native snapshot");
         }
-        byte[] data;
-        try (var compressed = new GZIPInputStream(new ByteArrayInputStream(nativeBytes))) {
-            data = compressed.readNBytes(MAX_DECOMPRESSED_BYTES + 1);
-        }
-        if (data.length > MAX_DECOMPRESSED_BYTES) {
-            throw new IOException("Inflated native payload exceeds read-only budget");
-        }
+        byte[] data = inflateSingleMember(nativeBytes);
         var input = new DataInputStream(new ByteArrayInputStream(data));
         var buffer = new ByteArrayOutputStream();
         var output = new DataOutputStream(buffer);
@@ -277,6 +275,51 @@ final class DoctorNativeNbtEvidence {
             throw new IOException("Unexpected trailing native bytes");
         }
         return buffer.toByteArray();
+    }
+
+    /** Accept only the single, plain GZIP member emitted by native item serialization. */
+    private static byte[] inflateSingleMember(byte[] nativeBytes) throws IOException {
+        if (nativeBytes.length < 18
+                || (nativeBytes[0] & 0xff) != 0x1f
+                || (nativeBytes[1] & 0xff) != 0x8b
+                || nativeBytes[2] != 8
+                || nativeBytes[3] != 0) {
+            throw new IOException("Unsupported native GZIP header");
+        }
+        var inflater = new Inflater(true);
+        var data = new ByteArrayOutputStream();
+        var crc = new CRC32();
+        try {
+            // The plain header is exactly ten bytes. Leave the trailer in the input
+            // so the inflater can identify the actual end of the DEFLATE stream.
+            inflater.setInput(nativeBytes, 10, nativeBytes.length - 10);
+            byte[] chunk = new byte[8192];
+            while (!inflater.finished()) {
+                int read = inflater.inflate(chunk);
+                if (read == 0 && !inflater.finished()) {
+                    throw new IOException("Incomplete native GZIP payload");
+                }
+                if (data.size() + read > MAX_DECOMPRESSED_BYTES) {
+                    throw new IOException("Inflated native payload exceeds read-only budget");
+                }
+                data.write(chunk, 0, read);
+                crc.update(chunk, 0, read);
+            }
+            if (inflater.getRemaining() != 8) {
+                throw new IOException("Unexpected trailing native GZIP data");
+            }
+            var trailer = ByteBuffer.wrap(nativeBytes, nativeBytes.length - 8, 8)
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            if (Integer.toUnsignedLong(trailer.getInt()) != crc.getValue()
+                    || Integer.toUnsignedLong(trailer.getInt()) != data.size()) {
+                throw new IOException("Invalid native GZIP trailer");
+            }
+            return data.toByteArray();
+        } catch (DataFormatException exception) {
+            throw new IOException("Invalid native GZIP payload", exception);
+        } finally {
+            inflater.end();
+        }
     }
 
     private static int boundedLength(DataInputStream in) throws IOException {

@@ -81,6 +81,41 @@ class TestDoctorNativeNbtRedactedGroups {
     }
 
     @Test
+    void rejectsTrailingGarbageAndAdditionalGzipMembers() throws IOException {
+        byte[] valid = item(1, "Same", "same", 2200500, false);
+        byte[] garbage = Arrays.copyOf(valid, valid.length + 3);
+        garbage[valid.length] = 1;
+        garbage[valid.length + 1] = 2;
+        garbage[valid.length + 2] = 3;
+        var emptyMember = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(emptyMember)) {
+            gzip.finish();
+        }
+        byte[] additional = Arrays.copyOf(valid, valid.length + emptyMember.size());
+        System.arraycopy(emptyMember.toByteArray(), 0, additional, valid.length, emptyMember.size());
+
+        for (byte[] invalid : new byte[][] {garbage, additional}) {
+            assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+                    DoctorNativeNbtEvidence.compareNativeBytes(invalid, invalid.clone()));
+            assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+                    DoctorNativeNbtEvidence.compareNativeBytes(valid, invalid));
+            assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(valid, invalid));
+        }
+    }
+
+    @Test
+    void rejectsInvalidGzipChecksumOrUncompressedSize() throws IOException {
+        byte[] valid = item(1, "Same", "same", 2200500, false);
+        for (int offset : new int[] {8, 4}) {
+            byte[] invalid = valid.clone();
+            invalid[invalid.length - offset] ^= 1;
+            assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+                    DoctorNativeNbtEvidence.compareNativeBytes(invalid, invalid.clone()));
+            assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(valid, invalid));
+        }
+    }
+
+    @Test
     void differentRootNamesCannotProduceFalseMatch() throws IOException {
         byte[] old = rootWithComponents("synthetic-private-root", true);
         byte[] fresh = rootWithComponents("different-root", true);
