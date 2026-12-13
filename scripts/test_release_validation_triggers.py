@@ -158,9 +158,26 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertIn("scripts/run_gradle_with_repository_retry.py", source[start:])
         source = full_stack.read_text(encoding="utf-8")
         fetch = source.split("  fetch-bundle:", 1)[1].split("  runtime:", 1)[0]
-        self.assertIn("needs: [resolve-paper-26-3, build-core]", fetch)
+        core = source.split("  build-core:", 1)[1].split("  fetch-bundle:", 1)[0]
+        self.assertIn("needs: [resolve-paper-26-3, fetch-bundle]", core)
+        self.assertIn("needs: resolve-paper-26-3", fetch)
+        self.assertIn("needs.resolve-paper-26-3.outputs.available == 'true'", fetch)
+        self.assertIn("--source \"$GITHUB_SHA\" --output bundle --timeout 3600", fetch)
         self.assertLess(source.index("Fail fast on stale release metadata before expensive builds"),
                         source.index("  fetch-bundle:"))
+
+    def test_bundle_gradle_budget_keeps_all_45_addons_and_avoids_maven_cache_noise(self):
+        source = BUNDLE.read_text(encoding='utf-8')
+        section = source.split('  compile-addons:', 1)[1].split('  package:', 1)[0]
+        self.assertIn('fail-fast: false', section)
+        self.assertEqual(1, section.count('max-parallel: 2'))
+        self.assertIn("if: matrix.slug == 'dracfunreborn'", section)
+        self.assertEqual(2, section.count('uses: gradle/actions/setup-gradle@v4'))
+        self.assertIn("if: steps.addon-build.outputs.uses_gradle == 'true' && matrix.slug != 'dracfunreborn'", section)
+        self.assertIn("cache-read-only: ${{ github.event_name == 'pull_request' }}", section)
+        self.assertLess(section.index('Clone maintained addon'), section.index('Detect Gradle addon'))
+        self.assertLess(section.index('Detect Gradle addon'), section.index('Compile against Paper 26.3 candidate'))
+        self.assertIn('if [[ -f addon/build.gradle || -f addon/build.gradle.kts ]]; then', section)
 
     def test_source_locks_trigger_release_validation(self):
         release = event_paths(WORKFLOW.read_text(encoding="utf-8"), "push")

@@ -1,9 +1,5 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
-import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlConstants.FIELD_CHUNK;
-import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlConstants.FIELD_LOCATION;
-import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlConstants.FIELD_SLIMEFUN_ID;
-
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
@@ -42,19 +38,8 @@ final class SqlBlockRecordRelocation {
             throw new IllegalArgumentException("Block relocation requires distinct source and destination");
         }
 
-        // The existing parent PK and cascading child FKs make this one atomic statement.
-        // Never fall back to an INSERT/upsert: a missing source or occupied target is a failure.
-        String sql = "UPDATE " + table + " SET " + FIELD_LOCATION + " = ?, " + FIELD_CHUNK + " = ? WHERE "
-                + FIELD_LOCATION + " = ? AND " + FIELD_SLIMEFUN_ID + " = ?";
-        try (var statement = connection.prepareStatement(sql)) {
-            statement.setString(1, target);
-            statement.setString(2, chunk);
-            statement.setString(3, source);
-            statement.setString(4, slimefunId);
-            if (statement.executeUpdate() != 1) {
-                throw new SQLException("Block relocation did not update exactly one existing parent");
-            }
-        }
+        // Do not accept a parent-key update unless the complete child records follow it.
+        SqlVerifiedBlockRelocation.execute(connection, table, source, target, chunk, slimefunId);
     }
 
     private static String requireText(RecordSet record, FieldKey field) {

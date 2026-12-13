@@ -28,6 +28,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
@@ -431,6 +432,12 @@ public class SqliteAdapter extends SqlCommonAdapter<SqliteConfig> {
                     METADATA_VERSION,
                     IDataSourceAdapter.DATABASE_VERSION));
         }
+    }
+
+    @Override
+    public synchronized void relocateOrdinaryBlock(OrdinaryRelocationIntent intent) {
+        // Use the same writer monitor as legacy relocation and ordinary SQLite writes.
+        super.relocateOrdinaryBlock(intent);
     }
 
     @Override

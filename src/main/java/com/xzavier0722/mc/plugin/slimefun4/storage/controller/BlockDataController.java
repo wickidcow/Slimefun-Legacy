@@ -599,6 +599,8 @@ public class BlockDataController extends ADataController {
     SlimefunBlockData removeChunkBlockData(SlimefunChunkData chunk, Location location) {
         checkDestroy();
         requireCurrentChunkOwner(chunk);
+        location = location.clone();
+        chunk.requireLocationOwner(location);
         requireMutableBlockLocation(location);
         return removeChunkBlockDataAfterPreflight(chunk, location);
     }
@@ -618,7 +620,7 @@ public class BlockDataController extends ADataController {
         if (isShuttingDown() || isDestroyed() || blockData.isInventoryPersistenceRetired()) {
             return false;
         }
-        var chunk = loadedChunk.get(LocationUtils.getChunkKey(blockData.getLocation()));
+        var chunk = loadedChunk.get(blockData.getOwnerChunkKey());
         return chunk != null
                 && !chunk.isPersistenceRetired()
                 && chunk.getBlockCacheInternal(blockData.getKey()) == blockData;
@@ -686,20 +688,21 @@ public class BlockDataController extends ADataController {
 
     public CompletableFuture<SlimefunBlockData> getBlockDataAsync(Location l) {
         checkDestroy();
+        var requested = l.clone();
         if (chunkDataLoadMode.readCacheOnly()) {
-            return CompletableFuture.completedFuture(getBlockDataFromCache(l));
+            return CompletableFuture.completedFuture(getBlockDataFromCache(requested));
         }
 
-        var chunkData = getChunkDataCache(l, false);
+        var chunkData = getChunkDataCache(requested, false);
         // fix issue #935
         if (chunkData != null) {
-            var lKey = LocationUtils.getLocKey(l);
+            var lKey = LocationUtils.getLocKey(requested);
             var re = chunkData.getBlockCacheInternal(lKey);
             if (re != null || chunkData.hasBlockCache(lKey) || chunkData.isDataLoaded()) {
                 return CompletableFuture.completedFuture(re);
             }
         }
-        return CompletableFuture.supplyAsync(() -> loadBlockData(l), this.readExecutor);
+        return CompletableFuture.supplyAsync(() -> loadBlockData(requested), this.readExecutor);
     }
 
     /**
@@ -709,7 +712,8 @@ public class BlockDataController extends ADataController {
      * @param callback operation when block data fetched {@link IAsyncReadCallback}
      */
     public void getBlockDataAsync(Location l, IAsyncReadCallback<SlimefunBlockData> callback) {
-        scheduleReadTask(() -> invokeCallback(callback, getBlockData(l)));
+        var requested = l.clone();
+        scheduleReadTask(() -> invokeCallback(callback, getBlockData(requested)));
     }
 
     /**
@@ -871,7 +875,8 @@ public class BlockDataController extends ADataController {
     /**
      * Move block data to specific location
      * <p>
-     * Similar to original BlockStorage#move.
+     * Similar to original BlockStorage#move. Ordinary blocks pending removal must first complete or cancel
+     * removal; captured metadata cannot be transferred to a different owner by this API.
      *
      * @param data   the block data {@link SlimefunBlockData} need to move
      * @param target move target {@link Location}
@@ -898,6 +903,9 @@ public class BlockDataController extends ADataController {
         if (!blockData.getKey().equals(LocationUtils.getLocKey(source)) || !isCurrentBlockData(blockData)) {
             throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
         }
+        // A pending removal keeps unsaved changes tied to this owner. Copying the cache and
+        // cascading the persisted parent would otherwise leave different metadata after restart.
+        requireMoveSourceNotPendingRemoval(blockData);
         // A parent primary-key update cannot replace an existing machine record.
         // Refuse a known occupied destination before removing either cached owner.
         if (getBlockDataFromCache(target) != null) {
@@ -914,6 +922,10 @@ public class BlockDataController extends ADataController {
         // A failed delayed submission must remain retryable at the original
         // owner. Do not detach the source cache before this preflight.
         flushMoveSourceDelayedData(scopeKey);
+        // A metadata flush submits asynchronous work. Merely accepting that
+        // submission does not make its database bytes durable. Refuse without
+        // blocking if either endpoint still has a pending writer.
+        requireIdleMoveWriteScopes(blockData.getKey(), targetKey);
 
         boolean loaded = blockData.isDataLoaded();
         var menu = blockData.getBlockMenu();
@@ -940,6 +952,8 @@ public class BlockDataController extends ADataController {
                     throw new IllegalStateException("Cannot move Slimefun block data onto an occupied location: "
                             + LocationUtils.getLocKey(target));
                 }
+                // Menu-close callbacks may also have begun removal and captured unsaved metadata.
+                requireMoveSourceNotPendingRemoval(blockData);
                 // Menu-close callbacks and already admitted setters may have added metadata after preflight.
                 // Drain it before the detached copy and cache transfer, under the setter's existing monitor.
                 // This does not make the asynchronous parent relocation a committed transaction.
@@ -962,6 +976,10 @@ public class BlockDataController extends ADataController {
                     // Closing a menu can stage inventory writes after the initial preflight.
                     requireSettledMoveInventory(blockData.getKey());
                     requireSettledMoveInventory(targetKey);
+                    // A dirty or silently modified physical menu must not be replaced by a
+                    // newly created, clean destination menu before its contents are saved.
+                    // This comparison is owner-local and never waits for database I/O.
+                    requireAcknowledgedMoveSourceInventory(blockData);
                     newBlockData = new SlimefunBlockData(target, blockData);
                     // A fast writer may commit before submit returns. A loader that sees that row
                     // must not install a second, cold owner between submission and publication.
@@ -973,6 +991,10 @@ public class BlockDataController extends ADataController {
                         }
                         // Submit before detaching the original owner. A synchronous refusal must
                         // leave its inventory, snapshot and ticker available for retry.
+                        requireMoveSourceNotPendingRemoval(blockData);
+                        // Recheck after menu/owner callbacks and cache admission, as
+                        // new queued work may have appeared since the first preflight.
+                        requireIdleMoveWriteScopes(blockData.getKey(), targetKey);
                         submitOrdinaryMove(scopeKey, blockData, targetKey, targetChunkData.getKey());
                         retireBlockInventoryPersistence(blockData);
                         chunkData.removeBlockDataCacheInternal(blockData.getKey());
@@ -999,6 +1021,12 @@ public class BlockDataController extends ADataController {
             if (menu != null) {
                 menu.unlock();
             }
+        }
+    }
+
+    private static void requireMoveSourceNotPendingRemoval(SlimefunBlockData blockData) {
+        if (blockData.isPendingRemove()) {
+            throw new IllegalStateException("Cannot move Slimefun block data pending removal: " + blockData.getKey());
         }
     }
 
@@ -1030,10 +1058,75 @@ public class BlockDataController extends ADataController {
         }
     }
 
+    /**
+     * Refuse a move when a previous source/target writer (or an unknown-scope write)
+     * is still registered. No wait or database query is performed on the owner tick.
+     *
+     * <p>This is a bounded preflight only; subsequent writers can still be admitted
+     * after its monitor is released. A complete move must use the separate durable
+     * relocation journal, both-endpoint reservations and commit-aware publication.
+     */
+    private void requireIdleMoveWriteScopes(String sourceKey, String targetKey) {
+        if (!runIfWriteScopesIdle(
+                scope -> intersectsMoveWriteScope(scope, sourceKey, targetKey), () -> {})) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data while database writes may still affect either endpoint: "
+                            + sourceKey);
+        }
+    }
+
+    /** Exact location scopes are independent; unclassified scopes are conservatively global. */
+    static boolean intersectsMoveWriteScope(ScopeKey scope, String sourceKey, String targetKey) {
+        if (scope instanceof LocationKey location) {
+            return sourceKey.equals(location.getLocationKey()) || targetKey.equals(location.getLocationKey());
+        }
+        return true;
+    }
+
     private void requireSettledMoveInventory(String location) {
         var pending = inventorySaveChains.get("block:" + location);
         if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {
             throw new IllegalStateException("Cannot move Slimefun block data with unsettled inventory: " + location);
+        }
+    }
+
+    /**
+     * Fail closed when the current menu has content absent from the last acknowledged
+     * inventory baseline. This does not certify the database or make relocation atomic:
+     * it only prevents a known unsaved in-memory inventory from being attached to a
+     * fresh destination menu whose initial dirty flag would otherwise be clear.
+     *
+     * <p>Call only while holding the exact block owner's inventory persistence lock
+     * and with the menu locked against ordinary user interaction.
+     */
+    private void requireAcknowledgedMoveSourceInventory(SlimefunBlockData blockData) {
+        if (blockData.getBlockMenu() == null) {
+            return;
+        }
+        requireCompleteInventoryLoad(blockData.getKey());
+        ItemStack[] contents = blockData.getMenuContents();
+        if (contents == null) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data with an unavailable source inventory: " + blockData.getKey());
+        }
+        InvSnapshot baseline = invSnapshots.get(blockData.getKey());
+        // A freshly created empty menu may legitimately have no saved baseline.
+        // A nonempty source without a baseline is not safe to move.
+        if (baseline == null) {
+            boolean nonempty = false;
+            for (ItemStack item : contents) {
+                if (item != null && !item.isEmpty()) {
+                    nonempty = true;
+                    break;
+                }
+            }
+            if (!nonempty) {
+                return;
+            }
+        }
+        if (baseline == null || !InvStorageUtils.getChangedSlots(baseline, contents).isEmpty()) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data with unacknowledged source inventory: " + blockData.getKey());
         }
     }
 
@@ -1312,10 +1405,7 @@ public class BlockDataController extends ADataController {
                 incompleteBlockInventoryLoads.put(blockData.getKey(), attempt);
             }
             var kvData = getData(key);
-            // A persisted fuel lifecycle is not an ordinary idle machine. Until
-            // the owner-qualified restore path is available, fail before loading
-            // inventory, publishing cached metadata/menu or enabling its ticker.
-            // The existing exact load-attempt recovery hold remains in place.
+            // Keep tracked fuel owners unavailable until their exact lifecycle is restored.
             requireOrdinaryFuelLoad(kvData, blockData.getKey());
             var menuKey = new RecordKey(DataScope.BLOCK_INVENTORY);
             menuKey.addCondition(FieldKey.LOCATION, blockData.getKey());
@@ -2557,8 +2647,7 @@ public class BlockDataController extends ADataController {
         PendingUniversalMigration pending = pendingUniversalMigrations.get(source);
         try {
             if (pending == null) {
-                // Never convert a tracked ordinary fuel owner into an idle
-                // universal owner as a side effect of a storage type change.
+                // Tracked ordinary fuel owners cannot be silently converted.
                 requireOrdinaryFuelLoad(kvData, source);
                 var inv = StoredInventoryReader.read(invData, 54, "migration " + source);
                 var preset = UniversalMenuPreset.getPreset(sfId);

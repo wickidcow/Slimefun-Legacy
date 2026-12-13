@@ -397,6 +397,74 @@ class QueuedWriteTaskTest {
         assertNull(task.queueBlockRecordWithReceipt(parent(), () -> ran.set(true)));
     }
 
+    @Test
+    void reentrantAbortDoesNotSettleBeforeDiscardedReceipts() {
+        var task = new QueuedWriteTask();
+        var first = task.queueBlockRecordWithReceipt(parent(), () -> {
+            throw new AssertionError("Discarded first write ran");
+        });
+        var second = task.queueBlockRecordWithReceipt(parent(), () -> {
+            throw new AssertionError("Discarded second write ran");
+        });
+        var completion = task.getCompletionFuture();
+        var observer = first.handle((unused, failure) -> {
+            task.abort();
+            assertFalse(completion.isDone());
+            assertFalse(second.isDone());
+            return true;
+        });
+
+        task.abort();
+
+        assertTrue(observer.join());
+        assertTrue(assertThrows(CompletionException.class, first::join).getCause() instanceof CancellationException);
+        assertTrue(assertThrows(CompletionException.class, second::join).getCause() instanceof CancellationException);
+        assertTrue(
+                assertThrows(CompletionException.class, completion::join).getCause() instanceof CancellationException);
+    }
+
+    @Test
+    void lateDispatchCannotSettleUntilDiscardedReceiptNotificationsFinish() throws Exception {
+        var task = new QueuedWriteTask();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var writes = new AtomicInteger();
+        var first = task.queueBlockRecordWithExecutionReceipt(parent(), writes::incrementAndGet);
+        var second = task.queueBlockRecordWithExecutionReceipt(parent(), writes::incrementAndGet);
+        var aggregate = task.getCompletionFuture();
+        var observer = first.outcome().thenAccept(outcome -> {
+            assertEquals(BlockRecordWriteReceipt.State.NOT_EXECUTED, outcome.state());
+            assertFalse(Thread.holdsLock(task));
+            entered.countDown();
+            try {
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(failure);
+            }
+        });
+        var aborter = new Thread(task::abort, "discarded-receipt-notification-test");
+        aborter.setDaemon(true);
+        aborter.start();
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            task.run();
+            assertFalse(second.outcome().isDone());
+            assertFalse(aggregate.isDone());
+            assertEquals(0, writes.get());
+        } finally {
+            release.countDown();
+            aborter.join(5000L);
+        }
+        assertFalse(aborter.isAlive());
+        observer.get(5, TimeUnit.SECONDS);
+        assertEquals(
+                BlockRecordWriteReceipt.State.NOT_EXECUTED,
+                second.outcome().join().state());
+        assertTrue(
+                assertThrows(CompletionException.class, aggregate::join).getCause() instanceof CancellationException);
+    }
+
     private static RecordKey parent() {
         return new RecordKey(DataScope.BLOCK_RECORD);
     }

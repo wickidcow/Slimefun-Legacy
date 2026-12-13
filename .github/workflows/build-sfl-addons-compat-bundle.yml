@@ -323,9 +323,10 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Avoid a burst of simultaneous Maven Central plugin downloads (HTTP 429).
+      # Bound concurrent source builds to reduce repository 429 responses.
       # Keep all 45 exact-source addon compiles mandatory and fail-fast disabled.
-      max-parallel: 4
+      # This may lengthen a clean matrix; dependency reuse and fewer failed attempts are the goal.
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Check out compatibility tooling
@@ -405,6 +406,25 @@ jobs:
           if bad:
               raise SystemExit('CJK text remains in MobCapturer release source: ' + ', '.join(bad))
           PY
+      # Never initialize Gradle caching for Maven-only addons. Detect using the
+      # same on-disk build file condition as the audited addon compiler.
+      - name: Detect Gradle addon before dependency cache restoration
+        id: addon-build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f addon/build.gradle || -f addon/build.gradle.kts ]]; then
+            echo 'uses_gradle=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'uses_gradle=false' >> "$GITHUB_OUTPUT"
+          fi
+      # DracFun uses its existing pinned Gradle 9.9.2 setup above; every
+      # other Gradle addon can now restore previously published dependencies.
+      - name: Restore Gradle cache for supported addon build
+        if: steps.addon-build.outputs.uses_gradle == 'true' && matrix.slug != 'dracfunreborn'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Compile against Paper 26.3 candidate
         if: matrix.slug != 'dracfunreborn'
         env:

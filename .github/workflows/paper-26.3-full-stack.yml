@@ -104,8 +104,10 @@ jobs:
           PY
 
   build-core:
+    # Do not rebuild the core while the 45-addon bundle is still compiling
+    # or has failed to assemble. The exact bundle is a hard prerequisite.
     name: Build universal candidate against 26.3
-    needs: resolve-paper-26-3
+    needs: [resolve-paper-26-3, fetch-bundle]
     if: ${{ needs.resolve-paper-26-3.outputs.available == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -140,13 +142,15 @@ jobs:
           if-no-files-found: error
 
   fetch-bundle:
-    # No 20-minute exact-source bundle wait for a failed release preflight or core build.
-    needs: [resolve-paper-26-3, build-core]
+    # Resolve the exact bundle before allocating a second Gradle core build.
+    # Preserve the prior trust boundary for workflow_run; no release fallback.
+    needs: resolve-paper-26-3
     if: >-
-      ${{ github.event_name != 'workflow_run' ||
-          (github.event.workflow_run.conclusion == 'success' &&
-           github.event.workflow_run.event == 'push' &&
-           github.event.workflow_run.head_repository.full_name == github.repository) }}
+      ${{ needs.resolve-paper-26-3.outputs.available == 'true' &&
+          (github.event_name != 'workflow_run' ||
+           (github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_repository.full_name == github.repository)) }}
     name: Fetch exact addon bundle under test
     runs-on: ubuntu-latest
     timeout-minutes: 70

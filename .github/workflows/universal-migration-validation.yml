@@ -97,25 +97,47 @@ jobs:
           ./gradlew -I "$RUNNER_TEMP/migration-databases.init.gradle" test \
             --tests '*SqlUniversalBlockMigrationTest.explicitlyConfiguredExternalDatabasesUseTheSameAtomicContract' \
             --tests '*SqlBackpackInventoryTransactionTest.explicitlyConfiguredExternalDatabasesCommitAndRollback' \
+            --tests '*SqlOrdinaryRelocationExternalDatabaseTest.explicitlyConfiguredExternalDatabasesVerifyOrdinaryRelocation' \
             --tests '*SqlFuelCheckpointTransactionTest.explicitlyConfiguredExternalDatabasesUseExactFuelCheckpointContract' \
             --console=plain --no-daemon --no-configuration-cache 2>&1 | tee migration-db-evidence/build.log
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
           from pathlib import Path
-          path = Path('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUniversalBlockMigrationTest.xml')
-          suite = ET.parse(path).getroot()
+          # Gradle may shorten long XML filenames. Identify the report by the
+          # fully qualified JUnit suite name inside the XML, never its basename.
+          # Requiring exactly one match also rejects missing or duplicate proof.
+          def suite_for(short_name):
+              expected_name = 'com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.' + short_name
+              matching = []
+              for report in sorted(Path('build/test-results/test').glob('TEST-*.xml')):
+                  parsed = ET.parse(report).getroot()
+                  if parsed.get('name') == expected_name:
+                      matching.append((report, parsed))
+              if len(matching) != 1:
+                  raise SystemExit(f'Expected one {short_name} XML report, found {len(matching)}: {[str(p) for p, _ in matching]}')
+              print('Verified report:', matching[0][0])
+              return matching[0][1]
+          suite = suite_for('SqlUniversalBlockMigrationTest')
           assert int(suite.get('tests', '0')) == 2, suite.attrib
           assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), suite.attrib
           assert {case.get('name') for case in suite.findall('testcase')} == {'MYSQL commit, rollback and replay', 'POSTGRES commit, rollback and replay'}
-          backpack = ET.parse('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlBackpackInventoryTransactionTest.xml').getroot()
+          backpack = suite_for('SqlBackpackInventoryTransactionTest')
           assert int(backpack.get('tests', '0')) == 2, backpack.attrib
           assert all(int(backpack.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), backpack.attrib
           assert {case.get('name') for case in backpack.findall('testcase')} == {'MYSQL backpack commit, rollback and uncertain acknowledgement', 'POSTGRES backpack commit, rollback and uncertain acknowledgement'}
-          fuel = ET.parse('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlFuelCheckpointTransactionTest.xml').getroot()
+          relocation = suite_for('SqlOrdinaryRelocationExternalDatabaseTest')
+          if int(relocation.get('tests', '0')) != 2 or any(int(relocation.get(key, '0')) for key in ('failures', 'errors', 'skipped')):
+              raise SystemExit(f'Ordinary relocation external database coverage incomplete: {relocation.attrib}')
+          expected = {'MYSQL ordinary relocation, rollback and readback', 'POSTGRES ordinary relocation, rollback and readback'}
+          actual = {case.get('name') for case in relocation.findall('testcase')}
+          if actual != expected:
+              raise SystemExit(f'Wrong relocation test cases: {actual}')
+          fuel = suite_for('SqlFuelCheckpointTransactionTest')
           assert int(fuel.get('tests', '0')) == 2, fuel.attrib
           assert all(int(fuel.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), fuel.attrib
           assert {case.get('name') for case in fuel.findall('testcase')} == {'MYSQL fuel checkpoint rollback and exact replay', 'POSTGRES fuel checkpoint rollback and exact replay'}
           print('Actual fuel checkpoint database cases:', fuel.attrib)
+          print('Actual ordinary relocation database cases:', relocation.attrib)
           print('Actual backpack database cases:', backpack.attrib)
           print('Actual external database cases:', suite.attrib)
           for case in suite.findall('testcase'):

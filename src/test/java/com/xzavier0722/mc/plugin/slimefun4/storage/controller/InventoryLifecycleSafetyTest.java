@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -534,6 +535,122 @@ class InventoryLifecycleSafetyTest {
         assertSame(chunk, controller.getChunkDataFromCache(location));
     }
 
+    @ParameterizedTest
+    @CsvSource({"x,false", "x,true", "z,false", "z,true", "world,false", "world,true"})
+    @SuppressWarnings("unchecked")
+    void currentChunkCannotMutateForeignLocation(String scope, boolean partial) throws Exception {
+        Location foreign = location.clone();
+        switch (scope) {
+            case "x" -> foreign.add(16, 0, 0);
+            case "z" -> foreign.add(0, 0, 16);
+            case "world" -> foreign.setWorld(server.getWorld("unrelated_world"));
+            default -> throw new IllegalArgumentException(scope);
+        }
+        var foreignOwner = new SlimefunChunkData(foreign.getChunk());
+        foreignOwner.setIsDataLoaded(true);
+        var foreignData = new SlimefunBlockData(foreign, "LIFECYCLE_BLOCK");
+        foreignOwner.addBlockCacheInternal(foreignData, true);
+        ((Map<String, SlimefunChunkData>)
+                        field(BlockDataController.class, "loadedChunk").get(controller))
+                .put(foreignOwner.getKey(), foreignOwner);
+        Location empty = foreign.clone().add(1, 0, 0);
+        chunk.setIsDataLoaded(!partial);
+        int parentWrites = controller.blockRecordSubmissions.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalArgumentException.class, () -> chunk.createBlockData(empty, "LIFECYCLE_BLOCK"));
+        assertThrows(IllegalArgumentException.class, () -> chunk.removeBlockData(foreign));
+
+        assertEquals(parentWrites, controller.blockRecordSubmissions.size());
+        assertEquals(deletes, controller.deleted.size());
+        assertFalse(chunk.hasBlockCache(LocationUtils.getLocKey(empty)));
+        assertFalse(chunk.hasBlockCache(LocationUtils.getLocKey(foreign)));
+        assertNull(foreignOwner.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertSame(foreignData, controller.getBlockDataFromCache(foreign));
+        assertSame(data, controller.getBlockDataFromCache(location));
+
+        var created = foreignOwner.createBlockData(empty, "LIFECYCLE_BLOCK");
+        assertEquals(parentWrites + 1, controller.blockRecordSubmissions.size());
+        assertSame(created, controller.getBlockDataFromCache(empty));
+        assertSame(created, foreignOwner.removeBlockData(empty));
+        assertEquals(deletes + 1, controller.deleted.size());
+        assertNull(controller.getBlockDataFromCache(empty));
+        assertSame(foreignData, controller.getBlockDataFromCache(foreign));
+    }
+
+    @Test
+    void ordinaryOwnerLocationCannotBeChangedThroughAliases() {
+        Location expected = location.clone();
+        location.add(16, 0, 0).setWorld(server.getWorld("unrelated_world"));
+        data.getLocation().add(32, 0, 0).setWorld(server.getWorld("unrelated_world"));
+
+        assertEquals(expected, data.getLocation());
+        assertEquals(LocationUtils.getLocKey(expected), data.getKey());
+        assertEquals(LocationUtils.getChunkKey(expected), data.getOwnerChunkKey());
+        assertTrue(controller.isCurrentBlockData(data));
+        assertSame(data, controller.getBlockDataFromCache(expected));
+
+        Location destination = expected.clone().add(16, 0, 0);
+        Location expectedDestination = destination.clone();
+        var copy = new SlimefunBlockData(destination, data);
+        destination.add(16, 0, 0);
+        copy.getLocation().setWorld(server.getWorld("unrelated_world"));
+
+        assertEquals(expectedDestination, copy.getLocation());
+        assertEquals(LocationUtils.getLocKey(expectedDestination), copy.getKey());
+        assertEquals(expected, data.getLocation());
+    }
+
+    @Test
+    void asynchronousFutureUsesLocationAtSubmission() throws Exception {
+        Location requested = location.clone().add(32, 0, 0);
+        Location expected = requested.clone();
+        Location unrelated = requested.clone().add(16, 0, 0);
+        store.putOwner(expected, "LIFECYCLE_BLOCK");
+        store.putOwner(unrelated, "UNRELATED_BLOCK");
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+
+        var future = controller.getBlockDataAsync(requested);
+        requested.add(16, 0, 0);
+        assertEquals(1, reads.queued.size());
+        reads.queued.removeFirst().run();
+
+        var actual = future.get(5, TimeUnit.SECONDS);
+        assertEquals(expected, actual.getLocation());
+        assertEquals("LIFECYCLE_BLOCK", actual.getSfId());
+        assertSame(actual, controller.getBlockDataFromCache(expected));
+        assertNull(controller.getBlockDataFromCache(unrelated));
+    }
+
+    @Test
+    void asynchronousCallbackUsesLocationAtSubmission() throws Exception {
+        Location requested = location.clone();
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        var delivered = new AtomicReference<SlimefunBlockData>();
+
+        controller.getBlockDataAsync(requested, new IAsyncReadCallback<>() {
+            @Override
+            public void onResult(SlimefunBlockData result) {
+                delivered.set(result);
+            }
+
+            @Override
+            public void onResultNotFound() {
+                missingLoadCallbacks.incrementAndGet();
+            }
+        });
+        requested.add(1, 0, 0);
+        assertNull(reads.runNext());
+        drainCallbacks();
+
+        assertSame(data, delivered.get());
+        assertEquals(0, missingLoadCallbacks.get());
+    }
+
     private SlimefunChunkData replacementChunk() {
         controller.createBlock(location, "LIFECYCLE_BLOCK");
         var replacement = controller.getChunkDataFromCache(location);
@@ -1002,6 +1119,62 @@ class InventoryLifecycleSafetyTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"source", "target", "unknown"})
+    void ordinaryMoveRefusesPendingEndpointOrUnclassifiedWriteWithoutPublishing(String blocked) {
+        Location target = location.clone().add(32, 0, 0);
+        controller.pendingMoveScope = switch (blocked) {
+            case "source" -> new LocationKey(DataScope.NONE, location);
+            case "target" -> new LocationKey(DataScope.NONE, target);
+            default -> new ScopeKey(DataScope.NONE);
+        };
+        var sourceMenu = data.getBlockMenu();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertSame(sourceMenu, data.getBlockMenu());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+        assertTrue(controller.blockRecordSubmissions.isEmpty());
+
+        controller.pendingMoveScope = null;
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+    }
+
+    @Test
+    void ordinaryMoveRechecksNewlyAdmittedEndpointWriteImmediatelyBeforeParentSubmission() {
+        Location target = location.clone().add(32, 0, 0);
+        controller.pendingMoveScope = new LocationKey(DataScope.NONE, target);
+        controller.blockMoveAtWriteGateCheck = 2;
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertEquals(2, controller.moveWriteGateChecks);
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+
+        controller.pendingMoveScope = null;
+        controller.blockMoveAtWriteGateCheck = 0;
+        controller.move(data, target);
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+    }
+
+    @Test
+    void ordinaryMoveDoesNotRejectUnrelatedLocationWriterOnAnotherWorld() {
+        Location target = location.clone().add(32, 0, 0);
+        controller.pendingMoveScope = new LocationKey(DataScope.NONE, "unrelated_world;1200:64:400");
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void moveRefusesPendingInventoryAtEitherEndpoint(boolean destination) {
         Location target = location.clone().add(32, 0, 0);
@@ -1061,6 +1234,68 @@ class InventoryLifecycleSafetyTest {
         assertEquals(1, controller.blockRecordSubmissions.size());
         assertEquals(deletion ? 1 : 2, controller.writes.size());
         assertEquals(deletion ? 1 : 0, controller.deleted.size());
+    }
+
+    @Test
+    void ordinaryMoveRefusesUnsavedMenuChangesWithoutRetiringOrClearingTheSource() throws Exception {
+        byte[] original = validBytes();
+        store.put(original);
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        var target = location.clone().add(32, 0, 0);
+        assertEquals(37, menu.getItemInSlot(8).getAmount());
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        assertTrue(menu.isDirty());
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(menu, data.getBlockMenu());
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertFalse(menu.locked());
+        assertEquals(9, menu.getItemInSlot(8).getAmount());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+        assertTrue(controller.blockRecordSubmissions.isEmpty());
+        assertArrayEquals(original, store.raw());
+
+        // The operation may be retried only after the source's existing
+        // acknowledgement-aware inventory save has completed successfully.
+        controller.saveBlockInventoryAsync(data).join();
+        assertFalse(menu.isDirty());
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertEquals(9, moved.getBlockMenu().getItemInSlot(8).getAmount());
+        assertEquals(1, controller.blockRecordSubmissions.size());
+    }
+
+    @Test
+    void ordinaryMoveRefusesSilentAddonInventoryMutationEvenWithoutDirtyFlag() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        // Loaded-menu initialization can itself mark a menu dirty. Establish a
+        // real acknowledged clean baseline before simulating a silent addon write.
+        controller.saveBlockInventoryAsync(data).join();
+        assertFalse(menu.isDirty());
+        var target = location.clone().add(32, 0, 0);
+        // A third-party holder can mutate the underlying physical inventory
+        // without calling the DirtyChestMenu mutator or marking the menu dirty.
+        menu.getInventory().setItem(8, new ItemStack(Material.EMERALD, 23));
+        assertFalse(menu.isDirty());
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals(23, menu.getItemInSlot(8).getAmount());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+
+        controller.saveBlockInventoryAsync(data).join();
+        controller.move(data, target);
+        assertEquals(23, controller.getBlockDataFromCache(target).getBlockMenu().getItemInSlot(8).getAmount());
     }
 
     @ParameterizedTest
@@ -1684,8 +1919,68 @@ class InventoryLifecycleSafetyTest {
 
     @ParameterizedTest
     @CsvSource({"false, false", "false, true", "true, false", "true, true"})
-    void stalePendingRemoveReplayCannotMutateCurrentGeneration(boolean replacementAtSource, boolean deletion)
+    void ordinaryMoveRetainsPendingRemovalMetadataUntilCancellation(boolean deletion, boolean duringClose)
             throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        controller.setDelayedSavingEnable(false);
+        data.setCacheInternal("pending-owner", "before-pending", false);
+        var target = location.clone().add(32, 0, 0);
+        Runnable capture = () -> {
+            data.setPendingRemove(true);
+            if (deletion) {
+                data.removeData("pending-owner");
+            } else {
+                data.setData("pending-owner", "captured-before-move");
+            }
+        };
+        var original = data.getBlockMenu();
+        var armed = new AtomicBoolean(duringClose);
+        var menu = new BlockMenu(original.getPreset(), location, original.getInventory()) {
+            @Override
+            public void lock() {
+                super.lock();
+                if (armed.compareAndSet(true, false)) {
+                    capture.run();
+                }
+            }
+        };
+        data.setBlockMenu(menu);
+        if (!duringClose) {
+            capture.run();
+        }
+
+        var failure = assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertTrue(failure.getMessage().contains("pending removal"));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertTrue(data.isPendingRemove());
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertSame(menu, data.getBlockMenu());
+        assertFalse(menu.locked());
+        assertEquals(37, menu.getItemInSlot(8).getAmount());
+        assertEquals(deletion ? null : "captured-before-move", data.getData("pending-owner"));
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+        assertTrue(controller.metadataSubmissions.isEmpty());
+
+        // Cancellation must still replay the captured set/delete against its original owner.
+        data.setPendingRemove(false);
+        assertFalse(data.isPendingRemove());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertEquals(deletion, controller.metadataSubmissions.getFirst().deletion());
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+        assertEquals(deletion ? null : "captured-before-move", moved.getData("pending-owner"));
+        assertEquals(37, moved.getBlockMenu().getItemInSlot(8).getAmount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stalePendingRemoveReplayCannotMutateReplacement(boolean deletion) throws Exception {
         store.put(validBytes());
         controller.loadBlockData(data);
         controller.setDelayedSavingEnable(false);
@@ -1698,17 +1993,9 @@ class InventoryLifecycleSafetyTest {
         }
         assertTrue(data.isPendingRemove());
         assertTrue(controller.metadataSubmissions.isEmpty());
-        Location liveLocation;
-        SlimefunBlockData live;
-        if (replacementAtSource) {
-            controller.removeBlock(location);
-            liveLocation = location;
-            live = controller.createBlock(location, "LIFECYCLE_BLOCK");
-        } else {
-            liveLocation = location.clone().add(32, 0, 0);
-            controller.move(data, liveLocation);
-            live = controller.getBlockDataFromCache(liveLocation);
-        }
+        controller.removeBlock(location);
+        Location liveLocation = location;
+        SlimefunBlockData live = controller.createBlock(location, "LIFECYCLE_BLOCK");
         assertNotNull(live);
         assertNotSame(data, live);
         live.setData("pending-owner", "current-generation");
@@ -2220,6 +2507,9 @@ class InventoryLifecycleSafetyTest {
         CompletableFuture<Void> inventoryCompletion = CompletableFuture.completedFuture(null);
         boolean rejectMetadataSubmissions;
         boolean rejectRelocationParentSubmissions;
+        ScopeKey pendingMoveScope;
+        int blockMoveAtWriteGateCheck;
+        int moveWriteGateChecks;
         Runnable duringRelocationSubmission;
         int relocationParentSubmissionAttempts;
         DataScope rejectValidationScope;
@@ -2233,6 +2523,17 @@ class InventoryLifecycleSafetyTest {
 
         RecordingController(Store store) {
             this.store = store;
+        }
+
+        @Override
+        protected boolean runIfWriteScopesIdle(Predicate<ScopeKey> filter, Runnable action) {
+            moveWriteGateChecks++;
+            if (pendingMoveScope != null
+                    && (blockMoveAtWriteGateCheck == 0 || moveWriteGateChecks == blockMoveAtWriteGateCheck)
+                    && filter.test(pendingMoveScope)) {
+                return false;
+            }
+            return super.runIfWriteScopesIdle(filter, action);
         }
 
         @Override

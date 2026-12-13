@@ -86,8 +86,7 @@ final class DoctorQuickShopReadOnly {
                     } else if (DoctorContainerLocalPreflight.hasAttachedLootTable(chest)) {
                         message = "&cAttached loot table; shop inspection refused before stock access.";
                     } else {
-                        message = inspectShop(
-                                location, chest, slot, privateEvidenceFolder, player.getUniqueId());
+                        message = inspectShop(location, chest, slot, privateEvidenceFolder, player.getUniqueId());
                     }
                 }
             } catch (IOException | ReflectiveOperationException | LinkageError | RuntimeException exception) {
@@ -169,8 +168,13 @@ final class DoctorQuickShopReadOnly {
         // in-memory export DTO; it does NOT save it to SQL. Never print or
         // persist the opaque encoded item, owner or price from this projection.
         ProspectiveStorage prospective = readProspective(
-                shop, prospectiveGetter, prospectiveItemGetter,
-                prospectiveOwnerGetter, prospectivePriceGetter, ownerKey, price);
+                shop,
+                prospectiveGetter,
+                prospectiveItemGetter,
+                prospectiveOwnerGetter,
+                prospectivePriceGetter,
+                ownerKey,
+                price);
         var inventory = chest.getBlockInventory();
         ItemStack stock = inventory.getItem(slot);
         byte[] stockBytes = stock == null ? null : stock.serializeAsBytes();
@@ -212,8 +216,13 @@ final class DoctorQuickShopReadOnly {
         ItemStack stockAfter = inventory.getItem(slot);
         Object ownerAfter = ownerGetter.invoke(shop);
         ProspectiveStorage prospectiveAfter = readProspective(
-                shop, prospectiveGetter, prospectiveItemGetter,
-                prospectiveOwnerGetter, prospectivePriceGetter, ownerKey, price);
+                shop,
+                prospectiveGetter,
+                prospectiveItemGetter,
+                prospectiveOwnerGetter,
+                prospectivePriceGetter,
+                ownerKey,
+                price);
         if (!prospective.equals(prospectiveAfter)
                 || !Arrays.equals(saleBytes, ((ItemStack) saleGetter.invoke(shop)).serializeAsBytes())
                 || !Arrays.equals(stockBytes, stockAfter == null ? null : stockAfter.serializeAsBytes())
@@ -228,9 +237,14 @@ final class DoctorQuickShopReadOnly {
                 + comparison.saleDifference() + " &8| &7Internal cached item vs current: &e"
                 + cache.cachedDifference() + " &8| &7Cached vs runtime view (ignore count): &e"
                 + yesNo(cache.cachedMatchesView()) + " &8| &7Cached vs stock (ignore count): &e"
-                + (comparison.stockPresent() ? yesNo(cache.cachedMatchesStock()) : "NO_STOCK") + " &8| &7Chest stock vs current: &e"
+                + (comparison.stockPresent() ? yesNo(cache.cachedMatchesStock()) : "NO_STOCK")
+                + " &8| &7Chest stock vs current: &e"
                 + (comparison.stockPresent() ? comparison.stockDifference() : "EMPTY")
                 + " &8| &7Typed sale/current: &e" + comparison.saleTypedCurrent()
+                + " &8| &7Redacted native sale/current groups: &e" + redactedNativeGroups(saleItem, current)
+                + " &8| &7Redacted cached/current groups: &e" + redactedNativeGroups(cache.item(), current)
+                + " &8| &7Redacted stock/current groups: &e"
+                + (comparison.stockPresent() ? redactedNativeGroups(stock, current) : "NO_STOCK")
                 + " &8| &7Typed cached/current: &e" + cache.cachedTypedCurrent()
                 + " &8| &7Typed cached/runtime: &e" + cache.cachedTypedRuntime()
                 + " &8| &7Typed stock/current: &e"
@@ -249,15 +263,13 @@ final class DoctorQuickShopReadOnly {
                     + " &7current &e" + receipts.current()
                     + (receipts.stock() == null
                             ? " &7stock EMPTY"
-                            : " &7stock &e" + receipts.stock()
-                                    + " &7stock-reference &e" + receipts.stockReference());
-            report += " &8| &7cached-item &e" + cachedReceipts.sale()
-                    + " &7cached-reference &e" + cachedReceipts.current();
+                            : " &7stock &e" + receipts.stock() + " &7stock-reference &e" + receipts.stockReference());
+            report += " &8| &7cached-item &e" + cachedReceipts.sale() + " &7cached-reference &e"
+                    + cachedReceipts.current();
             report += " &8| &cPRIVATE item receipts; back up separately. Cached YAML is not the DB row.";
         }
         return report;
     }
-
 
     /**
      * Calls only Hikari's public in-memory export DTO builder. Its encoded
@@ -266,8 +278,13 @@ final class DoctorQuickShopReadOnly {
      * NOT an independently verified persisted QuickShop database record.
      */
     private static ProspectiveStorage readProspective(
-            Object shop, Method export, Method item, Method owner, Method price,
-            String expectedOwner, double expectedPrice)
+            Object shop,
+            Method export,
+            Method item,
+            Method owner,
+            Method price,
+            String expectedOwner,
+            double expectedPrice)
             throws IOException, ReflectiveOperationException {
         Object record = export.invoke(shop);
         if (record == null) {
@@ -277,21 +294,21 @@ final class DoctorQuickShopReadOnly {
                 (String) item.invoke(record),
                 (String) owner.invoke(record),
                 ((Number) price.invoke(record)).doubleValue(),
-                expectedOwner, expectedPrice);
+                expectedOwner,
+                expectedPrice);
     }
 
     static ProspectiveStorage checkedProspective(
-            String encodedItem, String storedOwner, double storedPrice,
-            String actualOwner, double actualPrice) throws IOException {
-        if (encodedItem == null || encodedItem.isBlank()
-                || encodedItem.length() > MAX_CACHED_YAML_CHARS) {
+            String encodedItem, String storedOwner, double storedPrice, String actualOwner, double actualPrice)
+            throws IOException {
+        if (encodedItem == null || encodedItem.isBlank() || encodedItem.length() > MAX_CACHED_YAML_CHARS) {
             throw new IOException("QuickShop prospective saved item missing or too large");
         }
-        if (storedOwner == null || storedOwner.isBlank()
-                || !Objects.equals(storedOwner, actualOwner)) {
+        if (storedOwner == null || storedOwner.isBlank() || !Objects.equals(storedOwner, actualOwner)) {
             throw new IOException("QuickShop prospective owner disagrees with live shop");
         }
-        if (!Double.isFinite(storedPrice) || !Double.isFinite(actualPrice)
+        if (!Double.isFinite(storedPrice)
+                || !Double.isFinite(actualPrice)
                 || Double.doubleToLongBits(storedPrice) != Double.doubleToLongBits(actualPrice)) {
             throw new IOException("QuickShop prospective price disagrees with live shop");
         }
@@ -307,8 +324,7 @@ final class DoctorQuickShopReadOnly {
      * a shop/DB/stock/price/owner is NEVER written.
      */
     static ShopEvidence captureEvidence(
-            Path privateFolder, UUID owner, ItemStack sale, ItemStack stock, ItemStack reference)
-            throws IOException {
+            Path privateFolder, UUID owner, ItemStack sale, ItemStack stock, ItemStack reference) throws IOException {
         if (privateFolder == null || owner == null) {
             throw new IOException("Missing operator-scoped private recovery destination");
         }
@@ -373,14 +389,15 @@ final class DoctorQuickShopReadOnly {
         ItemStack view = ItemStack.deserializeBytes(viewBytes);
         ItemStack current = ItemStack.deserializeBytes(currentBytes);
         ItemStack stocked = stockBytes == null ? null : ItemStack.deserializeBytes(stockBytes);
-        if (!sameIdentity(cached, current) || !sameIdentity(cached, view)
+        if (!sameIdentity(cached, current)
+                || !sameIdentity(cached, view)
                 || stocked != null && !sameIdentity(cached, stocked)) {
             throw new IOException("Cached QuickShop Slimefun ID/material disagrees with the live shop or stock");
         }
         var difference = classify(cached, current);
         boolean matchesView = DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(cached, view);
-        boolean matchesStock = stocked != null
-                && DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(cached, stocked);
+        boolean matchesStock =
+                stocked != null && DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(cached, stocked);
         if (!Arrays.equals(viewBytes, runtimeView.serializeAsBytes())
                 || !Arrays.equals(currentBytes, registeredTemplate.serializeAsBytes())
                 || stockBytes != null && !Arrays.equals(stockBytes, stock.serializeAsBytes())) {
@@ -389,7 +406,10 @@ final class DoctorQuickShopReadOnly {
         // Detached read-only typed evidence; only enum categories leave this method.
         // There is still no authenticated SQL read or shop update.
         return new CachedComparison(
-                cached, difference, matchesView, matchesStock,
+                cached,
+                difference,
+                matchesView,
+                matchesStock,
                 DoctorNativeNbtEvidence.compare(cached, current),
                 DoctorNativeNbtEvidence.compare(cached, view),
                 stocked == null ? null : DoctorNativeNbtEvidence.compare(cached, stocked));
@@ -410,8 +430,11 @@ final class DoctorQuickShopReadOnly {
      * differing typed metadata are never silently normalized.
      */
     static Result compare(
-            ItemStack saleItem, ItemStack stock, ItemStack registeredTemplate,
-            Predicate<ItemStack> configuredShopMatcher) throws IOException {
+            ItemStack saleItem,
+            ItemStack stock,
+            ItemStack registeredTemplate,
+            Predicate<ItemStack> configuredShopMatcher)
+            throws IOException {
         if (configuredShopMatcher == null) {
             throw new IOException("Missing shop matcher");
         }
@@ -432,8 +455,7 @@ final class DoctorQuickShopReadOnly {
             // supplied to it are detached copies; a matcher that changes even
             // those test inputs cannot provide a stable diagnostic verdict.
             boolean matchCurrent = matchesWithoutMutation(configuredShopMatcher, referenceBytes);
-            boolean matchStock = stockNative != null
-                    && matchesWithoutMutation(configuredShopMatcher, stockBytes);
+            boolean matchStock = stockNative != null && matchesWithoutMutation(configuredShopMatcher, stockBytes);
             boolean sameSaleStock = stockNative != null
                     && DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(saleNative, stockNative);
             if (!Arrays.equals(saleBytes, saleItem.serializeAsBytes())
@@ -442,7 +464,12 @@ final class DoctorQuickShopReadOnly {
                 throw new IOException("Item source changed during QuickShop read-only classification");
             }
             return new Result(
-                    saved, stored, stockNative != null, sameSaleStock, matchCurrent, matchStock,
+                    saved,
+                    stored,
+                    stockNative != null,
+                    sameSaleStock,
+                    matchCurrent,
+                    matchStock,
                     DoctorNativeNbtEvidence.compare(saleNative, referenceNative),
                     stockNative == null ? null : DoctorNativeNbtEvidence.compare(stockNative, referenceNative),
                     stockNative == null ? null : DoctorNativeNbtEvidence.compare(saleNative, stockNative));
@@ -451,8 +478,7 @@ final class DoctorQuickShopReadOnly {
         }
     }
 
-    private static boolean matchesWithoutMutation(Predicate<ItemStack> matcher, byte[] exact)
-            throws IOException {
+    private static boolean matchesWithoutMutation(Predicate<ItemStack> matcher, byte[] exact) throws IOException {
         ItemStack candidate = ItemStack.deserializeBytes(exact);
         boolean verdict = matcher.test(candidate);
         if (!Arrays.equals(exact, candidate.serializeAsBytes())) {
@@ -482,8 +508,11 @@ final class DoctorQuickShopReadOnly {
     }
 
     private static boolean sameIdentity(ItemStack a, ItemStack b) {
-        return a != null && b != null && a.getType() == b.getType()
-                && itemId(a) != null && Objects.equals(itemId(a), itemId(b));
+        return a != null
+                && b != null
+                && a.getType() == b.getType()
+                && itemId(a) != null
+                && Objects.equals(itemId(a), itemId(b));
     }
 
     private static String itemId(ItemStack stack) {
@@ -523,6 +552,18 @@ final class DoctorQuickShopReadOnly {
         } catch (RuntimeException exception) {
             throw new IOException("Native source item unreadable", exception);
         }
+    }
+
+    /**
+     * Diagnostic-only fixed-category labels; no keys, hashes, raw bytes, user values
+     * or shop identifiers leave this method. The native comparator uses detached
+     * copies, strips only display name/lore for inspection, and cannot repair.
+     */
+    static String redactedNativeGroups(ItemStack historical, ItemStack current) {
+        if (historical == null || historical.getType().isAir()) {
+            return "NO_STOCK";
+        }
+        return DoctorNativeNbtEvidence.nonPresentationGroups(historical, current);
     }
 
     private static String yesNo(boolean value) {

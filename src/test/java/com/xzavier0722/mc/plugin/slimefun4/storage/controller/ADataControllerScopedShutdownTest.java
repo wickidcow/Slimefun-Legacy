@@ -170,6 +170,154 @@ class ADataControllerScopedShutdownTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scopedAbortRetainsClaimedWriterUntilSettlement(boolean serial) throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var discarded = new AtomicInteger();
+        var replacement = new AtomicInteger();
+        try (var controller = new TestController(serial)) {
+            try {
+                var running = controller.parent(PARENT_SCOPE, () -> {
+                    started.countDown();
+                    await(release);
+                });
+                var worker = controller.startAsync(controller.parentWriter.nextTask());
+                await(started);
+                var tail = controller.parent(PARENT_SCOPE, discarded::incrementAndGet);
+                var callback = tail.handle((unused, failure) -> {
+                    assertFalse(Thread.holdsLock(controller.admissionMonitor));
+                    assertThrows(IllegalStateException.class, () -> controller.parent(PARENT_SCOPE, () -> {}));
+                    return true;
+                });
+
+                controller.abort(PARENT_SCOPE);
+                assertTrue(callback.get(5, TimeUnit.SECONDS));
+                assertInstanceOf(CancellationException.class, failureOf(tail));
+                assertFalse(running.isDone());
+                assertEquals(1, controller.getPendingWriteTaskCount());
+                var exact = controller.snapshot(PARENT_SCOPE);
+                var filtered = controller.filteredSnapshot(PARENT_SCOPE);
+                assertFalse(exact.isDone());
+                assertFalse(filtered.isDone());
+                assertFalse(controller.scopeIdle(PARENT_SCOPE));
+                assertFalse(controller.allIdle());
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> controller.parent(PARENT_SCOPE, replacement::incrementAndGet));
+
+                // Disjoint queues may still be admitted and completed while the old writer drains.
+                var independent = controller.child(CHILD_SCOPE, CHILD_LOCATION, "independent", () -> {});
+                controller.generalWriter.nextTask().run();
+                independent.get(5, TimeUnit.SECONDS);
+                assertTrue(controller.scopeIdle(CHILD_SCOPE));
+                assertEquals(1, controller.getPendingWriteTaskCount());
+
+                release.countDown();
+                running.get(5, TimeUnit.SECONDS);
+                worker.awaitCompletion();
+                assertInstanceOf(CancellationException.class, failureOf(exact));
+                assertInstanceOf(CancellationException.class, failureOf(filtered));
+                assertEquals(0, discarded.get());
+                assertEquals(0, controller.getPendingWriteTaskCount());
+                assertTrue(controller.scopeIdle(PARENT_SCOPE));
+                assertTrue(controller.allIdle());
+
+                var next = controller.parent(PARENT_SCOPE, replacement::incrementAndGet);
+                controller.parentWriter.nextTask().run();
+                next.get(5, TimeUnit.SECONDS);
+                assertEquals(1, replacement.get());
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scopedAbortBeforeClaimDoesNotDetachReplacement(boolean serial) throws Exception {
+        try (var controller = new TestController(serial)) {
+            var oldWrites = new AtomicInteger();
+            var newWrites = new AtomicInteger();
+            var old = controller.parent(PARENT_SCOPE, oldWrites::incrementAndGet);
+            var lateDispatch = controller.parentWriter.nextTask();
+
+            controller.abort(PARENT_SCOPE);
+            assertInstanceOf(CancellationException.class, failureOf(old));
+            assertEquals(0, controller.getPendingWriteTaskCount());
+            var replacement = controller.parent(PARENT_SCOPE, newWrites::incrementAndGet);
+            var replacementDispatch = controller.parentWriter.nextTask();
+
+            lateDispatch.run();
+            assertEquals(0, oldWrites.get());
+            assertEquals(1, controller.getPendingWriteTaskCount());
+            assertFalse(controller.snapshot(PARENT_SCOPE).isDone());
+            replacementDispatch.run();
+            replacement.get(5, TimeUnit.SECONDS);
+            assertEquals(1, newWrites.get());
+            assertEquals(0, controller.getPendingWriteTaskCount());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scopedAbortRetainsHoldWhileDiscardedReceiptNotificationRuns(boolean serial) throws Exception {
+        var started = new CountDownLatch(1);
+        var releaseBody = new CountDownLatch(1);
+        var notifying = new CountDownLatch(1);
+        var releaseNotification = new CountDownLatch(1);
+        var writes = new AtomicInteger();
+        try (var controller = new TestController(serial)) {
+            try {
+                var running = controller.parent(PARENT_SCOPE, () -> {
+                    started.countDown();
+                    await(releaseBody);
+                });
+                var worker = controller.startAsync(controller.parentWriter.nextTask());
+                await(started);
+                var first = controller.parent(PARENT_SCOPE, writes::incrementAndGet);
+                var second = controller.parent(PARENT_SCOPE, writes::incrementAndGet);
+                var observer = first.handle((unused, failure) -> {
+                    assertFalse(Thread.holdsLock(controller.admissionMonitor));
+                    notifying.countDown();
+                    await(releaseNotification);
+                    return true;
+                });
+                var aborter = controller.startAsync(() -> controller.abort(PARENT_SCOPE));
+                await(notifying);
+                var aggregate = controller.snapshot(PARENT_SCOPE);
+                releaseBody.countDown();
+                running.get(5, TimeUnit.SECONDS);
+                worker.awaitCompletion();
+
+                assertFalse(second.isDone());
+                assertFalse(aggregate.isDone());
+                assertEquals(1, controller.getPendingWriteTaskCount());
+                assertFalse(controller.scopeIdle(PARENT_SCOPE));
+                assertFalse(controller.allIdle());
+                assertThrows(IllegalStateException.class, () -> controller.parent(PARENT_SCOPE, () -> {}));
+
+                releaseNotification.countDown();
+                aborter.awaitCompletion();
+                assertTrue(observer.get(5, TimeUnit.SECONDS));
+                assertInstanceOf(CancellationException.class, failureOf(first));
+                assertInstanceOf(CancellationException.class, failureOf(second));
+                assertInstanceOf(CancellationException.class, failureOf(aggregate));
+                assertEquals(0, writes.get());
+                assertEquals(0, controller.getPendingWriteTaskCount());
+                assertTrue(controller.scopeIdle(PARENT_SCOPE));
+                var replacement = controller.parent(PARENT_SCOPE, writes::incrementAndGet);
+                controller.parentWriter.nextTask().run();
+                replacement.get(5, TimeUnit.SECONDS);
+                assertEquals(1, writes.get());
+            } finally {
+                releaseBody.countDown();
+                releaseNotification.countDown();
+            }
+        }
+    }
+
     private static RecordKey record(DataScope scope, String location, String name) {
         var key = new RecordKey(scope);
         key.addCondition(FieldKey.LOCATION, location);
@@ -228,6 +376,22 @@ class ADataControllerScopedShutdownTest {
 
         private CompletableFuture<Void> snapshot(LocationKey scope) {
             return getCurrentWriteCompletion(scope);
+        }
+
+        private CompletableFuture<Void> filteredSnapshot(LocationKey scope) {
+            return getCurrentWriteCompletion(scope::equals);
+        }
+
+        private boolean scopeIdle(LocationKey scope) {
+            return runIfWriteScopesIdle(scope::equals, () -> {});
+        }
+
+        private boolean allIdle() {
+            return runIfAllWriteWorkIdle(() -> {});
+        }
+
+        private void abort(LocationKey scope) {
+            abortScopeTask(scope);
         }
 
         private CompletableFuture<Boolean> checkCancellationCallback(CompletableFuture<?> future, LocationKey scope) {

@@ -9,11 +9,13 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 import city.norain.slimefun4.timings.entry.SQLEntry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.patch.DatabasePatch;
@@ -25,10 +27,11 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.UUID;
 import java.util.logging.Level;
 
 public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
-        implements IDataSourceAdapter<T>, InventoryParentReader {
+        implements IDataSourceAdapter<T>, InventoryParentReader, OrdinaryRelocationStore {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
     protected String blockRecordTable,
@@ -121,12 +124,70 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
             // Do not silently discard a new case-sensitive selector in that path.
             throw new UnsupportedOperationException("Literal block relocation is not qualified for this adapter");
         }
-        var entry = new SQLEntry("Relocate block record");
+        withRelocationConnection("Relocate block record", connection -> {
+            SqlBlockRecordRelocation.execute(connection, table, key, item);
+            return null;
+        });
+    }
+
+    @Override
+    public OrdinaryRelocationIntent captureRelocation(
+            UUID operationId, String source, String target, String sourceChunk, String targetChunk, String slimefunId) {
+        return withRelocationConnection(
+                "Capture ordinary relocation",
+                connection -> SqlVerifiedBlockRelocation.capture(
+                        connection,
+                        relocationTable(),
+                        operationId,
+                        source,
+                        target,
+                        sourceChunk,
+                        targetChunk,
+                        slimefunId));
+    }
+
+    @Override
+    public void relocateOrdinaryBlock(OrdinaryRelocationIntent intent) {
+        withRelocationConnection("Execute ordinary relocation", connection -> {
+            SqlVerifiedBlockRelocation.execute(connection, relocationTable(), intent);
+            return null;
+        });
+    }
+
+    @Override
+    public Observation inspectRelocation(OrdinaryRelocationIntent intent) {
+        return withRelocationConnection(
+                "Inspect ordinary relocation",
+                connection -> SqlVerifiedBlockRelocation.inspect(connection, relocationTable(), intent));
+    }
+
+    private String relocationTable() {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return SqlUtils.mapTable(DataScope.BLOCK_RECORD, prefix);
+    }
+
+    @FunctionalInterface
+    private interface RelocationWork<R> {
+        R run(Connection connection) throws SQLException;
+    }
+
+    private <R> R withRelocationConnection(String operation, RelocationWork<R> work) {
+        var entry = new SQLEntry(operation);
         Slimefun.getSQLProfiler().recordEntry(entry);
         try (var connection = ds.getConnection()) {
-            SqlBlockRecordRelocation.execute(connection, table, key, item);
+            try {
+                return work.run(connection);
+            } catch (SQLException | RuntimeException | Error failure) {
+                // Never return a possibly unresolved transaction to the pool.
+                try {
+                    ds.evictConnection(connection);
+                } catch (RuntimeException evictionFailure) {
+                    failure.addSuppressed(evictionFailure);
+                }
+                throw failure;
+            }
         } catch (SQLException failure) {
-            throw new IllegalStateException("Block record relocation could not be confirmed", failure);
+            throw new IllegalStateException(operation + " could not be confirmed", failure);
         } finally {
             Slimefun.getSQLProfiler().finishEntry(entry);
         }

@@ -16,7 +16,7 @@ import org.bukkit.inventory.ItemStack;
 @SlimefunAPI
 public class BlockMenu extends DirtyChestMenu {
 
-    private Location location;
+    private final Location location;
 
     private static String serializeLocation(Location l) {
         return l.getWorld().getName() + ';' + l.getBlockX() + ';' + l.getBlockY() + ';' + l.getBlockZ();
@@ -24,7 +24,7 @@ public class BlockMenu extends DirtyChestMenu {
 
     public BlockMenu(BlockMenuPreset preset, Location l) {
         super(preset);
-        this.location = l;
+        this.location = l == null ? null : l.clone();
 
         preset.clone(this);
         this.getContents();
@@ -33,7 +33,7 @@ public class BlockMenu extends DirtyChestMenu {
     @Deprecated
     public BlockMenu(BlockMenuPreset preset, Location l, Config cfg) {
         super(preset);
-        this.location = l;
+        this.location = l == null ? null : l.clone();
 
         for (int i = 0; i < 54; i++) {
             if (cfg.contains(String.valueOf(i))) {
@@ -54,7 +54,7 @@ public class BlockMenu extends DirtyChestMenu {
 
     public BlockMenu(BlockMenuPreset preset, Location l, ItemStack[] contents) {
         super(preset);
-        this.location = l;
+        this.location = l == null ? null : l.clone();
 
         for (int i = 0; i < contents.length; i++) {
             var item = contents[i];
@@ -70,7 +70,7 @@ public class BlockMenu extends DirtyChestMenu {
 
     public BlockMenu(BlockMenuPreset preset, Location l, Inventory inv) {
         super(preset);
-        this.location = l;
+        this.location = l == null ? null : l.clone();
         if (inv != null) {
             // A pre-supplied inventory must remain the physical backing store.
             // ChestMenu's lazy first slot lookup can otherwise call addItem()
@@ -80,7 +80,7 @@ public class BlockMenu extends DirtyChestMenu {
             prepareExternalInventorySlots(inv.getSize());
         }
         this.inventory = inv;
-        if (inv != null && l != null) {
+        if (inv != null && location != null) {
             // Stored inventories are already hydrated and must not be rebuilt
             // from the preset. Restore click/open/close callbacks only, after
             // adopting the exact original physical inventory.
@@ -134,8 +134,9 @@ public class BlockMenu extends DirtyChestMenu {
         return location.getBlock();
     }
 
+    /** Returns a snapshot of the bound machine position, not a mutable ownership handle. */
     public Location getLocation() {
-        return location;
+        return location == null ? null : location.clone();
     }
 
     /**
