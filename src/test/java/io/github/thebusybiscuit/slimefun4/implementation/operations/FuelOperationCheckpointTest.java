@@ -120,7 +120,7 @@ class FuelOperationCheckpointTest {
         // rather than having every malformed sample fail only at the digest.
         byte[] payload = Arrays.copyOf(bytes, bytes.length - 32);
         byte[] unknown = payload.clone();
-        unknown[4] = 2;
+        unknown[4] = 127;
         reject(withDigest(unknown));
         reject(withDigest(Arrays.copyOf(payload, payload.length + 1)));
         int progressOffset = 4 + 1 + 16 + 12 + 2 + OWNER.slimefunId().length() + 32 + 8 + 4;
@@ -145,6 +145,28 @@ class FuelOperationCheckpointTest {
         assertThrows(IllegalArgumentException.class, () -> FuelOperationCheckpoint.capture(OWNER, 0L, overrun));
         assertThrows(IllegalArgumentException.class,
                 () -> FuelOperationCheckpoint.capture(OWNER, -1L, new FuelOperation(new ItemStack(Material.COAL), null, 8)));
+    }
+
+    @Test
+    void rateBoundEnvelopeRejectsChangedConfigurationAndUnratedCheckpoints() {
+        var operation = new FuelOperation(new ItemStack(Material.LAVA_BUCKET), new ItemStack(Material.BUCKET), 80);
+        operation.addProgress(26);
+        String rated = FuelOperationCheckpoint.captureRated(OWNER, CHARGE, operation, 640);
+        var restored = FuelOperationCheckpoint.restoreRated(OWNER, CHARGE, rated, 640);
+        assertEquals(26, restored.getProgress());
+        assertEquals(54, restored.getRemainingTicks());
+        assertEquals(operation.getIngredient(), restored.getIngredient());
+        assertEquals(operation.getResult(), restored.getResult());
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelOperationCheckpoint.restoreRated(OWNER, CHARGE, rated, 641));
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelOperationCheckpoint.restoreRated(OWNER, CHARGE, rated, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelOperationCheckpoint.restoreRated(OWNER, CHARGE, checkpoint(), 640));
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelOperationCheckpoint.restoreDetached(OWNER, CHARGE, rated));
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelOperationCheckpoint.captureRated(OWNER, CHARGE, operation, -1));
     }
 
     private static String checkpoint() {

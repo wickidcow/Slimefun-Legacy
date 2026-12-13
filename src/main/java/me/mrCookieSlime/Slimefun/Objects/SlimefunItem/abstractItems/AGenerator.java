@@ -22,6 +22,8 @@ import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
 import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
@@ -220,7 +222,36 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
         }
     }
 
-    @Nullable private ItemStack getFuelResult(@Nonnull MachineFuel fuel) {
+    /**
+     * Verify an independently selected checkpoint recipe against the current ordinary
+     * fuel registration, including the effective native container return. This is
+     * only a recipe identity check, not authority to restore a machine or credit energy.
+     */
+    public final boolean isRegisteredCheckpointRecipe(@Nullable FuelOperation recipe) {
+        return matchesRegisteredCheckpointRecipe(fuelTypes, recipe, AGenerator::getFuelResult);
+    }
+
+    static boolean matchesRegisteredCheckpointRecipe(
+            Iterable<MachineFuel> registered, @Nullable FuelOperation recipe,
+            Function<MachineFuel, ItemStack> effectiveResult) {
+        if (recipe == null || recipe.getClass() != FuelOperation.class || recipe.getProgress() != 0) {
+            return false;
+        }
+        boolean matched = false;
+        for (MachineFuel fuel : registered) {
+            if (fuel.getTicks() != recipe.getTotalTicks() || !recipe.getIngredient().equals(fuel.getInput())
+                    || !Objects.equals(recipe.getResult(), effectiveResult.apply(fuel))) {
+                continue;
+            }
+            if (matched || fuel.getClass() != MachineFuel.class) {
+                return false;
+            }
+            matched = true;
+        }
+        return matched;
+    }
+
+    @Nullable static ItemStack getFuelResult(@Nonnull MachineFuel fuel) {
         ItemStack configuredResult = fuel.getOutput();
         if (configuredResult != null) {
             return configuredResult.clone();
@@ -229,7 +260,7 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
         return isBucket(fuel.getInput()) ? new ItemStack(Material.BUCKET) : null;
     }
 
-    private boolean isBucket(@Nullable ItemStack item) {
+    private static boolean isBucket(@Nullable ItemStack item) {
         if (item == null) {
             return false;
         }

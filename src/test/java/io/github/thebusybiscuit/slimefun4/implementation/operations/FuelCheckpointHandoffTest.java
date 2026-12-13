@@ -44,7 +44,7 @@ class FuelCheckpointHandoffTest {
         location = new Location(world, 10, 64, -20);
         machine = new FuelCheckpointPlanner.Machine(
                 world.getName(), world.getUID(), 10, 64, -20, "GENERATOR",
-                UUID.randomUUID(), true, List.of(19, 20), List.of(24, 25));
+                UUID.randomUUID(), true, 640, List.of(19, 20), List.of(24, 25));
         owner = mock(SlimefunBlockData.class);
         menu = mock(BlockMenu.class);
         when(owner.getLocation()).thenReturn(location);
@@ -63,7 +63,7 @@ class FuelCheckpointHandoffTest {
         liveMetadata.put(REVISION, UUID.randomUUID().toString());
         liveMetadata.put(OPERATION, operation.toString());
         liveMetadata.put(CHARGE, "73");
-        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.capture(machine.owner(operation), 73L, observed));
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.captureRated(machine.owner(operation), 73L, observed, machine.energyPerTick()));
         liveInventory[20] = new ItemStack(Material.AMETHYST_SHARD, 3);
         saved = snapshot();
     }
@@ -99,7 +99,7 @@ class FuelCheckpointHandoffTest {
         UUID operation = UUID.fromString(liveMetadata.get(OPERATION));
         var finished = new FuelOperation(recipe.getIngredient(), recipe.getResult(), 40);
         finished.addProgress(40);
-        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.capture(machine.owner(operation), 73L, finished));
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.captureRated(machine.owner(operation), 73L, finished, machine.energyPerTick()));
         liveInventory[24] = new ItemStack(Material.COBBLESTONE, 64);
         saved = snapshot();
         assertEquals(FuelCheckpointHandoff.Result.RESTORED, ticket().apply());
@@ -166,6 +166,45 @@ class FuelCheckpointHandoffTest {
                 () -> checks.incrementAndGet() == 1, current::get);
         assertEquals(FuelCheckpointHandoff.Result.REJECTED, closing.apply());
         assertNull(processor.getOperation(location));
+    }
+
+    @Test
+    void mismatchedRateOrUnratedReceiptCannotInstallAnOperation() {
+        UUID operation = UUID.fromString(liveMetadata.get(OPERATION));
+        var observed = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
+        observed.addProgress(13);
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.captureRated(
+                machine.owner(operation), 73L, observed, machine.energyPerTick() + 1));
+        saved = snapshot();
+        var mismatch = ticket();
+        assertThrows(IllegalArgumentException.class, mismatch::apply);
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, mismatch.apply());
+        assertNull(processor.getOperation(location));
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.capture(machine.owner(operation), 73L, observed));
+        saved = snapshot();
+        assertThrows(IllegalArgumentException.class, ticket()::apply);
+        assertNull(processor.getOperation(location));
+        assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), liveInventory[20]);
+        assertEquals("73", liveMetadata.get(CHARGE));
+    }
+
+    @Test
+    void rejectsFenceLostDuringFinalMenuReadback() {
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        when(owner.getMenuContents()).thenAnswer(call -> {
+            if (reads.incrementAndGet() == 2) {
+                held.set(false);
+            }
+            return liveInventory;
+        });
+        var handoff = ticket();
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, handoff.apply());
+        assertEquals(2, reads.get());
+        assertNull(processor.getOperation(location));
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, handoff.apply());
+        assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), liveInventory[20]);
+        assertEquals("73", liveMetadata.get(CHARGE));
+        verify(owner, never()).setData(anyString(), anyString());
     }
 
     private State snapshot() {

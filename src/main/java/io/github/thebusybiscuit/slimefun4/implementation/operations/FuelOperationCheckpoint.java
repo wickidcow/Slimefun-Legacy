@@ -27,6 +27,7 @@ import org.bukkit.inventory.ItemStack;
 public final class FuelOperationCheckpoint {
     private static final int MAGIC = 0x53464643; // SFFC
     private static final int VERSION = 1;
+    private static final int RATED_VERSION = 2;
     private static final int DIGEST_BYTES = 32;
     private static final int MAX_ID_CHARS = 512;
     private static final int MAX_ITEM_BYTES = 1024 * 1024;
@@ -72,6 +73,21 @@ public final class FuelOperationCheckpoint {
      */
     @Nonnull
     public static String capture(@Nonnull Owner owner, long charge, @Nonnull FuelOperation operation) {
+        return captureInternal(owner, charge, operation, 0);
+    }
+
+    /**
+     * Capture a rate-bound checkpoint. The rate is observed independently
+     * at the same quiesced boundary as the fuel and charge.
+     */
+    @Nonnull
+    public static String captureRated(
+            @Nonnull Owner owner, long charge, @Nonnull FuelOperation operation, int energyPerTick) {
+        requireRate(energyPerTick);
+        return captureInternal(owner, charge, operation, energyPerTick);
+    }
+
+    private static String captureInternal(Owner owner, long charge, FuelOperation operation, int energyPerTick) {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(operation, "operation");
         if (operation.getClass() != FuelOperation.class) {
@@ -87,11 +103,14 @@ public final class FuelOperationCheckpoint {
             var bytes = new ByteArrayOutputStream();
             try (var out = new DataOutputStream(bytes)) {
                 out.writeInt(MAGIC);
-                out.writeByte(VERSION);
+                out.writeByte(energyPerTick == 0 ? VERSION : RATED_VERSION);
                 writeOwner(out, owner);
                 out.writeLong(charge);
                 out.writeInt(total);
                 out.writeInt(progress);
+                if (energyPerTick != 0) {
+                    out.writeInt(energyPerTick);
+                }
                 writeItem(out, ingredient);
                 writeItem(out, byproduct);
             }
@@ -116,6 +135,22 @@ public final class FuelOperationCheckpoint {
     @Nonnull
     public static FuelOperation restoreDetached(
             @Nonnull Owner expectedOwner, long expectedCharge, @Nonnull String encoded) {
+        return restoreInternal(expectedOwner, expectedCharge, encoded, 0);
+    }
+
+    /**
+     * Reconstruct only a rate-bound checkpoint matching the independently
+     * observed current configuration. Version one is never implicitly upgraded.
+     */
+    @Nonnull
+    public static FuelOperation restoreRated(
+            @Nonnull Owner expectedOwner, long expectedCharge, @Nonnull String encoded, int expectedEnergyPerTick) {
+        requireRate(expectedEnergyPerTick);
+        return restoreInternal(expectedOwner, expectedCharge, encoded, expectedEnergyPerTick);
+    }
+
+    private static FuelOperation restoreInternal(
+            Owner expectedOwner, long expectedCharge, String encoded, int expectedEnergyPerTick) {
         Objects.requireNonNull(expectedOwner, "expectedOwner");
         Objects.requireNonNull(encoded, "encoded");
         if (expectedCharge < 0L || encoded.isEmpty() || encoded.length() > MAX_ENCODED_CHARS) {
@@ -132,7 +167,7 @@ public final class FuelOperationCheckpoint {
             throw invalid("checkpoint integrity mismatch");
         }
         try (var in = new DataInputStream(new ByteArrayInputStream(bytes, 0, payloadSize))) {
-            if (in.readInt() != MAGIC || in.readUnsignedByte() != VERSION) {
+            if (in.readInt() != MAGIC || in.readUnsignedByte() != (expectedEnergyPerTick == 0 ? VERSION : RATED_VERSION)) {
                 throw invalid("unsupported checkpoint format");
             }
             Owner owner = readOwner(in);
@@ -145,6 +180,9 @@ public final class FuelOperationCheckpoint {
             validateState(charge, total, progress);
             if (charge != expectedCharge) {
                 throw invalid("checkpoint charge mismatch");
+            }
+            if (expectedEnergyPerTick != 0 && in.readInt() != expectedEnergyPerTick) {
+                throw invalid("checkpoint production rate mismatch");
             }
             byte[] ingredient = readItem(in, false);
             byte[] result = readItem(in, true);
@@ -163,6 +201,12 @@ public final class FuelOperationCheckpoint {
             return operation;
         } catch (IOException failure) {
             throw new IllegalArgumentException("Truncated or invalid fuel checkpoint", failure);
+        }
+    }
+
+    private static void requireRate(int rate) {
+        if (rate <= 0) {
+            throw invalid("invalid fuel production rate");
         }
     }
 

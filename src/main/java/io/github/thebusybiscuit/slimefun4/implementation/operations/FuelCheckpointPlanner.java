@@ -34,7 +34,7 @@ public final class FuelCheckpointPlanner {
 
     public record Machine(
             String worldName, UUID worldId, int x, int y, int z,
-            String slimefunId, UUID generationId, boolean base64Values,
+            String slimefunId, UUID generationId, boolean base64Values, int energyPerTick,
             List<Integer> inputs, List<Integer> outputs) {
         public Machine {
             Objects.requireNonNull(worldName);
@@ -43,6 +43,9 @@ public final class FuelCheckpointPlanner {
             Objects.requireNonNull(generationId);
             if (worldName.isBlank() || worldName.indexOf(';') >= 0 || slimefunId.isBlank()) {
                 throw invalid("invalid machine identity");
+            }
+            if (energyPerTick <= 0) {
+                throw invalid("invalid independently observed production rate");
             }
             inputs = List.copyOf(inputs);
             outputs = List.copyOf(outputs);
@@ -134,8 +137,9 @@ public final class FuelCheckpointPlanner {
         if (saved.operation() == null) {
             return null;
         }
-        FuelOperation restored = FuelOperationCheckpoint.restoreDetached(
-                machine.owner(saved.operation()), saved.charge(), machine.decode(state.data().get(CHECKPOINT)));
+        FuelOperation restored = FuelOperationCheckpoint.restoreRated(
+                machine.owner(saved.operation()), saved.charge(), machine.decode(state.data().get(CHECKPOINT)),
+                machine.energyPerTick());
         requireSameRecipe(recipe, restored);
         return restored;
     }
@@ -194,8 +198,8 @@ public final class FuelCheckpointPlanner {
             data.remove(CHECKPOINT);
         } else {
             data.put(OPERATION, machine.encode(operation.toString()));
-            data.put(CHECKPOINT, machine.encode(FuelOperationCheckpoint.capture(
-                    machine.owner(operation), charge, Objects.requireNonNull(fuel))));
+            data.put(CHECKPOINT, machine.encode(FuelOperationCheckpoint.captureRated(
+                    machine.owner(operation), charge, Objects.requireNonNull(fuel), machine.energyPerTick())));
         }
         return new FuelCheckpointBatch(
                 machine.location(), machine.chunk(), machine.slimefunId(), before, new State(data, inventory));

@@ -65,12 +65,22 @@ public final class FuelCheckpointHandoff {
         Objects.requireNonNull(machine, "machine");
         Objects.requireNonNull(fenceHeld, "fenceHeld");
         Location location = owner.getLocation().clone();
-        if (!generator.getId().equals(machine.slimefunId())
+        if (generator.getEnergyProduction() != machine.energyPerTick()
+                || !generator.getId().equals(machine.slimefunId())
                 || !Arrays.stream(generator.getInputSlots()).boxed().toList().equals(machine.inputs())
                 || !Arrays.stream(generator.getOutputSlots()).boxed().toList().equals(machine.outputs())) {
             throw new IllegalArgumentException("Fuel handoff slot layout or registered machine differs");
         }
-        return new FuelCheckpointHandoff(machine, stored, recipe, owner, generator.getMachineProcessor(), fenceHeld,
+        if (recipe == null || recipe.getClass() != FuelOperation.class || recipe.getProgress() != 0) {
+            throw new IllegalArgumentException("Expected independently selected native recipe");
+        }
+        // Snapshot the exact recipe once. The caller's ItemStacks are mutable;
+        // final registration checks must refer to the same recipe we install.
+        FuelOperation selected = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
+        if (!generator.isRegisteredCheckpointRecipe(selected)) {
+            throw new IllegalArgumentException("Fuel handoff recipe is not uniquely registered");
+        }
+        return new FuelCheckpointHandoff(machine, stored, selected, owner, generator.getMachineProcessor(), fenceHeld,
                 () -> {
                     var world = location.getWorld();
                     return world != null
@@ -81,6 +91,8 @@ public final class FuelCheckpointHandoff {
                             && StorageCacheUtils.getBlock(location) == owner
                             && SlimefunItem.getById(machine.slimefunId()) == generator
                             && !generator.isDisabled()
+                            && generator.getEnergyProduction() == machine.energyPerTick()
+                            && generator.isRegisteredCheckpointRecipe(selected)
                             && location.getBlock().getType() == generator.getItem().getType();
                 });
     }
@@ -125,8 +137,10 @@ public final class FuelCheckpointHandoff {
         }
         FuelOperation operation = FuelCheckpointPlanner.restore(machine, stored, recipe);
         // Decode/validation can be nontrivial. Recheck the reservation and live
-        // identity before any mutation of the native processor.
-        if (!currentAndFenced() || !matchesLoadedState()) {
+        // identity before any mutation of the native processor. A menu readback
+        // can cross an extension callback boundary, so check authority again after it.
+        // The controller must still hold a real reservation through installation.
+        if (!currentAndFenced() || !matchesLoadedState() || !currentAndFenced()) {
             return Result.REJECTED;
         }
         if (processor.getOperation(location) != null) {

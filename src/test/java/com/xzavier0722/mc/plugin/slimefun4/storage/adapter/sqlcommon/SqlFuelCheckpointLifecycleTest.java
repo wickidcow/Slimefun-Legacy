@@ -124,6 +124,12 @@ class SqlFuelCheckpointLifecycleTest {
             SqlFuelCheckpointTransaction.execute(db, PREFIX, start);
             var active = readState(db);
             var original = SqlMigrationFixtures.dump(db, PREFIX);
+            var changedRate = new FuelCheckpointPlanner.Machine(
+                    machine.worldName(), machine.worldId(), machine.x(), machine.y(), machine.z(),
+                    machine.slimefunId(), machine.generationId(), machine.base64Values(), 641,
+                    machine.inputs(), machine.outputs());
+            assertThrows(IllegalArgumentException.class,
+                    () -> FuelCheckpointPlanner.restore(changedRate, active, recipe));
             var wrong = new FuelOperation(new ItemStack(Material.DRAGON_BREATH), new ItemStack(Material.BUCKET), 40);
             assertThrows(IllegalArgumentException.class,
                     () -> FuelCheckpointPlanner.restore(machine, active, wrong));
@@ -216,7 +222,7 @@ class SqlFuelCheckpointLifecycleTest {
 
     private static FuelCheckpointPlanner.Machine machine(boolean encoded) {
         return new FuelCheckpointPlanner.Machine(
-                "old_'world", new UUID(1, 2), 10, 64, -20, ID, UUID.randomUUID(), encoded,
+                "old_'world", new UUID(1, 2), 10, 64, -20, ID, UUID.randomUUID(), encoded, 640,
                 List.of(19, 20), List.of(24, 25));
     }
 
