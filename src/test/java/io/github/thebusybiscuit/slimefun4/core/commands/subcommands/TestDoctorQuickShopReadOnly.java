@@ -111,7 +111,11 @@ class TestDoctorQuickShopReadOnly {
         assertFalse(report.stockPresent());
         assertTrue(report.matcherAcceptsFresh());
         assertFalse(report.matcherAcceptsStock());
-        assertEquals(DoctorNativeNbtEvidence.Verdict.EXACT_NATIVE_BYTES, report.saleTypedCurrent());
+        // MockBukkit 4.110.0 serializes a Java object stream, not native GZIP NBT.
+        byte[] mockBytes = current.serializeAsBytes();
+        assertEquals(0xac, Byte.toUnsignedInt(mockBytes[0]));
+        assertEquals(0xed, Byte.toUnsignedInt(mockBytes[1]));
+        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE, report.saleTypedCurrent());
         assertNull(report.stockTypedCurrent());
         assertNull(report.saleTypedStock());
     }
@@ -337,7 +341,7 @@ class TestDoctorQuickShopReadOnly {
     }
 
     @Test
-    void shopRedactedNativeGroupsExposeOnlyCategoriesAndNeverChangeStock() {
+    void mockShopNativeGroupsRefuseOpaqueBytesAndNeverChangeStock() {
         ItemStack fresh = current("CARBONADO");
         ItemStack oldStock = historical(fresh, 37);
         oldStock.editMeta(meta -> meta.getPersistentDataContainer().set(
@@ -345,9 +349,9 @@ class TestDoctorQuickShopReadOnly {
         byte[] beforeOld = oldStock.serializeAsBytes();
         byte[] beforeFresh = fresh.serializeAsBytes();
         String groups = DoctorQuickShopReadOnly.redactedNativeGroups(oldStock, fresh);
-        assertTrue(groups.contains("CUSTOM_DATA"));
-        assertFalse(groups.equals("MATCH"));
-        assertFalse(groups.equals("UNAVAILABLE"));
+        // The native classifier must fail closed on MockBukkit's non-NBT codec.
+        // Actual typed group classification is tested with GZIP NBT fixtures.
+        assertEquals("UNAVAILABLE", groups);
         assertFalse(groups.contains("stored_owner"));
         assertFalse(groups.contains("75123"));
         assertArrayEquals(beforeOld, oldStock.serializeAsBytes());
@@ -356,7 +360,12 @@ class TestDoctorQuickShopReadOnly {
         assertEquals("NO_STOCK", DoctorQuickShopReadOnly.redactedNativeGroups(null, fresh));
         ItemStack countOnly = ItemStack.deserializeBytes(fresh.serializeAsBytes());
         countOnly.setAmount(37);
-        assertEquals("MATCH", DoctorQuickShopReadOnly.redactedNativeGroups(countOnly, fresh));
+        assertEquals("UNAVAILABLE", DoctorQuickShopReadOnly.redactedNativeGroups(countOnly, fresh));
+        var owner = new NamespacedKey("addon", "stored_owner");
+        assertEquals(75123, oldStock.getItemMeta().getPersistentDataContainer()
+                .get(owner, PersistentDataType.INTEGER));
+        assertEquals(75123L, fresh.getItemMeta().getPersistentDataContainer()
+                .get(owner, PersistentDataType.LONG));
         assertFalse(Files.exists(data.resolve("recovery")));
     }
 

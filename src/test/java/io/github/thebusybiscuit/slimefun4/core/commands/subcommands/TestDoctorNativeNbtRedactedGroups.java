@@ -57,6 +57,54 @@ class TestDoctorNativeNbtRedactedGroups {
     }
 
     @Test
+    void nativeOwnerTypeDifferenceRemainsVisibleEvenWithSameNumericValue() throws IOException {
+        byte[] integerOwner = typedOwnerItem(37, false);
+        byte[] longOwner = typedOwnerItem(1, true);
+        byte[] countOnly = typedOwnerItem(64, false);
+        byte[] original = integerOwner.clone();
+
+        assertEquals("CUSTOM_DATA", DoctorNativeNbtEvidence.redactedGroups(integerOwner, longOwner));
+        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+                DoctorNativeNbtEvidence.compareNativeBytes(integerOwner, longOwner));
+        assertEquals("MATCH", DoctorNativeNbtEvidence.redactedGroups(integerOwner, countOnly));
+        assertEquals(DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
+                DoctorNativeNbtEvidence.compareNativeBytes(integerOwner, countOnly));
+        assertArrayEquals(original, integerOwner);
+    }
+
+    private static byte[] typedOwnerItem(int count, boolean longOwner) throws IOException {
+        var buffer = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(new GZIPOutputStream(buffer))) {
+            out.writeByte(10);
+            out.writeUTF("");
+            out.writeByte(8);
+            out.writeUTF("id");
+            out.writeUTF("minecraft:paper");
+            out.writeByte(3);
+            out.writeUTF("count");
+            out.writeInt(count);
+            out.writeByte(10);
+            out.writeUTF("components");
+            out.writeByte(10);
+            out.writeUTF("minecraft:custom_data");
+            out.writeByte(10);
+            out.writeUTF("PublicBukkitValues");
+            out.writeByte(longOwner ? 4 : 3);
+            out.writeUTF("addon:stored_owner");
+            if (longOwner) {
+                out.writeLong(75123L);
+            } else {
+                out.writeInt(75123);
+            }
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+        }
+        return buffer.toByteArray();
+    }
+
+    @Test
     void invalidOrOverBudgetSnapshotsRefuseWithoutPrintingBytes() throws IOException {
         byte[] old = item(1, "Same", "secret", 2200500, false);
 
