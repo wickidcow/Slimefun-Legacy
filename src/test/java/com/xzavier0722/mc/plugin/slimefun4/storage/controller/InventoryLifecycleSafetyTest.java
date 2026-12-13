@@ -1684,8 +1684,68 @@ class InventoryLifecycleSafetyTest {
 
     @ParameterizedTest
     @CsvSource({"false, false", "false, true", "true, false", "true, true"})
-    void stalePendingRemoveReplayCannotMutateCurrentGeneration(boolean replacementAtSource, boolean deletion)
+    void ordinaryMoveRetainsPendingRemovalMetadataUntilCancellation(boolean deletion, boolean duringClose)
             throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        controller.setDelayedSavingEnable(false);
+        data.setCacheInternal("pending-owner", "before-pending", false);
+        var target = location.clone().add(32, 0, 0);
+        Runnable capture = () -> {
+            data.setPendingRemove(true);
+            if (deletion) {
+                data.removeData("pending-owner");
+            } else {
+                data.setData("pending-owner", "captured-before-move");
+            }
+        };
+        var original = data.getBlockMenu();
+        var armed = new AtomicBoolean(duringClose);
+        var menu = new BlockMenu(original.getPreset(), location, original.getInventory()) {
+            @Override
+            public void lock() {
+                super.lock();
+                if (armed.compareAndSet(true, false)) {
+                    capture.run();
+                }
+            }
+        };
+        data.setBlockMenu(menu);
+        if (!duringClose) {
+            capture.run();
+        }
+
+        var failure = assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertTrue(failure.getMessage().contains("pending removal"));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertTrue(data.isPendingRemove());
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertSame(menu, data.getBlockMenu());
+        assertFalse(menu.locked());
+        assertEquals(37, menu.getItemInSlot(8).getAmount());
+        assertEquals(deletion ? null : "captured-before-move", data.getData("pending-owner"));
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+        assertTrue(controller.metadataSubmissions.isEmpty());
+
+        // Cancellation must still replay the captured set/delete against its original owner.
+        data.setPendingRemove(false);
+        assertFalse(data.isPendingRemove());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertEquals(deletion, controller.metadataSubmissions.getFirst().deletion());
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+        assertEquals(deletion ? null : "captured-before-move", moved.getData("pending-owner"));
+        assertEquals(37, moved.getBlockMenu().getItemInSlot(8).getAmount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stalePendingRemoveReplayCannotMutateReplacement(boolean deletion) throws Exception {
         store.put(validBytes());
         controller.loadBlockData(data);
         controller.setDelayedSavingEnable(false);
@@ -1698,17 +1758,9 @@ class InventoryLifecycleSafetyTest {
         }
         assertTrue(data.isPendingRemove());
         assertTrue(controller.metadataSubmissions.isEmpty());
-        Location liveLocation;
-        SlimefunBlockData live;
-        if (replacementAtSource) {
-            controller.removeBlock(location);
-            liveLocation = location;
-            live = controller.createBlock(location, "LIFECYCLE_BLOCK");
-        } else {
-            liveLocation = location.clone().add(32, 0, 0);
-            controller.move(data, liveLocation);
-            live = controller.getBlockDataFromCache(liveLocation);
-        }
+        controller.removeBlock(location);
+        Location liveLocation = location;
+        SlimefunBlockData live = controller.createBlock(location, "LIFECYCLE_BLOCK");
         assertNotNull(live);
         assertNotSame(data, live);
         live.setData("pending-owner", "current-generation");

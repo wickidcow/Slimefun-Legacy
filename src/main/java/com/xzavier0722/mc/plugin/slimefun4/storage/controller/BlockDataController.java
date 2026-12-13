@@ -875,6 +875,10 @@ public class BlockDataController extends ADataController {
      * @param data   the block data {@link SlimefunBlockData} need to move
      * @param target move target {@link Location}
      */
+    /**
+     * Moves an existing block owner. Ordinary blocks pending removal must first complete or cancel
+     * removal; captured metadata cannot be transferred to a different owner by this API.
+     */
     public void move(ASlimefunDataContainer data, Location target) {
         if (data instanceof SlimefunBlockData blockData) {
             move(blockData, target);
@@ -897,6 +901,9 @@ public class BlockDataController extends ADataController {
         if (!blockData.getKey().equals(LocationUtils.getLocKey(source)) || !isCurrentBlockData(blockData)) {
             throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
         }
+        // A pending removal keeps unsaved changes tied to this owner. Copying the cache and
+        // cascading the persisted parent would otherwise leave different metadata after restart.
+        requireMoveSourceNotPendingRemoval(blockData);
         // A parent primary-key update cannot replace an existing machine record.
         // Refuse a known occupied destination before removing either cached owner.
         if (getBlockDataFromCache(target) != null) {
@@ -939,6 +946,8 @@ public class BlockDataController extends ADataController {
                     throw new IllegalStateException("Cannot move Slimefun block data onto an occupied location: "
                             + LocationUtils.getLocKey(target));
                 }
+                // Menu-close callbacks may also have begun removal and captured unsaved metadata.
+                requireMoveSourceNotPendingRemoval(blockData);
                 // Menu-close callbacks and already admitted setters may have added metadata after preflight.
                 // Drain it before the detached copy and cache transfer, under the setter's existing monitor.
                 // This does not make the asynchronous parent relocation a committed transaction.
@@ -972,6 +981,7 @@ public class BlockDataController extends ADataController {
                         }
                         // Submit before detaching the original owner. A synchronous refusal must
                         // leave its inventory, snapshot and ticker available for retry.
+                        requireMoveSourceNotPendingRemoval(blockData);
                         submitOrdinaryMove(scopeKey, blockData, targetKey, targetChunkData.getKey());
                         retireBlockInventoryPersistence(blockData);
                         chunkData.removeBlockDataCacheInternal(blockData.getKey());
@@ -998,6 +1008,12 @@ public class BlockDataController extends ADataController {
             if (menu != null) {
                 menu.unlock();
             }
+        }
+    }
+
+    private static void requireMoveSourceNotPendingRemoval(SlimefunBlockData blockData) {
+        if (blockData.isPendingRemove()) {
+            throw new IllegalStateException("Cannot move Slimefun block data pending removal: " + blockData.getKey());
         }
     }
 
