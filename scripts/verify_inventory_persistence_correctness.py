@@ -131,9 +131,30 @@ def verify_scoped_write_submission(source: str) -> None:
     if enqueue != expected:
         raise SystemExit("Inventory persistence correctness failed: exact entry receipt and queue completion were mixed")
 
-    submission = source_block(code, "private ScopedWriteSubmission submitScopedWrite(")
+    # There are now two overloads: the legacy entry delegates without changing
+    # receipt semantics; the six-argument implementation owns exact endpoint
+    # fencing and both queue registration locks. Inspecting the first overload
+    # alone would miss the real admission boundary.
+    legacy_marker = ("private ScopedWriteSubmission submitScopedWrite("
+                     "ScopeKey scopeKey, RecordKey key, Runnable task, "
+                     "boolean forceScopeKey, boolean individualReceipt)")
+    legacy_dispatch = source_block(code, legacy_marker)
+    if legacy_dispatch != (
+        "return submitScopedWrite(scopeKey, key, task, forceScopeKey, individualReceipt, null);"
+    ):
+        raise SystemExit("Inventory persistence correctness failed: legacy route bypasses guarded admission")
+    scoped_marker = ("private ScopedWriteSubmission submitScopedWrite("
+                     "ScopeKey scopeKey, RecordKey key, Runnable task, "
+                     "boolean forceScopeKey, boolean individualReceipt, EndpointWriteFence admitted)")
+    submission = source_block(code, scoped_marker)
     locked = source_block(submission, "synchronized (writeSubmissionLock)")
-    require(locked, "checkDestroy(); lock.lock(scopeKey); try {", "scope lock before shared submission")
+    require(
+        locked,
+        "checkDestroy(); requireWriteFenceAdmission(scopeKey, admitted); lock.lock(scopeKey); try {",
+        "endpoint fence verified under write submission monitor before scoped lock",
+    )
+    if submission.count("requireWriteFenceAdmission(scopeKey, admitted);") != 1:
+        raise SystemExit("Inventory persistence correctness failed: duplicate or missing fence admission")
     require(locked, "} finally { lock.unlock(scopeKey); }", "scope lock released only after submission")
     scoped = source_block(locked, "try {")
     require(scoped, "var queuedTask = scheduledWriteTasks.get(scopeKey)", "registered scope lookup")
