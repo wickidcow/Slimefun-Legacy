@@ -57,7 +57,7 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
 
 
     def test_unreleased_v84_is_explicitly_distinguished_from_published_v83(self):
-        self.assertIn("Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily", self.readme)
+        self.assertIn("Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily against Paper 26.3", self.readme)
         self.assertIn("unpublished draft", self.readme)
         published = next(line for line in self.readme.splitlines() if line.startswith("**Latest published release:**"))
         self.assertIn("Slimefun Legacy 4.1.83", published)

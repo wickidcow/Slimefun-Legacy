@@ -25,7 +25,7 @@ Slimefun Legacy turns a normal Minecraft server into a modpack-like experience w
 
 **Latest published release:** [Slimefun Legacy 4.1.83](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.83) — **Folia work continued** (December 2, 2026, Eastern), published from immutable source `07999236e2a66a55fb4fb510c869afc3f19194b4`. Its Java core, coordinated 45-addon ZIP and two resource-pack assets passed the protected source/checksum gates; [download the coordinated archive](https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/SF_Addons_1.21.11-26.3.zip) (published SHA-256 `b6a65dbd382c49fa054284a52b44fc1ab4440b129e6f114bca5db0fe410d56e3`). Previous [v4.1.82](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.82) and older tags/assets remain immutable.
 
-**Development candidate:** Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily on Paper 26.3, with additional experimental Minecraft 26.4 compatibility checks. **This is an unpublished draft, not an approved server update.** The v4.1.83 download above remains the latest public release. See [v84 integration PR #747](https://github.com/wickidcow/Slimefun-Legacy/pull/747) and the [upgrade/Doctor instructions](docs/RESOURCE_PACK.md).
+**Development candidate:** Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily against Paper 26.3, with additional experimental Minecraft 26.4 compatibility checks. **This is an unpublished draft, not an approved server update.** The v4.1.83 download above remains the latest public release. See [v84 integration PR #747](https://github.com/wickidcow/Slimefun-Legacy/pull/747) and the [upgrade/Doctor instructions](docs/RESOURCE_PACK.md).
 [Contributing](CONTRIBUTING.md)
 
 </div>
