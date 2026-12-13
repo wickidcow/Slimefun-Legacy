@@ -1,4 +1,4 @@
-name: V84 Detached Endpoint Admission Qualification
+name: V84 Detached Journal Witness Qualification
 
 on:
   push:
@@ -13,43 +13,46 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
-# Disposable exact-detached-source qualification; never publish or test production.
+# No production worlds, no addon/full-stack matrix and no release artifacts.
 jobs:
-  endpoint-tests:
+  journal-witness:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 'fa0d0a95ff86295bb46e4ef3af58fcdeeba553b6'
+          ref: '646922ff0082f7630f8540ce50c4228cfe158da2'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Verify immutable candidate and changed source identities
+      - name: Verify frozen detached source and all four changed file identities
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "fa0d0a95ff86295bb46e4ef3af58fcdeeba553b6"
-          test "$(git rev-parse HEAD^{tree})" = "e16eb36f8c56cf312974e91c352c48a52bfeb423"
+          test "$(git rev-parse HEAD)" = "646922ff0082f7630f8540ce50c4228cfe158da2"
+          test "$(git rev-parse HEAD^{tree})" = "a84e22ffdc5c1591124246663193c9d9b9b3ce8a"
           test -z "$(git status --porcelain)"
-          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java)" = "ce3e13e0076d0a37eecbad35c72fa6c083481cfd"
-          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java)" = "3b7236cf0660aaa1ce531fe45743d50a8b1e9545"
+          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationJournal.java)" = "2425ea459cd7e1c6f63ede68825913d32f97ae04"
+          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java)" = "eb8cf961ed789b9c02077672d3fc808e3bc118fe"
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationJournalTest.java)" = "1a074654becb7b38e3ea5bd6bec6eeeb03d83377"
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java)" = "4eb6f0b1cf7d1ea67e6d566693f3053666113b8d"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
           java -version 2>&1 | tee qualification/java.txt
-      - name: Compile and run exact endpoint and journal JUnit suites
+      - name: Run exact journal, typed receipt and reservation suites
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
-            --tests '*OrdinaryRelocationReservationsTest' \
             --tests '*OrdinaryRelocationJournalTest' \
+            --tests '*ADataControllerExecutionReceiptTest' \
+            --tests '*OrdinaryRelocationReservationsTest' \
             --console=plain --no-daemon --no-configuration-cache
-      - name: Verify every required case actually ran
+      - name: Verify exact suite names and required non-skipped case counts
         shell: bash
         run: |
           set -euo pipefail
@@ -57,57 +60,59 @@ jobs:
           import json
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          suite_dir = Path('build/test-results/test')
-          expected = {'OrdinaryRelocationReservationsTest': 10, 'OrdinaryRelocationJournalTest': 5}
+          names = {
+              'OrdinaryRelocationJournalTest': 6,
+              'ADataControllerExecutionReceiptTest': 7,
+              'OrdinaryRelocationReservationsTest': 10,
+          }
           results = {}
-          for short_name, test_count in expected.items():
-              name = 'com.xzavier0722.mc.plugin.slimefun4.storage.controller.' + short_name
+          for short_name, count in names.items():
+              exact = 'com.xzavier0722.mc.plugin.slimefun4.storage.controller.' + short_name
               found = []
-              for file in suite_dir.glob('TEST-*.xml'):
+              for file in Path('build/test-results/test').glob('TEST-*.xml'):
                   root = ET.parse(file).getroot()
-                  if root.get('name') == name:
+                  if root.get('name') == exact:
                       found.append((file, root))
               if len(found) != 1:
-                  raise SystemExit(f'Expected exactly one report for {name}, got {len(found)}')
+                  raise SystemExit(f'Expected exactly one {exact} report, got {len(found)}')
               file, root = found[0]
-              counts = {field: int(root.get(field, '0')) for field in ('tests', 'failures', 'errors', 'skipped')}
-              if counts != {'tests': test_count, 'failures': 0, 'errors': 0, 'skipped': 0}:
-                  raise SystemExit(f'Unqualified JUnit suite: {name} {counts}')
-              results[short_name] = {'file': str(file), **counts}
+              actual = {key: int(root.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
+              if actual != {'tests': count, 'failures': 0, 'errors': 0, 'skipped': 0}:
+                  raise SystemExit(f'Missing or failing required suite: {exact} {actual}')
+              results[short_name] = {'file': str(file), **actual}
           Path('qualification/suites.json').write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')
           print(json.dumps(results, indent=2, sort_keys=True))
           PY
-      - name: Capture scoped formatting differences without altering candidate
+      - name: Preserve only scoped formatter postimages
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x gradlew
           mkdir -p qualification
+          chmod +x gradlew
           python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessApply --console=plain --no-daemon --no-configuration-cache
-          git diff --binary --full-index -- \
-            src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java \
-            src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java \
-            > qualification/endpoint-format.patch
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
           scope = {
-              'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java',
-              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java',
+              'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationJournal.java',
+              'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java',
+              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationJournalTest.java',
+              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java',
           }
-          changed = set(filter(None, subprocess.check_output(
-              ['git', 'diff', '--name-only', '-z', '--', 'src/main/java', 'src/test/java']).decode().split('\0')))
-          Path('qualification/endpoint-format-files.txt').write_text('\n'.join(sorted(changed & scope)) + '\n')
-          Path('qualification/other-format-files.txt').write_text('\n'.join(sorted(changed - scope)) + '\n')
+          changed = set(filter(None, subprocess.check_output(['git','diff','--name-only','-z','--','src/main/java','src/test/java']).decode().split('\0')))
+          Path('qualification/candidate-format-files.txt').write_text('\n'.join(sorted(changed & scope)) + '\n')
+          Path('qualification/unrelated-format-files.txt').write_text('\n'.join(sorted(changed - scope)) + '\n')
+          with Path('qualification/candidate-format.patch').open('wb') as f:
+              subprocess.run(['git','diff','--binary','--full-index','--',*sorted(scope)],stdout=f,check=True)
           print('Candidate formatting paths:', sorted(changed & scope))
-          print('Unrelated preexisting formatting debt paths:', len(changed - scope))
+          print('Unrelated formatter debt count:', len(changed - scope))
           PY
-      - name: Preserve precise source, JUnit and formatting evidence
+      - name: Upload test XML and source/format receipts
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-endpoint-admission-evidence
+          name: v84-journal-witness-evidence
           retention-days: 14
           path: |
             qualification/
