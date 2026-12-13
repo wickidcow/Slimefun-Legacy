@@ -1,4 +1,4 @@
-name: V84 Focused Networks Interrupted Receipt Tail Recovery
+name: V84 Native Networks Clean Boot / Purpur 1.21.11
 
 on:
   push:
@@ -14,10 +14,11 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
+# One disposable server native startup only. No real production worlds, publish or full addon CI.
 jobs:
-  recovery:
+  native-purpur:
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,7 +37,7 @@ jobs:
           run-id: 49056501919
           github-token: ${{ github.token }}
           path: qualification/core
-      - name: Verify exact detached source/tree and retained v84 binary
+      - name: Freeze source and core binary before native compile
         shell: bash
         run: |
           set -euo pipefail
@@ -44,61 +45,61 @@ jobs:
           test "$(git rev-parse HEAD^{tree})" = '497d33801095f1141f463da89139ac6a66f28366'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceRecovery.java)" = '30541ace0b190befdd420e1eb13d182e840c45b5'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReceipt.java)" = '44cc2bf89b0709e4c139c8306bce5781905076e2'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinator.java)" = '4d46205958e69af929b27c4bc110d38133297111'
           test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReceiptRecoveryTest.java)" = 'd3b47a6ed337d81452255c64f6b6977377db8113'
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureTransactionSqliteTest.java)" = '0bea3eadbd0a62113e1f4d5ec2c5f86ffd90a44c'
           test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = 'f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115'
-          test -z "$(git status --porcelain)"
           mkdir -p qualification/receipt
           git show -s --format=fuller HEAD > qualification/receipt/source.txt
           sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core.sha256
           java -version > qualification/receipt/java.txt 2>&1
-      - name: Run exact receipt interruption and maintenance SQLite regressions
+      - name: Build exactly one candidate plugin JAR, no addon-bundle or test matrix
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
-            --tests '*DrawerTextureReceiptRecoveryTest' \
-            --tests '*DrawerTextureTransactionSqliteTest' \
-            --tests '*DrawerMaintenanceCoordinatorTest' \
+          ./gradlew shadowJar -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
             --console=plain --no-daemon --no-configuration-cache \
-            2>&1 | tee qualification/receipt/tests.log
-      - name: Require 42 exact tests and no missing/failed/skipped report
+            2>&1 | tee qualification/receipt/shadowjar.log
+          test -s build/libs/SF_Networks1.0.71.jar
+          test "$(unzip -p build/libs/SF_Networks1.0.71.jar plugin.yml | sed -n 's/^version: *//p' | tr -d '"' | tr -d "'")" = '1.0.71'
+          sha256sum build/libs/SF_Networks1.0.71.jar > qualification/receipt/networks.sha256
+          python3 scripts/verify_java21_bytecode.py build/libs/SF_Networks1.0.71.jar
+      - name: Fetch exact original Purpur 1.21.11 binary for isolated JVM
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, xml.etree.ElementTree as ET
-          from pathlib import Path
-          cases={
-              'DrawerTextureReceiptRecoveryTest':21,
-              'DrawerTextureTransactionSqliteTest':14,
-              'DrawerMaintenanceCoordinatorTest':7,
-          }
-          out={}
-          for suite,required in cases.items():
-              identity='com.ytdd9527.networksexpansion.utils.databases.'+suite
-              found=[]
-              for f in Path('build/test-results/test').glob('TEST-*.xml'):
-                  root=ET.parse(f).getroot()
-                  if root.get('name')==identity: found.append((f,root))
-              if len(found)!=1: raise SystemExit(f'Missing/duplicate {identity}: {len(found)}')
-              f,root=found[0]
-              stats={k:int(root.get(k,'0')) for k in ('tests','failures','errors','skipped')}
-              if stats!={'tests':required,'failures':0,'errors':0,'skipped':0}:
-                  raise SystemExit(f'Unqualified {identity}: {stats}')
-              out[suite]={'file':str(f),**stats}
-          Path('qualification/receipt/suites.json').write_text(json.dumps(out,indent=2,sort_keys=True)+'\n')
-          print(json.dumps(out,indent=2,sort_keys=True))
-          PY
-      - name: Retain code identity, test results and failure evidence
+          curl --fail --location --silent --show-error --retry 2 --max-time 180 \
+            'https://api.purpurmc.org/v2/purpur/1.21.11/2568/download' \
+            --output qualification/purpur-1.21.11-2568.jar
+          printf '%s  %s\n' 'ee199511bf0a970ee8459fe3a351703fec37293f00bc2de1c5cb746c7e4acc34' \
+            qualification/purpur-1.21.11-2568.jar | sha256sum --check
+      - name: Exercise real cold startup, manager and metadata probes in disposable world
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/crafter_manager_runtime_probe.py \
+            "$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
+            "$PWD/build/libs/SF_Networks1.0.71.jar" \
+            "$PWD/qualification/purpur-1.21.11-2568.jar" \
+            "$PWD/build/v84-native-clean-purpur" \
+            2>&1 | tee qualification/receipt/native.log
+          test -s build/v84-native-clean-purpur/plugins/crafter-display-result.txt
+          grep -q '^PASS:' build/v84-native-clean-purpur/plugins/crafter-display-result.txt
+          grep -q '^PASS: native tropical-fish metadata comparisons=' \
+            build/v84-native-clean-purpur/plugins/tropical-fish-metadata-result.txt
+          if grep -Ei '^\[[0-9: ]+ (ERROR|FATAL)\]' build/v84-native-clean-purpur/console.log; then
+            echo 'Unexpected ERROR/FATAL in native startup or stop' >&2; exit 1
+          fi
+      - name: Preserve native logs and inputs, never distribute candidate JAR
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-interrupted-receipt-evidence
+          name: v84-networks-native-clean-purpur-12111
           retention-days: 14
           path: |
             qualification/receipt/
-            build/test-results/test/TEST-*.xml
+            build/v84-native-clean-purpur/inputs.json
+            build/v84-native-clean-purpur/console.log
+            build/v84-native-clean-purpur/patch.log
+            build/v84-native-clean-purpur/plugins/crafter-display-result.txt
+            build/v84-native-clean-purpur/plugins/tropical-fish-metadata-result.txt
           if-no-files-found: warn
