@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: '668cd69e3a5d7f6a9be09f532ddc72a694923929'
+          ref: '80759ce0ef841bab3262b3418138c38faebc83fd'
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-java@v5
@@ -33,13 +33,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '668cd69e3a5d7f6a9be09f532ddc72a694923929'
-          test "$(git rev-parse HEAD^{tree})" = 'd8a50dee09566615a4fb81abb8c36a3328bd6704'
-          test "$(git rev-parse HEAD^)" = '8e2b4de943a6cfaffb2f58d711554e5a52f01248'
+          test "$(git rev-parse HEAD)" = '80759ce0ef841bab3262b3418138c38faebc83fd'
+          test "$(git rev-parse HEAD^{tree})" = '5d41f6d2c1c26477815564d0010a08d55eff864f'
+          test "$(git rev-parse HEAD^)" = '3c747a220a3ffe98bf1da3fcdb8c7e3faf633567'
           test "$(git hash-object src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/GiveCommand.java)" = '28a018197fc16f2394a9c2c5c1543f91af6a254d'
           test "$(git hash-object src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestGiveCommandTemplateParity.java)" = 'd050b8cd8801c7b031b1e849411dd1a9f7c98160'
           test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java)" = 'c057e41da5f26a0958a22cc1b3c47c6bb9860ea6'
-          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/InventoryLifecycleSafetyTest.java)" = 'fcfa278a7066a3eab622a1145f0f894a7cc69e31'
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/InventoryLifecycleSafetyTest.java)" = '7bd45141b973ff35abb40f9f2e864d23c894b576'
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
