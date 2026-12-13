@@ -13,7 +13,6 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -30,7 +29,7 @@ class SqlFuelCheckpointLifecycleTest {
     private static final String LOC = SqlMigrationFixtures.SOURCE;
     private static final String CHUNK = SqlMigrationFixtures.CHUNK;
     private static final String ID = SqlMigrationFixtures.ID;
-    private static final long CHARGE = 73L;
+    private static final long EXPECTED_CHARGE = 73L;
 
     @TempDir
     Path directory;
@@ -68,7 +67,7 @@ class SqlFuelCheckpointLifecycleTest {
                 assertNotNull(operation);
                 operation.addProgress(13);
                 var progress = FuelCheckpointPlanner.progress(machine, active, UUID.randomUUID(),
-                        recipe, operation, 13, CHARGE);
+                        recipe, operation, 13, EXPECTED_CHARGE);
                 assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
                         SqlFuelCheckpointTransaction.execute(db, PREFIX, progress));
                 assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
@@ -85,7 +84,7 @@ class SqlFuelCheckpointLifecycleTest {
                         () -> FuelCheckpointPlanner.complete(machine, active, UUID.randomUUID(), recipe));
                 restored.addProgress(27);
                 var progress = FuelCheckpointPlanner.progress(machine, active, UUID.randomUUID(),
-                        recipe, restored, 27, CHARGE);
+                        recipe, restored, 27, EXPECTED_CHARGE);
                 assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
                         SqlFuelCheckpointTransaction.execute(db, PREFIX, progress));
             }
@@ -101,7 +100,7 @@ class SqlFuelCheckpointLifecycleTest {
                 assertNull(FuelCheckpointPlanner.restore(machine, idle, recipe));
                 assertNull(idle.data().get(OPERATION));
                 assertNull(idle.data().get(CHECKPOINT));
-                assertEquals(stored(Long.toString(CHARGE), encoded), idle.data().get(CHARGE));
+                assertEquals(stored(Long.toString(EXPECTED_CHARGE), encoded), idle.data().get(CHARGE));
                 assertEquals(new ItemStack(Material.DRAGON_BREATH, 1), decode(idle, 19));
                 assertEquals(new ItemStack(Material.GLASS_BOTTLE), decode(idle, 24));
                 for (int slot : original.keySet()) {
@@ -133,15 +132,15 @@ class SqlFuelCheckpointLifecycleTest {
             var observed = FuelCheckpointPlanner.restore(machine, active, recipe);
             observed.addProgress(5);
             assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.progress(
-                    machine, active, UUID.randomUUID(), recipe, observed, 4, CHARGE));
-            var paid = FuelCheckpointPlanner.progress(machine, active, UUID.randomUUID(), recipe, observed, 5, CHARGE);
+                    machine, active, UUID.randomUUID(), recipe, observed, 4, EXPECTED_CHARGE));
+            var paid = FuelCheckpointPlanner.progress(machine, active, UUID.randomUUID(), recipe, observed, 5, EXPECTED_CHARGE);
             assertEquals(original, SqlMigrationFixtures.dump(db, PREFIX));
             SqlFuelCheckpointTransaction.execute(db, PREFIX, paid);
             var later = readState(db);
             var rewind = new FuelOperation(new ItemStack(Material.DRAGON_BREATH), new ItemStack(Material.GLASS_BOTTLE), 40);
             var committed = SqlMigrationFixtures.dump(db, PREFIX);
             assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.progress(
-                    machine, later, UUID.randomUUID(), recipe, rewind, 0, CHARGE));
+                    machine, later, UUID.randomUUID(), recipe, rewind, 0, EXPECTED_CHARGE));
             assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.start(
                     machine, later, UUID.randomUUID(), UUID.randomUUID(), 19, recipe));
             assertEquals(committed, SqlMigrationFixtures.dump(db, PREFIX));
@@ -170,7 +169,7 @@ class SqlFuelCheckpointLifecycleTest {
             var observed = FuelCheckpointPlanner.restore(machine, active, recipe);
             observed.addProgress(40);
             var finished = FuelCheckpointPlanner.progress(
-                    machine, active, UUID.randomUUID(), recipe, observed, 40, CHARGE).after();
+                    machine, active, UUID.randomUUID(), recipe, observed, 40, EXPECTED_CHARGE).after();
             var outputBlocked = finished.inventory();
             for (int slot : machine.outputs()) {
                 outputBlocked.put(slot, blocked.get(slot));
@@ -200,7 +199,7 @@ class SqlFuelCheckpointLifecycleTest {
             var operation = FuelCheckpointPlanner.restore(machine, active, recipe);
             operation.addProgress(40);
             var finished = FuelCheckpointPlanner.progress(
-                    machine, active, UUID.randomUUID(), recipe, operation, 40, CHARGE).after();
+                    machine, active, UUID.randomUUID(), recipe, operation, 40, EXPECTED_CHARGE).after();
             var inventory = finished.inventory();
             inventory.put(24, ItemStackDataCodec.serialize(new ItemStack(Material.GLASS_BOTTLE, 63)));
             inventory.put(25, ItemStackDataCodec.serialize(new ItemStack(Material.COBBLESTONE, 64)));
@@ -236,7 +235,7 @@ class SqlFuelCheckpointLifecycleTest {
     private static State provision(Connection db, FuelCheckpointPlanner.Machine machine) throws Exception {
         SqlMigrationFixtures.create(db, PREFIX);
         SqlMigrationFixtures.execute(db, "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
-                LOC, CHARGE, stored(Long.toString(CHARGE), machine.base64Values()));
+                LOC, CHARGE, stored(Long.toString(EXPECTED_CHARGE), machine.base64Values()));
         try (var statement = db.prepareStatement("INSERT INTO " + PREFIX + "block_inventory VALUES (?,?,?)")) {
             statement.setString(1, LOC);
             statement.setInt(2, 19);
@@ -244,27 +243,16 @@ class SqlFuelCheckpointLifecycleTest {
             statement.executeUpdate();
         }
         var provision = FuelCheckpointBatch.provisionIdle(LOC, CHUNK, ID,
-                Map.of(CHARGE, stored(Long.toString(CHARGE), machine.base64Values())),
+                Map.of(CHARGE, stored(Long.toString(EXPECTED_CHARGE), machine.base64Values())),
                 SqlMigrationFixtures.inventory(db, PREFIX, "block_inventory", LOC),
-                CHARGE, machine.base64Values(), machine.generationId(), UUID.randomUUID());
+                EXPECTED_CHARGE, machine.base64Values(), machine.generationId(), UUID.randomUUID());
         assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
                 SqlFuelCheckpointTransaction.execute(db, PREFIX, provision));
         return readState(db);
     }
 
     private static State readState(Connection db) throws SQLException {
-        Map<String, String> data = new HashMap<>();
-        try (var statement = db.prepareStatement("SELECT data_key,data_val FROM " + PREFIX + "block_data WHERE loc=?")) {
-            statement.setString(1, LOC);
-            try (var rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    if (KEYS.contains(rows.getString(1))) {
-                        data.put(rows.getString(1), rows.getString(2));
-                    }
-                }
-            }
-        }
-        return new State(data, SqlMigrationFixtures.inventory(db, PREFIX, "block_inventory", LOC));
+        return SqlFuelCheckpointTransaction.read(db, PREFIX, LOC, CHUNK, ID);
     }
 
     private static ItemStack decode(State state, int slot) throws Exception {

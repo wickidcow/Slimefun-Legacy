@@ -58,5 +58,14 @@ public interface IDataSourceAdapter<T> {
         throw new UnsupportedOperationException("This storage adapter does not support atomic fuel checkpoints");
     }
 
+    /**
+     * Read an exact parent's reserved metadata and complete persisted inventory together.
+     * This snapshot is not a live-owner fence; it may become stale after return.
+     * Old implementations must refuse rather than combine independent reads.
+     */
+    default FuelCheckpointBatch.State readFuelCheckpoint(String location, String chunk, String slimefunId) {
+        throw new UnsupportedOperationException("This storage adapter does not support consistent fuel checkpoint reads");
+    }
+
     void patch();
 }

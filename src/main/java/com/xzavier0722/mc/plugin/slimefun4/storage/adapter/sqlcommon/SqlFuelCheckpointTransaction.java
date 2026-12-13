@@ -28,6 +28,42 @@ final class SqlFuelCheckpointTransaction {
 
     static Result execute(Connection connection, String prefix, FuelCheckpointBatch batch) throws SQLException {
         Objects.requireNonNull(batch);
+        boolean mysql = validateConnection(connection, prefix);
+        if (mysql) {
+            // Existing block_data.data_val is TEXT, not MEDIUMTEXT. Bound the
+            // actual encoded SQL bytes, including any coordinator Base64 layer.
+            for (String value : batch.after().data().values()) {
+                if (value.getBytes(StandardCharsets.UTF_8).length > 65_535) {
+                    throw new SQLException("Fuel checkpoint exceeds existing MySQL TEXT capacity");
+                }
+            }
+        }
+        return inTransaction(connection, () -> compareAndWrite(connection, prefix, batch));
+    }
+
+    /**
+     * Consistent parent/metadata/inventory read using one serializable transaction.
+     * No DML, generation allocation, legacy decoding or runtime activation.
+     */
+    static FuelCheckpointBatch.State read(
+            Connection connection, String prefix, String location, String chunk, String slimefunId)
+            throws SQLException {
+        Objects.requireNonNull(location, "location");
+        Objects.requireNonNull(chunk, "chunk");
+        Objects.requireNonNull(slimefunId, "slimefunId");
+        if (location.isBlank() || chunk.isBlank() || slimefunId.isBlank()) {
+            throw new IllegalArgumentException("Missing fuel checkpoint parent identity");
+        }
+        validateConnection(connection, prefix);
+        return inTransaction(connection, () -> {
+            requireParent(connection, prefix + "block_record", location, chunk, slimefunId);
+            return FuelCheckpointBatch.State.fromStored(
+                    readData(connection, prefix + "block_data", location),
+                    readInventory(connection, prefix + "block_inventory", location));
+        });
+    }
+
+    private static boolean validateConnection(Connection connection, String prefix) throws SQLException {
         if (prefix == null || !prefix.matches("[A-Za-z0-9_]*")) {
             throw new IllegalArgumentException("Unsafe fuel checkpoint table prefix");
         }
@@ -42,23 +78,25 @@ final class SqlFuelCheckpointTransaction {
         boolean mysql = product.equals("mysql") || product.equals("mariadb");
         if (mysql) {
             requireInnoDb(connection, prefix);
-            // Existing block_data.data_val is TEXT, not MEDIUMTEXT. Bound the
-            // actual encoded SQL bytes, including any coordinator Base64 layer.
-            for (String value : batch.after().data().values()) {
-                if (value.getBytes(StandardCharsets.UTF_8).length > 65_535) {
-                    throw new SQLException("Fuel checkpoint exceeds existing MySQL TEXT capacity");
-                }
-            }
         } else if (!product.equals("sqlite") && !product.equals("postgresql")) {
             throw new SQLException("No atomic fuel checkpoint contract is defined for this database");
         }
+        return mysql;
+    }
+
+    @FunctionalInterface
+    private interface Transaction<T> {
+        T run() throws SQLException;
+    }
+
+    private static <T> T inTransaction(Connection connection, Transaction<T> transaction) throws SQLException {
         boolean beginAttempted = false;
         boolean resolved = false;
         Throwable failure = null;
         try {
             beginAttempted = true;
             connection.setAutoCommit(false);
-            Result result = compareAndWrite(connection, prefix, batch);
+            T result = transaction.run();
             connection.commit();
             resolved = true;
             return result;
@@ -100,7 +138,7 @@ final class SqlFuelCheckpointTransaction {
         String records = prefix + "block_record";
         String data = prefix + "block_data";
         String inventory = prefix + "block_inventory";
-        requireParent(connection, records, batch);
+        requireParent(connection, records, loc, batch.chunk(), batch.slimefunId());
         Map<String, String> storedData = readData(connection, data, loc);
         Map<Integer, byte[]> storedInventory = readInventory(connection, inventory, loc);
         if (batch.after().matches(storedData, storedInventory)) {
@@ -157,22 +195,23 @@ final class SqlFuelCheckpointTransaction {
                 }
             }
         }
-        requireParent(connection, records, batch);
+        requireParent(connection, records, loc, batch.chunk(), batch.slimefunId());
         if (!batch.after().matches(readData(connection, data, loc), readInventory(connection, inventory, loc))) {
             throw new SQLException("Fuel checkpoint transaction did not produce the exact staged state");
         }
         return Result.COMMITTED;
     }
 
-    private static void requireParent(Connection connection, String table, FuelCheckpointBatch batch)
+    private static void requireParent(
+            Connection connection, String table, String location, String chunk, String slimefunId)
             throws SQLException {
         try (var statement = connection.prepareStatement("SELECT loc,sf_id,chunk FROM " + table + " WHERE loc=?")) {
-            statement.setString(1, batch.location());
+            statement.setString(1, location);
             try (var rows = statement.executeQuery()) {
                 if (!rows.next()
-                        || !batch.location().equals(rows.getString(1))
-                        || !batch.slimefunId().equals(rows.getString(2))
-                        || !batch.chunk().equals(rows.getString(3))
+                        || !location.equals(rows.getString(1))
+                        || !slimefunId.equals(rows.getString(2))
+                        || !chunk.equals(rows.getString(3))
                         || rows.next()) {
                     throw new SQLException("Fuel checkpoint block parent no longer matches");
                 }
@@ -193,6 +232,10 @@ final class SqlFuelCheckpointTransaction {
                         throw new SQLException("Inexact persisted fuel checkpoint owner");
                     }
                     String key = rows.getString(2);
+                    if (key != null && !FuelCheckpointBatch.KEYS.contains(key)
+                            && FuelCheckpointBatch.KEYS.contains(key.strip().toLowerCase(Locale.ROOT))) {
+                        throw new SQLException("Inexact reserved fuel checkpoint key");
+                    }
                     if (key != null && FuelCheckpointBatch.KEYS.contains(key)) {
                         String value = rows.getString(3);
                         if (value == null || data.putIfAbsent(key, value) != null) {

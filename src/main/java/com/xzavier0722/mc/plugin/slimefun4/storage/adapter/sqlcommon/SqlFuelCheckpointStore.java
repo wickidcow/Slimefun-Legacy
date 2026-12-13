@@ -16,8 +16,26 @@ final class SqlFuelCheckpointStore {
 
     static FuelCheckpointBatch.CommitResult commit(
             HikariDataSource pool, String prefix, FuelCheckpointBatch batch) {
-        Objects.requireNonNull(pool, "pool");
         Objects.requireNonNull(batch, "batch");
+        return withLease(pool, connection -> switch (SqlFuelCheckpointTransaction.execute(connection, prefix, batch)) {
+            case COMMITTED -> FuelCheckpointBatch.CommitResult.COMMITTED;
+            case ALREADY_COMMITTED -> FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED;
+        });
+    }
+
+    static FuelCheckpointBatch.State read(
+            HikariDataSource pool, String prefix, String location, String chunk, String slimefunId) {
+        return withLease(pool,
+                connection -> SqlFuelCheckpointTransaction.read(connection, prefix, location, chunk, slimefunId));
+    }
+
+    @FunctionalInterface
+    private interface LeaseOperation<T> {
+        T run(Connection connection) throws SQLException;
+    }
+
+    private static <T> T withLease(HikariDataSource pool, LeaseOperation<T> operation) {
+        Objects.requireNonNull(pool, "pool");
         try (Connection connection = pool.getConnection()) {
             try {
                 // Never commit or silently alter a transaction inherited from an
@@ -29,7 +47,7 @@ final class SqlFuelCheckpointStore {
                 if (previousIsolation != Connection.TRANSACTION_SERIALIZABLE) {
                     connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
                 }
-                var result = SqlFuelCheckpointTransaction.execute(connection, prefix, batch);
+                T result = operation.run(connection);
                 // execute returns only after commit and auto-commit restoration.
                 // Restore the borrowed connection's original isolation before it
                 // becomes available to unrelated inventory/metadata operations.
@@ -42,10 +60,7 @@ final class SqlFuelCheckpointStore {
                 if (connection.getTransactionIsolation() != previousIsolation) {
                     throw new SQLException("Fuel checkpoint connection isolation could not be restored");
                 }
-                return switch (result) {
-                    case COMMITTED -> FuelCheckpointBatch.CommitResult.COMMITTED;
-                    case ALREADY_COMMITTED -> FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED;
-                };
+                return result;
             } catch (SQLException | RuntimeException | Error failure) {
                 // An exception from commit, rollback or reset is not a reliable
                 // indication of the stored state. Retire this lease, never retry
@@ -63,7 +78,7 @@ final class SqlFuelCheckpointStore {
             // This also covers acquisition or close failures. Return no durable
             // acknowledgement unless the complete try-with-resources succeeds.
             throw new IllegalStateException(
-                    "Atomic fuel checkpoint could not be confirmed; retain the exact plan for reconciliation",
+                    "Atomic fuel checkpoint operation could not be confirmed; retain any exact pending plan for reconciliation",
                     failure);
         }
     }

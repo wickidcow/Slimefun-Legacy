@@ -169,6 +169,19 @@ public final class FuelCheckpointBatch {
             this(data, inventory, true);
         }
 
+        /**
+         * Classify a consistent SQL snapshot. Missing tracking metadata does not prove that
+         * the live machine is idle. Partial tracking metadata fails closed.
+         */
+        public static State fromStored(Map<String, String> data, Map<Integer, byte[]> inventory) {
+            Objects.requireNonNull(data, "data");
+            return new State(data, inventory, data.keySet().stream().anyMatch(key -> !CHARGE.equals(key)));
+        }
+
+        public boolean isProvisioned() {
+            return provisioned;
+        }
+
         private State(Map<String, String> data, Map<Integer, byte[]> inventory, boolean provisioned) {
             this.data = Map.copyOf(data);
             this.provisioned = provisioned;

@@ -80,7 +80,7 @@ jobs:
           }
           assert expected <= names, names
           pool = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointPoolTest.xml"))).getroot()
-          assert int(pool.get("tests")) == 5, pool.attrib
+          assert int(pool.get("tests")) == 6, pool.attrib
           assert all(int(pool.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), pool.attrib
           assert {"MYSQL pooled fuel checkpoint", "POSTGRES pooled fuel checkpoint"} <= {
               t.get("name") for t in pool.findall("testcase")

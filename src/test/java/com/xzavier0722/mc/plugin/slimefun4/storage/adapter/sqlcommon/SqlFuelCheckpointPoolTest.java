@@ -86,6 +86,33 @@ class SqlFuelCheckpointPoolTest {
         }
     }
 
+    @Test
+    void readRejectsPartialTrackingAndInexactReservedKeyWithoutChangingRows() throws Exception {
+        String url = "jdbc:sqlite:" + directory.resolve("pool-read.db") + "?foreign_keys=on&journal_mode=WAL";
+        try (var pool = pool(url, null, null, "TRANSACTION_SERIALIZABLE", true)) {
+            Map<String, String> before;
+            try (var connection = pool.getConnection()) {
+                SqlMigrationFixtures.create(connection, "");
+                SqlMigrationFixtures.execute(connection, "INSERT INTO block_data VALUES (?,?,?)",
+                        LOC, GENERATION, UUID.randomUUID().toString());
+                before = SqlMigrationFixtures.dump(connection, "");
+            }
+            assertThrows(IllegalArgumentException.class, () -> SqlFuelCheckpointStore.read(pool, "", LOC, CHUNK, ID));
+            try (var connection = pool.getConnection()) {
+                assertEquals(before, SqlMigrationFixtures.dump(connection, ""));
+                assertTrue(connection.getAutoCommit());
+                SqlMigrationFixtures.execute(connection, "UPDATE block_data SET data_key=? WHERE loc=? AND data_key=?",
+                        GENERATION.toUpperCase(java.util.Locale.ROOT), LOC, GENERATION);
+                before = SqlMigrationFixtures.dump(connection, "");
+            }
+            assertThrows(IllegalStateException.class, () -> SqlFuelCheckpointStore.read(pool, "", LOC, CHUNK, ID));
+            try (var connection = pool.getConnection()) {
+                assertEquals(before, SqlMigrationFixtures.dump(connection, ""));
+                assertEquals(Connection.TRANSACTION_SERIALIZABLE, connection.getTransactionIsolation());
+            }
+        }
+    }
+
     @TestFactory
     Stream<DynamicTest> externalPoolsRestoreOriginalIsolationAndRejectStalePlans() {
         return Stream.of("MYSQL", "POSTGRES")
@@ -120,7 +147,16 @@ class SqlFuelCheckpointPoolTest {
             plan = plan(connection, prefix);
             assertEquals(isolation, connection.getTransactionIsolation());
         }
+        State before = SqlFuelCheckpointStore.read(pool, prefix, LOC, CHUNK, ID);
+        assertFalse(before.isProvisioned());
+        assertTrue(plan.before().matches(before.data(), before.inventory()));
         assertEquals(CommitResult.COMMITTED, SqlFuelCheckpointStore.commit(pool, prefix, plan));
+        State observed = SqlFuelCheckpointStore.read(pool, prefix, LOC, CHUNK, ID);
+        assertTrue(observed.isProvisioned());
+        assertTrue(plan.after().matches(observed.data(), observed.inventory()));
+        byte[] copied = observed.inventory().get(17);
+        copied[0] ^= 1;
+        assertTrue(plan.after().matches(observed.data(), observed.inventory()));
         Map<String, String> committed;
         try (var connection = pool.getConnection()) {
             assertTrue(connection.getAutoCommit());
@@ -129,6 +165,10 @@ class SqlFuelCheckpointPoolTest {
             committed = SqlMigrationFixtures.dump(connection, prefix);
         }
         assertEquals(CommitResult.ALREADY_COMMITTED, SqlFuelCheckpointStore.commit(pool, prefix, plan));
+        assertThrows(IllegalStateException.class,
+                () -> SqlFuelCheckpointStore.read(pool, prefix, LOC, CHUNK, "WRONG_MACHINE"));
+        assertThrows(IllegalStateException.class,
+                () -> SqlFuelCheckpointStore.read(pool, prefix, LOC, "wrong;0:0", ID));
         FuelCheckpointBatch stale = FuelCheckpointBatch.provisionIdle(
                 LOC, CHUNK, ID, Map.of(), plan.before().inventory(), 0L, false, UUID.randomUUID(), UUID.randomUUID());
         assertThrows(IllegalStateException.class, () -> SqlFuelCheckpointStore.commit(pool, prefix, stale));

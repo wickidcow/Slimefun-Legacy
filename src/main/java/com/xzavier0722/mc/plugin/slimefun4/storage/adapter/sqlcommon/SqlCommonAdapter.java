@@ -89,6 +89,12 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
         return SqlFuelCheckpointStore.commit(ds, prefix, batch);
     }
 
+    @Override
+    public FuelCheckpointBatch.State readFuelCheckpoint(String location, String chunk, String slimefunId) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return SqlFuelCheckpointStore.read(ds, prefix, location, chunk, slimefunId);
+    }
+
     protected void executeSql(String sql) {
         var entry = new SQLEntry(sql);
         Slimefun.getSQLProfiler().recordEntry(entry);
