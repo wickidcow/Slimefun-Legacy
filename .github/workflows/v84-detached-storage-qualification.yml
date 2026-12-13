@@ -1,4 +1,4 @@
-name: V84 Focused Networks Sterile Doctor Definition Catalog
+name: V84 Focused Networks Maintenance-Only Startup Qualification
 
 on:
   push:
@@ -15,14 +15,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sterile-catalog:
+  maintenance:
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v6
         with:
           repository: wickidcow/SF_NetworksExp
-          ref: 'd69047f64b153782086ea7180bacaad2778d8ffc'
+          ref: '30713bfb31f5cb25943cd053f75a59695b36d70a'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -36,70 +36,75 @@ jobs:
           run-id: 49056501919
           github-token: ${{ github.token }}
           path: qualification/core
-      - name: Verify pinned addon source and previously built core JAR
+      - name: Verify exact detached source/tree, four changed blobs, and v84 core
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'd69047f64b153782086ea7180bacaad2778d8ffc'
-          test "$(git rev-parse HEAD^{tree})" = '0ce5d6fa81515429b72fe7db23803859f74cd65b'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/core/items/SpecialSlimefunItem.java)" = '8622f02340260397d351a95ec86cb19142f2d4c8'
-          test "$(git hash-object src/main/java/io/github/sefiraat/networks/Networks.java)" = 'f352ed9f1c6e2bad83e59be1f122b46c9d649767'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/setup/SetupUtil.java)" = '9413ee7160835edf1c7fc4e5dfd0c988f8eae11c'
+          test "$(git rev-parse HEAD)" = '30713bfb31f5cb25943cd053f75a59695b36d70a'
+          test "$(git rev-parse HEAD^{tree})" = 'c4b9e269f7079d54f4e5850f890bf04c1b986b5d'
+          test "$(git hash-object src/main/java/io/github/sefiraat/networks/Networks.java)" = 'b7e8028f0c753757e164eccf28cc6d86813547db'
+          test "$(git hash-object src/main/resources/config.yml)" = 'bee5597f575864d85ff1814595b381f119fe52ce'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinator.java)" = 'de5cfa00912dbfe3fd570a90a9f0d50309fa568e'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinatorTest.java)" = 'c5bcf17953c77a16c07574577ff97b4e39a1a1ee'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceDefinitions.java)" = '2a3dcf9e47d4f89425f09235b421970837d5a71d'
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceDefinitionsTest.java)" = 'c0dd9f28dbcd81adee1cd3362645970936693622'
           test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = 'f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115'
           test -z "$(git status --porcelain)"
           mkdir -p qualification/receipt
           git show -s --format=fuller HEAD > qualification/receipt/source.txt
           sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core.sha256
           java -version > qualification/receipt/java.txt 2>&1
-      - name: Compile complete addon, test only maintenance catalog and startup safety
+      - name: Compile addon and exercise focused maintenance/SQL/source safety
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
+            --tests '*DrawerMaintenanceCoordinatorTest' \
             --tests '*DrawerMaintenanceDefinitionsTest' \
             --tests '*DrawerStartupGenerationTest' \
             --tests '*DrawerAbsentOwnerAdmissionTest' \
+            --tests '*DrawerTextureSnapshotGenerationTest' \
+            --tests '*DrawerTextureTransactionSqliteTest' \
             --console=plain --no-daemon --no-configuration-cache \
             2>&1 | tee qualification/receipt/tests.log
-      - name: Require all 19 focused JUnit cases and no missing or skipped suite
+      - name: Require all 39 focused JUnit tests and no false successes
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json
           from pathlib import Path
+          import json
           import xml.etree.ElementTree as ET
-          required = {
+          expected = {
+              'DrawerMaintenanceCoordinatorTest': 7,
               'DrawerMaintenanceDefinitionsTest': 5,
               'DrawerStartupGenerationTest': 5,
               'DrawerAbsentOwnerAdmissionTest': 9,
+              'DrawerTextureSnapshotGenerationTest': 5,
+              'DrawerTextureTransactionSqliteTest': 8,
           }
-          reports = {}
-          for name, count in required.items():
-              identity = 'com.ytdd9527.networksexpansion.utils.databases.' + name
-              found = []
-              for file in Path('build/test-results/test').glob('TEST-*.xml'):
-                  root = ET.parse(file).getroot()
-                  if root.get('name') == identity:
-                      found.append((file, root))
-              if len(found) != 1:
-                  raise SystemExit(f'Wrong or duplicate test report {identity}: {len(found)}')
-              file, root = found[0]
-              values = {key:int(root.get(key,'0')) for key in ('tests','errors','failures','skipped')}
-              if values != {'tests':count,'errors':0,'failures':0,'skipped':0}:
-                  raise SystemExit(f'Unqualified test report {identity}: {values}')
-              reports[name] = {'file':str(file), **values}
-          Path('qualification/receipt/suites.json').write_text(json.dumps(reports,indent=2,sort_keys=True)+'\n')
-          print(json.dumps(reports,indent=2,sort_keys=True))
+          out={}
+          for name,count in expected.items():
+              ident='com.ytdd9527.networksexpansion.utils.databases.'+name
+              matches=[]
+              for f in Path('build/test-results/test').glob('TEST-*.xml'):
+                  root=ET.parse(f).getroot()
+                  if root.get('name')==ident: matches.append((f,root))
+              if len(matches)!=1:
+                  raise SystemExit(f'Missing or duplicate suite: {ident}: {len(matches)}')
+              f,root=matches[0]
+              values={k:int(root.get(k,'0')) for k in ('tests','failures','errors','skipped')}
+              if values!={'tests':count,'failures':0,'errors':0,'skipped':0}:
+                  raise SystemExit(f'Unqualified {ident}: {values}')
+              out[name]={'file':str(f),**values}
+          Path('qualification/receipt/suites.json').write_text(json.dumps(out,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(out,indent=2,sort_keys=True))
           PY
-      - name: Preserve exact-source test and error receipts without publishing
+      - name: Retain source, test and failure evidence without any release
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-sterile-classification-catalog
+          name: v84-networks-maintenance-startup-focused
           retention-days: 14
           path: |
             qualification/receipt/
