@@ -299,6 +299,19 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertEqual("", result.stderr)
         self.assertIn('--notes-file "$NOTES_FILE" --title "$TITLE"', source)
 
+    def test_advisory_2612_uses_bounded_dependency_retry_without_changing_api_or_failure_gate(self):
+        source = (ROOT / ".github/workflows/compatibility-ci.yml").read_text()
+        section = source.split("  paper-26-1-2-api:" + chr(10), 1)[1]
+        section = section.split(chr(10) + "  paper-candidate-api:", 1)[0]
+        self.assertEqual(1, section.count("python3 -B scripts/run_gradle_with_repository_retry.py"))
+        self.assertEqual(1, section.count("--log ci-logs/paper-26.1.2/compile.log --"))
+        self.assertEqual(1, section.count("./gradlew clean compileJava -PpaperApiVersion=26.1.2.build.74-stable"))
+        self.assertEqual(1, section.count("--no-daemon --no-configuration-cache"))
+        self.assertNotIn("2>&1 | tee", section)
+        self.assertIn("continue-on-error: true", section)
+        self.assertIn("if: always()", section)
+        self.assertIn("ci-logs/paper-26.1.2/compile.log", section)
+
     def test_bundle_and_native_builds_use_the_bounded_repository_retry(self):
         energy = ROOT / ".github/workflows/native-energy-location-capacity.yml"
         wrapper = "scripts/run_gradle_with_repository_retry.py"
