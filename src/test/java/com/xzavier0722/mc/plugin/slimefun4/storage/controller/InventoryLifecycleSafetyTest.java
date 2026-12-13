@@ -1219,6 +1219,9 @@ class InventoryLifecycleSafetyTest {
         controller.loadBlockData(data);
         var menu = data.getBlockMenu();
         assertNotNull(menu);
+        // Loaded-menu initialization can itself mark a menu dirty. Establish a
+        // real acknowledged clean baseline before simulating a silent addon write.
+        controller.saveBlockInventoryAsync(data).join();
         assertFalse(menu.isDirty());
         var target = location.clone().add(32, 0, 0);
         // A third-party holder can mutate the underlying physical inventory
