@@ -18,11 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CANDIDATE: 'aefae0243c7da17c38a2ce08ef168d869ee43e15'
+      CANDIDATE: '520844c23395b456c8d88e1e4ea2edc009b6bf52'
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 'aefae0243c7da17c38a2ce08ef168d869ee43e15'
+          ref: '520844c23395b456c8d88e1e4ea2edc009b6bf52'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -30,11 +30,12 @@ jobs:
           java-version: '25'
           cache: gradle
       - name: Verify exact detached source
+        id: verify_source
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^{tree})" = "6f61e92bff4d747b5bee0b9b9abb4a2f881723c8"
+          test "$(git rev-parse HEAD^{tree})" = "061648ec276e17dd7d101934e378a6e97c0bfa2d"
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
@@ -94,12 +95,21 @@ jobs:
                   raise SystemExit(f'Required suite not fully executed: {name} {counts}')
           print(json.dumps(suites, indent=2, sort_keys=True))
           PY
-      - name: Report source formatting without modifying candidate
-        if: success()
+      - name: Capture source formatting delta in disposable checkout
+        if: ${{ !cancelled() && steps.verify_source.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessCheck --console=plain --no-daemon --no-configuration-cache
+          chmod +x gradlew
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessApply --console=plain --no-daemon --no-configuration-cache
+          git diff --binary -- src/main/java src/test/java > qualification/spotless.patch
+          git diff --name-only -- src/main/java src/test/java > qualification/spotless-files.txt
+          # The runner checkout is disposable. Never commit or publish these changes.
+          if [ -s qualification/spotless.patch ]; then
+            cat qualification/spotless-files.txt
+            echo "Source formatting changes required; inspect the retained patch."
+            exit 1
+          fi
       - name: Preserve focused evidence
         if: always()
         uses: actions/upload-artifact@v7
