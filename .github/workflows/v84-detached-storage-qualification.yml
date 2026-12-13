@@ -45,9 +45,9 @@ jobs:
           gradle.beforeProject { project ->
               if (project == gradle.rootProject) {
                   project.repositories.exclusiveContent {
-                      forRepository(project.repositories.maven {
+                      forRepositories(project.repositories.maven {
                           name = 'OfficialMavenCentralRepo1ForPalantir'
-                          url = uri('https://repo1.maven.org/maven2/')
+                          url = 'https://repo1.maven.org/maven2/'
                       })
                       filter {
                           includeGroup('com.palantir.javaformat')
