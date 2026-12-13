@@ -59,11 +59,11 @@ class TestNetworksDrawerCoverage {
     @Test
     void missingOwnerBlocksResumeAndLiveRepairForExistingValidCheckpoint() throws Exception {
         var plan = NumericPackRefreshPlan.load();
-        var backup = ResourcePackDoctorBackup.create(root, "sync").directory();
+        var backup = ResourcePackDoctorBackup.create(root, "refresh").directory();
         Files.writeString(backup.resolve("numeric-refresh.sha256"), plan.fingerprint());
         var checkpoint = root.resolve("resource-pack-doctor.yml");
         Files.writeString(
-                checkpoint, "schema: 1\noperation: sync\nphase: active\nbackup: "
+                checkpoint, "schema: 1\noperation: refresh\nphase: active\nbackup: "
                         + backup.getFileName() + "\n");
         var original = Files.readAllBytes(checkpoint);
         var slimefun = mock(Slimefun.class);
