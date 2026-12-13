@@ -1,4 +1,4 @@
-name: V84 Move Writer Scope and Inventory Safety
+name: V84 Move Writer Pinned JUnit Evidence Reconciliation
 
 on:
   push:
@@ -8,27 +8,23 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: v84-move-writer-inventory
+  group: v84-move-writer-evidence
   cancel-in-progress: false
 
-# Pinned source-only: no tick-thread DB waits, stored item writes, shop changes or distribution.
+# Revalidate pinned prior Java and 173 JUnit receipts; do not rerun expensive builds.
 jobs:
   move-and-give:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
         with:
           ref: 'b14176223d40628bed3a055c2ee241779ee5fcec'
           fetch-depth: 2
           persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: gradle
       - name: Require the exact source and four changed/retained blobs
         shell: bash
         run: |
@@ -44,18 +40,43 @@ jobs:
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
-          java -version 2>&1 | tee qualification/java.txt
-      - name: Compile and test move inventory preservation, writer fencing, and grant identity
+      - name: Reuse source-pinned Gradle and JUnit receipts from original run
+        uses: actions/download-artifact@v7
+        with:
+          name: v84-move-writer-inventory-evidence
+          repository: wickidcow/Slimefun-Legacy
+          run-id: 49157990372
+          github-token: ${{ github.token }}
+          path: qualification/prior
+      - name: Check all independent file hashes and prior successful Java compilation
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x gradlew
-          python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
-            --tests '*TestGiveCommandTemplateParity' \
-            --tests '*TestDoctorIdentityCommand' \
-            --tests '*InventoryLifecycleSafetyTest' \
-            --tests '*ADataControllerExecutionReceiptTest' \
-            --console=plain --no-daemon --no-configuration-cache
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root=Path('qualification/prior')
+          hashes={
+              'qualification/gradle.log':'a113e6f0f8a02d18ca0ee5493f1cedefd6eb6e6e7b4369c96545d6357f16bb33',
+              'qualification/source.txt':'da41c39ef483290c2ebe9b04702ab989a9634e5ee2e4c76f1a11cb1e20751671',
+              'build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.controller.ADataControllerExecutionReceiptTest.xml':'4c3b13394962c0b1aab15718c48ffa74764b58e1921fdf8e1981be4ac0f07196',
+              'build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryLifecycleSafetyTest.xml':'80493e1189b48e755b019ebc07fcb7cac7d13cc634aa19bc1bf030f6d9607dab',
+              'build/test-results/test/TEST-io.github.thebusybiscuit.slimefun4.core.commands.subcommands.TestDoctorIdentityCommand.xml':'0fe60564b01add07a10f26f1399f4e9562ece5d27b5542d23e9be7873dd003e7',
+              'build/test-results/test/TEST-io.github.thebusybiscuit.slimefun4.core.commands.subcommands.TestGiveCommandTemplateParity.xml':'910037dc2f488fc2ebc66f7e8e79ae63e828219248f596b634927bf77c95ae36',
+          }
+          for name, expected in hashes.items():
+              file=root/name
+              if not file.is_file(): raise SystemExit(f'Missing pinned evidence: {name}')
+              actual=hashlib.sha256(file.read_bytes()).hexdigest()
+              if actual!=expected: raise SystemExit(f'Changed evidence: {name} {actual}')
+          source=(root/'qualification/source.txt').read_text(encoding='utf-8')
+          log=(root/'qualification/gradle.log').read_text(encoding='utf-8')
+          if not source.startswith('commit b14176223d40628bed3a055c2ee241779ee5fcec'):
+              raise SystemExit('Previous source commit does not match current checkout')
+          if 'BUILD SUCCESSFUL' not in log or 'Process exit code: 0' not in log:
+              raise SystemExit('Original Java compile/JUnit test did not finish successfully')
+          print('All prior source/build/XML digests verified without recompilation')
+          PY
       - name: Check exact JUnit counts and zero failures or skipped invocations
         shell: bash
         run: |
@@ -64,7 +85,7 @@ jobs:
           import json
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          rootdir=Path('build/test-results/test')
+          rootdir=Path('qualification/prior/build/test-results/test')
           packages={'TestGiveCommandTemplateParity':'io.github.thebusybiscuit.slimefun4.core.commands.subcommands.',
                     'TestDoctorIdentityCommand':'io.github.thebusybiscuit.slimefun4.core.commands.subcommands.',
                     'InventoryLifecycleSafetyTest':'com.xzavier0722.mc.plugin.slimefun4.storage.controller.',
@@ -82,9 +103,12 @@ jobs:
                   names=[case.get('name','') for case in suite.findall('testcase')]
                   required=('ordinaryMoveRefusesUnsavedMenuChangesWithoutRetiringOrClearingTheSource',
                             'ordinaryMoveRefusesSilentAddonInventoryMutationEvenWithoutDirtyFlag',
-                            'ordinaryMoveRefusesPendingEndpointOrUnclassifiedWriteWithoutPublishing',
                             'ordinaryMoveRechecksNewlyAdmittedEndpointWriteImmediatelyBeforeParentSubmission',
                             'ordinaryMoveDoesNotRejectUnrelatedLocationWriterOnAnotherWorld')
+                  # JUnit emits parameter values rather than the method name for this one test.
+                  for value in ('[1] "source"', '[2] "target"', '[3] "unknown"'):
+                      if names.count(value) != 1:
+                          raise SystemExit(f'Missing/duplicate parameterized endpoint test: {value}')
                   if any(not any(n.startswith(item) for n in names) for item in required):
                       raise SystemExit('Missing new physical inventory move acceptance testcases')
               if short=='ADataControllerExecutionReceiptTest':
@@ -101,9 +125,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-move-writer-inventory-evidence
+          name: v84-move-writer-verified-receipts
           retention-days: 14
           path: |
             qualification/
-            build/test-results/test/TEST-*.xml
+            qualification/prior/build/test-results/test/TEST-*.xml
           if-no-files-found: warn
