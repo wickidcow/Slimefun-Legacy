@@ -921,6 +921,10 @@ public class BlockDataController extends ADataController {
         // A failed delayed submission must remain retryable at the original
         // owner. Do not detach the source cache before this preflight.
         flushMoveSourceDelayedData(scopeKey);
+        // A metadata flush submits asynchronous work. Merely accepting that
+        // submission does not make its database bytes durable. Refuse without
+        // blocking if either endpoint still has a pending writer.
+        requireIdleMoveWriteScopes(blockData.getKey(), targetKey);
 
         boolean loaded = blockData.isDataLoaded();
         var menu = blockData.getBlockMenu();
@@ -987,6 +991,9 @@ public class BlockDataController extends ADataController {
                         // Submit before detaching the original owner. A synchronous refusal must
                         // leave its inventory, snapshot and ticker available for retry.
                         requireMoveSourceNotPendingRemoval(blockData);
+                        // Recheck after menu/owner callbacks and cache admission, as
+                        // new queued work may have appeared since the first preflight.
+                        requireIdleMoveWriteScopes(blockData.getKey(), targetKey);
                         submitOrdinaryMove(scopeKey, blockData, targetKey, targetChunkData.getKey());
                         retireBlockInventoryPersistence(blockData);
                         chunkData.removeBlockDataCacheInternal(blockData.getKey());
@@ -1048,6 +1055,31 @@ public class BlockDataController extends ADataController {
                 }
             }
         }
+    }
+
+    /**
+     * Refuse a move when a previous source/target writer (or an unknown-scope write)
+     * is still registered. No wait or database query is performed on the owner tick.
+     *
+     * <p>This is a bounded preflight only; subsequent writers can still be admitted
+     * after its monitor is released. A complete move must use the separate durable
+     * relocation journal, both-endpoint reservations and commit-aware publication.
+     */
+    private void requireIdleMoveWriteScopes(String sourceKey, String targetKey) {
+        if (!runIfWriteScopesIdle(
+                scope -> intersectsMoveWriteScope(scope, sourceKey, targetKey), () -> {})) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data while database writes may still affect either endpoint: "
+                            + sourceKey);
+        }
+    }
+
+    /** Exact location scopes are independent; unclassified scopes are conservatively global. */
+    static boolean intersectsMoveWriteScope(ScopeKey scope, String sourceKey, String targetKey) {
+        if (scope instanceof LocationKey location) {
+            return sourceKey.equals(location.getLocationKey()) || targetKey.equals(location.getLocationKey());
+        }
+        return true;
     }
 
     private void requireSettledMoveInventory(String location) {

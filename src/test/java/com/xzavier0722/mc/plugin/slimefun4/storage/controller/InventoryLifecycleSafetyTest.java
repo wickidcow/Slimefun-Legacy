@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1115,6 +1116,62 @@ class InventoryLifecycleSafetyTest {
         assertEquals(9, targetMenu.getItemInSlot(8).getAmount());
         assertEquals(writes, controller.writes.size());
         assertEquals(deletes, controller.deleted.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"source", "target", "unknown"})
+    void ordinaryMoveRefusesPendingEndpointOrUnclassifiedWriteWithoutPublishing(String blocked) {
+        Location target = location.clone().add(32, 0, 0);
+        controller.pendingMoveScope = switch (blocked) {
+            case "source" -> new LocationKey(DataScope.NONE, location);
+            case "target" -> new LocationKey(DataScope.NONE, target);
+            default -> new ScopeKey(DataScope.NONE);
+        };
+        var sourceMenu = data.getBlockMenu();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertSame(sourceMenu, data.getBlockMenu());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+        assertTrue(controller.blockRecordSubmissions.isEmpty());
+
+        controller.pendingMoveScope = null;
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+    }
+
+    @Test
+    void ordinaryMoveRechecksNewlyAdmittedEndpointWriteImmediatelyBeforeParentSubmission() {
+        Location target = location.clone().add(32, 0, 0);
+        controller.pendingMoveScope = new LocationKey(DataScope.NONE, target);
+        controller.blockMoveAtWriteGateCheck = 2;
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertEquals(2, controller.moveWriteGateChecks);
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+
+        controller.pendingMoveScope = null;
+        controller.blockMoveAtWriteGateCheck = 0;
+        controller.move(data, target);
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+    }
+
+    @Test
+    void ordinaryMoveDoesNotRejectUnrelatedLocationWriterOnAnotherWorld() {
+        Location target = location.clone().add(32, 0, 0);
+        controller.pendingMoveScope = new LocationKey(DataScope.NONE, "unrelated_world;1200:64:400");
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
     }
 
     @ParameterizedTest
@@ -2450,6 +2507,9 @@ class InventoryLifecycleSafetyTest {
         CompletableFuture<Void> inventoryCompletion = CompletableFuture.completedFuture(null);
         boolean rejectMetadataSubmissions;
         boolean rejectRelocationParentSubmissions;
+        ScopeKey pendingMoveScope;
+        int blockMoveAtWriteGateCheck;
+        int moveWriteGateChecks;
         Runnable duringRelocationSubmission;
         int relocationParentSubmissionAttempts;
         DataScope rejectValidationScope;
@@ -2463,6 +2523,17 @@ class InventoryLifecycleSafetyTest {
 
         RecordingController(Store store) {
             this.store = store;
+        }
+
+        @Override
+        protected boolean runIfWriteScopesIdle(Predicate<ScopeKey> filter, Runnable action) {
+            moveWriteGateChecks++;
+            if (pendingMoveScope != null
+                    && (blockMoveAtWriteGateCheck == 0 || moveWriteGateChecks == blockMoveAtWriteGateCheck)
+                    && filter.test(pendingMoveScope)) {
+                return false;
+            }
+            return super.runIfWriteScopesIdle(filter, action);
         }
 
         @Override

@@ -219,6 +219,51 @@ class ADataControllerExecutionReceiptTest {
     }
 
     @Test
+    void moveIdleGateRecognizesClaimedSourceAndTargetWritesButAllowsDisjointLocations() throws Exception {
+        var running = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var busy = controller.parentAt("world;32:64:0", () -> {
+                    running.countDown();
+                    await(release);
+                });
+                assertTrue(running.await(5, TimeUnit.SECONDS));
+                assertFalse(controller.moveScopeIdle("world;0:64:0", "world;32:64:0"));
+                assertFalse(controller.moveScopeIdle("world;32:64:0", "world;64:64:0"));
+                assertTrue(controller.moveScopeIdle("world;96:64:0", "world;128:64:0"));
+                release.countDown();
+                assertEquals(State.RETURNED, busy.outcome().get(5, TimeUnit.SECONDS).state());
+                controller.drain("world;32:64:0");
+                assertTrue(controller.moveScopeIdle("world;0:64:0", "world;32:64:0"));
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void moveIdleGateRefusesUnknownScopeGenericWriteWithoutWaiting() throws Exception {
+        var running = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var generic = controller.generic(() -> {
+                    running.countDown();
+                    await(release);
+                });
+                assertTrue(running.await(5, TimeUnit.SECONDS));
+                assertFalse(controller.moveScopeIdle("world;0:64:0", "world;32:64:0"));
+                release.countDown();
+                generic.get(5, TimeUnit.SECONDS);
+                assertTrue(controller.moveScopeIdle("world;0:64:0", "world;32:64:0"));
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     void endpointFenceRequiresOutstandingQueuesToRetireWithoutSleepingOnOwnerThread() throws Exception {
         var running = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -416,6 +461,11 @@ class ADataControllerExecutionReceiptTest {
             var field = ADataController.class.getDeclaredField("dataAdapter");
             field.setAccessible(true);
             field.set(this, replacement);
+        }
+
+        private boolean moveScopeIdle(String source, String target) {
+            return runIfWriteScopesIdle(
+                    scope -> BlockDataController.intersectsMoveWriteScope(scope, source, target), () -> {});
         }
 
         private Optional<EndpointWriteFence> fence(String source, String target) {
