@@ -52,7 +52,8 @@ class SqlOrdinaryRelocationExternalDatabaseTest {
                             var intent = capture(connection, prefix);
                             assertThrows(
                                     SQLException.class,
-                                    () -> SqlVerifiedBlockRelocation.execute(connection, prefix + "block_record", intent));
+                                    () -> SqlVerifiedBlockRelocation.execute(
+                                            connection, prefix + "block_record", intent));
                             assertEquals(original, SqlMigrationFixtures.dump(connection, prefix));
                             assertEquals(
                                     Observation.SOURCE_MATCHES,
@@ -164,8 +165,10 @@ class SqlOrdinaryRelocationExternalDatabaseTest {
         }
         assertEquals(fixture.sourceData(), data);
         assertEquals(fixture.inventorySize(), SqlMigrationFixtures.count(connection, prefix + "block_inventory"));
-        assertTrue(fixture.matchesInventory(SqlMigrationFixtures.inventory(connection, prefix, "block_inventory", TARGET)));
-        assertTrue(SqlMigrationFixtures.inventory(connection, prefix, "block_inventory", SOURCE).isEmpty());
+        assertTrue(fixture.matchesInventory(
+                SqlMigrationFixtures.inventory(connection, prefix, "block_inventory", TARGET)));
+        assertTrue(SqlMigrationFixtures.inventory(connection, prefix, "block_inventory", SOURCE)
+                .isEmpty());
         assertEquals(0, SqlMigrationFixtures.count(connection, prefix + "universal_record"));
         assertEquals(0, SqlMigrationFixtures.count(connection, prefix + "universal_data"));
         assertEquals(0, SqlMigrationFixtures.count(connection, prefix + "universal_inventory"));
@@ -173,9 +176,7 @@ class SqlOrdinaryRelocationExternalDatabaseTest {
 
     private static Connection failCommit(Connection connection, boolean afterCommit) {
         return (Connection) Proxy.newProxyInstance(
-                Connection.class.getClassLoader(),
-                new Class<?>[] {Connection.class},
-                (proxy, method, arguments) -> {
+                Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (proxy, method, arguments) -> {
                     if (method.getName().equals("commit")) {
                         if (afterCommit) {
                             connection.commit();
