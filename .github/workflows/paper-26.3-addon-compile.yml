@@ -272,7 +272,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Limit parallel repository resolution on Maven Central; do not change source/version pins.
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.prepare-addon-matrix.outputs.matrix) }}
     steps:
       - name: Check out preflight tooling
@@ -283,6 +284,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          # Cache exact Gradle module/plugin metadata across CI runs to reduce 429s.
+          cache: gradle
       - name: Install checksum-pinned Maven 3.10.2
         run: bash preflight-tools/scripts/install_maven_3_10.sh
       - uses: actions/download-artifact@v8
