@@ -20,6 +20,10 @@ public class QueuedWriteTask implements Runnable {
     private volatile boolean done = false;
     private volatile boolean aborted = false;
     private volatile Throwable firstFailure;
+    // Guarded by this queue's monitor. Settlement requires both the worker and
+    // the abort notifier to finish, not merely an empty queue.
+    private boolean workerExited;
+    private boolean notifyingAbortedEntries;
 
     @Override
     public final void run() {
@@ -57,11 +61,19 @@ public class QueuedWriteTask implements Runnable {
                 e.printStackTrace();
             }
         } finally {
-            finish();
+            synchronized (this) {
+                workerExited = true;
+            }
+            finishIfSettled();
         }
     }
 
     protected void onSuccess() {}
+
+    /** Aborted queues must retain controller registration until aggregate settlement. */
+    protected final boolean isAborted() {
+        return aborted;
+    }
 
     protected void onError(Throwable e) {}
 
@@ -137,21 +149,26 @@ public class QueuedWriteTask implements Runnable {
         synchronized (this) {
             // Scope retirement and shutdown may both request cancellation.
             // Only the first abort owns the discarded entries and their receipts.
-            if (aborted) {
+            if (aborted || finished.get()) {
                 return;
             }
             aborted = true;
+            notifyingAbortedEntries = true;
             discarded.addAll(queue);
             queue.clear();
             tasks.clear();
         }
         // Receipt callbacks may submit more work through the controller. Do not
         // invoke them while holding this queue's monitor and reverse its lock order.
-        for (var entry : discarded) {
-            entry.abort();
-        }
-        if (!started.get()) {
-            finish();
+        try {
+            for (var entry : discarded) {
+                entry.abort();
+            }
+        } finally {
+            synchronized (this) {
+                notifyingAbortedEntries = false;
+            }
+            finishIfSettled();
         }
     }
 
@@ -239,17 +256,24 @@ public class QueuedWriteTask implements Runnable {
         }
     }
 
-    private void finish() {
-        if (!finished.compareAndSet(false, true)) {
-            return;
+    private void finishIfSettled() {
+        Throwable failure;
+        synchronized (this) {
+            // A late dispatch can exit while abort() is still notifying discarded
+            // receipts; a claimed writer can exit during those notifications too.
+            // Neither is permission to release the controller's scope yet.
+            if (notifyingAbortedEntries
+                    || (!workerExited && (!aborted || started.get()))
+                    || !finished.compareAndSet(false, true)) {
+                return;
+            }
+            failure = aborted ? new CancellationException("Queued write task was aborted") : firstFailure;
         }
-
-        if (aborted) {
-            completion.completeExceptionally(new CancellationException("Queued write task was aborted"));
-        } else if (firstFailure != null) {
-            completion.completeExceptionally(firstFailure);
-        } else {
+        // Dependent callbacks may enter the controller. Publish outside the monitor.
+        if (failure == null) {
             completion.complete(null);
+        } else {
+            completion.completeExceptionally(failure);
         }
     }
 

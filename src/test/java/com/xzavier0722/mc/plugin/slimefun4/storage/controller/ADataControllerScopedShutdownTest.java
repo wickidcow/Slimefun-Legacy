@@ -258,6 +258,64 @@ class ADataControllerScopedShutdownTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scopedAbortRetainsHoldWhileDiscardedReceiptNotificationRuns(boolean serial) throws Exception {
+        var started = new CountDownLatch(1);
+        var releaseBody = new CountDownLatch(1);
+        var notifying = new CountDownLatch(1);
+        var releaseNotification = new CountDownLatch(1);
+        var writes = new AtomicInteger();
+        try (var controller = new TestController(serial)) {
+            try {
+                var running = controller.parent(PARENT_SCOPE, () -> {
+                    started.countDown();
+                    await(releaseBody);
+                });
+                var worker = controller.startAsync(controller.parentWriter.nextTask());
+                await(started);
+                var first = controller.parent(PARENT_SCOPE, writes::incrementAndGet);
+                var second = controller.parent(PARENT_SCOPE, writes::incrementAndGet);
+                var observer = first.handle((unused, failure) -> {
+                    assertFalse(Thread.holdsLock(controller.admissionMonitor));
+                    notifying.countDown();
+                    await(releaseNotification);
+                    return true;
+                });
+                var aborter = controller.startAsync(() -> controller.abort(PARENT_SCOPE));
+                await(notifying);
+                var aggregate = controller.snapshot(PARENT_SCOPE);
+                releaseBody.countDown();
+                running.get(5, TimeUnit.SECONDS);
+                worker.awaitCompletion();
+
+                assertFalse(second.isDone());
+                assertFalse(aggregate.isDone());
+                assertEquals(1, controller.getPendingWriteTaskCount());
+                assertFalse(controller.scopeIdle(PARENT_SCOPE));
+                assertFalse(controller.allIdle());
+                assertThrows(IllegalStateException.class, () -> controller.parent(PARENT_SCOPE, () -> {}));
+
+                releaseNotification.countDown();
+                aborter.awaitCompletion();
+                assertTrue(observer.get(5, TimeUnit.SECONDS));
+                assertInstanceOf(CancellationException.class, failureOf(first));
+                assertInstanceOf(CancellationException.class, failureOf(second));
+                assertInstanceOf(CancellationException.class, failureOf(aggregate));
+                assertEquals(0, writes.get());
+                assertEquals(0, controller.getPendingWriteTaskCount());
+                assertTrue(controller.scopeIdle(PARENT_SCOPE));
+                var replacement = controller.parent(PARENT_SCOPE, writes::incrementAndGet);
+                controller.parentWriter.nextTask().run();
+                replacement.get(5, TimeUnit.SECONDS);
+                assertEquals(1, writes.get());
+            } finally {
+                releaseBody.countDown();
+                releaseNotification.countDown();
+            }
+        }
+    }
+
     private static RecordKey record(DataScope scope, String location, String name) {
         var key = new RecordKey(scope);
         key.addCondition(FieldKey.LOCATION, location);

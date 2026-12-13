@@ -368,7 +368,11 @@ public abstract class ADataController {
                 queuedTask = new QueuedWriteTask() {
                     @Override
                     protected void onSuccess() {
-                        scheduledWriteTasks.remove(scopeToUse, this);
+                        // Abort retirement owns cleanup through aggregate completion.
+                        // The worker may have exited before discarded receipts settle.
+                        if (!isAborted()) {
+                            scheduledWriteTasks.remove(scopeToUse, this);
+                        }
                     }
 
                     @Override
