@@ -33,6 +33,16 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
                 data = json.loads((ROOT / "compatibility" / name).read_text(encoding="utf-8"))
                 self.assertEqual(match.group(1), data["release"])
 
+    def test_v84_runtime_numeric_plan_pins_exact_bundled_map(self):
+        import hashlib
+        mapping = (ROOT / "src/main/resources/item-models.yml").read_bytes()
+        expected = hashlib.sha256(mapping).hexdigest()
+        manifest = json.loads((ROOT / "compatibility/v84-pack-set.json").read_text(encoding="utf-8"))
+        self.assertEqual(expected, manifest["model_map_sha256"])
+        source = (ROOT / "src/main/java/io/github/thebusybiscuit/slimefun4"
+                  "/core/services/stability/NumericPackRefreshPlan.java").read_text(encoding="utf-8")
+        self.assertIn(f'static final String V84_MAP_SHA256 = "{expected}";', source)
+
     def test_v84_draft_notes_and_five_asset_contract(self):
         notes = (ROOT / "docs/releases/4.1.84.md").read_text(encoding="utf-8")
         manifest = json.loads((ROOT / "compatibility/v84-pack-set.json").read_text(encoding="utf-8"))

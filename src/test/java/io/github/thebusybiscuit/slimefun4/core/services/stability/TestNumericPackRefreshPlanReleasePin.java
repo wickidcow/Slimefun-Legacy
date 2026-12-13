@@ -37,6 +37,23 @@ class TestNumericPackRefreshPlanReleasePin {
     }
 
     @Test
+    void newPackCommentFingerprintRefusesUnfinishedOlderRefreshAndSyncJournals() throws IOException {
+        var plan = NumericPackRefreshPlan.load();
+        assertTrue(plan.fingerprint().startsWith(NumericPackRefreshPlan.V84_MAP_SHA256 + ":"));
+        String prior = "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c";
+        String oldRefresh = plan.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior);
+        assertFalse(plan.matchesJournal(oldRefresh));
+        assertFalse(NumericPackRefreshPlan.referencesCurrentMap("refresh", oldRefresh));
+
+        var sync = plan.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
+        String oldSync = sync.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, prior);
+        assertFalse(sync.matchesJournal(oldSync));
+        assertFalse(NumericPackRefreshPlan.referencesCurrentMap("sync", oldSync));
+        assertTrue(NumericPackRefreshPlan.referencesCurrentMap("refresh", plan.fingerprint()));
+        assertTrue(NumericPackRefreshPlan.referencesCurrentMap("sync", sync.fingerprint()));
+    }
+
+    @Test
     void pairedMapLoadsAndOldRefreshJournalDoesNotInheritAuthorization() throws IOException {
         var plan = NumericPackRefreshPlan.load();
         assertEquals(2596, plan.targets().size());
