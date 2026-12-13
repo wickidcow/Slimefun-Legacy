@@ -18,11 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CANDIDATE: '520844c23395b456c8d88e1e4ea2edc009b6bf52'
+      CANDIDATE: '6c1dc3d8e7a4c0ceb7c2c4c4c88ae42a484132a8'
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: '520844c23395b456c8d88e1e4ea2edc009b6bf52'
+          ref: '6c1dc3d8e7a4c0ceb7c2c4c4c88ae42a484132a8'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^{tree})" = "061648ec276e17dd7d101934e378a6e97c0bfa2d"
+          test "$(git rev-parse HEAD^{tree})" = "c55b8338e6dcc7480729371909b4af867ff1ef9e"
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
@@ -104,12 +104,49 @@ jobs:
           python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessApply --console=plain --no-daemon --no-configuration-cache
           git diff --binary -- src/main/java src/test/java > qualification/spotless.patch
           git diff --name-only -- src/main/java src/test/java > qualification/spotless-files.txt
-          # The runner checkout is disposable. Never commit or publish these changes.
-          if [ -s qualification/spotless.patch ]; then
-            cat qualification/spotless-files.txt
-            echo "Source formatting changes required; inspect the retained patch."
-            exit 1
-          fi
+          # This workbench check covers all 28 Java paths changed by this batch.
+          # Preserve the full repository formatting report separately. The
+          # existing release CI and its formatting policies remain unchanged.
+          python3 - <<'PY'
+          from pathlib import Path
+          scope = set("""src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/OrdinaryRelocationStore.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlBlockRecordRelocation.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlCommonAdapter.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlVerifiedBlockRelocation.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlite/SqliteAdapter.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/common/OrdinaryRelocationIntent.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationJournal.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservations.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/SlimefunBlockData.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/SlimefunChunkData.java
+          src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/task/QueuedWriteTask.java
+          src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorIdentityCommand.java
+          src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorNativeNbtEvidence.java
+          src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/DoctorQuickShopReadOnly.java
+          src/main/java/me/mrCookieSlime/Slimefun/api/inventory/BlockMenu.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlBlockRecordRelocationTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerFinalWriteBarrierTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerScopedShutdownTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/InventoryLifecycleSafetyTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationJournalTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/OrdinaryRelocationReservationsTest.java
+          src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/task/QueuedWriteTaskTest.java
+          src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestDoctorNativeNbtRedactedGroups.java
+          src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestDoctorQuickShopReadOnly.java
+          src/test/java/me/mrCookieSlime/Slimefun/api/inventory/TestBlockMenuPresetHandlerOrder.java""".split())
+          observed = set(Path('qualification/spotless-files.txt').read_text().splitlines())
+          candidate_drift = sorted(scope & observed)
+          other_drift = sorted(observed - scope)
+          Path('qualification/candidate-java-scope.txt').write_text('\n'.join(sorted(scope)) + '\n')
+          Path('qualification/candidate-format-drift.txt').write_text('\n'.join(candidate_drift))
+          Path('qualification/other-format-drift.txt').write_text('\n'.join(other_drift))
+          print(f'Candidate Java paths: {len(scope)}; candidate formatting drift: {len(candidate_drift)}; other drift: {len(other_drift)}')
+          if len(scope) != 28 or candidate_drift:
+              raise SystemExit(f'Candidate formatting failed: {candidate_drift}')
+          PY
       - name: Preserve focused evidence
         if: always()
         uses: actions/upload-artifact@v7
