@@ -1,5 +1,6 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore.Observation;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /** Verifies the parent and opaque child payloads within one owned relocation transaction. */
 final class SqlVerifiedBlockRelocation {
@@ -30,14 +32,85 @@ final class SqlVerifiedBlockRelocation {
         execute(connection, table, intent.source(), intent.target(), intent.targetChunk(), intent.slimefunId(), intent);
     }
 
+    static OrdinaryRelocationIntent capture(
+            Connection connection,
+            String table,
+            UUID operationId,
+            String source,
+            String target,
+            String sourceChunk,
+            String targetChunk,
+            String id) throws SQLException {
+        var tables = tables(table, source, target);
+        return transact(connection, tables, false, () -> {
+            var before = snapshot(connection, tables, source);
+            require(new Parent(id, sourceChunk).equals(before.parent), "Relocation source identity changed");
+            require(snapshot(connection, tables, target).empty(), "Relocation destination is not empty");
+            return OrdinaryRelocationIntent.capture(
+                    operationId, source, target, sourceChunk, targetChunk, id, before.data, before.inventory);
+        });
+    }
+
+    static Observation inspect(Connection connection, String table, OrdinaryRelocationIntent intent)
+            throws SQLException {
+        Objects.requireNonNull(intent, "intent");
+        var tables = tables(table, intent.source(), intent.target());
+        return transact(connection, tables, false, () -> {
+            var source = snapshot(connection, tables, intent.source());
+            var target = snapshot(connection, tables, intent.target());
+            if (target.empty() && source.matches(intent, intent.sourceChunk())) {
+                return Observation.SOURCE_MATCHES;
+            }
+            if (source.empty() && target.matches(intent, intent.targetChunk())) {
+                return Observation.TARGET_MATCHES;
+            }
+            return Observation.CONFLICT;
+        });
+    }
+
     private static void execute(
             Connection connection, String table, String source, String target, String chunk, String id,
             OrdinaryRelocationIntent intent) throws SQLException {
+        var tables = tables(table, source, target);
+        transact(connection, tables, true, () -> {
+            var before = snapshot(connection, tables, source);
+            require(before.parent != null && id.equals(before.parent.id), "Relocation source identity changed");
+            if (intent != null) {
+                require(before.matches(intent, intent.sourceChunk()), "Relocation source no longer matches the staged intent");
+            }
+            require(snapshot(connection, tables, target).empty(), "Relocation destination is not empty");
+            try (var statement = connection.prepareStatement("UPDATE " + table
+                    + " SET loc = ?, chunk = ? WHERE loc = ? AND sf_id = ?")) {
+                statement.setString(1, target);
+                statement.setString(2, chunk);
+                statement.setString(3, source);
+                statement.setString(4, id);
+                require(statement.executeUpdate() == 1, "Relocation did not update exactly one parent");
+            }
+            require(snapshot(connection, tables, source).empty(), "Relocation left source rows behind");
+            var after = snapshot(connection, tables, target);
+            require(
+                    new Parent(id, chunk).equals(after.parent) && before.sameChildren(after),
+                    "Relocation destination did not preserve exact parent and child records");
+            return null;
+        });
+    }
+
+    private static Tables tables(String table, String source, String target) {
         if (!table.matches("[A-Za-z0-9_]*block_record") || source.equals(target)) {
             throw new IllegalArgumentException("Invalid block relocation table or endpoints");
         }
         String prefix = table.substring(0, table.length() - "block_record".length());
-        var tables = new Tables(table, prefix + "block_data", prefix + "block_inventory");
+        return new Tables(table, prefix + "block_data", prefix + "block_inventory");
+    }
+
+    @FunctionalInterface
+    private interface TransactionWork<T> {
+        T run() throws SQLException;
+    }
+
+    private static <T> T transact(Connection connection, Tables tables, boolean write, TransactionWork<T> work)
+            throws SQLException {
         require(connection.getAutoCommit(), "Block relocation requires an owned transaction");
         var metadata = connection.getMetaData();
         require(
@@ -54,29 +127,15 @@ final class SqlVerifiedBlockRelocation {
             connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
             beginAttempted = true;
             connection.setAutoCommit(false);
-            var before = snapshot(connection, tables, source);
-            require(before.parent != null && id.equals(before.parent.id), "Relocation source identity changed");
-            if (intent != null) {
-                require(
-                        intent.sourceChunk().equals(before.parent.chunk) && intent.matchesChildren(before.data, before.inventory),
-                        "Relocation source no longer matches the staged intent");
+            T result = work.run();
+            if (write) {
+                connection.commit();
+            } else {
+                // An observation must not commit anything, including on a pooled connection.
+                connection.rollback();
             }
-            require(snapshot(connection, tables, target).empty(), "Relocation destination is not empty");
-            try (var statement = connection.prepareStatement("UPDATE " + table
-                    + " SET loc = ?, chunk = ? WHERE loc = ? AND sf_id = ?")) {
-                statement.setString(1, target);
-                statement.setString(2, chunk);
-                statement.setString(3, source);
-                statement.setString(4, id);
-                require(statement.executeUpdate() == 1, "Relocation did not update exactly one parent");
-            }
-            require(snapshot(connection, tables, source).empty(), "Relocation left source rows behind");
-            var after = snapshot(connection, tables, target);
-            require(
-                    new Parent(id, chunk).equals(after.parent) && before.sameChildren(after),
-                    "Relocation destination did not preserve exact parent and child records");
-            connection.commit();
             resolved = true;
+            return result;
         } catch (SQLException | RuntimeException | Error cause) {
             failure = cause;
             if (beginAttempted) {
@@ -203,6 +262,10 @@ final class SqlVerifiedBlockRelocation {
     private record Snapshot(Parent parent, Map<String, String> data, Map<Integer, byte[]> inventory) {
         boolean empty() {
             return parent == null && data.isEmpty() && inventory.isEmpty();
+        }
+
+        boolean matches(OrdinaryRelocationIntent intent, String chunk) {
+            return new Parent(intent.slimefunId(), chunk).equals(parent) && intent.matchesChildren(data, inventory);
         }
 
         boolean sameChildren(Snapshot other) {

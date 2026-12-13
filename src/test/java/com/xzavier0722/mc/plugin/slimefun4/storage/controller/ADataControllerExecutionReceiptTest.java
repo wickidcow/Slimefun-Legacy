@@ -7,15 +7,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.withSettings;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.State;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -23,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -108,6 +116,34 @@ class ADataControllerExecutionReceiptTest {
         }
     }
 
+    @Test
+    void stagedRelocationUsesExactParentReceiptAndNoLegacyAdapterWrite() throws Exception {
+        try (var controller = new TestController(true)) {
+            var capable = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+            controller.replaceAdapter(capable);
+            var intent = stagedIntent();
+            var receipt = controller.staged(intent);
+            assertEquals(State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+            verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
+            verifyNoMoreInteractions(capable);
+        }
+    }
+
+    @Test
+    void unsupportedAdapterRefusesStagedRelocationBeforeQueueAdmission() throws Exception {
+        try (var controller = new TestController(false)) {
+            assertThrows(UnsupportedOperationException.class, () -> controller.staged(stagedIntent()));
+            assertEquals(0, controller.getPendingWriteTaskCount());
+            verifyNoMoreInteractions(controller.adapter);
+        }
+    }
+
+    private static OrdinaryRelocationIntent stagedIntent() {
+        return OrdinaryRelocationIntent.capture(
+                UUID.randomUUID(), "world;0:64:0", "world;32:64:0", "world;0:0", "world;2:0",
+                "MACHINE", Map.of("owner", "owner"), Map.of(4, new byte[] {1, 2, 3}));
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(5, TimeUnit.SECONDS)) {
@@ -134,6 +170,16 @@ class ADataControllerExecutionReceiptTest {
             var field = ADataController.class.getDeclaredField("dataAdapter");
             field.setAccessible(true);
             field.set(this, adapter);
+        }
+
+        private void replaceAdapter(IDataSourceAdapter<?> replacement) throws ReflectiveOperationException {
+            var field = ADataController.class.getDeclaredField("dataAdapter");
+            field.setAccessible(true);
+            field.set(this, replacement);
+        }
+
+        private BlockRecordWriteReceipt staged(OrdinaryRelocationIntent intent) {
+            return submitStagedOrdinaryRelocation(intent);
         }
 
         private BlockRecordWriteReceipt parent(boolean recordSet, Runnable body) {

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore.Observation;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
@@ -256,6 +257,108 @@ class SqlBlockRecordRelocationTest {
                 assertArrayEquals(ITEM, rows.getBytes(2));
                 assertFalse(rows.next());
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "sf_"})
+    void captureAndReadbackDistinguishSourceAndTargetWithoutReplay(String prefix) throws Exception {
+        try (var connection = database(prefix)) {
+            String table = prefix + "block_record";
+            var operation = UUID.randomUUID();
+            var intent = SqlVerifiedBlockRelocation.capture(
+                    connection, table, operation, "old", "new", "oldChunk", "newChunk", "MACHINE");
+            assertEquals(operation, intent.id());
+            assertTrue(intent.matchesChildren(Map.of("owner", "owner"), Map.of(4, ITEM)));
+            assertEquals(Observation.SOURCE_MATCHES, SqlVerifiedBlockRelocation.inspect(connection, table, intent));
+            assertChildren(connection, prefix, "old");
+            assertTrue(connection.getAutoCommit());
+
+            SqlVerifiedBlockRelocation.execute(connection, table, intent);
+            assertEquals(Observation.TARGET_MATCHES, SqlVerifiedBlockRelocation.inspect(connection, table, intent));
+            assertChildren(connection, prefix, "new");
+            assertTrue(connection.getAutoCommit());
+
+            assertThrows(SQLException.class, () -> SqlVerifiedBlockRelocation.execute(connection, table, intent));
+            assertEquals(Observation.TARGET_MATCHES, SqlVerifiedBlockRelocation.inspect(connection, table, intent));
+            assertChildren(connection, prefix, "new");
+        }
+    }
+
+    @Test
+    void recoveryConflictsNeverModifyOccupiedOrChangedOwners() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            var intent = stagedIntent("oldChunk", ITEM);
+            statement.executeUpdate("INSERT INTO block_record VALUES ('new','newChunk','OTHER')");
+            assertEquals(
+                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.capture(
+                            connection, "block_record", UUID.randomUUID(), "old", "new", "oldChunk", "newChunk", "MACHINE"));
+            try (var rows = statement.executeQuery("SELECT loc, sf_id FROM block_record ORDER BY loc")) {
+                assertTrue(rows.next());
+                assertEquals("new", rows.getString(1));
+                assertEquals("OTHER", rows.getString(2));
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertEquals("MACHINE", rows.getString(2));
+                assertFalse(rows.next());
+            }
+            statement.executeUpdate("DELETE FROM block_record WHERE loc='new'");
+            statement.executeUpdate("UPDATE block_inventory SET i_item=X'CAFE' WHERE loc='old'");
+            assertEquals(
+                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            try (var rows = statement.executeQuery("SELECT loc, i_item FROM block_inventory")) {
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertArrayEquals(new byte[] {(byte) 0xCA, (byte) 0xFE}, rows.getBytes(2));
+                assertFalse(rows.next());
+            }
+            assertTrue(connection.getAutoCommit());
+        }
+    }
+
+    @Test
+    void orphanDestinationAndMissingEndpointsRemainConflicts() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            var intent = stagedIntent("oldChunk", ITEM);
+            statement.execute("PRAGMA foreign_keys=OFF");
+            statement.executeUpdate("INSERT INTO block_inventory VALUES ('new',9,X'CAFE')");
+            assertEquals(
+                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            statement.executeUpdate("DELETE FROM block_inventory");
+            statement.executeUpdate("DELETE FROM block_data");
+            statement.executeUpdate("DELETE FROM block_record");
+            assertEquals(
+                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            try (var rows = statement.executeQuery("SELECT loc FROM block_record")) {
+                assertFalse(rows.next());
+            }
+            assertTrue(connection.getAutoCommit());
+        }
+    }
+
+    @Test
+    void observationDoesNotTouchCallerTransaction() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            var intent = stagedIntent("oldChunk", ITEM);
+            connection.setAutoCommit(false);
+            statement.executeUpdate("UPDATE block_data SET data_val='uncommitted'");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.capture(
+                            connection, "block_record", UUID.randomUUID(), "old", "new", "oldChunk", "newChunk", "MACHINE"));
+            assertFalse(connection.getAutoCommit());
+            connection.rollback();
+            connection.setAutoCommit(true);
+            assertSourcePreserved(connection);
         }
     }
 

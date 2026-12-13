@@ -4,12 +4,14 @@ import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
@@ -781,6 +783,33 @@ public abstract class ADataController {
         if (key.hasLiteralConditions()) {
             validateRecordKey(key);
         }
+    }
+
+    /**
+     * Check capability before reserving or changing a live owner. The caller must
+     * still fence both endpoints and use tracked background work for this store.
+     */
+    protected OrdinaryRelocationStore requireOrdinaryRelocationStore() {
+        checkDestroy();
+        if (dataAdapter instanceof OrdinaryRelocationStore store) {
+            return store;
+        }
+        throw new UnsupportedOperationException("This storage adapter does not support verified ordinary relocation");
+    }
+
+    /**
+     * Submit a durable intent as an uncompacted parent operation. This is only
+     * valid after the controller has fenced both endpoints, drained their writers
+     * and persisted the intent; this method does not establish those preconditions.
+     */
+    protected BlockRecordWriteReceipt submitStagedOrdinaryRelocation(OrdinaryRelocationIntent intent) {
+        Objects.requireNonNull(intent, "intent");
+        requireOrdinaryRelocationStore();
+        var scope = new LocationKey(DataScope.NONE, intent.source());
+        var key = new RecordKey(DataScope.BLOCK_RECORD);
+        key.addCondition(FieldKey.LOCATION, intent.source());
+        return scheduleBlockRecordWriteWithExecutionReceipt(
+                scope, key, () -> requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent));
     }
 
     /** Executes only inside a tracked writer task; the adapter must provide the atomic contract. */
