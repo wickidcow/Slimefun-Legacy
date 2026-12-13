@@ -11,6 +11,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
@@ -352,7 +353,23 @@ public abstract class ADataController {
         if (source.isBlank() || target.isBlank() || source.equals(target)) {
             throw new IllegalArgumentException("A write fence requires two distinct nonempty endpoints");
         }
-        var endpoints = Set.of(source, target);
+        return tryFenceWriteEndpoints(new EndpointWriteFence(source, target));
+    }
+
+    /**
+     * Nonblocking single-endpoint database admission. This is not an owner,
+     * delayed-write, tick, menu, transfer, or retirement reservation.
+     */
+    protected final Optional<EndpointWriteFence> tryFenceFuelCheckpointWrites(String location) {
+        Objects.requireNonNull(location, "location");
+        if (dataType != DataType.BLOCK_STORAGE || location.isBlank()) {
+            throw new IllegalArgumentException("Fuel checkpoints require one exact block storage endpoint");
+        }
+        return tryFenceWriteEndpoints(new EndpointWriteFence(location, null));
+    }
+
+    private Optional<EndpointWriteFence> tryFenceWriteEndpoints(EndpointWriteFence fence) {
+        var endpoints = fence.endpoints;
         synchronized (writeSubmissionLock) {
             checkDestroy();
             if (!genericWriteTasks.isEmpty()
@@ -365,7 +382,6 @@ public abstract class ADataController {
                     return Optional.empty();
                 }
             }
-            var fence = new EndpointWriteFence(source, target);
             endpointWriteFences.add(fence);
             return Optional.of(fence);
         }
@@ -390,19 +406,29 @@ public abstract class ADataController {
         private int inFlightStagedWrites;
         private boolean uncertain;
         private boolean closed;
+        private FuelCheckpointBatch fuelPlan;
+        private boolean fuelRetryAllowed;
 
         private EndpointWriteFence(String source, String target) {
             this.source = source;
             this.target = target;
-            this.endpoints = Set.of(source, target);
+            this.endpoints = target == null ? Set.of(source) : Set.of(source, target);
         }
 
         private void requireFor(OrdinaryRelocationJournal.PreparedIntent prepared) {
             if (closed
                     || !endpointWriteFences.contains(this)
                     || !source.equals(prepared.intent().source())
+                    || target == null
                     || !target.equals(prepared.intent().target())) {
                 throw new IllegalStateException("Relocation write fence does not own both exact endpoints");
+            }
+        }
+
+        private void requireFuelOwner(String location) {
+            if (closed || !endpointWriteFences.contains(this)
+                    || target != null || !source.equals(location)) {
+                throw new IllegalStateException("Fuel write fence does not own the exact single endpoint");
             }
         }
 
@@ -413,7 +439,7 @@ public abstract class ADataController {
                     return;
                 }
                 if (inFlightStagedWrites != 0 || uncertain) {
-                    throw new IllegalStateException("Relocation write fence still has unsettled database custody");
+                    throw new IllegalStateException("Endpoint write fence still has unsettled database custody");
                 }
                 if (!endpointWriteFences.remove(this)) {
                     throw new IllegalStateException("Relocation write fence ownership changed");
@@ -1029,6 +1055,128 @@ public abstract class ADataController {
             }
         });
         return receipt;
+    }
+
+    /** Exact queue outcome plus independent readback and settled custody. */
+    protected static final class FuelCheckpointWriteReceipt {
+        private final BlockRecordWriteReceipt execution;
+        private final CompletableFuture<FuelCheckpointBatch.CommitResult> confirmed;
+
+        private FuelCheckpointWriteReceipt(
+                BlockRecordWriteReceipt execution,
+                CompletableFuture<FuelCheckpointBatch.CommitResult> confirmed) {
+            this.execution = execution;
+            this.confirmed = confirmed;
+        }
+
+        public BlockRecordWriteReceipt execution() {
+            return execution;
+        }
+
+        public CompletableFuture<FuelCheckpointBatch.CommitResult> confirmation() {
+            return confirmed.copy();
+        }
+    }
+
+    /**
+     * Execute a prequalified immutable fuel plan using the uncompacted parent
+     * queue. Commit alone is insufficient: independently read back the exact
+     * reserved metadata and inventory under the same database fence. A settled
+     * ambiguous execution can retry only the identical plan object. Submission
+     * failure without an exact receipt retains custody and forbids live retry.
+     * Caller futures cannot release custody. The owner controller must exclude
+     * all delayed writers and live mutations and complete owner-side publication
+     * before explicitly closing the fence.
+     */
+    protected final FuelCheckpointWriteReceipt submitFencedFuelCheckpoint(
+            FuelCheckpointBatch batch, EndpointWriteFence fence) {
+        Objects.requireNonNull(batch, "batch");
+        Objects.requireNonNull(fence, "fence");
+        var scope = new LocationKey(DataScope.NONE, batch.location());
+        var key = new RecordKey(DataScope.BLOCK_RECORD);
+        key.addCondition(FieldKey.LOCATION, batch.location());
+        IDataSourceAdapter<?> adapter;
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            if (dataType != DataType.BLOCK_STORAGE || !endpointWriteFences.contains(fence)) {
+                throw new IllegalStateException("Fuel write fence belongs to another or retired controller");
+            }
+            fence.requireFuelOwner(batch.location());
+            if (fence.inFlightStagedWrites != 0
+                    || (fence.submitted && (!fence.fuelRetryAllowed || fence.fuelPlan != batch))
+                    || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), fence.endpoints)
+                    || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), fence.endpoints)) {
+                throw new IllegalStateException("Fuel checkpoint write is already admitted or not settled");
+            }
+            adapter = Objects.requireNonNull(dataAdapter, "storage adapter");
+            fence.fuelPlan = batch;
+            fence.submitted = true;
+            fence.fuelRetryAllowed = false;
+            fence.inFlightStagedWrites++;
+        }
+        var result = new AtomicReference<FuelCheckpointBatch.CommitResult>();
+        var confirmed = new CompletableFuture<FuelCheckpointBatch.CommitResult>();
+        BlockRecordWriteReceipt receipt;
+        try {
+            receipt = submitScopedWrite(
+                            scope,
+                            key,
+                            () -> {
+                                synchronized (writeSubmissionLock) {
+                                    fence.requireFuelOwner(batch.location());
+                                    if (dataAdapter != adapter || fence.fuelPlan != batch) {
+                                        throw new IllegalStateException("Fuel checkpoint storage custody changed");
+                                    }
+                                }
+                                var committed = Objects.requireNonNull(adapter.commitFuelCheckpoint(batch));
+                                var observed = adapter.readFuelCheckpoint(
+                                        batch.location(), batch.chunk(), batch.slimefunId());
+                                if (dataAdapter != adapter || observed == null
+                                        || !batch.after().matches(observed.data(), observed.inventory())) {
+                                    throw new IllegalStateException("Fuel checkpoint did not match exact stored readback");
+                                }
+                                result.set(committed);
+                            },
+                            true,
+                            true,
+                            fence)
+                    .receipt();
+        } catch (RuntimeException | Error failure) {
+            synchronized (writeSubmissionLock) {
+                fence.inFlightStagedWrites--;
+                fence.uncertain = true;
+                fence.fuelRetryAllowed = false;
+            }
+            throw failure;
+        }
+        receipt.outcome().whenComplete((outcome, failure) -> {
+            var commit = result.get();
+            boolean verified = failure == null && outcome != null
+                    && outcome.state() == BlockRecordWriteReceipt.State.RETURNED && commit != null;
+            synchronized (writeSubmissionLock) {
+                fence.inFlightStagedWrites--;
+                if (verified) {
+                    fence.uncertain = false;
+                    fence.fuelRetryAllowed = false;
+                } else {
+                    if (failure != null || outcome == null
+                            || outcome.state() != BlockRecordWriteReceipt.State.NOT_EXECUTED) {
+                        fence.uncertain = true;
+                    }
+                    fence.fuelRetryAllowed = failure == null && outcome != null;
+                }
+            }
+            // Publish only after bookkeeping and outside the admission monitor.
+            if (verified) {
+                confirmed.complete(commit);
+            } else {
+                Throwable cause = failure != null ? failure : outcome == null ? null : outcome.failure();
+                confirmed.completeExceptionally(cause == null
+                        ? new IllegalStateException("Fuel checkpoint confirmation unavailable")
+                        : cause);
+            }
+        });
+        return new FuelCheckpointWriteReceipt(receipt, confirmed);
     }
 
     /** Executes only inside a tracked writer task; the adapter must provide the atomic contract. */
