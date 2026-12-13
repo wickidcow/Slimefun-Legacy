@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -190,9 +189,7 @@ class OrdinaryRelocationReservationsTest {
                 IllegalArgumentException.class,
                 () -> OrdinaryRelocationReservations.recovering(
                         List.of(first, intent(UUID.randomUUID(), "target", "other"))));
-        assertThrows(
-                NullPointerException.class,
-                () -> OrdinaryRelocationReservations.recovering(null));
+        assertThrows(NullPointerException.class, () -> OrdinaryRelocationReservations.recovering(null));
         var independent = OrdinaryRelocationReservations.<Object>recovering(List.of(first));
         assertEquals(Set.of("source", "target"), independent.reservedLocations());
         assertTrue(independent.isRecoveryHeld("source"));
@@ -226,7 +223,9 @@ class OrdinaryRelocationReservationsTest {
                     if (!start.await(5, TimeUnit.SECONDS)) {
                         throw new IllegalStateException("Relocation admission timed out");
                     }
-                    var held = reservations.tryReserve("shared", "destination", new Object()).orElse(null);
+                    var held = reservations
+                            .tryReserve("shared", "destination", new Object())
+                            .orElse(null);
                     attempted.countDown();
                     if (held == null) return false;
                     try {
@@ -251,5 +250,4 @@ class OrdinaryRelocationReservationsTest {
         return new OrdinaryRelocationIntent(
                 id, source, target, "source-chunk", "target-chunk", "MACHINE", "0".repeat(64));
     }
-
 }

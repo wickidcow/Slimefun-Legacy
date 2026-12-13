@@ -112,7 +112,6 @@ final class OrdinaryRelocationReservations<T> {
         }
     }
 
-
     /**
      * Attempts to reserve both locations without waiting for an existing move to finish.
      * The caller must separately establish source ownership and destination vacancy under
