@@ -336,6 +336,30 @@ class TestDoctorQuickShopReadOnly {
         assertFalse(Files.exists(data.resolve("recovery")));
     }
 
+    @Test
+    void shopRedactedNativeGroupsExposeOnlyCategoriesAndNeverChangeStock() {
+        ItemStack fresh = current("CARBONADO");
+        ItemStack oldStock = historical(fresh, 37);
+        oldStock.editMeta(meta -> meta.getPersistentDataContainer().set(
+                new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 75123));
+        byte[] beforeOld = oldStock.serializeAsBytes();
+        byte[] beforeFresh = fresh.serializeAsBytes();
+        String groups = DoctorQuickShopReadOnly.redactedNativeGroups(oldStock, fresh);
+        assertTrue(groups.contains("CUSTOM_DATA"));
+        assertFalse(groups.equals("MATCH"));
+        assertFalse(groups.equals("UNAVAILABLE"));
+        assertFalse(groups.contains("stored_owner"));
+        assertFalse(groups.contains("75123"));
+        assertArrayEquals(beforeOld, oldStock.serializeAsBytes());
+        assertArrayEquals(beforeFresh, fresh.serializeAsBytes());
+        assertEquals(37, oldStock.getAmount());
+        assertEquals("NO_STOCK", DoctorQuickShopReadOnly.redactedNativeGroups(null, fresh));
+        ItemStack countOnly = ItemStack.deserializeBytes(fresh.serializeAsBytes());
+        countOnly.setAmount(37);
+        assertEquals("MATCH", DoctorQuickShopReadOnly.redactedNativeGroups(countOnly, fresh));
+        assertFalse(Files.exists(data.resolve("recovery")));
+    }
+
     private long countPrivateReceipts() throws IOException {
         try (var stream = Files.list(data.resolve("recovery/identity"))) {
             return stream.count();

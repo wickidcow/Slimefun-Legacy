@@ -231,6 +231,10 @@ final class DoctorQuickShopReadOnly {
                 + (comparison.stockPresent() ? yesNo(cache.cachedMatchesStock()) : "NO_STOCK") + " &8| &7Chest stock vs current: &e"
                 + (comparison.stockPresent() ? comparison.stockDifference() : "EMPTY")
                 + " &8| &7Typed sale/current: &e" + comparison.saleTypedCurrent()
+                + " &8| &7Redacted native sale/current groups: &e" + redactedNativeGroups(saleItem, current)
+                + " &8| &7Redacted cached/current groups: &e" + redactedNativeGroups(cache.item(), current)
+                + " &8| &7Redacted stock/current groups: &e"
+                + (comparison.stockPresent() ? redactedNativeGroups(stock, current) : "NO_STOCK")
                 + " &8| &7Typed cached/current: &e" + cache.cachedTypedCurrent()
                 + " &8| &7Typed cached/runtime: &e" + cache.cachedTypedRuntime()
                 + " &8| &7Typed stock/current: &e"
@@ -523,6 +527,18 @@ final class DoctorQuickShopReadOnly {
         } catch (RuntimeException exception) {
             throw new IOException("Native source item unreadable", exception);
         }
+    }
+
+    /**
+     * Diagnostic-only fixed-category labels; no keys, hashes, raw bytes, user values
+     * or shop identifiers leave this method. The native comparator uses detached
+     * copies, strips only display name/lore for inspection, and cannot repair.
+     */
+    static String redactedNativeGroups(ItemStack historical, ItemStack current) {
+        if (historical == null || historical.getType().isAir()) {
+            return "NO_STOCK";
+        }
+        return DoctorNativeNbtEvidence.nonPresentationGroups(historical, current);
     }
 
     private static String yesNo(boolean value) {
