@@ -24,6 +24,7 @@ if __package__:
     from . import verify_v84_geyser_coverage as coverage_gate
     from . import verify_v84_geyser_member_review as member_review
     from .verify_v84_operator_guide import operator_guide_problems
+    from .verify_v84_model_gui_light import verify_model_gui_light
 else:
     import verify_v84_hotbar_pets as hotbar
     import verify_v84_infernal_expansion as infernal
@@ -36,6 +37,7 @@ else:
     import verify_v84_geyser_coverage as coverage_gate
     import verify_v84_geyser_member_review as member_review
     from verify_v84_operator_guide import operator_guide_problems
+    from verify_v84_model_gui_light import verify_model_gui_light
 
 NAMES = {"java": "SlimefunLegacyRPv2.zip", "models": "SlimefunRP-item-models-yml.zip",
          "geyser": "SlimefunLegacyRP_Geyser.zip"}
@@ -174,6 +176,7 @@ def verify(manifest, source, paths, release_dir=None):
         require({"pack.mcmeta", "pack.png"} <= names, "Incomplete Java pack")
         for layer in ("", "sfl_26_1_plus/"):
             require(layer + "assets/minecraft/items/player_head.json" in names, "Missing head compatibility layer")
+        gui_light_models = verify_model_gui_light(archive)
         verify_sword_layers(archive, names)
         hotbar.verify_java(models, archive)
         infernal.verify_java(models, archive)
@@ -258,6 +261,7 @@ def verify(manifest, source, paths, release_dir=None):
         with zipfile.ZipFile(io.BytesIO(primary_raw)) as nested:
             ie2_art_review = ie2_art.verify(ie2_routes.canonical_ids(models), pairs, atlas, nested)
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
+            "gui_light_models_checked": gui_light_models,
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
