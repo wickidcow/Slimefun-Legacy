@@ -340,7 +340,6 @@ public abstract class ADataController {
         return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
     }
 
-
     /**
      * Attempts an all-or-none, non-blocking admission fence for two exact block locations.
      * Existing queued, aborting and unknown-scope writes must have completely retired first.
@@ -394,7 +393,8 @@ public abstract class ADataController {
         }
 
         private void requireFor(OrdinaryRelocationJournal.PreparedIntent prepared) {
-            if (closed || !endpointWriteFences.contains(this)
+            if (closed
+                    || !endpointWriteFences.contains(this)
                     || !endpoints.contains(prepared.intent().source())
                     || !endpoints.contains(prepared.intent().target())) {
                 throw new IllegalStateException("Relocation write fence does not own both exact endpoints");
@@ -421,7 +421,8 @@ public abstract class ADataController {
     // Checked only inside the same monitor used by ordinary, generic and direct write admission.
     private void requireWriteFenceAdmission(ScopeKey scopeKey, EndpointWriteFence admitted) {
         if (admitted != null) {
-            if (admitted.closed || !endpointWriteFences.contains(admitted)
+            if (admitted.closed
+                    || !endpointWriteFences.contains(admitted)
                     || !(scopeKey instanceof LocationKey location)
                     || !admitted.endpoints.contains(location.getLocationKey())) {
                 throw new IllegalStateException("Staged relocation writer lacks an owned endpoint fence");
@@ -431,8 +432,7 @@ public abstract class ADataController {
             if (held == admitted) {
                 continue;
             }
-            if (!(scopeKey instanceof LocationKey location)
-                    || held.endpoints.contains(location.getLocationKey())) {
+            if (!(scopeKey instanceof LocationKey location) || held.endpoints.contains(location.getLocationKey())) {
                 throw new IllegalStateException("An ordinary relocation has reserved this database write scope");
             }
         }
@@ -976,18 +976,25 @@ public abstract class ADataController {
         }
         BlockRecordWriteReceipt receipt;
         try {
-            receipt = submitScopedWrite(scope, key, () -> {
-                // The same fence cannot be closed while the exact claimed body executes.
-                synchronized (writeSubmissionLock) {
-                    fence.requireFor(prepared);
-                }
-                try {
-                    prepared.requireStillPresent();
-                } catch (IOException failure) {
-                    throw new UncheckedIOException("Verified relocation journal unavailable", failure);
-                }
-                requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent);
-            }, true, true, fence).receipt();
+            receipt = submitScopedWrite(
+                            scope,
+                            key,
+                            () -> {
+                                // The same fence cannot be closed while the exact claimed body executes.
+                                synchronized (writeSubmissionLock) {
+                                    fence.requireFor(prepared);
+                                }
+                                try {
+                                    prepared.requireStillPresent();
+                                } catch (IOException failure) {
+                                    throw new UncheckedIOException("Verified relocation journal unavailable", failure);
+                                }
+                                requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent);
+                            },
+                            true,
+                            true,
+                            fence)
+                    .receipt();
         } catch (RuntimeException | Error failure) {
             // A dispatch may have claimed the entry before reporting rejection.
             // Preserve both endpoint holds instead of guessing that nothing ran.
@@ -1000,8 +1007,7 @@ public abstract class ADataController {
         receipt.outcome().whenComplete((outcome, failure) -> {
             synchronized (writeSubmissionLock) {
                 fence.inFlightStagedWrites--;
-                if (failure != null || outcome == null
-                        || outcome.state() == BlockRecordWriteReceipt.State.FAILED) {
+                if (failure != null || outcome == null || outcome.state() == BlockRecordWriteReceipt.State.FAILED) {
                     fence.uncertain = true;
                 }
             }
