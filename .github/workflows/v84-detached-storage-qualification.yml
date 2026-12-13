@@ -1,4 +1,4 @@
-name: V84 Frozen Writer Fence Formatter Qualification
+name: V84 Detached Networks Drawer Coverage Qualification
 
 on:
   push:
@@ -13,34 +13,84 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
-# Formatter-only retry after 34/34 source-pinned Java25 JUnit cases passed.
-# The alternate host is Maven Central's official repo1 endpoint; only the
-# pinned formatter group is routed there. No production/release/artifact writes.
 jobs:
-  format:
+  networks-coverage:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: '8ada4ec99d18f0076004088f36f9524c2a90b7e0'
+          ref: 'fe9b78970de5d0ea33f4094ee4f2b4c2eca29438'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Verify frozen tested source and write only scoped formatter evidence
+      - name: Verify immutable detached source and exact two changed blobs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '8ada4ec99d18f0076004088f36f9524c2a90b7e0'
-          test "$(git rev-parse HEAD^{tree})" = 'b8d8daf6f388159f4c14236e13997ab659d738b2'
-          test "$(git hash-object 'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java')" = 'f53c5e3d0d1036f3f42ccdbc2b7b158285f3b3e5'
-          test "$(git hash-object 'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java')" = '04c25fbc5a1df6ac68cb5f8f10151274b3e634e0'
+          test "$(git rev-parse HEAD)" = 'fe9b78970de5d0ea33f4094ee4f2b4c2eca29438'
+          test "$(git rev-parse HEAD^{tree})" = '475efd85e66581c7f5e61a07879a0f36f534bc30'
+          test "$(git hash-object 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackDoctorService.java')" = 'c574a25f09d81f66ef5c2d5b3106cd15dff7d1f9'
+          test "$(git hash-object 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestNetworksDrawerCoverage.java')" = 'abb3486456639b6e3c9e2bf6243fc14250597da7'
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
+          java -version 2>&1 | tee qualification/java.txt
+      - name: Compile and exercise exact drawer coverage and existing owner suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/tests.log -- ./gradlew test \
+            --tests '*TestNetworksDrawerCoverage' \
+            --tests '*TestNetworksDrawerResume' \
+            --tests '*TestNetworksDrawerGrant' \
+            --tests '*TestNetworksDrawerPreparation' \
+            --console=plain --no-daemon --no-configuration-cache
+      - name: Require six new tests, all four suites and zero failures or skips
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          suites = [
+              'TestNetworksDrawerCoverage',
+              'TestNetworksDrawerResume',
+              'TestNetworksDrawerGrant',
+              'TestNetworksDrawerPreparation',
+          ]
+          results = {}
+          for short in suites:
+              exact = 'io.github.thebusybiscuit.slimefun4.core.services.stability.' + short
+              matched = []
+              for file in Path('build/test-results/test').glob('TEST-*.xml'):
+                  suite = ET.parse(file).getroot()
+                  if suite.get('name') == exact:
+                      matched.append((file, suite))
+              if len(matched) != 1:
+                  raise SystemExit(f'Expected one full-identity JUnit report {exact}; found {len(matched)}')
+              file, report = matched[0]
+              n = {key: int(report.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
+              if n['failures'] or n['errors'] or n['skipped'] or n['tests'] == 0:
+                  raise SystemExit(f'Incomplete required suite: {exact}: {n}')
+              if short == 'TestNetworksDrawerCoverage' and n['tests'] != 6:
+                  raise SystemExit(f'New coverage suite did not execute exactly six tests: {n}')
+              results[short] = {'xml': str(file), **n}
+          Path('qualification/suites.json').write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')
+          print(json.dumps(results, indent=2, sort_keys=True))
+          PY
+      - name: Format only in disposable checkout and preserve two-file patch
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qualification
+          chmod +x gradlew
           cat > "$RUNNER_TEMP/formatter-repository.init.gradle" <<'GROOVY'
           gradle.beforeProject { project ->
               if (project == gradle.rootProject) {
@@ -49,42 +99,40 @@ jobs:
                           name = 'OfficialMavenCentralRepo1ForPalantir'
                           url = 'https://repo1.maven.org/maven2/'
                       })
-                      filter {
-                          includeGroup('com.palantir.javaformat')
-                      }
+                      filter { includeGroup('com.palantir.javaformat') }
                   }
               }
           }
           GROOVY
-          chmod +x gradlew
-          ./gradlew -I "$RUNNER_TEMP/formatter-repository.init.gradle" spotlessApply \
-            --console=plain --no-daemon --no-configuration-cache 2>&1 | tee qualification/spotless.log
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew -I "$RUNNER_TEMP/formatter-repository.init.gradle" spotlessApply --console=plain --no-daemon --no-configuration-cache
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
-          paths = {
-              'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java',
-              'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java',
+          scope = {
+              'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackDoctorService.java',
+              'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestNetworksDrawerCoverage.java',
           }
-          changed = set(filter(None, subprocess.check_output(
-              ['git', 'diff', '--name-only', '-z', '--', 'src/main/java', 'src/test/java']
+          all_changed = set(filter(None, subprocess.check_output(
+              ['git','diff','--name-only','-z','--','src/main/java','src/test/java']
           ).decode().split('\0')))
-          Path('qualification/candidate-format-files.txt').write_text('\n'.join(sorted(changed & paths)) + '\n')
-          Path('qualification/unrelated-format-files.txt').write_text('\n'.join(sorted(changed - paths)) + '\n')
+          Path('qualification/candidate-format-paths.txt').write_text('\n'.join(sorted(all_changed & scope)) + '\n')
+          Path('qualification/unrelated-format-count.txt').write_text(str(len(all_changed - scope)) + '\n')
           with Path('qualification/candidate-format.patch').open('wb') as out:
-              subprocess.run(['git','diff','--binary','--full-index','--',*sorted(paths)], stdout=out, check=True)
-          with Path('qualification/changed-postimage-hashes.txt').open('w') as out:
-              for path in sorted(paths):
-                  digest = subprocess.check_output(['git', 'hash-object', path], text=True).strip()
-                  print(digest, path, file=out)
-          print('Candidate formatting drift:', sorted(changed & paths))
-          print('Unrelated inherited formatting debt:', len(changed - paths))
+              subprocess.run(['git','diff','--binary','--full-index','--',*sorted(scope)],check=True,stdout=out)
+          with Path('qualification/postimage-blobs.txt').open('w') as out:
+              for path in sorted(scope):
+                  digest = subprocess.check_output(['git','hash-object',path],text=True).strip()
+                  print(digest,path,file=out)
+          print('Scoped paths changed:',sorted(all_changed & scope))
+          print('Unrelated preexisting formatter changes:',len(all_changed - scope))
           PY
-      - name: Retain exact formatting output on success or failure
+      - name: Preserve source, test XML and two-file formatting evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-writer-fence-format-only
+          name: v84-networks-drawer-coverage-evidence
           retention-days: 14
-          path: qualification/
+          path: |
+            qualification/
+            build/test-results/test/TEST-*.xml
           if-no-files-found: warn
