@@ -534,6 +534,49 @@ class InventoryLifecycleSafetyTest {
         assertSame(chunk, controller.getChunkDataFromCache(location));
     }
 
+    @ParameterizedTest
+    @CsvSource({"x,false", "x,true", "z,false", "z,true", "world,false", "world,true"})
+    @SuppressWarnings("unchecked")
+    void currentChunkCannotMutateForeignLocation(String scope, boolean partial) throws Exception {
+        Location foreign = location.clone();
+        switch (scope) {
+            case "x" -> foreign.add(16, 0, 0);
+            case "z" -> foreign.add(0, 0, 16);
+            case "world" -> foreign.setWorld(server.getWorld("unrelated_world"));
+            default -> throw new IllegalArgumentException(scope);
+        }
+        var foreignOwner = new SlimefunChunkData(foreign.getChunk());
+        foreignOwner.setIsDataLoaded(true);
+        var foreignData = new SlimefunBlockData(foreign, "LIFECYCLE_BLOCK");
+        foreignOwner.addBlockCacheInternal(foreignData, true);
+        ((Map<String, SlimefunChunkData>)
+                        field(BlockDataController.class, "loadedChunk").get(controller))
+                .put(foreignOwner.getKey(), foreignOwner);
+        Location empty = foreign.clone().add(1, 0, 0);
+        chunk.setIsDataLoaded(!partial);
+        int parentWrites = controller.blockRecordSubmissions.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalArgumentException.class, () -> chunk.createBlockData(empty, "LIFECYCLE_BLOCK"));
+        assertThrows(IllegalArgumentException.class, () -> chunk.removeBlockData(foreign));
+
+        assertEquals(parentWrites, controller.blockRecordSubmissions.size());
+        assertEquals(deletes, controller.deleted.size());
+        assertFalse(chunk.hasBlockCache(LocationUtils.getLocKey(empty)));
+        assertFalse(chunk.hasBlockCache(LocationUtils.getLocKey(foreign)));
+        assertNull(foreignOwner.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertSame(foreignData, controller.getBlockDataFromCache(foreign));
+        assertSame(data, controller.getBlockDataFromCache(location));
+
+        var created = foreignOwner.createBlockData(empty, "LIFECYCLE_BLOCK");
+        assertEquals(parentWrites + 1, controller.blockRecordSubmissions.size());
+        assertSame(created, controller.getBlockDataFromCache(empty));
+        assertSame(created, foreignOwner.removeBlockData(empty));
+        assertEquals(deletes + 1, controller.deleted.size());
+        assertNull(controller.getBlockDataFromCache(empty));
+        assertSame(foreignData, controller.getBlockDataFromCache(foreign));
+    }
+
     private SlimefunChunkData replacementChunk() {
         controller.createBlock(location, "LIFECYCLE_BLOCK");
         var replacement = controller.getChunkDataFromCache(location);

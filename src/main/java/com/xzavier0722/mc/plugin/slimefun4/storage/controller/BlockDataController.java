@@ -598,6 +598,8 @@ public class BlockDataController extends ADataController {
     SlimefunBlockData removeChunkBlockData(SlimefunChunkData chunk, Location location) {
         checkDestroy();
         requireCurrentChunkOwner(chunk);
+        location = location.clone();
+        chunk.requireLocationOwner(location);
         requireMutableBlockLocation(location);
         return removeChunkBlockDataAfterPreflight(chunk, location);
     }
@@ -870,14 +872,11 @@ public class BlockDataController extends ADataController {
     /**
      * Move block data to specific location
      * <p>
-     * Similar to original BlockStorage#move.
+     * Similar to original BlockStorage#move. Ordinary blocks pending removal must first complete or cancel
+     * removal; captured metadata cannot be transferred to a different owner by this API.
      *
      * @param data   the block data {@link SlimefunBlockData} need to move
      * @param target move target {@link Location}
-     */
-    /**
-     * Moves an existing block owner. Ordinary blocks pending removal must first complete or cancel
-     * removal; captured metadata cannot be transferred to a different owner by this API.
      */
     public void move(ASlimefunDataContainer data, Location target) {
         if (data instanceof SlimefunBlockData blockData) {

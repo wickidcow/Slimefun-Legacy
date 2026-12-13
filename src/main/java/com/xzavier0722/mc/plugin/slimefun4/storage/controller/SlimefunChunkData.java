@@ -85,11 +85,23 @@ public class SlimefunChunkData extends ADataContainer {
         return getWorld().getChunkAt(chunkX, chunkZ, false);
     }
 
+    void requireLocationOwner(Location location) {
+        World world = location.getWorld();
+        if (world == null
+                || !worldId.equals(world.getUID())
+                || chunkX != (location.getBlockX() >> 4)
+                || chunkZ != (location.getBlockZ() >> 4)) {
+            throw new IllegalArgumentException("Location does not belong to Slimefun chunk: " + getKey());
+        }
+    }
+
     @Nonnull
     @ParametersAreNonnullByDefault
     public SlimefunBlockData createBlockData(Location l, String sfId) {
         var controller = Slimefun.getDatabaseManager().getBlockDataController();
         controller.requireCurrentChunkOwner(this);
+        l = l.clone();
+        requireLocationOwner(l);
         controller.requireMutableBlockLocation(l);
         var lKey = LocationUtils.getLocKey(l);
         if (getBlockCacheInternal(lKey) != null) {
