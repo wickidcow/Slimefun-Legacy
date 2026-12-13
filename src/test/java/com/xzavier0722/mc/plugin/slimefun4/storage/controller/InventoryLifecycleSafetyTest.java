@@ -1179,6 +1179,65 @@ class InventoryLifecycleSafetyTest {
         assertEquals(deletion ? 1 : 0, controller.deleted.size());
     }
 
+    @Test
+    void ordinaryMoveRefusesUnsavedMenuChangesWithoutRetiringOrClearingTheSource() throws Exception {
+        byte[] original = validBytes();
+        store.put(original);
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        var target = location.clone().add(32, 0, 0);
+        assertEquals(37, menu.getItemInSlot(8).getAmount());
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        assertTrue(menu.isDirty());
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(menu, data.getBlockMenu());
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertFalse(menu.locked());
+        assertEquals(9, menu.getItemInSlot(8).getAmount());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+        assertTrue(controller.blockRecordSubmissions.isEmpty());
+        assertArrayEquals(original, store.raw());
+
+        // The operation may be retried only after the source's existing
+        // acknowledgement-aware inventory save has completed successfully.
+        controller.saveBlockInventoryAsync(data).join();
+        assertFalse(menu.isDirty());
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertEquals(9, moved.getBlockMenu().getItemInSlot(8).getAmount());
+        assertEquals(1, controller.blockRecordSubmissions.size());
+    }
+
+    @Test
+    void ordinaryMoveRefusesSilentAddonInventoryMutationEvenWithoutDirtyFlag() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        assertFalse(menu.isDirty());
+        var target = location.clone().add(32, 0, 0);
+        // A third-party holder can mutate the underlying physical inventory
+        // without calling the DirtyChestMenu mutator or marking the menu dirty.
+        menu.getInventory().setItem(8, new ItemStack(Material.EMERALD, 23));
+        assertFalse(menu.isDirty());
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals(23, menu.getItemInSlot(8).getAmount());
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+
+        controller.saveBlockInventoryAsync(data).join();
+        controller.move(data, target);
+        assertEquals(23, controller.getBlockDataFromCache(target).getBlockMenu().getItemInSlot(8).getAmount());
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {1, 32, -32})
     void rejectedOrdinaryRelocationParentPreservesLiveSourceAndAllowsOneRetry(int offset) throws Exception {

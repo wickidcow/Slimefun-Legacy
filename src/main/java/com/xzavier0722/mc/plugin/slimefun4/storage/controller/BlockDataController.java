@@ -971,6 +971,10 @@ public class BlockDataController extends ADataController {
                     // Closing a menu can stage inventory writes after the initial preflight.
                     requireSettledMoveInventory(blockData.getKey());
                     requireSettledMoveInventory(targetKey);
+                    // A dirty or silently modified physical menu must not be replaced by a
+                    // newly created, clean destination menu before its contents are saved.
+                    // This comparison is owner-local and never waits for database I/O.
+                    requireAcknowledgedMoveSourceInventory(blockData);
                     newBlockData = new SlimefunBlockData(target, blockData);
                     // A fast writer may commit before submit returns. A loader that sees that row
                     // must not install a second, cold owner between submission and publication.
@@ -1050,6 +1054,46 @@ public class BlockDataController extends ADataController {
         var pending = inventorySaveChains.get("block:" + location);
         if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {
             throw new IllegalStateException("Cannot move Slimefun block data with unsettled inventory: " + location);
+        }
+    }
+
+    /**
+     * Fail closed when the current menu has content absent from the last acknowledged
+     * inventory baseline. This does not certify the database or make relocation atomic:
+     * it only prevents a known unsaved in-memory inventory from being attached to a
+     * fresh destination menu whose initial dirty flag would otherwise be clear.
+     *
+     * <p>Call only while holding the exact block owner's inventory persistence lock
+     * and with the menu locked against ordinary user interaction.
+     */
+    private void requireAcknowledgedMoveSourceInventory(SlimefunBlockData blockData) {
+        if (blockData.getBlockMenu() == null) {
+            return;
+        }
+        requireCompleteInventoryLoad(blockData.getKey());
+        ItemStack[] contents = blockData.getMenuContents();
+        if (contents == null) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data with an unavailable source inventory: " + blockData.getKey());
+        }
+        InvSnapshot baseline = invSnapshots.get(blockData.getKey());
+        // A freshly created empty menu may legitimately have no saved baseline.
+        // A nonempty source without a baseline is not safe to move.
+        if (baseline == null) {
+            boolean nonempty = false;
+            for (ItemStack item : contents) {
+                if (item != null && !item.isEmpty()) {
+                    nonempty = true;
+                    break;
+                }
+            }
+            if (!nonempty) {
+                return;
+            }
+        }
+        if (baseline == null || !InvStorageUtils.getChangedSlots(baseline, contents).isEmpty()) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data with unacknowledged source inventory: " + blockData.getKey());
         }
     }
 
