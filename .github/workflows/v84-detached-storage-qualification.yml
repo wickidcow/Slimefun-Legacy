@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 'd73e1bd6d10030499a77f5b7ccba662eb353e48e'
+          ref: '93bba232f0f8640b9aa48ee79d92048fab4077e5'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -61,8 +61,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "d73e1bd6d10030499a77f5b7ccba662eb353e48e"
-          test "$(git rev-parse HEAD^{tree})" = "eaa86b0fc6a6f966c526bcae89153996870c59d7"
+          test "$(git rev-parse HEAD)" = "93bba232f0f8640b9aa48ee79d92048fab4077e5"
+          test "$(git rev-parse HEAD^{tree})" = "d117c6dda440c645c1e99d17da713fefa38c047d"
           test -z "$(git status --porcelain)"
           mkdir -p migration-db-evidence
           git show -s --format=fuller HEAD > migration-db-evidence/source.txt
@@ -120,16 +120,27 @@ jobs:
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
           from pathlib import Path
-          path = Path('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUniversalBlockMigrationTest.xml')
-          suite = ET.parse(path).getroot()
+          # Gradle can shorten long filenames. Use exact suite identity in XML.
+          def suite_for(short_name):
+              expected_name = 'com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.' + short_name
+              matching = []
+              for report in sorted(Path('build/test-results/test').glob('TEST-*.xml')):
+                  parsed = ET.parse(report).getroot()
+                  if parsed.get('name') == expected_name:
+                      matching.append((report, parsed))
+              if len(matching) != 1:
+                  raise SystemExit(f'Expected one {short_name} XML report, found {len(matching)}: {[str(p) for p, _ in matching]}')
+              print('Verified report:', matching[0][0])
+              return matching[0][1]
+          suite = suite_for('SqlUniversalBlockMigrationTest')
           assert int(suite.get('tests', '0')) == 2, suite.attrib
           assert all(int(suite.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), suite.attrib
           assert {case.get('name') for case in suite.findall('testcase')} == {'MYSQL commit, rollback and replay', 'POSTGRES commit, rollback and replay'}
-          backpack = ET.parse('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlBackpackInventoryTransactionTest.xml').getroot()
+          backpack = suite_for('SqlBackpackInventoryTransactionTest')
           assert int(backpack.get('tests', '0')) == 2, backpack.attrib
           assert all(int(backpack.get(key, '0')) == 0 for key in ('failures', 'errors', 'skipped')), backpack.attrib
           assert {case.get('name') for case in backpack.findall('testcase')} == {'MYSQL backpack commit, rollback and uncertain acknowledgement', 'POSTGRES backpack commit, rollback and uncertain acknowledgement'}
-          relocation = ET.parse('build/test-results/test/TEST-com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlOrdinaryRelocationExternalDatabaseTest.xml').getroot()
+          relocation = suite_for('SqlOrdinaryRelocationExternalDatabaseTest')
           if int(relocation.get('tests', '0')) != 2 or any(int(relocation.get(key, '0')) for key in ('failures', 'errors', 'skipped')):
               raise SystemExit(f'Ordinary relocation external database coverage incomplete: {relocation.attrib}')
           expected = {'MYSQL ordinary relocation, rollback and readback', 'POSTGRES ordinary relocation, rollback and readback'}
