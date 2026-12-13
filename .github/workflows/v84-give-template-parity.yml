@@ -1,4 +1,4 @@
-name: V84 Move Inventory Baseline and Give Parity
+name: V84 Move Writer Scope and Inventory Safety
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: v84-move-inventory-and-give
+  group: v84-move-writer-inventory
   cancel-in-progress: false
 
 # Pinned source-only: no tick-thread DB waits, stored item writes, shop changes or distribution.
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: '80759ce0ef841bab3262b3418138c38faebc83fd'
+          ref: 'b14176223d40628bed3a055c2ee241779ee5fcec'
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-java@v5
@@ -33,13 +33,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '80759ce0ef841bab3262b3418138c38faebc83fd'
-          test "$(git rev-parse HEAD^{tree})" = '5d41f6d2c1c26477815564d0010a08d55eff864f'
-          test "$(git rev-parse HEAD^)" = '3c747a220a3ffe98bf1da3fcdb8c7e3faf633567'
+          test "$(git rev-parse HEAD)" = 'b14176223d40628bed3a055c2ee241779ee5fcec'
+          test "$(git rev-parse HEAD^{tree})" = 'c5d9ec631e3bd2a4ae09fe277162d430f0fad97b'
+          test "$(git rev-parse HEAD^)" = '95329cea3fdf4bdcc2d9d5b49c7a1abcf7d9aed9'
           test "$(git hash-object src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/GiveCommand.java)" = '28a018197fc16f2394a9c2c5c1543f91af6a254d'
           test "$(git hash-object src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestGiveCommandTemplateParity.java)" = 'd050b8cd8801c7b031b1e849411dd1a9f7c98160'
-          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java)" = 'c057e41da5f26a0958a22cc1b3c47c6bb9860ea6'
-          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/InventoryLifecycleSafetyTest.java)" = '7bd45141b973ff35abb40f9f2e864d23c894b576'
+          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java)" = 'b24c0b03d69c5adf07eab8d143f32d5c45d9fcba'
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/InventoryLifecycleSafetyTest.java)" = '08511e54aab2ece0591a434197b9e14c6c2a56e1'
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java)" = 'c0ffa627862e4f73e2c4225780c7b153cb78d669'
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
@@ -68,21 +69,30 @@ jobs:
                     'TestDoctorIdentityCommand':'io.github.thebusybiscuit.slimefun4.core.commands.subcommands.',
                     'InventoryLifecycleSafetyTest':'com.xzavier0722.mc.plugin.slimefun4.storage.controller.',
                     'ADataControllerExecutionReceiptTest':'com.xzavier0722.mc.plugin.slimefun4.storage.controller.'}
-          expected={'TestGiveCommandTemplateParity':5,'TestDoctorIdentityCommand':17,'InventoryLifecycleSafetyTest':None,'ADataControllerExecutionReceiptTest':14}
+          expected={'TestGiveCommandTemplateParity':5,'TestDoctorIdentityCommand':17,'InventoryLifecycleSafetyTest':135,'ADataControllerExecutionReceiptTest':16}
           reports={}
           for short,count in expected.items():
               paths=list(rootdir.glob('TEST-'+packages[short]+short+'.xml'))
               if len(paths)!=1: raise SystemExit(f'Missing or duplicate JUnit suite: {short} ({len(paths)})')
               suite=ET.parse(paths[0]).getroot()
               got={k:int(suite.get(k,'0')) for k in ('tests','failures','errors','skipped')}
-              if got['failures'] or got['errors'] or got['skipped'] or (got['tests']!=count if count is not None else got['tests']<20):
+              if got['failures'] or got['errors'] or got['skipped'] or (got['tests']!=count if count is not None else got['tests']<1):
                   raise SystemExit(f'Unqualified JUnit suite: {short} {got}')
               if short=='InventoryLifecycleSafetyTest':
                   names=[case.get('name','') for case in suite.findall('testcase')]
                   required=('ordinaryMoveRefusesUnsavedMenuChangesWithoutRetiringOrClearingTheSource',
-                            'ordinaryMoveRefusesSilentAddonInventoryMutationEvenWithoutDirtyFlag')
+                            'ordinaryMoveRefusesSilentAddonInventoryMutationEvenWithoutDirtyFlag',
+                            'ordinaryMoveRefusesPendingEndpointOrUnclassifiedWriteWithoutPublishing',
+                            'ordinaryMoveRechecksNewlyAdmittedEndpointWriteImmediatelyBeforeParentSubmission',
+                            'ordinaryMoveDoesNotRejectUnrelatedLocationWriterOnAnotherWorld')
                   if any(not any(n.startswith(item) for n in names) for item in required):
                       raise SystemExit('Missing new physical inventory move acceptance testcases')
+              if short=='ADataControllerExecutionReceiptTest':
+                  names=[case.get('name','') for case in suite.findall('testcase')]
+                  required=('moveIdleGateRecognizesClaimedSourceAndTargetWritesButAllowsDisjointLocations',
+                            'moveIdleGateRefusesUnknownScopeGenericWriteWithoutWaiting')
+                  if any(not any(n.startswith(item) for n in names) for item in required):
+                      raise SystemExit('Missing real writer-admission testcases')
               reports[short]=got
           Path('qualification/suites.json').write_text(json.dumps(reports,indent=2,sort_keys=True)+'\n')
           print(json.dumps(reports,indent=2,sort_keys=True))
@@ -91,7 +101,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-move-baseline-and-give-evidence
+          name: v84-move-writer-inventory-evidence
           retention-days: 14
           path: |
             qualification/
