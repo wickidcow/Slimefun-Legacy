@@ -1405,17 +1405,21 @@ class TestResourcePackModelExecutor {
         String oldJava = "bc54fc5a60f9b576e90c4b2ce102344f517aa88717f50dedc1a67b917e9867ee";
         String correctedJava = "63dc11366515823a842e8bfa4c15c6d7cd54e35b0b37b0c3566eda52713d3d18";
         String beforeParticles = "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805";
-        String currentJava = "a7cfeb06c4aac8764c34f4db9a522daa5c0a5b111873745c7d967ef00ccbc242";
+        String currentJava = "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21";
         try (var source = Slimefun.class.getResourceAsStream("/item-models.yml")) {
             String yaml = new String(source.readAllBytes(), StandardCharsets.UTF_8);
             var sha = java.security.MessageDigest.getInstance("SHA-256");
             var hex = java.util.HexFormat.of();
             String header = "# Java pack SHA-256: ";
+            Assertions.assertEquals(
+                    1,
+                    yaml.split(java.util.regex.Pattern.quote(header + currentJava), -1).length - 1,
+                    "The approved Java pack header must occur exactly once");
             String historical = yaml.replace(header + currentJava, header + correctedJava);
-            Assertions.assertNotEquals(yaml, historical);
+            Assertions.assertFalse(yaml.equals(historical), "No current Java pack header was replaced");
             Assertions.assertEquals(corrected, hex.formatHex(sha.digest(historical.getBytes(StandardCharsets.UTF_8))));
             String restored = historical.replace(header + correctedJava, header + oldJava);
-            Assertions.assertNotEquals(historical, restored);
+            Assertions.assertFalse(historical.equals(restored), "No prior Java pack header was replaced");
             Assertions.assertEquals(previous, hex.formatHex(sha.digest(restored.getBytes(StandardCharsets.UTF_8))));
         }
 
