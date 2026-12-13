@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: wickidcow/SF_NetworksExp
-          ref: '28ebaa42fcaa3c0802f1798c85f54c592f7e9d15'
+          ref: 'd712bd31e151543cce815996c98122c8c9c08c25'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -40,11 +40,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '28ebaa42fcaa3c0802f1798c85f54c592f7e9d15'
-          test "$(git rev-parse HEAD^{tree})" = '1ae7a33438deca5f1f09039da3dc820c74ec086c'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceRecovery.java)" = 'b7b0f63ca39dd5cc83ebf8c07a7c47776ba76f6f'
+          test "$(git rev-parse HEAD)" = 'd712bd31e151543cce815996c98122c8c9c08c25'
+          test "$(git rev-parse HEAD^{tree})" = '497d33801095f1141f463da89139ac6a66f28366'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceRecovery.java)" = '30541ace0b190befdd420e1eb13d182e840c45b5'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReceipt.java)" = '44cc2bf89b0709e4c139c8306bce5781905076e2'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinator.java)" = '4d46205958e69af929b27c4bc110d38133297111'
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReceiptRecoveryTest.java)" = 'e7078049cb4093c3c08a074344e5f651c7ab65d3'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReceiptRecoveryTest.java)" = 'd3b47a6ed337d81452255c64f6b6977377db8113'
           test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureTransactionSqliteTest.java)" = '0bea3eadbd0a62113e1f4d5ec2c5f86ffd90a44c'
           test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = 'f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115'
           test -z "$(git status --porcelain)"
@@ -63,7 +64,7 @@ jobs:
             --tests '*DrawerMaintenanceCoordinatorTest' \
             --console=plain --no-daemon --no-configuration-cache \
             2>&1 | tee qualification/receipt/tests.log
-      - name: Require 41 exact tests and no missing/failed/skipped report
+      - name: Require 42 exact tests and no missing/failed/skipped report
         shell: bash
         run: |
           set -euo pipefail
@@ -71,7 +72,7 @@ jobs:
           import json, xml.etree.ElementTree as ET
           from pathlib import Path
           cases={
-              'DrawerTextureReceiptRecoveryTest':20,
+              'DrawerTextureReceiptRecoveryTest':21,
               'DrawerTextureTransactionSqliteTest':14,
               'DrawerMaintenanceCoordinatorTest':7,
           }
