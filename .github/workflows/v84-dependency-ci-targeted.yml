@@ -22,19 +22,19 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: e41336ebe8040e160a8dbd0ea781ebb7209c65c3
+          ref: 2c3a834549354931c0424e68af7160ae262f755d
           fetch-depth: 2
           persist-credentials: false
       - name: Exact source/tree/parent and four critical Git blobs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = e41336ebe8040e160a8dbd0ea781ebb7209c65c3
-          test "$(git rev-parse HEAD^{tree})" = 3693fad2f97c71d6d6289226f476fd769c16bfbb
-          test "$(git rev-parse HEAD^)" = a7567bfb1004275f422fb5b2801b254f1afadbe0
+          test "$(git rev-parse HEAD)" = 2c3a834549354931c0424e68af7160ae262f755d
+          test "$(git rev-parse HEAD^{tree})" = 3956c9ed22f733f57aa3760aacef014d458ba2ee
+          test "$(git rev-parse HEAD^)" = 36fe9b3d3e8b5ab162e926831a110a6a94e121fd
           test "$(git hash-object .github/workflows/compatibility-ci.yml)" = 6a348b6b154b121e4512772234c33c9c5a682e8a
           test "$(git hash-object .github/workflows/paper-26.3-addon-compile.yml)" = 6bbabee84f0154c17e06ab2209a8e188e8b3d2c2
-          test "$(git hash-object scripts/test_v84_dependency_ci_guard.py)" = c8ee2f87fef7a0ec093166ce81470b2a84cab577
+          test "$(git hash-object scripts/test_v84_dependency_ci_guard.py)" = 32c2385299132869449e0531fd01294e136001ca
           test "$(git hash-object scripts/verify_inventory_persistence_correctness.py)" = e157d5262f17b0f4cae4e18a1ee14365edf7a410
           test -z "$(git status --porcelain)"
           mkdir -p qualification
