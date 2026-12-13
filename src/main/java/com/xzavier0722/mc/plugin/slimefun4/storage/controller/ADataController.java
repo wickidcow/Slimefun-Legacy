@@ -407,6 +407,7 @@ public abstract class ADataController {
         private boolean uncertain;
         private boolean closed;
         private FuelCheckpointBatch fuelPlan;
+        private IDataSourceAdapter<?> fuelAdapter;
         private boolean fuelRetryAllowed;
 
         private EndpointWriteFence(String source, String target) {
@@ -1109,7 +1110,11 @@ public abstract class ADataController {
                 throw new IllegalStateException("Fuel checkpoint write is already admitted or not settled");
             }
             adapter = Objects.requireNonNull(dataAdapter, "storage adapter");
+            if (fence.submitted && fence.fuelAdapter != adapter) {
+                throw new IllegalStateException("Fuel checkpoint retry cannot change storage adapter");
+            }
             fence.fuelPlan = batch;
+            fence.fuelAdapter = adapter;
             fence.submitted = true;
             fence.fuelRetryAllowed = false;
             fence.inFlightStagedWrites++;
@@ -1151,9 +1156,12 @@ public abstract class ADataController {
         }
         receipt.outcome().whenComplete((outcome, failure) -> {
             var commit = result.get();
-            boolean verified = failure == null && outcome != null
-                    && outcome.state() == BlockRecordWriteReceipt.State.RETURNED && commit != null;
+            boolean verified;
             synchronized (writeSubmissionLock) {
+                verified = failure == null && outcome != null
+                        && outcome.state() == BlockRecordWriteReceipt.State.RETURNED && commit != null
+                        && dataAdapter == adapter && endpointWriteFences.contains(fence)
+                        && !fence.closed && fence.fuelPlan == batch;
                 fence.inFlightStagedWrites--;
                 if (verified) {
                     fence.uncertain = false;

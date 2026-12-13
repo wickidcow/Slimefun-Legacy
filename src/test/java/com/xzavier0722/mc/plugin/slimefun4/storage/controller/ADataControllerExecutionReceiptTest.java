@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
@@ -17,6 +18,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationSto
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
@@ -30,6 +32,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -429,6 +432,156 @@ class ADataControllerExecutionReceiptTest {
                 Map.of(4, new byte[] {1, 2, 3}));
     }
 
+    @Test
+    void fuelFenceSharesRelocationAdmissionAndRequiresVerifiedReadbackBeforeRelease() throws Exception {
+        var reading = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            var plan = fuelPlan();
+            when(controller.adapter.commitFuelCheckpoint(plan)).thenReturn(FuelCheckpointBatch.CommitResult.COMMITTED);
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenAnswer(call -> {
+                        reading.countDown();
+                        await(release);
+                        return plan.after();
+                    });
+            var fence = controller.fuelFence(plan.location()).orElseThrow();
+            try {
+                assertTrue(controller.fence(plan.location(), "world;32:64:0").isEmpty());
+                assertTrue(controller.fuelFence(plan.location()).isEmpty());
+                assertThrows(IllegalStateException.class, () -> controller.parentAt(plan.location(), () -> {}));
+                assertThrows(IllegalStateException.class, () -> controller.generic(() -> {}));
+                assertThrows(IllegalStateException.class, controller::direct);
+                var receipt = controller.fuel(plan, fence);
+                assertTrue(reading.await(5, TimeUnit.SECONDS));
+                assertEquals(State.CLAIMED, receipt.execution().state());
+                assertThrows(IllegalStateException.class, fence::close);
+                assertThrows(IllegalStateException.class, () -> controller.fuel(plan, fence));
+                assertTrue(receipt.confirmation().complete(FuelCheckpointBatch.CommitResult.COMMITTED));
+                assertFalse(receipt.confirmation().isDone());
+                var unrelated = controller.parentAt("world;128:64:0", () -> {});
+                release.countDown();
+                assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED,
+                        receipt.confirmation().get(5, TimeUnit.SECONDS));
+                assertEquals(State.RETURNED, receipt.execution().state());
+                assertEquals(State.RETURNED, unrelated.outcome().get(5, TimeUnit.SECONDS).state());
+                controller.drain(plan.location());
+                assertThrows(IllegalStateException.class, () -> controller.parentAt(plan.location(), () -> {}));
+                assertThrows(IllegalStateException.class, () -> controller.fuel(plan, fence));
+                fence.close();
+                verify(controller.adapter).commitFuelCheckpoint(plan);
+                verify(controller.adapter).readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId());
+                assertEquals(State.RETURNED,
+                        controller.parentAt(plan.location(), () -> {}).outcome().get(5, TimeUnit.SECONDS).state());
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void fuelFenceRetainsUncertainReadbackAndAllowsOnlyIdenticalSettledRetry() throws Exception {
+        try (var controller = new TestController(false)) {
+            var plan = fuelPlan();
+            when(controller.adapter.commitFuelCheckpoint(plan)).thenReturn(
+                    FuelCheckpointBatch.CommitResult.COMMITTED, FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED);
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenReturn(plan.before(), plan.after());
+            var fence = controller.fuelFence(plan.location()).orElseThrow();
+            var failure = controller.fuel(plan, fence);
+            assertThrows(ExecutionException.class, () -> failure.confirmation().get(5, TimeUnit.SECONDS));
+            assertEquals(State.FAILED, failure.execution().state());
+            assertThrows(IllegalStateException.class, fence::close);
+            assertThrows(IllegalStateException.class, () -> controller.fuel(fuelPlan(), fence));
+            // A subsequent entry on the same single-threaded executor proves
+            // the failed queue retired. No sleep or ambiguous queue-wide success.
+            assertEquals(State.RETURNED, controller.parentAt("world;128:64:0", () -> {})
+                    .outcome().get(5, TimeUnit.SECONDS).state());
+            var otherAdapter = mock(IDataSourceAdapter.class);
+            controller.replaceAdapter(otherAdapter);
+            assertThrows(IllegalStateException.class, () -> controller.fuel(plan, fence));
+            verifyNoMoreInteractions(otherAdapter);
+            controller.replaceAdapter(controller.adapter);
+            var retry = controller.fuel(plan, fence);
+            assertEquals(FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED,
+                    retry.confirmation().get(5, TimeUnit.SECONDS));
+            controller.drain(plan.location());
+            fence.close();
+            verify(controller.adapter, org.mockito.Mockito.times(2)).commitFuelCheckpoint(plan);
+            verify(controller.adapter, org.mockito.Mockito.times(2))
+                    .readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId());
+        }
+    }
+
+    @Test
+    void fuelFenceRefusesForeignStaleRelocationAndWrongEndpointTokens() throws Exception {
+        try (var controller = new TestController(false); var foreign = new TestController(false)) {
+            var plan = fuelPlan();
+            var old = controller.fuelFence(plan.location()).orElseThrow();
+            old.close();
+            var current = controller.fuelFence(plan.location()).orElseThrow();
+            var foreignFence = foreign.fuelFence(plan.location()).orElseThrow();
+            var other = controller.fuelFence("world;32:64:0").orElseThrow();
+            var relocation = controller.fence("world;64:64:0", "world;96:64:0").orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.fuel(plan, old));
+            assertThrows(IllegalStateException.class, () -> controller.fuel(plan, foreignFence));
+            assertThrows(IllegalStateException.class, () -> controller.fuel(plan, other));
+            assertThrows(IllegalStateException.class, () -> controller.fuel(plan, relocation));
+            assertThrows(IllegalStateException.class, () -> foreign.fuel(plan, current));
+            verifyNoMoreInteractions(controller.adapter, foreign.adapter);
+            foreignFence.close();
+            other.close();
+            relocation.close();
+            current.close();
+        }
+    }
+
+    @Test
+    void fuelFenceRefusesExistingScopedAndUnknownWritersWithoutWaiting() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var plan = fuelPlan();
+                var earlier = controller.parentAt(plan.location(), () -> {
+                    started.countDown();
+                    await(release);
+                });
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertTrue(controller.fuelFence(plan.location()).isEmpty());
+                var unrelated = controller.fuelFence("world;32:64:0").orElseThrow();
+                unrelated.close();
+                release.countDown();
+                assertEquals(State.RETURNED, earlier.outcome().get(5, TimeUnit.SECONDS).state());
+                controller.drain(plan.location());
+                var genericStarted = new CountDownLatch(1);
+                var genericRelease = new CountDownLatch(1);
+                try {
+                    var generic = controller.generic(() -> {
+                        genericStarted.countDown();
+                        await(genericRelease);
+                    });
+                    assertTrue(genericStarted.await(5, TimeUnit.SECONDS));
+                    assertTrue(controller.fuelFence(plan.location()).isEmpty());
+                    assertTrue(controller.fuelFence("world;32:64:0").isEmpty());
+                    genericRelease.countDown();
+                    generic.get(5, TimeUnit.SECONDS);
+                    var fence = controller.fuelFence(plan.location()).orElseThrow();
+                    fence.close();
+                } finally {
+                    genericRelease.countDown();
+                }
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    private static FuelCheckpointBatch fuelPlan() {
+        return FuelCheckpointBatch.provisionIdle("world;0:64:0", "world;0:0", "GENERATOR",
+                Map.of(), Map.of(), 0L, false, UUID.randomUUID(), UUID.randomUUID());
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(5, TimeUnit.SECONDS)) {
@@ -470,6 +623,14 @@ class ADataControllerExecutionReceiptTest {
 
         private Optional<EndpointWriteFence> fence(String source, String target) {
             return tryFenceOrdinaryWriteEndpoints(source, target);
+        }
+
+        private Optional<EndpointWriteFence> fuelFence(String location) {
+            return tryFenceFuelCheckpointWrites(location);
+        }
+
+        private FuelCheckpointWriteReceipt fuel(FuelCheckpointBatch batch, EndpointWriteFence fence) {
+            return submitFencedFuelCheckpoint(batch, fence);
         }
 
         private BlockRecordWriteReceipt staged(
