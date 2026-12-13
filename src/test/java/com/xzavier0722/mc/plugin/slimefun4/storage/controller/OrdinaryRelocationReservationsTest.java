@@ -6,8 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
+
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -118,4 +122,134 @@ class OrdinaryRelocationReservationsTest {
             assertEquals(1, winners);
         }
     }
+
+    @Test
+    void overlappingMutationPermitsRetainOwnershipUntilTheLastRelease() {
+        var reservations = new OrdinaryRelocationReservations<Object>();
+        var first = reservations.tryEnterMutation(Set.of("source", "target")).orElseThrow();
+        var second = reservations.tryEnterMutation(Set.of("source")).orElseThrow();
+        assertTrue(reservations.tryEnterMutation(Set.of("unrelated")).isPresent());
+        assertTrue(reservations.tryReserve("source", "elsewhere", new Object()).isEmpty());
+        assertTrue(reservations.tryReserve("elsewhere", "target", new Object()).isEmpty());
+        assertTrue(reservations.tryEnterBulkMutation().isEmpty());
+        first.close();
+        assertTrue(reservations.tryReserve("source", "elsewhere", new Object()).isEmpty());
+        second.close();
+        second.close();
+        assertTrue(reservations.tryReserve("source", "target", new Object()).isPresent());
+    }
+
+    @Test
+    void exclusiveBulkPermitRefusesUnknownScopeMutationUntilClosed() {
+        var reservations = new OrdinaryRelocationReservations<Object>();
+        var reserved = reservations.tryReserve("one", "two", new Object()).orElseThrow();
+        assertTrue(reservations.tryEnterBulkMutation().isEmpty());
+        assertTrue(reservations.release(reserved));
+        var bulk = reservations.tryEnterBulkMutation().orElseThrow();
+        assertTrue(reservations.tryEnterBulkMutation().isEmpty());
+        assertTrue(reservations.tryEnterMutation(Set.of("disjoint")).isEmpty());
+        assertTrue(reservations.tryReserve("elsewhere", "another", new Object()).isEmpty());
+        bulk.close();
+        bulk.close();
+        var permitted = reservations.tryEnterMutation(Set.of("disjoint")).orElseThrow();
+        assertTrue(reservations.tryEnterBulkMutation().isEmpty());
+        permitted.close();
+        assertTrue(reservations.tryEnterBulkMutation().isPresent());
+    }
+
+    @Test
+    void restartRecoveryHoldsCannotBeReleasedByUnrelatedLivePermits() {
+        var first = intent(UUID.randomUUID(), "source", "target");
+        var second = intent(UUID.randomUUID(), "other", "destination");
+        var recovering = OrdinaryRelocationReservations.<Object>recovering(List.of(first, second));
+        assertEquals(Set.of("source", "target", "other", "destination"), recovering.reservedLocations());
+        assertTrue(recovering.isRecoveryHeld("source"));
+        assertTrue(recovering.isRecoveryHeld("target"));
+        assertTrue(recovering.tryReserve("source", "new", new Object()).isEmpty());
+        assertTrue(recovering.tryEnterMutation(Set.of("new", "target")).isEmpty());
+        assertTrue(recovering.tryEnterBulkMutation().isEmpty());
+        var unrelated = recovering.tryReserve("spare", "free", new Object()).orElseThrow();
+        assertTrue(recovering.release(unrelated));
+        assertEquals(Set.of("source", "target", "other", "destination"), recovering.reservedLocations());
+        assertTrue(recovering.isRecoveryHeld("source"));
+        assertTrue(recovering.isRecoveryHeld("destination"));
+    }
+
+    @Test
+    void recoveryRejectsDuplicatedIdsAndOverlappingEndpointsAllOrNone() {
+        var id = UUID.randomUUID();
+        var first = intent(id, "source", "target");
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> OrdinaryRelocationReservations.recovering(List.of(first, intent(id, "a", "b"))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> OrdinaryRelocationReservations.recovering(
+                        List.of(first, intent(UUID.randomUUID(), "other", "source"))));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> OrdinaryRelocationReservations.recovering(
+                        List.of(first, intent(UUID.randomUUID(), "target", "other"))));
+        assertThrows(
+                NullPointerException.class,
+                () -> OrdinaryRelocationReservations.recovering(null));
+        var independent = OrdinaryRelocationReservations.<Object>recovering(List.of(first));
+        assertEquals(Set.of("source", "target"), independent.reservedLocations());
+        assertTrue(independent.isRecoveryHeld("source"));
+    }
+
+    @Test
+    void competingMutationAndRelocationAdmissionsNeverBothWin() throws Exception {
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            for (int round = 0; round < 80; round++) {
+                var reservations = new OrdinaryRelocationReservations<Object>();
+                var start = new CountDownLatch(1);
+                var attempted = new CountDownLatch(2);
+                var release = new CountDownLatch(1);
+                Future<Boolean> mutation = executor.submit(() -> {
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Mutation admission timed out");
+                    }
+                    var permit = reservations.tryEnterMutation(Set.of("shared")).orElse(null);
+                    attempted.countDown();
+                    if (permit == null) return false;
+                    try {
+                        if (!release.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Mutation release timed out");
+                        }
+                        return true;
+                    } finally {
+                        permit.close();
+                    }
+                });
+                Future<Boolean> relocation = executor.submit(() -> {
+                    if (!start.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Relocation admission timed out");
+                    }
+                    var held = reservations.tryReserve("shared", "destination", new Object()).orElse(null);
+                    attempted.countDown();
+                    if (held == null) return false;
+                    try {
+                        if (!release.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("Relocation release timed out");
+                        }
+                        return true;
+                    } finally {
+                        reservations.release(held);
+                    }
+                });
+                start.countDown();
+                assertTrue(attempted.await(5, TimeUnit.SECONDS));
+                release.countDown();
+                assertTrue(mutation.get(5, TimeUnit.SECONDS) ^ relocation.get(5, TimeUnit.SECONDS));
+                assertTrue(reservations.reservedLocations().isEmpty());
+            }
+        }
+    }
+
+    private static OrdinaryRelocationIntent intent(UUID id, String source, String target) {
+        return new OrdinaryRelocationIntent(
+                id, source, target, "source-chunk", "target-chunk", "MACHINE", "0".repeat(64));
+    }
+
 }

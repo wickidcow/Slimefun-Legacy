@@ -1,19 +1,117 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * In-memory, exact-generation reservation index for ordinary block relocations.
  * Both endpoint entries are published together; a read never takes the update monitor.
- * This index alone does not fence controller mutations or prove durable database custody.
+ * Mutation permits and reservations share one admission monitor. Callers must hold
+ * their permits through the actual mutation (including deferred writer custody).
+ * No world, database or callback work is executed under this monitor.
  */
 final class OrdinaryRelocationReservations<T> {
 
-    private volatile Map<String, Reservation<T>> endpoints = Map.of();
+    // Entries are either an exact live Reservation or an unresolved durable intent.
+    private volatile Map<String, Object> endpoints = Map.of();
+    private final Map<String, Integer> activeMutations = new HashMap<>();
+    private MutationPermit bulkMutation;
+
+    /**
+     * Construct the startup index from a complete successful journal scan, before admitting
+     * any loader, ticker, cache publication or mutation. A failed scan must abort startup;
+     * it must never fall back to an empty index. Recovery holds cannot be released by a live token.
+     */
+    static <T> OrdinaryRelocationReservations<T> recovering(List<OrdinaryRelocationIntent> intents) {
+        var index = new OrdinaryRelocationReservations<T>();
+        var next = new HashMap<String, Object>();
+        var ids = new HashSet<UUID>();
+        for (var intent : List.copyOf(intents)) {
+            if (!ids.add(intent.id())
+                    || next.putIfAbsent(intent.source(), intent) != null
+                    || next.putIfAbsent(intent.target(), intent) != null) {
+                throw new IllegalArgumentException("Overlapping or duplicated persisted relocation intent");
+            }
+        }
+        index.endpoints = Map.copyOf(next);
+        return index;
+    }
+
+    /**
+     * Atomically admit a known set of ordinary mutation locations, or refuse without waiting.
+     * Multiple ordinary mutations can coexist; this does not replace existing owner locks.
+     * A caller must not mutate any endpoint outside the admitted set or release prematurely.
+     */
+    synchronized Optional<MutationPermit> tryEnterMutation(Set<String> locations) {
+        var keys = Set.copyOf(locations);
+        if (keys.isEmpty() || keys.stream().anyMatch(String::isBlank)) {
+            throw new IllegalArgumentException("Mutation requires nonempty exact endpoints");
+        }
+        if (bulkMutation != null || keys.stream().anyMatch(endpoints::containsKey)) {
+            return Optional.empty();
+        }
+        // Refuse rather than partially increment if the counter is exhausted.
+        if (keys.stream().anyMatch(key -> activeMutations.getOrDefault(key, 0) == Integer.MAX_VALUE)) {
+            throw new IllegalStateException("Mutation admission count exhausted");
+        }
+        var permit = new MutationPermit(keys, false);
+        keys.forEach(key -> activeMutations.merge(key, 1, Integer::sum));
+        return Optional.of(permit);
+    }
+
+    /**
+     * Conservative admission for a mutation whose complete endpoint set is not available.
+     * No relocation, recovery hold or other mutation may overlap this bulk permit.
+     */
+    synchronized Optional<MutationPermit> tryEnterBulkMutation() {
+        if (bulkMutation != null || !endpoints.isEmpty() || !activeMutations.isEmpty()) {
+            return Optional.empty();
+        }
+        bulkMutation = new MutationPermit(Set.of(), true);
+        return Optional.of(bulkMutation);
+    }
+
+    final class MutationPermit implements AutoCloseable {
+        private final Set<String> locations;
+        private final boolean bulk;
+        private boolean closed;
+
+        private MutationPermit(Set<String> locations, boolean bulk) {
+            this.locations = locations;
+            this.bulk = bulk;
+        }
+
+        @Override
+        public void close() {
+            synchronized (OrdinaryRelocationReservations.this) {
+                if (closed) {
+                    return;
+                }
+                if (bulk) {
+                    if (bulkMutation != this) {
+                        throw new IllegalStateException("Bulk mutation permit ownership changed");
+                    }
+                    bulkMutation = null;
+                } else {
+                    locations.forEach(key -> activeMutations.compute(key, (ignored, count) -> {
+                        if (count == null || count <= 0) {
+                            throw new IllegalStateException("Mutation permit ownership changed");
+                        }
+                        return count == 1 ? null : count - 1;
+                    }));
+                }
+                closed = true;
+            }
+        }
+    }
+
 
     /**
      * Attempts to reserve both locations without waiting for an existing move to finish.
@@ -28,7 +126,11 @@ final class OrdinaryRelocationReservations<T> {
             throw new IllegalArgumentException("Relocation requires distinct nonempty endpoints");
         }
         var current = endpoints;
-        if (current.containsKey(source) || current.containsKey(target)) {
+        if (bulkMutation != null
+                || activeMutations.containsKey(source)
+                || activeMutations.containsKey(target)
+                || current.containsKey(source)
+                || current.containsKey(target)) {
             return Optional.empty();
         }
         var reservation = new Reservation<>(source, target, sourceOwner);
@@ -43,7 +145,11 @@ final class OrdinaryRelocationReservations<T> {
         return endpoints.containsKey(location);
     }
 
-    /** One immutable snapshot for bulk admission and eviction checks. */
+    boolean isRecoveryHeld(String location) {
+        return endpoints.get(location) instanceof OrdinaryRelocationIntent;
+    }
+
+    /** One immutable diagnostic snapshot; use a permit, not this check, for mutation admission. */
     Set<String> reservedLocations() {
         return endpoints.keySet();
     }
