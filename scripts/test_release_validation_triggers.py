@@ -152,11 +152,12 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertEqual(1, source.count("python3 scripts/verify_core_platform_phase1d.py"))
                 self.assertEqual(1, source.count("python3 -m unittest scripts.test_release_candidate_metadata -v"))
                 self.assertEqual(1, source.count("if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then"))
-                self.assertLess(source.index("Fail fast on stale release metadata before expensive builds"),
-                                source.index("python3 scripts/run_gradle_with_repository_retry.py"))
+                start = source.index("Fail fast on stale release metadata before expensive builds")
+                core_job = "  core:" if path == BUNDLE else "  build-core:"
+                self.assertLess(start, source.index(core_job))
+                self.assertIn("scripts/run_gradle_with_repository_retry.py", source[start:])
         source = full_stack.read_text(encoding="utf-8")
-        fetch = source.split("  fetch-bundle:\\n".replace("\\n", "\n"), 1)[1].split(
-            "  runtime:\\n".replace("\\n", "\n"), 1)[0]
+        fetch = source.split("  fetch-bundle:", 1)[1].split("  runtime:", 1)[0]
         self.assertIn("needs: [resolve-paper-26-3, build-core]", fetch)
         self.assertLess(source.index("Fail fast on stale release metadata before expensive builds"),
                         source.index("  fetch-bundle:"))
