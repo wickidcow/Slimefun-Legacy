@@ -1,4 +1,4 @@
-name: V84 Detached Writer Fence Qualification
+name: V84 Frozen Writer Fence Formatter Qualification
 
 on:
   push:
@@ -13,10 +13,13 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
+# Formatter-only retry after 34/34 source-pinned Java25 JUnit cases passed.
+# The alternate host is Maven Central's official repo1 endpoint; only the
+# pinned formatter group is routed there. No production/release/artifact writes.
 jobs:
-  focused-writer-fence:
+  format:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,7 +30,7 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Verify exact detached source and changed-file identities
+      - name: Verify frozen tested source and write only scoped formatter evidence
         shell: bash
         run: |
           set -euo pipefail
@@ -38,85 +41,50 @@ jobs:
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
-          java -version 2>&1 | tee qualification/java.txt
-      - name: Run only central writer, journal and reservation JUnit suites
-        shell: bash
-        run: |
-          set -euo pipefail
-          chmod +x gradlew
-          python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
-            --tests '*ADataControllerExecutionReceiptTest' \
-            --tests '*ADataControllerFinalWriteBarrierTest' \
-            --tests '*OrdinaryRelocationReservationsTest' \
-            --tests '*OrdinaryRelocationJournalTest' \
-            --console=plain --no-daemon --no-configuration-cache
-      - name: Require all named cases and no silent test skips
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          required = {
-              'ADataControllerExecutionReceiptTest': 12,
-              'ADataControllerFinalWriteBarrierTest': 6,
-              'OrdinaryRelocationReservationsTest': 10,
-              'OrdinaryRelocationJournalTest': 6,
+          cat > "$RUNNER_TEMP/formatter-repository.init.gradle" <<'GROOVY'
+          gradle.beforeProject { project ->
+              if (project == gradle.rootProject) {
+                  project.repositories.exclusiveContent {
+                      forRepository(project.repositories.maven {
+                          name = 'OfficialMavenCentralRepo1ForPalantir'
+                          url = uri('https://repo1.maven.org/maven2/')
+                      })
+                      filter {
+                          includeGroup('com.palantir.javaformat')
+                      }
+                  }
+              }
           }
-          actual = {}
-          for name, expected in required.items():
-              full = 'com.xzavier0722.mc.plugin.slimefun4.storage.controller.' + name
-              found = []
-              for path in Path('build/test-results/test').glob('TEST-*.xml'):
-                  report = ET.parse(path).getroot()
-                  if report.get('name') == full:
-                      found.append((path, report))
-              if len(found) != 1:
-                  raise SystemExit(f'Expected one JUnit report for {full}; got {len(found)}')
-              path, root = found[0]
-              counters = {key: int(root.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
-              if counters != {'tests': expected, 'failures': 0, 'errors': 0, 'skipped': 0}:
-                  raise SystemExit(f'Required suite did not pass every case: {full}: {counters}')
-              actual[name] = {'xml': str(path), **counters}
-          Path('qualification/suites.json').write_text(json.dumps(actual, indent=2, sort_keys=True) + '\n')
-          print(json.dumps(actual, indent=2, sort_keys=True))
-          PY
-      - name: Record precise formatting postimages without altering candidate
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p qualification
+          GROOVY
           chmod +x gradlew
-          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew spotlessApply --console=plain --no-daemon --no-configuration-cache
-          git diff --binary --full-index -- 'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java' 'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java' > qualification/candidate-format.patch
+          ./gradlew -I "$RUNNER_TEMP/formatter-repository.init.gradle" spotlessApply \
+            --console=plain --no-daemon --no-configuration-cache 2>&1 | tee qualification/spotless.log
           python3 - <<'PY'
-          import subprocess
           from pathlib import Path
-          target = {
+          import subprocess
+          paths = {
               'src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java',
               'src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataControllerExecutionReceiptTest.java',
           }
           changed = set(filter(None, subprocess.check_output(
               ['git', 'diff', '--name-only', '-z', '--', 'src/main/java', 'src/test/java']
           ).decode().split('\0')))
-          Path('qualification/candidate-format-files.txt').write_text('\n'.join(sorted(changed & target)) + '\n')
-          Path('qualification/unrelated-format-files.txt').write_text('\n'.join(sorted(changed - target)) + '\n')
-          with Path('qualification/changed-postimage-hashes.txt').open('w') as output:
-              for file in sorted(target):
-                  digest = subprocess.check_output(['git', 'hash-object', file], text=True).strip()
-                  print(f'{digest} {file}', file=output)
-          print('Candidate formatting drift:', sorted(changed & target))
-          print('Unrelated formatter debt:', len(changed - target))
+          Path('qualification/candidate-format-files.txt').write_text('\n'.join(sorted(changed & paths)) + '\n')
+          Path('qualification/unrelated-format-files.txt').write_text('\n'.join(sorted(changed - paths)) + '\n')
+          with Path('qualification/candidate-format.patch').open('wb') as out:
+              subprocess.run(['git','diff','--binary','--full-index','--',*sorted(paths)], stdout=out, check=True)
+          with Path('qualification/changed-postimage-hashes.txt').open('w') as out:
+              for path in sorted(paths):
+                  digest = subprocess.check_output(['git', 'hash-object', path], text=True).strip()
+                  print(digest, path, file=out)
+          print('Candidate formatting drift:', sorted(changed & paths))
+          print('Unrelated inherited formatting debt:', len(changed - paths))
           PY
-      - name: Retain exact focused JUnit and source receipts
+      - name: Retain exact formatting output on success or failure
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-detached-writer-fence-evidence
+          name: v84-writer-fence-format-only
           retention-days: 14
-          path: |
-            qualification/
-            build/test-results/test/TEST-*.xml
+          path: qualification/
           if-no-files-found: warn
