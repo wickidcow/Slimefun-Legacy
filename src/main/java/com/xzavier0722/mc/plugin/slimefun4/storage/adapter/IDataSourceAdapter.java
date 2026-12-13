@@ -3,6 +3,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.adapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import java.util.List;
@@ -43,6 +44,18 @@ public interface IDataSourceAdapter<T> {
      */
     default void migrateBlockToUniversal(BlockStorageMigration migration) {
         throw new UnsupportedOperationException("This storage adapter does not support atomic universal migration");
+    }
+
+    /**
+     * Commit exactly one already validated and fenced native fuel checkpoint plan.
+     * The controller must exclude competing writers and machine/transfer activity,
+     * and must acknowledge the exact current owner separately on its owning thread.
+     * A thrown exception may mean commit succeeded; retain the same plan for
+     * reconciliation. Never fall back to independent metadata/inventory writes.
+     * Existing third-party adapters remain binary-compatible and opt out by default.
+     */
+    default FuelCheckpointBatch.CommitResult commitFuelCheckpoint(FuelCheckpointBatch batch) {
+        throw new UnsupportedOperationException("This storage adapter does not support atomic fuel checkpoints");
     }
 
     void patch();

@@ -12,6 +12,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.patch.DatabasePatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.patch.DatabasePatchV1;
@@ -80,6 +81,12 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig> implements ID
         } finally {
             Slimefun.getSQLProfiler().finishEntry(entry);
         }
+    }
+
+    @Override
+    public FuelCheckpointBatch.CommitResult commitFuelCheckpoint(FuelCheckpointBatch batch) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return SqlFuelCheckpointStore.commit(ds, prefix, batch);
     }
 
     protected void executeSql(String sql) {

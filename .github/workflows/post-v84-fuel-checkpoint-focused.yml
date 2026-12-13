@@ -12,7 +12,7 @@ jobs:
   focused-fuel-checkpoints:
     if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/feat/post-v84-fuel-checkpoint-lifecycle'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     services:
       mysql:
         image: mysql:8.4
@@ -79,13 +79,43 @@ jobs:
               "POSTGRES fuel generation provisioning",
           }
           assert expected <= names, names
+          pool = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointPoolTest.xml"))).getroot()
+          assert int(pool.get("tests")) == 5, pool.attrib
+          assert all(int(pool.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), pool.attrib
+          assert {"MYSQL pooled fuel checkpoint", "POSTGRES pooled fuel checkpoint"} <= {
+              t.get("name") for t in pool.findall("testcase")
+          }
+          print("FOCUSED_FUEL_POOL_PASS", pool.attrib)
           print("FOCUSED_FUEL_TRANSACTIONS_PASS", suite.attrib)
           for name in sorted(names):
               print(name)
+          PYTHON
+      - name: Use the actual Legacy build toolchain for adapter integration
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Compile the actual adapter API and run only its integration tests
+        run: |
+          chmod +x gradlew
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --no-daemon --no-build-cache
+      - name: Require actual adapter and unsupported-adapter test evidence
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          root = pathlib.Path("build/test-results/test")
+          suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointAdapterTest.xml"))).getroot()
+          assert int(suite.get("tests")) == 2, suite.attrib
+          assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
+          print("FUEL_ADAPTER_API_PASS", suite.attrib)
           PYTHON
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: focused-fuel-checkpoint-test-reports
-          path: scripts/fuel-checkpoint-tests/build/test-results/test/
+          path: |
+            scripts/fuel-checkpoint-tests/build/test-results/test/
+            build/test-results/test/TEST-*SqlFuelCheckpointAdapterTest.xml
           if-no-files-found: warn

@@ -23,6 +23,12 @@ public final class FuelCheckpointBatch {
     public static final String CHARGE = "energy-charge";
     public static final Set<String> KEYS = Set.of(GENERATION, REVISION, OPERATION, CHECKPOINT, CHARGE);
 
+    /** Durable acknowledgement of the exact immutable plan, not permission to resume a live machine. */
+    public enum CommitResult {
+        COMMITTED,
+        ALREADY_COMMITTED
+    }
+
     private final String location;
     private final String chunk;
     private final String slimefunId;
