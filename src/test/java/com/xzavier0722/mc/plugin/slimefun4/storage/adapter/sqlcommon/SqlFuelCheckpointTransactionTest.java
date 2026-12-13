@@ -6,11 +6,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -222,6 +224,152 @@ class SqlFuelCheckpointTransactionTest {
                         }
                     }
                 }));
+    }
+
+    @Test
+    void provisionIdlePreservesExactRawAndEncodedChargeAndOpaqueInventory() throws Exception {
+        for (int variant = 0; variant < 3; variant++) {
+            try (var db = open(directory.resolve("provision-" + variant + ".db"))) {
+                SqlMigrationFixtures.create(db, PREFIX);
+                boolean encoded = variant == 2;
+                long charge = variant == 0 ? 0L : 3_000_000_001L;
+                Map<String, String> metadata = variant == 0 ? Map.of()
+                        : Map.of(CHARGE, stored("000" + charge, encoded));
+                for (var entry : metadata.entrySet()) {
+                    SqlMigrationFixtures.execute(db, "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
+                            LOC, entry.getKey(), entry.getValue());
+                }
+                var original = SqlMigrationFixtures.dump(db, PREFIX);
+                var originalInventory = inventory(db);
+                UUID generation = UUID.randomUUID();
+                UUID revision = UUID.randomUUID();
+                var plan = FuelCheckpointBatch.provisionIdle(
+                        LOC, CHUNK, ID, metadata, originalInventory, charge, encoded, generation, revision);
+                assertThrows(IllegalArgumentException.class,
+                        () -> new FuelCheckpointBatch(LOC, CHUNK, ID, plan.before(), plan.after()));
+                assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
+                        SqlFuelCheckpointTransaction.execute(db, PREFIX, plan));
+                assertTrue(plan.before().matches(metadata, inventory(db)), "Preserve all old inventory bytes");
+                assertEquals(stored(generation.toString(), encoded), value(db, GENERATION));
+                assertEquals(stored(revision.toString(), encoded), value(db, REVISION));
+                assertEquals(metadata.getOrDefault(CHARGE, stored("0", encoded)), value(db, CHARGE));
+                assertNull(value(db, OPERATION));
+                assertNull(value(db, CHECKPOINT));
+                var committed = SqlMigrationFixtures.dump(db, PREFIX);
+                assertTrue(committed.entrySet().containsAll(original.entrySet()),
+                        "Provisioning must not rewrite existing rows");
+                assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                        SqlFuelCheckpointTransaction.execute(db, PREFIX, plan));
+                assertEquals(committed, SqlMigrationFixtures.dump(db, PREFIX));
+                var competing = FuelCheckpointBatch.provisionIdle(
+                        LOC, CHUNK, ID, metadata, originalInventory, charge, encoded,
+                        UUID.randomUUID(), UUID.randomUUID());
+                assertThrows(SQLException.class,
+                        () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, competing));
+                assertEquals(committed, SqlMigrationFixtures.dump(db, PREFIX));
+            }
+        }
+    }
+
+    @Test
+    void provisionIdleRejectsPartialMetadataInvalidChargeAndChargeDisagreement() {
+        for (Map<String, String> metadata : java.util.List.of(
+                Map.of(GENERATION, "partial"),
+                Map.of(REVISION, "partial"),
+                Map.of(OPERATION, "old-operation"),
+                Map.of(CHECKPOINT, "old-checkpoint"),
+                Map.of(CHARGE, "not-a-number"),
+                Map.of(CHARGE, "-1"),
+                Map.of(CHARGE, "9223372036854775808"),
+                Map.of(CHARGE, "1"))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> FuelCheckpointBatch.provisionIdle(
+                            LOC, CHUNK, ID, metadata, Map.of(), 0L, false, UUID.randomUUID(), UUID.randomUUID()));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelCheckpointBatch.provisionIdle(
+                        LOC, CHUNK, ID, Map.of(), Map.of(), 1L, false, UUID.randomUUID(), UUID.randomUUID()));
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelCheckpointBatch.provisionIdle(
+                        LOC, CHUNK, ID, Map.of(CHARGE, "not-base64!"), Map.of(), 0L, true,
+                        UUID.randomUUID(), UUID.randomUUID()));
+    }
+
+    @Test
+    void provisionIdleRollsBackAndRefusesStaleInventory() throws Exception {
+        try (var db = open(directory.resolve("provision-rollback.db"))) {
+            SqlMigrationFixtures.create(db, PREFIX);
+            var plan = FuelCheckpointBatch.provisionIdle(
+                    LOC, CHUNK, ID, Map.of(), inventory(db), 0L, false, UUID.randomUUID(), UUID.randomUUID());
+            var original = SqlMigrationFixtures.dump(db, PREFIX);
+            try (var statement = db.createStatement()) {
+                statement.execute("CREATE TRIGGER refuse_revision BEFORE INSERT ON " + PREFIX
+                        + "block_data WHEN NEW.data_key='native-fuel-revision'"
+                        + " BEGIN SELECT RAISE(ABORT, 'injected provisioning failure'); END");
+            }
+            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, plan));
+            assertEquals(original, SqlMigrationFixtures.dump(db, PREFIX));
+            assertTrue(db.getAutoCommit());
+            try (var statement = db.createStatement()) {
+                statement.execute("DROP TRIGGER refuse_revision");
+            }
+            SqlMigrationFixtures.execute(db, "UPDATE " + PREFIX
+                    + "block_inventory SET i_item=? WHERE loc=? AND i_slot=?", "new live bytes", LOC, "17");
+            var changed = SqlMigrationFixtures.dump(db, PREFIX);
+            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, plan));
+            assertEquals(changed, SqlMigrationFixtures.dump(db, PREFIX));
+            var exact = FuelCheckpointBatch.provisionIdle(
+                    LOC, CHUNK, ID, Map.of(), inventory(db), 0L, false, UUID.randomUUID(), UUID.randomUUID());
+            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(
+                    loseCommitAcknowledgement(db), PREFIX, exact));
+            var committed = SqlMigrationFixtures.dump(db, PREFIX);
+            assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                    SqlFuelCheckpointTransaction.execute(db, PREFIX, exact));
+            assertEquals(committed, SqlMigrationFixtures.dump(db, PREFIX));
+        }
+    }
+
+    @TestFactory
+    Stream<DynamicTest> externalDatabasesProvisionIdleAtomically() {
+        return Stream.of("MYSQL", "POSTGRES")
+                .filter(name -> System.getenv("LEGACY_MIGRATION_" + name + "_URL") != null)
+                .map(name -> DynamicTest.dynamicTest(name + " fuel generation provisioning", () -> {
+                    String env = "LEGACY_MIGRATION_" + name;
+                    String prefix = "fuel_provision_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8) + "_";
+                    try (var db = DriverManager.getConnection(
+                            System.getenv(env + "_URL"), System.getenv(env + "_USER"), System.getenv(env + "_PASSWORD"))) {
+                        db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+                        try {
+                            SqlMigrationFixtures.create(db, prefix);
+                            var inventory = SqlMigrationFixtures.inventory(db, prefix, "block_inventory", LOC);
+                            var plan = FuelCheckpointBatch.provisionIdle(LOC, CHUNK, ID, Map.of(), inventory, 0L, true,
+                                    UUID.randomUUID(), UUID.randomUUID());
+                            var original = SqlMigrationFixtures.dump(db, prefix);
+                            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(
+                                    loseCommitAcknowledgement(db), prefix, plan));
+                            var committed = SqlMigrationFixtures.dump(db, prefix);
+                            assertTrue(committed.entrySet().containsAll(original.entrySet()));
+                            assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                                    SqlFuelCheckpointTransaction.execute(db, prefix, plan));
+                            assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
+                            var other = FuelCheckpointBatch.provisionIdle(LOC, CHUNK, ID, Map.of(), inventory, 0L, true,
+                                    UUID.randomUUID(), UUID.randomUUID());
+                            assertThrows(SQLException.class,
+                                    () -> SqlFuelCheckpointTransaction.execute(db, prefix, other));
+                            assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
+                        } finally {
+                            try (var statement = db.createStatement()) {
+                                for (String table : SqlMigrationFixtures.TABLES.reversed()) {
+                                    statement.execute("DROP TABLE IF EXISTS " + prefix + table);
+                                }
+                            }
+                        }
+                    }
+                }));
+    }
+
+    private static String stored(String value, boolean encoded) {
+        return encoded ? Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)) : value;
     }
 
     private static Connection failAfterProductInsert(Connection db, String prefix) {

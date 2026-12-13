@@ -1,13 +1,17 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.common;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 
 /**
- * Immutable compare-and-commit plan for a previously provisioned normal block.
+ * Immutable compare-and-commit plan for a quiesced normal block.
  * Values are exact SQL representations, not decoded Bukkit objects. The caller
  * must quiesce all other writers and validate the checkpoint before staging.
  */
@@ -26,12 +30,84 @@ public final class FuelCheckpointBatch {
     private final State after;
 
     public FuelCheckpointBatch(String location, String chunk, String slimefunId, State before, State after) {
+        this(location, chunk, slimefunId, before, after, false);
+    }
+
+    /**
+     * Provision a previously untracked, confirmed-idle normal block. The caller must own
+     * its exact live generation, exclude all old writers, and hold that fence until commit
+     * and owner-side acknowledgement. Missing operation metadata alone is NOT proof of idle.
+     *
+     * <p>Only generation, revision, and an absent explicit zero charge may be added.
+     * The exact raw existing charge and every inventory row remain unchanged. Partial
+     * tracking metadata, inconsistent charge, or an already provisioned block is rejected.
+     * The same immutable batch must be retained across an uncertain commit.
+     */
+    public static FuelCheckpointBatch provisionIdle(
+            String location,
+            String chunk,
+            String slimefunId,
+            Map<String, String> observedReservedData,
+            Map<Integer, byte[]> persistedInventory,
+            long quiescedCharge,
+            boolean base64Values,
+            UUID generation,
+            UUID revision) {
+        Objects.requireNonNull(generation, "generation");
+        Objects.requireNonNull(revision, "revision");
+        if (generation.equals(revision) || quiescedCharge < 0L) {
+            throw new IllegalArgumentException("Invalid generation, revision or charge");
+        }
+        var before = new State(observedReservedData, persistedInventory, false);
+        String rawCharge = before.data.get(CHARGE);
+        if (rawCharge == null) {
+            if (quiescedCharge != 0L) {
+                throw new IllegalArgumentException("Absent stored charge differs from the quiesced charge");
+            }
+            rawCharge = encode("0", base64Values);
+        } else if (decodeCharge(rawCharge, base64Values) != quiescedCharge) {
+            throw new IllegalArgumentException("Stored charge differs from the quiesced charge");
+        }
+        var afterData = new HashMap<>(before.data);
+        afterData.put(CHARGE, rawCharge);
+        afterData.put(GENERATION, encode(generation.toString(), base64Values));
+        afterData.put(REVISION, encode(revision.toString(), base64Values));
+        var after = new State(afterData, before.inventory);
+        return new FuelCheckpointBatch(location, chunk, slimefunId, before, after, true);
+    }
+
+    private static long decodeCharge(String rawCharge, boolean base64Values) {
+        String decoded = base64Values
+                ? new String(Base64.getDecoder().decode(rawCharge), StandardCharsets.UTF_8)
+                : rawCharge;
+        if (!decoded.matches("[0-9]+")) {
+            throw new IllegalArgumentException("Invalid stored idle fuel charge");
+        }
+        return Long.parseLong(decoded);
+    }
+
+    private static String encode(String value, boolean base64Values) {
+        return base64Values
+                ? Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8))
+                : value;
+    }
+
+    private FuelCheckpointBatch(
+            String location, String chunk, String slimefunId, State before, State after, boolean provisioning) {
         this.location = nonBlank(location);
         this.chunk = nonBlank(chunk);
         this.slimefunId = nonBlank(slimefunId);
         this.before = Objects.requireNonNull(before);
         this.after = Objects.requireNonNull(after);
-        if (!before.data.get(GENERATION).equals(after.data.get(GENERATION))
+        if (provisioning) {
+            if (before.provisioned || !after.provisioned || after.data.containsKey(OPERATION)
+                    || !after.matches(after.data, before.inventory)
+                    || (before.data.containsKey(CHARGE)
+                            && !before.data.get(CHARGE).equals(after.data.get(CHARGE)))) {
+                throw new IllegalArgumentException("Provisioning cannot alter existing charge or inventory");
+            }
+        } else if (!before.provisioned || !after.provisioned
+                || !before.data.get(GENERATION).equals(after.data.get(GENERATION))
                 || before.data.get(REVISION).equals(after.data.get(REVISION))) {
             throw new IllegalArgumentException("Fuel checkpoint requires the same generation and a new revision");
         }
@@ -81,13 +157,23 @@ public final class FuelCheckpointBatch {
     public static final class State {
         private final Map<String, String> data;
         private final Map<Integer, byte[]> inventory;
+        private final boolean provisioned;
 
         public State(Map<String, String> data, Map<Integer, byte[]> inventory) {
+            this(data, inventory, true);
+        }
+
+        private State(Map<String, String> data, Map<Integer, byte[]> inventory, boolean provisioned) {
             this.data = Map.copyOf(data);
-            if (!KEYS.containsAll(this.data.keySet())
-                    || !this.data.keySet().containsAll(Set.of(GENERATION, REVISION, CHARGE))
-                    || this.data.containsKey(OPERATION) != this.data.containsKey(CHECKPOINT)) {
-                throw new IllegalArgumentException("Incomplete or unexpected fuel checkpoint state");
+            this.provisioned = provisioned;
+            if (provisioned) {
+                if (!KEYS.containsAll(this.data.keySet())
+                        || !this.data.keySet().containsAll(Set.of(GENERATION, REVISION, CHARGE))
+                        || this.data.containsKey(OPERATION) != this.data.containsKey(CHECKPOINT)) {
+                    throw new IllegalArgumentException("Incomplete or unexpected fuel checkpoint state");
+                }
+            } else if (!Set.of(CHARGE).containsAll(this.data.keySet())) {
+                throw new IllegalArgumentException("Cannot provision partially or already tracked fuel state");
             }
             this.data.values().forEach(FuelCheckpointBatch::nonBlank);
             this.inventory = copyInventory(inventory);

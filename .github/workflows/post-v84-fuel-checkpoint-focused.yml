@@ -1,0 +1,91 @@
+name: Post-v84 focused fuel checkpoint transactions
+
+on:
+  push:
+    branches: ['feat/post-v84-fuel-checkpoint-lifecycle']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-fuel-checkpoints:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/feat/post-v84-fuel-checkpoint-lifecycle'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: migration_fixture
+          MYSQL_USER: migration_test
+          MYSQL_PASSWORD: local_test_only
+          MYSQL_ROOT_PASSWORD: local_root_test_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: migration_fixture
+          POSTGRES_USER: migration_test
+          POSTGRES_PASSWORD: local_test_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U migration_test -d migration_fixture"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.2'
+      - name: Compile exact production SQL primitives and run focused tests only
+        env:
+          LEGACY_MIGRATION_MYSQL_URL: jdbc:mysql://127.0.0.1:3306/migration_fixture?useSSL=false&allowPublicKeyRetrieval=true
+          LEGACY_MIGRATION_MYSQL_USER: migration_test
+          LEGACY_MIGRATION_MYSQL_PASSWORD: local_test_only
+          LEGACY_MIGRATION_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/migration_fixture
+          LEGACY_MIGRATION_POSTGRES_USER: migration_test
+          LEGACY_MIGRATION_POSTGRES_PASSWORD: local_test_only
+        run: |
+          gradle -p scripts/fuel-checkpoint-tests test --no-daemon --no-build-cache --rerun-tasks
+      - name: Verify every focused test actually executed
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib
+          import xml.etree.ElementTree as ET
+          root = pathlib.Path("scripts/fuel-checkpoint-tests/build/test-results/test")
+          suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointTransactionTest.xml"))).getroot()
+          assert int(suite.get("tests")) == 12, suite.attrib
+          assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
+          names = {t.get("name") for t in suite.findall("testcase")}
+          expected = {
+              "MYSQL fuel checkpoint rollback and exact replay",
+              "POSTGRES fuel checkpoint rollback and exact replay",
+              "MYSQL fuel generation provisioning",
+              "POSTGRES fuel generation provisioning",
+          }
+          assert expected <= names, names
+          print("FOCUSED_FUEL_TRANSACTIONS_PASS", suite.attrib)
+          for name in sorted(names):
+              print(name)
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: focused-fuel-checkpoint-test-reports
+          path: scripts/fuel-checkpoint-tests/build/test-results/test/
+          if-no-files-found: warn
