@@ -207,6 +207,97 @@ class FuelCheckpointHandoffTest {
         verify(owner, never()).setData(anyString(), anyString());
     }
 
+    @Test
+    void durablyCheckpointedPartialAndFinishedOperationsSuspendWithoutInventoryOrChargeMutation() {
+        for (int elapsed : new int[] {13, 40}) {
+            UUID operation = UUID.fromString(liveMetadata.get(OPERATION));
+            var observed = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
+            observed.addProgress(elapsed);
+            liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.captureRated(
+                    machine.owner(operation), 73L, observed, machine.energyPerTick()));
+            if (elapsed == 40) {
+                liveInventory[24] = new ItemStack(Material.COBBLESTONE, 64);
+            }
+            saved = snapshot();
+            assertTrue(processor.startOperation(location, observed));
+            var suspension = ticket();
+            assertEquals(FuelCheckpointHandoff.Result.SUSPENDED, suspension.suspend(observed));
+            assertNull(processor.getOperation(location));
+            assertEquals(elapsed, observed.getProgress());
+            assertEquals("73", liveMetadata.get(CHARGE));
+            assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), liveInventory[20]);
+            assertNull(liveInventory[19]);
+            assertNull(liveInventory[25]);
+            if (elapsed == 40) {
+                assertEquals(new ItemStack(Material.COBBLESTONE, 64), liveInventory[24]);
+            }
+            assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, suspension.apply());
+            assertEquals(FuelCheckpointHandoff.Result.RESTORED, ticket().apply());
+            var restored = processor.getOperation(location);
+            assertEquals(elapsed, restored.getProgress());
+            assertEquals(40 - elapsed, restored.getRemainingTicks());
+            assertEquals(recipe.getResult(), restored.getResult());
+            // Use a fresh qualified suspension for the newly installed instance.
+            assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, suspension.suspend(restored));
+            assertSame(restored, processor.getOperation(location));
+            assertEquals(FuelCheckpointHandoff.Result.SUSPENDED, ticket().suspend(restored));
+        }
+        verify(owner, never()).setData(anyString(), anyString());
+    }
+
+    @Test
+    void staleSuspensionCannotDetachAnEquivalentReplacementOperation() {
+        var first = FuelCheckpointPlanner.restore(machine, saved, recipe);
+        assertTrue(processor.startOperation(location, first));
+        var stale = ticket();
+        assertEquals(FuelCheckpointHandoff.Result.SUSPENDED, ticket().suspend(first));
+        var replacement = FuelCheckpointPlanner.restore(machine, saved, recipe);
+        assertNotSame(first, replacement);
+        assertTrue(processor.startOperation(location, replacement));
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, stale.suspend(first));
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, stale.suspend(replacement));
+        assertSame(replacement, processor.getOperation(location));
+    }
+
+    @Test
+    void suspensionRejectsProgressOrChargeThatDoesNotMatchDurableReadback() {
+        var live = FuelCheckpointPlanner.restore(machine, saved, recipe);
+        assertTrue(processor.startOperation(location, live));
+        live.addProgress(1);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().suspend(live));
+        assertSame(live, processor.getOperation(location));
+        // A readback must reflect the new independently paid progress before it
+        // may authorize suspension. Keep both metadata and actual menu intact.
+        UUID operation = UUID.fromString(liveMetadata.get(OPERATION));
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.captureRated(
+                machine.owner(operation), 73L, live, machine.energyPerTick()));
+        liveMetadata.put(REVISION, UUID.randomUUID().toString());
+        saved = snapshot();
+        liveMetadata.put(CHARGE, "74");
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().suspend(live));
+        assertSame(live, processor.getOperation(location));
+        liveMetadata.put(CHARGE, "73");
+        assertEquals(FuelCheckpointHandoff.Result.SUSPENDED, ticket().suspend(live));
+    }
+
+    @Test
+    void suspensionRejectsAuthorityLostAtFinalReadback() {
+        var live = FuelCheckpointPlanner.restore(machine, saved, recipe);
+        assertTrue(processor.startOperation(location, live));
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        when(owner.getMenuContents()).thenAnswer(call -> {
+            if (reads.incrementAndGet() == 2) {
+                held.set(false);
+            }
+            return liveInventory;
+        });
+        var suspension = ticket();
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, suspension.suspend(live));
+        assertEquals(2, reads.get());
+        assertSame(live, processor.getOperation(location));
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, suspension.suspend(live));
+    }
+
     private State snapshot() {
         Map<String, String> data = new HashMap<>();
         liveMetadata.forEach((key, value) -> data.put(key, machine.encode(value)));

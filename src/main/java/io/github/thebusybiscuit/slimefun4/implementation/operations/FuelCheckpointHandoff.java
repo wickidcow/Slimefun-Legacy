@@ -16,11 +16,11 @@ import org.bukkit.Location;
 import org.bukkit.inventory.ItemStack;
 
 /**
- * One load-generation handoff from a durable fuel checkpoint to the actual
+ * One checkpoint lifecycle handoff between a durable fuel checkpoint and the
  * native processor. Internal use only: the controller must own a unique
- * ticket for the current load, hold the owner-thread mutation/retirement fence,
+ * ticket for the current boundary, hold the owner-thread mutation/retirement fence,
  * and exclude all old storage writes, menu transfers and energy ticks until
- * admission succeeds. The fence predicate is an assertion of that external
+ * admission or suspension succeeds. The fence predicate is an assertion of that external
  * reservation, not a mechanism for obtaining one.
  *
  * <p>There are no database writes, ingredient debits, paid ticks, result
@@ -31,6 +31,7 @@ import org.bukkit.inventory.ItemStack;
 public final class FuelCheckpointHandoff {
     public enum Result {
         RESTORED,
+        SUSPENDED,
         IDLE,
         OCCUPIED,
         REJECTED,
@@ -49,8 +50,8 @@ public final class FuelCheckpointHandoff {
     private final AtomicBoolean attempted = new AtomicBoolean();
 
     /**
-     * Capture a single independently qualified load under the controller's
-     * existing fence. The supplied recipe must come from the current native
+     * Capture a single independently qualified load or suspension boundary under
+     * the controller's existing fence. The supplied recipe must come from the current native
      * registration, never from trusting the stored checkpoint contents.
      */
     public static FuelCheckpointHandoff forLoadedGenerator(
@@ -150,6 +151,41 @@ public final class FuelCheckpointHandoff {
             return Result.IDLE;
         }
         return processor.startOperation(location, operation) ? Result.RESTORED : Result.OCCUPIED;
+    }
+
+    /**
+     * Suspend an already durably checkpointed native operation. Unlike a normal
+     * endOperation, neither a partial burn nor a finished-but-blocked result is
+     * canceled or completed. The receipt and live cache must describe the same
+     * exact operation, including its paid progress. A consumed ticket cannot be
+     * used to suspend a later operation at the same coordinates.
+     *
+     * <p>Only after the controller has committed/read back this checkpoint
+     * while holding the actual fence may it call this method. Successful
+     * detachment does not itself grant permission to retire the block owner.
+     */
+    public Result suspend(FuelOperation expected) {
+        if (!attempted.compareAndSet(false, true)) {
+            return Result.ALREADY_ATTEMPTED;
+        }
+        if (expected == null || !currentAndFenced() || !stored.isProvisioned()
+                || processor.getOperation(location) != expected || !matchesLoadedState()) {
+            return Result.REJECTED;
+        }
+        FuelOperation committed = FuelCheckpointPlanner.restore(machine, stored, recipe);
+        if (committed == null || !currentAndFenced() || !matchesLoadedState() || !currentAndFenced()
+                || !sameOperation(committed, expected)) {
+            return Result.REJECTED;
+        }
+        return processor.detachCheckpointedOperation(location, expected) ? Result.SUSPENDED : Result.REJECTED;
+    }
+
+    private static boolean sameOperation(FuelOperation committed, FuelOperation live) {
+        return live.getClass() == FuelOperation.class
+                && committed.getTotalTicks() == live.getTotalTicks()
+                && committed.getProgress() == live.getProgress()
+                && committed.getIngredient().equals(live.getIngredient())
+                && Objects.equals(committed.getResult(), live.getResult());
     }
 
     private boolean currentAndFenced() {

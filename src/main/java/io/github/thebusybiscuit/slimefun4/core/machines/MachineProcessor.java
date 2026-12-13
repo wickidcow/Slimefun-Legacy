@@ -6,6 +6,7 @@ import io.github.thebusybiscuit.slimefun4.core.attributes.MachineProcessHolder;
 import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
@@ -15,6 +16,7 @@ import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.event.Event;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * A {@link MachineProcessor} manages different {@link MachineOperation}s and handles
@@ -234,6 +236,30 @@ public class MachineProcessor<T extends MachineOperation> {
         } else {
             return false;
         }
+    }
+
+    /**
+     * Detach the exact already-checkpointed operation without reporting cancellation or completion.
+     * This is a suspension boundary, not a replacement for endOperation. The controller must hold
+     * the current owner and tick/transfer/retirement fence, and have confirmed its exact durable
+     * checkpoint and owner-side readback before calling. No item, energy, or database mutation
+     * happens here. A stale acknowledgement cannot detach a different instance at this position,
+     * even when the two operations compare equal.
+     */
+    @ApiStatus.Internal
+    public boolean detachCheckpointedOperation(@Nonnull Location location, @Nonnull T expected) {
+        Validate.notNull(location, "The location cannot be null");
+        Validate.notNull(expected, "The operation cannot be null");
+        var position = new BlockPosition(location);
+        var detached = new AtomicBoolean();
+        machines.computeIfPresent(position, (key, current) -> {
+            if (current != expected) {
+                return current;
+            }
+            detached.set(true);
+            return null;
+        });
+        return detached.get();
     }
 
     public void updateProgressBar(@Nonnull BlockMenu inv, int slot, @Nonnull T operation) {
