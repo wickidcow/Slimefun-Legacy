@@ -1,4 +1,4 @@
-name: V84 Detached Networks Drawer Coverage Qualification
+name: V84 Focused Networks Absent SQL Owner Regression
 
 on:
   push:
@@ -8,49 +8,64 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
+# Test in a disposable checkout only. No integration PR, publish, or gameplay change.
 jobs:
-  networks-coverage:
+  drawer-admission:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 14
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout exact Networks candidate
+        uses: actions/checkout@v6
         with:
-          ref: '21381f70c444dc517d2d873ba1af43daaf8d7997'
+          repository: wickidcow/SF_NetworksExp
+          ref: 'df903246d81b4c778f8e22f924b29c79b73d3146'
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - name: Configure Java 25 for existing addon toolchain
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Verify immutable detached source and exact two changed blobs
+      - name: Download already-verified v84 core jar, without rebuilding
+        uses: actions/download-artifact@v7
+        with:
+          name: sfl-26.3-candidate-core
+          repository: wickidcow/Slimefun-Legacy
+          run-id: 49056501919
+          github-token: ${{ github.token }}
+          path: qualification/core
+      - name: Verify frozen source and actual core bytes
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '21381f70c444dc517d2d873ba1af43daaf8d7997'
-          test "$(git rev-parse HEAD^{tree})" = 'a2f34c7a28b46b4eece27673b0e808143facbb8e'
-          test "$(git hash-object 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackDoctorService.java')" = 'c574a25f09d81f66ef5c2d5b3106cd15dff7d1f9'
-          test "$(git hash-object 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestNetworksDrawerCoverage.java')" = '401e58d27d23011c915e23a69b019900825be977'
-          test -z "$(git status --porcelain)"
-          mkdir -p qualification
-          git show -s --format=fuller HEAD > qualification/source.txt
-          java -version 2>&1 | tee qualification/java.txt
-      - name: Compile and exercise exact drawer coverage and existing owner suites
+          test "$(git rev-parse HEAD)" = 'df903246d81b4c778f8e22f924b29c79b73d3146'
+          test "$(git rev-parse HEAD^{tree})" = 'a605b660e3729271579a4434562545ffa485df19'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DataSource.java)" = "659d13190c422c062c7a7a416cf1947f06dbefc1"
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/implementation/machines/unit/NetworksDrawer.java)" = "f232dbbe0bb984cff0946c1acbf2855d6f773260"
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerAbsentOwnerAdmissionTest.java)" = "ebe827c6bfb4b9f338cf51552fa95b2e7fc922f3"
+          test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = "f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115"
+          mkdir -p qualification/receipt
+          git show -s --format=fuller HEAD > qualification/receipt/source.txt
+          sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core-jar.sha256
+          java -version 2>&1 | tee qualification/receipt/java.txt
+      - name: Run only source-specific and lifecycle drawer tests
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
-          python3 scripts/run_gradle_with_repository_retry.py --log qualification/tests.log -- ./gradlew test \
-            --tests '*TestNetworksDrawerCoverage' \
-            --tests '*TestNetworksDrawerResume' \
-            --tests '*TestNetworksDrawerGrant' \
-            --tests '*TestNetworksDrawerPreparation' \
-            --console=plain --no-daemon --no-configuration-cache
-      - name: Require six new tests, all four suites and zero failures or skips
+          ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
+            --tests '*DrawerAbsentOwnerAdmissionTest' \
+            --tests '*DrawerLifecycleAdmissionTest' \
+            --tests '*DrawerRuntimeTransactionTest' \
+            --console=plain --no-daemon --no-configuration-cache \
+            2>&1 | tee qualification/receipt/tests.log
+      - name: Require all 3 complete named JUnit suites
         shell: bash
         run: |
           set -euo pipefail
@@ -58,81 +73,35 @@ jobs:
           import json
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          suites = [
-              'TestNetworksDrawerCoverage',
-              'TestNetworksDrawerResume',
-              'TestNetworksDrawerGrant',
-              'TestNetworksDrawerPreparation',
-          ]
-          results = {}
-          for short in suites:
-              exact = 'io.github.thebusybiscuit.slimefun4.core.services.stability.' + short
-              matched = []
-              for file in Path('build/test-results/test').glob('TEST-*.xml'):
-                  suite = ET.parse(file).getroot()
-                  if suite.get('name') == exact:
-                      matched.append((file, suite))
-              if len(matched) != 1:
-                  raise SystemExit(f'Expected one full-identity JUnit report {exact}; found {len(matched)}')
-              file, report = matched[0]
-              n = {key: int(report.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
-              if n['failures'] or n['errors'] or n['skipped'] or n['tests'] == 0:
-                  raise SystemExit(f'Incomplete required suite: {exact}: {n}')
-              if short == 'TestNetworksDrawerCoverage' and n['tests'] != 6:
-                  raise SystemExit(f'New coverage suite did not execute exactly six tests: {n}')
-              results[short] = {'xml': str(file), **n}
-          Path('qualification/suites.json').write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')
-          print(json.dumps(results, indent=2, sort_keys=True))
-          PY
-      - name: Format only in disposable checkout and preserve two-file patch
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p qualification
-          chmod +x gradlew
-          cat > "$RUNNER_TEMP/formatter-repository.init.gradle" <<'GROOVY'
-          gradle.beforeProject { project ->
-              if (project == gradle.rootProject) {
-                  project.repositories.exclusiveContent {
-                      forRepositories(project.repositories.maven {
-                          name = 'OfficialMavenCentralRepo1ForPalantir'
-                          url = 'https://repo1.maven.org/maven2/'
-                      })
-                      filter { includeGroup('com.palantir.javaformat') }
-                  }
-              }
+          suite_dir = Path('build/test-results/test')
+          expected = {
+              'DrawerAbsentOwnerAdmissionTest': 6,
+              'DrawerLifecycleAdmissionTest': None,
+              'DrawerRuntimeTransactionTest': None
           }
-          GROOVY
-          python3 scripts/run_gradle_with_repository_retry.py --log qualification/spotless.log -- ./gradlew -I "$RUNNER_TEMP/formatter-repository.init.gradle" spotlessApply --console=plain --no-daemon --no-configuration-cache
-          python3 - <<'PY'
-          from pathlib import Path
-          import subprocess
-          scope = {
-              'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackDoctorService.java',
-              'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestNetworksDrawerCoverage.java',
-          }
-          all_changed = set(filter(None, subprocess.check_output(
-              ['git','diff','--name-only','-z','--','src/main/java','src/test/java']
-          ).decode().split('\0')))
-          Path('qualification/candidate-format-paths.txt').write_text('\n'.join(sorted(all_changed & scope)) + '\n')
-          Path('qualification/unrelated-format-count.txt').write_text(str(len(all_changed - scope)) + '\n')
-          with Path('qualification/candidate-format.patch').open('wb') as out:
-              subprocess.run(['git','diff','--binary','--full-index','--',*sorted(scope)],check=True,stdout=out)
-          with Path('qualification/postimage-blobs.txt').open('w') as out:
-              for path in sorted(scope):
-                  digest = subprocess.check_output(['git','hash-object',path],text=True).strip()
-                  print(digest,path,file=out)
-          print('Scoped paths changed:',sorted(all_changed & scope))
-          print('Unrelated preexisting formatter changes:',len(all_changed - scope))
+          result = {}
+          for suite, count in expected.items():
+              exact = 'com.ytdd9527.networksexpansion.utils.databases.' + suite
+              found = []
+              for file in suite_dir.glob('TEST-*.xml'):
+                  root = ET.parse(file).getroot()
+                  if root.get('name') == exact: found.append((file, root))
+              if len(found) != 1: raise SystemExit(f'Expected exactly one {exact} report, found {len(found)}')
+              file, root = found[0]
+              vals = {field: int(root.get(field, '0')) for field in ('tests', 'errors', 'failures', 'skipped')}
+              if vals['tests'] <= 0 or vals['errors'] or vals['failures'] or vals['skipped'] or (count is not None and vals['tests'] != count):
+                  raise SystemExit(f'Unqualified {exact}: {vals}')
+              result[suite] = {'xml': str(file), **vals}
+          Path('qualification/receipt/suites.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+          print(json.dumps(result, indent=2, sort_keys=True))
           PY
-      - name: Preserve source, test XML and two-file formatting evidence
+      - name: Preserve test XML and source identity even on failure
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-drawer-coverage-evidence
+          name: v84-networks-absent-owner-focused-evidence
           retention-days: 14
           path: |
-            qualification/
+            qualification/receipt/
             build/test-results/test/TEST-*.xml
           if-no-files-found: warn
