@@ -1,4 +1,4 @@
-name: V84 Registered Give and Cheat Template Parity
+name: V84 Move Inventory Baseline and Give Parity
 
 on:
   push:
@@ -10,18 +10,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: v84-give-template-parity
+  group: v84-move-inventory-and-give
   cancel-in-progress: false
 
-# Pinned source-only test. Never edits stored items, alters shop matching, or publishes releases.
+# Pinned source-only: no tick-thread DB waits, stored item writes, shop changes or distribution.
 jobs:
-  template-parity:
+  move-and-give:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 'ac6145db92d4d8e006d1a931d4b9ec6523d065a7'
+          ref: '668cd69e3a5d7f6a9be09f532ddc72a694923929'
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-java@v5
@@ -29,20 +29,22 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Require the exact source and both changed blobs
+      - name: Require the exact source and four changed/retained blobs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'ac6145db92d4d8e006d1a931d4b9ec6523d065a7'
-          test "$(git rev-parse HEAD^{tree})" = 'f022750407069d44e7bee855d62d35b6877a28db'
-          test "$(git rev-parse HEAD^)" = 'a2b7f859f3658ce8a074d89ace15d49bc46606f0'
+          test "$(git rev-parse HEAD)" = '668cd69e3a5d7f6a9be09f532ddc72a694923929'
+          test "$(git rev-parse HEAD^{tree})" = 'd8a50dee09566615a4fb81abb8c36a3328bd6704'
+          test "$(git rev-parse HEAD^)" = '8e2b4de943a6cfaffb2f58d711554e5a52f01248'
           test "$(git hash-object src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/GiveCommand.java)" = '28a018197fc16f2394a9c2c5c1543f91af6a254d'
           test "$(git hash-object src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestGiveCommandTemplateParity.java)" = 'd050b8cd8801c7b031b1e849411dd1a9f7c98160'
+          test "$(git hash-object src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/BlockDataController.java)" = 'c057e41da5f26a0958a22cc1b3c47c6bb9860ea6'
+          test "$(git hash-object src/test/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/InventoryLifecycleSafetyTest.java)" = 'fcfa278a7066a3eab622a1145f0f894a7cc69e31'
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
           java -version 2>&1 | tee qualification/java.txt
-      - name: Compile and test registered grant identity and read-only Doctor comparisons
+      - name: Compile and test move inventory preservation, writer fencing, and grant identity
         shell: bash
         run: |
           set -euo pipefail
@@ -50,6 +52,8 @@ jobs:
           python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
             --tests '*TestGiveCommandTemplateParity' \
             --tests '*TestDoctorIdentityCommand' \
+            --tests '*InventoryLifecycleSafetyTest' \
+            --tests '*ADataControllerExecutionReceiptTest' \
             --console=plain --no-daemon --no-configuration-cache
       - name: Check exact JUnit counts and zero failures or skipped invocations
         shell: bash
@@ -60,16 +64,25 @@ jobs:
           from pathlib import Path
           import xml.etree.ElementTree as ET
           rootdir=Path('build/test-results/test')
-          prefix='io.github.thebusybiscuit.slimefun4.core.commands.subcommands.'
-          expected={'TestGiveCommandTemplateParity':5,'TestDoctorIdentityCommand':None}
+          packages={'TestGiveCommandTemplateParity':'io.github.thebusybiscuit.slimefun4.core.commands.subcommands.',
+                    'TestDoctorIdentityCommand':'io.github.thebusybiscuit.slimefun4.core.commands.subcommands.',
+                    'InventoryLifecycleSafetyTest':'com.xzavier0722.mc.plugin.slimefun4.storage.controller.',
+                    'ADataControllerExecutionReceiptTest':'com.xzavier0722.mc.plugin.slimefun4.storage.controller.'}
+          expected={'TestGiveCommandTemplateParity':5,'TestDoctorIdentityCommand':17,'InventoryLifecycleSafetyTest':None,'ADataControllerExecutionReceiptTest':14}
           reports={}
           for short,count in expected.items():
-              paths=list(rootdir.glob('TEST-'+prefix+short+'.xml'))
+              paths=list(rootdir.glob('TEST-'+packages[short]+short+'.xml'))
               if len(paths)!=1: raise SystemExit(f'Missing or duplicate JUnit suite: {short} ({len(paths)})')
               suite=ET.parse(paths[0]).getroot()
               got={k:int(suite.get(k,'0')) for k in ('tests','failures','errors','skipped')}
-              if got['failures'] or got['errors'] or got['skipped'] or (got['tests']!=count if count is not None else got['tests']<1):
+              if got['failures'] or got['errors'] or got['skipped'] or (got['tests']!=count if count is not None else got['tests']<20):
                   raise SystemExit(f'Unqualified JUnit suite: {short} {got}')
+              if short=='InventoryLifecycleSafetyTest':
+                  names=[case.get('name','') for case in suite.findall('testcase')]
+                  required=('ordinaryMoveRefusesUnsavedMenuChangesWithoutRetiringOrClearingTheSource',
+                            'ordinaryMoveRefusesSilentAddonInventoryMutationEvenWithoutDirtyFlag')
+                  if any(not any(n.startswith(item) for n in names) for item in required):
+                      raise SystemExit('Missing new physical inventory move acceptance testcases')
               reports[short]=got
           Path('qualification/suites.json').write_text(json.dumps(reports,indent=2,sort_keys=True)+'\n')
           print(json.dumps(reports,indent=2,sort_keys=True))
@@ -78,7 +91,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-give-template-parity-evidence
+          name: v84-move-baseline-and-give-evidence
           retention-days: 14
           path: |
             qualification/
