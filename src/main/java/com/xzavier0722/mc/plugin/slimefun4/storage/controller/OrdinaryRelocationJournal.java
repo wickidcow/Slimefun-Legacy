@@ -30,8 +30,33 @@ final class OrdinaryRelocationJournal {
 
     private OrdinaryRelocationJournal() {}
 
+    /**
+     * An unforgeable-by-caller witness of a successfully forced, read-back journal entry.
+     * Its existence does not prove endpoint ownership or permit world publication.
+     */
+    static final class PreparedIntent {
+        private final Path file;
+        private final OrdinaryRelocationIntent intent;
+
+        private PreparedIntent(Path file, OrdinaryRelocationIntent intent) {
+            this.file = file;
+            this.intent = intent;
+        }
+
+        OrdinaryRelocationIntent intent() {
+            return intent;
+        }
+
+        /** Read-only validation. A missing or changed entry must stop database execution. */
+        void requireStillPresent() throws IOException {
+            if (!intent.equals(read(file))) {
+                throw new IOException("Relocation intent changed before database execution");
+            }
+        }
+    }
+
     /** The caller must supply an existing private directory on a verified durable filesystem. */
-    static void prepare(Path directory, OrdinaryRelocationIntent intent) throws IOException {
+    static PreparedIntent prepare(Path directory, OrdinaryRelocationIntent intent) throws IOException {
         requireDirectory(directory);
         byte[] body = encode(intent);
         Path destination = directory.resolve(intent.id() + ".intent");
@@ -47,6 +72,7 @@ final class OrdinaryRelocationJournal {
             channel.force(true);
         }
         if (!intent.equals(read(destination))) throw new IOException("Relocation intent readback changed");
+        return new PreparedIntent(destination, intent);
     }
 
     /** Any malformed, overlapping or unreadable intent fails the whole scan closed. */

@@ -21,6 +21,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.State;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
@@ -31,10 +33,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class ADataControllerExecutionReceiptTest {
+
+    @TempDir
+    Path directory;
 
     @ParameterizedTest
     @CsvSource({"false, false", "false, true", "true, false", "true, true"})
@@ -122,7 +128,8 @@ class ADataControllerExecutionReceiptTest {
             var capable = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
             controller.replaceAdapter(capable);
             var intent = stagedIntent();
-            var receipt = controller.staged(intent);
+            var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+            var receipt = controller.staged(prepared);
             assertEquals(
                     State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
             verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
@@ -133,9 +140,40 @@ class ADataControllerExecutionReceiptTest {
     @Test
     void unsupportedAdapterRefusesStagedRelocationBeforeQueueAdmission() throws Exception {
         try (var controller = new TestController(false)) {
-            assertThrows(UnsupportedOperationException.class, () -> controller.staged(stagedIntent()));
+            var prepared = OrdinaryRelocationJournal.prepare(directory, stagedIntent());
+            assertThrows(UnsupportedOperationException.class, () -> controller.staged(prepared));
             assertEquals(0, controller.getPendingWriteTaskCount());
             verifyNoMoreInteractions(controller.adapter);
+        }
+    }
+
+    @Test
+    void lostJournalBeforeClaimFailsWithoutInvokingRelocationAdapter() throws Exception {
+        var claimed = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var adapter = mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
+                controller.replaceAdapter(adapter);
+                var blocker = controller.parent(false, () -> {
+                    claimed.countDown();
+                    await(release);
+                });
+                assertTrue(claimed.await(5, TimeUnit.SECONDS));
+                var intent = stagedIntent();
+                var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+                var staged = controller.staged(prepared);
+                assertEquals(State.QUEUED, staged.state());
+                Files.delete(directory.resolve(intent.id() + ".intent"));
+                release.countDown();
+                assertEquals(State.RETURNED, blocker.outcome().get(5, TimeUnit.SECONDS).state());
+                var outcome = staged.outcome().get(5, TimeUnit.SECONDS);
+                assertEquals(State.FAILED, outcome.state());
+                assertTrue(outcome.wasClaimed());
+                verifyNoMoreInteractions(adapter);
+            } finally {
+                release.countDown();
+            }
         }
     }
 
@@ -185,8 +223,8 @@ class ADataControllerExecutionReceiptTest {
             field.set(this, replacement);
         }
 
-        private BlockRecordWriteReceipt staged(OrdinaryRelocationIntent intent) {
-            return submitStagedOrdinaryRelocation(intent);
+        private BlockRecordWriteReceipt staged(OrdinaryRelocationJournal.PreparedIntent prepared) {
+            return submitStagedOrdinaryRelocation(prepared);
         }
 
         private BlockRecordWriteReceipt parent(boolean recordSet, Runnable body) {

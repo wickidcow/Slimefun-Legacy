@@ -19,6 +19,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.DatabaseThreadFactory;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.QueuedWriteTask;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -836,14 +838,24 @@ public abstract class ADataController {
      * valid after the controller has fenced both endpoints, drained their writers
      * and persisted the intent; this method does not establish those preconditions.
      */
-    protected BlockRecordWriteReceipt submitStagedOrdinaryRelocation(OrdinaryRelocationIntent intent) {
-        Objects.requireNonNull(intent, "intent");
+    protected BlockRecordWriteReceipt submitStagedOrdinaryRelocation(
+            OrdinaryRelocationJournal.PreparedIntent prepared) {
+        Objects.requireNonNull(prepared, "prepared");
         requireOrdinaryRelocationStore();
+        var intent = prepared.intent();
         var scope = new LocationKey(DataScope.NONE, intent.source());
         var key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addCondition(FieldKey.LOCATION, intent.source());
-        return scheduleBlockRecordWriteWithExecutionReceipt(
-                scope, key, () -> requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent));
+        return scheduleBlockRecordWriteWithExecutionReceipt(scope, key, () -> {
+            // Check on the actual worker, not only when the owner enqueues it. A lost,
+            // replaced or damaged journal must not reach the SQL adapter after a delay.
+            try {
+                prepared.requireStillPresent();
+            } catch (IOException failure) {
+                throw new UncheckedIOException("Verified relocation journal unavailable", failure);
+            }
+            requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent);
+        });
     }
 
     /** Executes only inside a tracked writer task; the adapter must provide the atomic contract. */

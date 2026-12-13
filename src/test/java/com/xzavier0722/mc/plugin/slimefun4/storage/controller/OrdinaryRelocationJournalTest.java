@@ -46,10 +46,30 @@ class OrdinaryRelocationJournalTest {
     void durableIntentSurvivesReadbackAndCannotBeOverwritten() throws IOException {
         var intent = intent("a", "b");
         assertEquals(List.of(), OrdinaryRelocationJournal.pending(directory));
-        OrdinaryRelocationJournal.prepare(directory, intent);
+        var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+        prepared.requireStillPresent();
+        assertEquals(intent, prepared.intent());
         assertEquals(List.of(intent), OrdinaryRelocationJournal.pending(directory));
         assertThrows(IOException.class, () -> OrdinaryRelocationJournal.prepare(directory, intent));
         assertEquals(List.of(intent), OrdinaryRelocationJournal.pending(directory));
+    }
+
+    @Test
+    void journalWitnessRejectsMissingOrChangedEvidenceWithoutRestaging() throws IOException {
+        var intent = intent("source", "target");
+        var prepared = OrdinaryRelocationJournal.prepare(directory, intent);
+        var file = directory.resolve(intent.id() + ".intent");
+        byte[] original = Files.readAllBytes(file);
+        prepared.requireStillPresent();
+        var tampered = original.clone();
+        tampered[11] ^= 1;
+        Files.write(file, tampered);
+        assertThrows(IOException.class, prepared::requireStillPresent);
+        Files.write(file, original);
+        prepared.requireStillPresent();
+        Files.delete(file);
+        assertThrows(IOException.class, prepared::requireStillPresent);
+        assertEquals(List.of(), OrdinaryRelocationJournal.pending(directory));
     }
 
     @Test
