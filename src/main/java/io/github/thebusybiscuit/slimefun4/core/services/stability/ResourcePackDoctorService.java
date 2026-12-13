@@ -59,6 +59,10 @@ public final class ResourcePackDoctorService {
     private static final String CHECKPOINT_UNAVAILABLE =
             "Live upgrade repair OFF. Doctor could not read resource-pack-doctor.yml. "
                     + "Keep the file and backups, check the startup log and restart after correcting the problem.";
+    private static final String NETWORKS_COVERAGE_UNAVAILABLE =
+            "Networks is installed but its qualified drawer maintenance owner is unavailable. "
+                    + "Numeric repair is OFF; private drawer stock has not been verified. "
+                    + "Use a paired, qualified Networks build before confirming or resuming.";
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
         this.plugin = plugin;
@@ -219,6 +223,11 @@ public final class ResourcePackDoctorService {
                     "Networks drawer recovery pending. Preserve the backup and resume the same pass.",
                     backupPath());
         }
+        // Before saving an authorization or changing item-models.yml, confirm
+        // that installed Networks private drawers have a participating owner.
+        if (isNumeric(operation) && networksDrawerCoverageUnavailable()) {
+            return new BeginResult(false, NETWORKS_COVERAGE_UNAVAILABLE, backupPath());
+        }
         Job previousJob = this.job;
         ResourcePackModelExecutor previousExecutor = this.deferredExecutor;
         boolean authorizationSaved = false;
@@ -282,6 +291,9 @@ public final class ResourcePackDoctorService {
         }
         if (drawerOwner != null && isNumericStorageRefreshActive()) {
             return new BeginResult(false, "Use /sf doctor rp off before resuming Networks maintenance.", backupPath());
+        }
+        if (isNumeric(this.job.operation()) && networksDrawerCoverageUnavailable()) {
+            return new BeginResult(false, NETWORKS_COVERAGE_UNAVAILABLE, backupPath());
         }
         try {
             if (hasPendingDrawerRecovery()) {
@@ -367,6 +379,11 @@ public final class ResourcePackDoctorService {
     }
 
     private BeginResult finishRefreshSetup(Consumer<SweepResult> completion) throws IOException {
+        // Must precede mapping refresh, restart authorization and the first inventory write.
+        // Neither a previously saved checkpoint nor a read-only preview is a drawer grant.
+        if (networksDrawerCoverageUnavailable()) {
+            return new BeginResult(false, NETWORKS_COVERAGE_UNAVAILABLE, backupPath());
+        }
         NumericPackRefreshPlan plan = numericPlan(this.job.operation());
         Path directory = this.job.backup().directory();
         if (!plan.matchesJournal(Files.readString(directory.resolve("numeric-refresh.sha256")))) {
@@ -426,6 +443,7 @@ public final class ResourcePackDoctorService {
                 && hasLiveCheckpoint(this.job)
                 && !stopping
                 && !hasPendingDrawerRecovery()
+                && !networksDrawerCoverageUnavailable()
                 && !isSweepActive()
                 && !doctor.isServerRunActive();
     }
@@ -451,6 +469,9 @@ public final class ResourcePackDoctorService {
         if (hasPendingDrawerRecovery()) {
             return new BeginResult(
                     false, "Resolve Networks drawer recovery before enabling live repair.", backupPath());
+        }
+        if (networksDrawerCoverageUnavailable()) {
+            return new BeginResult(false, NETWORKS_COVERAGE_UNAVAILABLE, backupPath());
         }
         if (!hasLiveCheckpoint(current)) {
             return new BeginResult(false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
@@ -1011,6 +1032,13 @@ public final class ResourcePackDoctorService {
             Consumer<SweepResult> completion,
             NumericPackRefreshPlan plan) {
         if (executor == null || this.stopping || isSweepActive()) return false;
+        // Recheck after setup: addon disable/unregister must never silently
+        // turn a confirmed numeric pass into a partial, successful core-only pass.
+        if (repair && isNumeric(operation) && executor.isNumericRefresh()
+                && networksDrawerCoverageUnavailable()) {
+            plugin.getLogger().warning(NETWORKS_COVERAGE_UNAVAILABLE);
+            return false;
+        }
         var pass = new ResourcePackPassProgress(operation, repair, System.nanoTime());
         // Only finishRefreshSetup supplies the checked plan, after any required restart.
         // A preview can run beside a saved checkpoint. Never infer a grant from that checkpoint.
@@ -1263,6 +1291,27 @@ public final class ResourcePackDoctorService {
 
     private Path drawerMarker() {
         return plugin.getDataFolder().toPath().resolve("networks-drawers.pending");
+    }
+
+    /**
+     * A registered Slimefun item template does not prove that Networks' private SQL
+     * stock was visited. Installed Networks requires its exact cooperating owner
+     * before any confirmed numeric upgrade, even when the addon is disabled.
+     * This is checked only on operator/startup paths, never during item ticks.
+     */
+    private boolean networksDrawerCoverageUnavailable() {
+        var plugins = Bukkit.getPluginManager();
+        Plugin networks = plugins == null ? null : plugins.getPlugin("Networks");
+        return requiresNetworksDrawerCoverage(networks, drawerOwner);
+    }
+
+    static boolean requiresNetworksDrawerCoverage(
+            Plugin installed, NetworksDrawerSession.Registration registration) {
+        return installed != null
+                && "Networks".equals(installed.getName())
+                && (registration == null
+                        || registration.owner() != installed
+                        || !NetworksDrawerSession.Registration.eligible(installed));
     }
 
     // Only operator and startup paths use this check. Never add filesystem probes to item or ticker hot paths.
@@ -1625,6 +1674,9 @@ public final class ResourcePackDoctorService {
         }
         if (hasPendingDrawerRecovery()) {
             lines.add("Networks drawer verification pending. Keep the current backup and receipts.");
+        }
+        if (networksDrawerCoverageUnavailable()) {
+            lines.add(NETWORKS_COVERAGE_UNAVAILABLE);
         }
         Job current = this.job;
         if (current == null) {
