@@ -1,4 +1,4 @@
-name: V84 Focused Networks SQL Admission and Startup Generation
+name: V84 Focused Networks Monotonic Startup Generation Qualification
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: wickidcow/SF_NetworksExp
-          ref: '322326dc7618f65fdc3dd9188105a1e355d5e627'
+          ref: '8fcfcbe7a7527c46b0bd07c05a937583cf27a485'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -40,11 +40,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '322326dc7618f65fdc3dd9188105a1e355d5e627'
-          test "$(git rev-parse HEAD^{tree})" = '49fbd068638956ebc847c6409a1678000cefc2af'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DataSource.java)" = 'e07c4ca1e0e6ef9b8bb6f228a3c085412d41859e'
-          test "$(git hash-object src/main/java/io/github/sefiraat/networks/Networks.java)" = 'bde127f777dd8124e30038a47259463edb58405a'
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerAbsentOwnerAdmissionTest.java)" = '082e489f1eb302eb89403c9a4d5f9f7dafa675e0'
+          test "$(git rev-parse HEAD)" = '8fcfcbe7a7527c46b0bd07c05a937583cf27a485'
+          test "$(git rev-parse HEAD^{tree})" = '8771600714a93ccc233f0f55638b26170e24ac91'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DataSource.java)" = '6f44342bee945e648f231f81d8f2d37bc31fc439'
+          test "$(git hash-object src/main/java/io/github/sefiraat/networks/Networks.java)" = '74548885c3d9d7a3151fc7a43a22b2f818028727'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerAbsentOwnerAdmissionTest.java)" = 'a34fd1a2acc3e9d3a19d9497b1f635b92d7f6070'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerStartupGeneration.java)" = '7c036f62b0902ec069c52bda88d9b965fdd5862d'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerStartupGenerationTest.java)" = '89c840aca6691ae9dc3f3bb57fc7c668901482ac'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReviewSnapshot.java)" = '26fc8fe53c8d5bf5551cbcf126c8d4ba562d869c'
           test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureMaintenanceRun.java)" = 'c3366c7ae1a4ed5562449e680cbd980dafad334d'
           test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureSnapshotGenerationTest.java)" = '2fcddcc69ab7861fa7452803fbcb5c2e57d4ec59'
@@ -62,6 +64,7 @@ jobs:
           chmod +x gradlew
           ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
             --tests '*DrawerAbsentOwnerAdmissionTest' \
+            --tests '*DrawerStartupGenerationTest' \
             --tests '*DrawerLifecycleAdmissionTest' \
             --tests '*DrawerRuntimeTransactionTest' \
             --tests '*DrawerTextureSnapshotGenerationTest' \
@@ -73,7 +76,7 @@ jobs:
             --tests '*DrawerTextureRetirementGateTest' \
             --console=plain --no-daemon --no-configuration-cache \
             2>&1 | tee qualification/receipt/tests.log
-      - name: Require all ten exact JUnit suite reports and zero failures or skips
+      - name: Require all eleven exact JUnit suite reports and zero failures or skips
         shell: bash
         run: |
           set -euo pipefail
@@ -82,7 +85,8 @@ jobs:
           from pathlib import Path
           import xml.etree.ElementTree as ET
           required = {
-              'DrawerAbsentOwnerAdmissionTest': 8,
+              'DrawerAbsentOwnerAdmissionTest': 9,
+              'DrawerStartupGenerationTest': 5,
               'DrawerLifecycleAdmissionTest': 11,
               'DrawerRuntimeTransactionTest': 10,
               'DrawerTextureSnapshotGenerationTest': 5,
@@ -114,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-lifecycle-admission-focused
+          name: v84-networks-startup-generation-focused
           retention-days: 14
           path: |
             qualification/receipt/
