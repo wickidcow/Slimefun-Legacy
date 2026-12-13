@@ -1,7 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
 import io.github.bakedlibs.dough.common.CommonPatterns;
-import io.github.bakedlibs.dough.items.CustomItemStack;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.commands.SlimefunCommand;
 import io.github.thebusybiscuit.slimefun4.core.commands.SubCommand;
@@ -100,7 +99,7 @@ class GiveCommand extends SubCommand {
             return;
         }
 
-        if (player.getInventory().addItem(new CustomItemStack(sword.getItem(), 1)).isEmpty()) {
+        if (player.getInventory().addItem(cloneRegisteredItemForGrant(sword.getItem(), 1)).isEmpty()) {
             player.sendMessage(Component.text("The Cow Hearder has been added to your inventory.", NamedTextColor.GREEN));
         } else {
             player.sendMessage(Component.text("Your inventory is full.", NamedTextColor.RED));
@@ -122,7 +121,7 @@ class GiveCommand extends SubCommand {
                                 msg -> msg.replace(PLACEHOLDER_ITEM, sfItem.getItemName())
                                         .replace(PLACEHOLDER_AMOUNT, String.valueOf(amount)));
                 Map<Integer, ItemStack> excess =
-                        p.getInventory().addItem(new CustomItemStack(sfItem.getItem(), amount));
+                        p.getInventory().addItem(cloneRegisteredItemForGrant(sfItem.getItem(), amount));
                 if (Slimefun.getCfg().getBoolean("options.drop-excess-sf-give-items") && !excess.isEmpty()) {
                     for (ItemStack is : excess.values()) {
                         p.getWorld().dropItem(p.getLocation(), is);
@@ -146,6 +145,22 @@ class GiveCommand extends SubCommand {
                                 msg -> msg.replace(PLACEHOLDER_AMOUNT, args[3]));
             }
         }
+    }
+
+    /**
+     * Use the registered item's clone path, matching the standard and enhanced cheat guides.
+     *
+     * <p>Wrapping a template in a new CustomItemStack selects a different constructor.
+     * Addons can provide clone-specific metadata, so only change the amount of that clone.
+     * Never grant a decorated guide display item or change stored/shop inventory.
+     */
+    static ItemStack cloneRegisteredItemForGrant(ItemStack registered, int amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("Grant amount must be positive");
+        }
+        ItemStack copy = registered.clone();
+        copy.setAmount(amount);
+        return copy;
     }
 
     private int parseAmount(String[] args) {
