@@ -6,23 +6,28 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/runtime-smoke.yml"
 
 
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
 def verify(source):
     old_format = "\n          ./gradlew spotlessApply --no-daemon"
     old_build = "\n          ./gradlew clean shadowJar --no-daemon"
-    assert old_format not in source and old_build not in source, "Unbounded Gradle calls remain"
+    require(old_format not in source and old_build not in source, "Unbounded Gradle calls remain")
     wrapper = "python3 scripts/run_gradle_with_repository_retry.py --log "
-    assert source.count(wrapper) == 2, "Expected one bounded format and one bounded JAR build"
+    require(source.count(wrapper) == 2, "Expected one bounded format and one bounded JAR build")
     format_cmd = wrapper + "build-retry-logs/paper262-format.log -- ./gradlew spotlessApply --no-daemon"
     build_cmd = wrapper + "build-retry-logs/paper262-build.log -- ./gradlew clean shadowJar --no-daemon"
-    assert source.count(format_cmd) == 1 and source.count(build_cmd) == 1, "Original Gradle args drifted"
+    require(source.count(format_cmd) == 1 and source.count(build_cmd) == 1, "Original Gradle args drifted")
     start = source.index("Build production Slimefun JAR")
-    assert source.index("Verify Slimefun Legacy invariants") < start, "Original source gate skipped"
-    assert source.index("Validate bounded Gradle retry and exact smoke commands") < start, "Cheap preflight missing"
-    assert source.index(format_cmd) < source.index(build_cmd), "Format and build order changed"
-    assert source.index("Boot-test stable Paper 26.2 twice") > source.index(build_cmd), "Runtime probe lost"
-    assert source.count("python3 -m unittest scripts.test_runtime_smoke_bounded_retry -v") == 1
-    assert "build-retry-logs/*.log" in source, "Retain bounded repository evidence"
-    assert "scripts/run_gradle_with_repository_retry.py" in source.split("  push:", 1)[1]
+    require(source.index("Verify Slimefun Legacy invariants") < start, "Original source gate skipped")
+    require(source.index("Validate bounded Gradle retry and exact smoke commands") < start, "Cheap preflight missing")
+    require(source.index(format_cmd) < source.index(build_cmd), "Format and build order changed")
+    require(source.index("Boot-test stable Paper 26.2 twice") > source.index(build_cmd), "Runtime probe lost")
+    require(source.count("python3 -m unittest scripts.test_runtime_smoke_bounded_retry -v") == 1, "Source tests not invoked")
+    require("build-retry-logs/*.log" in source, "Retain bounded repository evidence")
+    require("scripts/run_gradle_with_repository_retry.py" in source.split("  push:", 1)[1], "Retry helper changes must trigger workflow")
     return True
 
 
