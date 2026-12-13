@@ -1,4 +1,4 @@
-name: V84 Focused Networks Absent SQL Owner Regression
+name: V84 Focused Networks Maintenance Generation Qualification
 
 on:
   push:
@@ -14,25 +14,23 @@ concurrency:
   group: v84-detached-storage-qualification
   cancel-in-progress: false
 
-# Test in a disposable checkout only. No integration PR, publish, or gameplay change.
+# Disposable exact-source addon/JUnit qualification; no publishing or real server use.
 jobs:
-  drawer-admission:
+  snapshot-generation:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 16
     steps:
-      - name: Checkout exact Networks candidate
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           repository: wickidcow/SF_NetworksExp
-          ref: 'df903246d81b4c778f8e22f924b29c79b73d3146'
+          ref: 'd7d908c427b61e5f66d212727cb05e77178023ce'
           persist-credentials: false
-      - name: Configure Java 25 for existing addon toolchain
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Download already-verified v84 core jar, without rebuilding
+      - name: Reuse existing verified v84 core JAR
         uses: actions/download-artifact@v7
         with:
           name: sfl-26.3-candidate-core
@@ -40,66 +38,77 @@ jobs:
           run-id: 49056501919
           github-token: ${{ github.token }}
           path: qualification/core
-      - name: Verify frozen source and actual core bytes
+      - name: Verify unchanged v84 core, exact candidate/tree and four source blobs
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'df903246d81b4c778f8e22f924b29c79b73d3146'
-          test "$(git rev-parse HEAD^{tree})" = 'a605b660e3729271579a4434562545ffa485df19'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DataSource.java)" = "659d13190c422c062c7a7a416cf1947f06dbefc1"
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/implementation/machines/unit/NetworksDrawer.java)" = "f232dbbe0bb984cff0946c1acbf2855d6f773260"
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerAbsentOwnerAdmissionTest.java)" = "ebe827c6bfb4b9f338cf51552fa95b2e7fc922f3"
-          test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = "f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115"
+          test "$(git rev-parse HEAD)" = 'd7d908c427b61e5f66d212727cb05e77178023ce'
+          test "$(git rev-parse HEAD^{tree})" = 'ef16bc20e10290c1350ce7be731ba58271d06018'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReviewSnapshot.java)" = '26fc8fe53c8d5bf5551cbcf126c8d4ba562d869c'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureMaintenanceRun.java)" = 'c3366c7ae1a4ed5562449e680cbd980dafad334d'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureTransactionSqliteTest.java)" = '6088c98d4ad39d5bf808b8e4bc7972cab3fbbd25'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureSnapshotGenerationTest.java)" = '2fcddcc69ab7861fa7452803fbcb5c2e57d4ec59'
+          test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = 'f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115'
+          test -z "$(git status --porcelain)"
           mkdir -p qualification/receipt
           git show -s --format=fuller HEAD > qualification/receipt/source.txt
-          sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core-jar.sha256
-          java -version 2>&1 | tee qualification/receipt/java.txt
-      - name: Run only source-specific and lifecycle drawer tests
+          sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core.sha256
+          java -version > qualification/receipt/java.txt 2>&1
+      - name: Run startup-generation, SQLite migration and receipt-regression suites
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
-            --tests '*DrawerAbsentOwnerAdmissionTest' \
-            --tests '*DrawerLifecycleAdmissionTest' \
-            --tests '*DrawerRuntimeTransactionTest' \
+            --tests '*DrawerTextureSnapshotGenerationTest' \
+            --tests '*DrawerTextureTransactionSqliteTest' \
+            --tests '*DrawerTextureCandidateReviewTest' \
+            --tests '*DrawerTexturePassDriverTest' \
+            --tests '*DrawerTextureTransactionTest' \
+            --tests '*DrawerTextureReceiptRecoveryTest' \
+            --tests '*DrawerTextureRetirementGateTest' \
             --console=plain --no-daemon --no-configuration-cache \
             2>&1 | tee qualification/receipt/tests.log
-      - name: Require all 3 complete named JUnit suites
+      - name: Reject missing, failed or skipped required suites
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import json
-          from pathlib import Path
           import xml.etree.ElementTree as ET
-          suite_dir = Path('build/test-results/test')
-          expected = {
-              'DrawerAbsentOwnerAdmissionTest': 6,
-              'DrawerLifecycleAdmissionTest': None,
-              'DrawerRuntimeTransactionTest': None
+          from pathlib import Path
+          suites = {
+              'DrawerTextureSnapshotGenerationTest': 5,
+              'DrawerTextureTransactionSqliteTest': None,
+              'DrawerTextureCandidateReviewTest': None,
+              'DrawerTexturePassDriverTest': None,
+              'DrawerTextureTransactionTest': None,
+              'DrawerTextureReceiptRecoveryTest': None,
+              'DrawerTextureRetirementGateTest': None,
           }
-          result = {}
-          for suite, count in expected.items():
-              exact = 'com.ytdd9527.networksexpansion.utils.databases.' + suite
+          results = {}
+          for name, expected in suites.items():
+              full = 'com.ytdd9527.networksexpansion.utils.databases.' + name
               found = []
-              for file in suite_dir.glob('TEST-*.xml'):
-                  root = ET.parse(file).getroot()
-                  if root.get('name') == exact: found.append((file, root))
-              if len(found) != 1: raise SystemExit(f'Expected exactly one {exact} report, found {len(found)}')
-              file, root = found[0]
-              vals = {field: int(root.get(field, '0')) for field in ('tests', 'errors', 'failures', 'skipped')}
-              if vals['tests'] <= 0 or vals['errors'] or vals['failures'] or vals['skipped'] or (count is not None and vals['tests'] != count):
-                  raise SystemExit(f'Unqualified {exact}: {vals}')
-              result[suite] = {'xml': str(file), **vals}
-          Path('qualification/receipt/suites.json').write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
-          print(json.dumps(result, indent=2, sort_keys=True))
+              for path in Path('build/test-results/test').glob('TEST-*.xml'):
+                  root = ET.parse(path).getroot()
+                  if root.get('name') == full:
+                      found.append((path, root))
+              if len(found) != 1:
+                  raise SystemExit(f'Expected exactly one {full} report, got {len(found)}')
+              path, root = found[0]
+              counts = {key: int(root.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
+              if counts['tests'] <= 0 or counts['failures'] or counts['errors'] or counts['skipped'] or (expected is not None and counts['tests'] != expected):
+                  raise SystemExit(f'Unqualified required suite {full}: {counts}')
+              results[name] = {'file': str(path), **counts}
+          Path('qualification/receipt/suites.json').write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')
+          print(json.dumps(results, indent=2, sort_keys=True))
           PY
-      - name: Preserve test XML and source identity even on failure
+      - name: Save pinned source and JUnit evidence without publishing plugin
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-absent-owner-focused-evidence
+          name: v84-networks-snapshot-generation-evidence
           retention-days: 14
           path: |
             qualification/receipt/
