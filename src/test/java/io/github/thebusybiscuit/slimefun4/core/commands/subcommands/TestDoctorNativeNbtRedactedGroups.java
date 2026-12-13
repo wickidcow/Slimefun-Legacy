@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.zip.GZIPOutputStream;
 import org.junit.jupiter.api.Test;
 
@@ -62,6 +63,21 @@ class TestDoctorNativeNbtRedactedGroups {
         assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(old, new byte[] {1, 2, 3}));
         assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(null, old));
         assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(old, new byte[256 * 1024 + 1]));
+    }
+
+    @Test
+    void identicalCorruptSnapshotsMustNotBeCalledExactNativeBytes() throws IOException {
+        byte[] bad = {1, 2, 3};
+        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+                DoctorNativeNbtEvidence.compareNativeBytes(bad, bad.clone()));
+
+        byte[] valid = item(1, "Same", "same", 2200500, false);
+        assertEquals(DoctorNativeNbtEvidence.Verdict.EXACT_NATIVE_BYTES,
+                DoctorNativeNbtEvidence.compareNativeBytes(valid, valid.clone()));
+
+        byte[] truncated = Arrays.copyOf(valid, valid.length - 2);
+        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+                DoctorNativeNbtEvidence.compareNativeBytes(truncated, truncated.clone()));
     }
 
     @Test

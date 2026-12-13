@@ -64,12 +64,15 @@ final class DoctorNativeNbtEvidence {
                 || current.length > MAX_COMPRESSED_BYTES) {
             return Verdict.UNAVAILABLE;
         }
-        if (Arrays.equals(historical, current)) {
-            return Verdict.EXACT_NATIVE_BYTES;
-        }
+        // Identical opaque byte strings are not proof of a valid native NBT
+        // envelope. Validate even this fast path, otherwise two equally
+        // truncated/corrupt snapshots are incorrectly reported as exact.
         Boolean same = equivalent(historical, current);
         if (same == null) {
             return Verdict.UNAVAILABLE;
+        }
+        if (Arrays.equals(historical, current)) {
+            return Verdict.EXACT_NATIVE_BYTES;
         }
         return same ? Verdict.SAME_TYPED_NBT : Verdict.DIFFERENT_TYPED_NBT;
     }
