@@ -1,0 +1,186 @@
+package io.github.thebusybiscuit.slimefun4.implementation.operations;
+
+import static com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
+import io.github.thebusybiscuit.slimefun4.core.attributes.MachineProcessHolder;
+import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+
+class FuelCheckpointHandoffTest {
+    private final AtomicBoolean held = new AtomicBoolean(true);
+    private final AtomicBoolean current = new AtomicBoolean(true);
+    private final Map<String, String> liveMetadata = new HashMap<>();
+    private final ItemStack[] liveInventory = new ItemStack[54];
+    private Location location;
+    private SlimefunBlockData owner;
+    private BlockMenu menu;
+    private FuelCheckpointPlanner.Machine machine;
+    private MachineProcessor<FuelOperation> processor;
+    private FuelOperation recipe;
+    private State saved;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        var server = MockBukkit.mock();
+        var world = server.addSimpleWorld("checkpoint-handoff");
+        location = new Location(world, 10, 64, -20);
+        machine = new FuelCheckpointPlanner.Machine(
+                world.getName(), world.getUID(), 10, 64, -20, "GENERATOR",
+                UUID.randomUUID(), true, List.of(19, 20), List.of(24, 25));
+        owner = mock(SlimefunBlockData.class);
+        menu = mock(BlockMenu.class);
+        when(owner.getLocation()).thenReturn(location);
+        when(owner.getKey()).thenReturn(machine.location());
+        when(owner.getSfId()).thenReturn(machine.slimefunId());
+        when(owner.getBlockMenu()).thenReturn(menu);
+        when(owner.isDataLoaded()).thenReturn(true);
+        when(owner.getData(anyString())).thenAnswer(call -> liveMetadata.get(call.getArgument(0)));
+        when(owner.getMenuContents()).thenReturn(liveInventory);
+        processor = new MachineProcessor<>((MachineProcessHolder<FuelOperation>) mock(MachineProcessHolder.class));
+        recipe = new FuelOperation(new ItemStack(Material.DRAGON_BREATH), new ItemStack(Material.GLASS_BOTTLE), 40);
+        var observed = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
+        observed.addProgress(13);
+        UUID operation = UUID.randomUUID();
+        liveMetadata.put(GENERATION, machine.generationId().toString());
+        liveMetadata.put(REVISION, UUID.randomUUID().toString());
+        liveMetadata.put(OPERATION, operation.toString());
+        liveMetadata.put(CHARGE, "73");
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.capture(machine.owner(operation), 73L, observed));
+        liveInventory[20] = new ItemStack(Material.AMETHYST_SHARD, 3);
+        saved = snapshot();
+    }
+
+    @AfterEach
+    void tearDown() {
+        MockBukkit.unmock();
+    }
+
+    @Test
+    void exactActiveCheckpointInstallsNativeOperationOnceWithoutConsumingInventory() {
+        var ticket = ticket();
+        assertEquals(FuelCheckpointHandoff.Result.RESTORED, ticket.apply());
+        var installed = processor.getOperation(location);
+        assertNotNull(installed);
+        assertEquals(13, installed.getProgress());
+        assertEquals(27, installed.getRemainingTicks());
+        assertEquals(recipe.getResult(), installed.getResult());
+        assertNull(liveInventory[19]);
+        assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), liveInventory[20]);
+        assertEquals("73", liveMetadata.get(CHARGE));
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, ticket.apply());
+        assertSame(installed, processor.getOperation(location));
+        // A still-retained callback cannot recreate an ended operation.
+        assertTrue(processor.endOperation(location));
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, ticket.apply());
+        assertNull(processor.getOperation(location));
+        verify(owner, never()).setData(anyString(), anyString());
+    }
+
+    @Test
+    void finishedCheckpointRestoresOnlyPendingOperationNotAByproductOrNewBurn() {
+        UUID operation = UUID.fromString(liveMetadata.get(OPERATION));
+        var finished = new FuelOperation(recipe.getIngredient(), recipe.getResult(), 40);
+        finished.addProgress(40);
+        liveMetadata.put(CHECKPOINT, FuelOperationCheckpoint.capture(machine.owner(operation), 73L, finished));
+        liveInventory[24] = new ItemStack(Material.COBBLESTONE, 64);
+        saved = snapshot();
+        assertEquals(FuelCheckpointHandoff.Result.RESTORED, ticket().apply());
+        assertTrue(processor.getOperation(location).isFinished());
+        assertEquals(0, processor.getOperation(location).getRemainingTicks());
+        assertEquals(new ItemStack(Material.COBBLESTONE, 64), liveInventory[24]);
+        assertNull(liveInventory[25]);
+    }
+
+    @Test
+    void missingFenceOrRetiredOwnerOrDifferentMenuRejectsBeforeProcessorMutation() {
+        var stale = ticket();
+        current.set(false);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, stale.apply());
+        current.set(true);
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, stale.apply());
+        held.set(false);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().apply());
+        held.set(true);
+        when(owner.isPendingRemove()).thenReturn(true);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().apply());
+        when(owner.isPendingRemove()).thenReturn(false);
+        var oldMenu = ticket();
+        when(owner.getBlockMenu()).thenReturn(mock(BlockMenu.class));
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, oldMenu.apply());
+        assertNull(processor.getOperation(location));
+    }
+
+    @Test
+    void changedRevisionOrInventoryCannotBeAppliedFromAnOldReceipt() {
+        liveMetadata.put(REVISION, UUID.randomUUID().toString());
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().apply());
+        liveMetadata.put(REVISION, machine.decode(saved.data().get(REVISION)));
+        liveInventory[20].setAmount(2);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().apply());
+        liveInventory[20].setAmount(3);
+        liveMetadata.put(CHARGE, "74");
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().apply());
+        assertNull(processor.getOperation(location));
+    }
+
+    @Test
+    void neverOverwritesAnExistingNativeOperationOrStartsAnIdleCheckpoint() {
+        var existing = new FuelOperation(new ItemStack(Material.COAL), null, 8);
+        assertTrue(processor.startOperation(location, existing));
+        assertEquals(FuelCheckpointHandoff.Result.OCCUPIED, ticket().apply());
+        assertSame(existing, processor.getOperation(location));
+        assertTrue(processor.endOperation(location));
+        liveMetadata.remove(CHECKPOINT);
+        liveMetadata.remove(OPERATION);
+        saved = snapshot();
+        assertEquals(FuelCheckpointHandoff.Result.IDLE, ticket().apply());
+        assertNull(processor.getOperation(location));
+    }
+
+    @Test
+    void rejectsWrongLocationAndRechecksFenceBeforeAdmission() {
+        var old = ticket();
+        location.setX(11);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, old.apply());
+        location.setX(10);
+        var checks = new java.util.concurrent.atomic.AtomicInteger();
+        var closing = new FuelCheckpointHandoff(machine, saved, recipe, owner, processor,
+                () -> checks.incrementAndGet() == 1, current::get);
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED, closing.apply());
+        assertNull(processor.getOperation(location));
+    }
+
+    private State snapshot() {
+        Map<String, String> data = new HashMap<>();
+        liveMetadata.forEach((key, value) -> data.put(key, machine.encode(value)));
+        Map<Integer, byte[]> inventory = new HashMap<>();
+        for (int i = 0; i < liveInventory.length; i++) {
+            if (liveInventory[i] != null) {
+                inventory.put(i, ItemStackDataCodec.serialize(liveInventory[i]));
+            }
+        }
+        return new State(data, inventory);
+    }
+
+    private FuelCheckpointHandoff ticket() {
+        return new FuelCheckpointHandoff(machine, saved, recipe, owner, processor, held::get, current::get);
+    }
+}

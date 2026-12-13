@@ -1,0 +1,189 @@
+package io.github.thebusybiscuit.slimefun4.implementation.operations;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Location;
+import org.bukkit.inventory.ItemStack;
+
+/**
+ * One load-generation handoff from a durable fuel checkpoint to the actual
+ * native processor. Internal use only: the controller must own a unique
+ * ticket for the current load, hold the owner-thread mutation/retirement fence,
+ * and exclude all old storage writes, menu transfers and energy ticks until
+ * admission succeeds. The fence predicate is an assertion of that external
+ * reservation, not a mechanism for obtaining one.
+ *
+ * <p>There are no database writes, ingredient debits, paid ticks, result
+ * deliveries or automatic resume hooks here. The caller must retain a recovery
+ * hold on any rejected/failed admission, never fall back to an idle generator.
+ * This initial subset supports ordinary AGenerator, not native Reactor.
+ */
+public final class FuelCheckpointHandoff {
+    public enum Result {
+        RESTORED,
+        IDLE,
+        OCCUPIED,
+        REJECTED,
+        ALREADY_ATTEMPTED
+    }
+
+    private final FuelCheckpointPlanner.Machine machine;
+    private final FuelCheckpointBatch.State stored;
+    private final FuelOperation recipe;
+    private final SlimefunBlockData owner;
+    private final BlockMenu menu;
+    private final Location location;
+    private final MachineProcessor<FuelOperation> processor;
+    private final BooleanSupplier fenceHeld;
+    private final BooleanSupplier currentNativeOwner;
+    private final AtomicBoolean attempted = new AtomicBoolean();
+
+    /**
+     * Capture a single independently qualified load under the controller's
+     * existing fence. The supplied recipe must come from the current native
+     * registration, never from trusting the stored checkpoint contents.
+     */
+    public static FuelCheckpointHandoff forLoadedGenerator(
+            AGenerator generator,
+            SlimefunBlockData owner,
+            FuelCheckpointPlanner.Machine machine,
+            FuelCheckpointBatch.State stored,
+            FuelOperation recipe,
+            BooleanSupplier fenceHeld) {
+        Objects.requireNonNull(generator, "generator");
+        Objects.requireNonNull(owner, "owner");
+        Objects.requireNonNull(machine, "machine");
+        Objects.requireNonNull(fenceHeld, "fenceHeld");
+        Location location = owner.getLocation().clone();
+        if (!generator.getId().equals(machine.slimefunId())
+                || !Arrays.stream(generator.getInputSlots()).boxed().toList().equals(machine.inputs())
+                || !Arrays.stream(generator.getOutputSlots()).boxed().toList().equals(machine.outputs())) {
+            throw new IllegalArgumentException("Fuel handoff slot layout or registered machine differs");
+        }
+        return new FuelCheckpointHandoff(machine, stored, recipe, owner, generator.getMachineProcessor(), fenceHeld,
+                () -> {
+                    var world = location.getWorld();
+                    return world != null
+                            && Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                            && location.getBlockY() >= world.getMinHeight()
+                            && location.getBlockY() < world.getMaxHeight()
+                            && world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                            && StorageCacheUtils.getBlock(location) == owner
+                            && SlimefunItem.getById(machine.slimefunId()) == generator
+                            && !generator.isDisabled()
+                            && location.getBlock().getType() == generator.getItem().getType();
+                });
+    }
+
+    // Separate the real platform/cache checks from the deterministic handoff
+    // unit tests. Production callers use forLoadedGenerator.
+    FuelCheckpointHandoff(
+            FuelCheckpointPlanner.Machine machine,
+            FuelCheckpointBatch.State stored,
+            FuelOperation recipe,
+            SlimefunBlockData owner,
+            MachineProcessor<FuelOperation> processor,
+            BooleanSupplier fenceHeld,
+            BooleanSupplier currentNativeOwner) {
+        this.machine = Objects.requireNonNull(machine);
+        this.stored = Objects.requireNonNull(stored);
+        Objects.requireNonNull(recipe);
+        if (recipe.getClass() != FuelOperation.class || recipe.getProgress() != 0) {
+            throw new IllegalArgumentException("Expected independently selected native recipe");
+        }
+        this.recipe = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
+        this.owner = Objects.requireNonNull(owner);
+        this.menu = Objects.requireNonNull(owner.getBlockMenu(), "loaded menu");
+        this.location = owner.getLocation().clone();
+        this.processor = Objects.requireNonNull(processor);
+        this.fenceHeld = Objects.requireNonNull(fenceHeld);
+        this.currentNativeOwner = Objects.requireNonNull(currentNativeOwner);
+    }
+
+    /**
+     * Consume this unique ticket at most once. A duplicate callback may not
+     * restart an already completed/suspended operation even if its old receipt
+     * remains available. Failure consumes the ticket; recovery is an explicit
+     * new owner-qualified load, not retrying stale callback data.
+     */
+    public Result apply() {
+        if (!attempted.compareAndSet(false, true)) {
+            return Result.ALREADY_ATTEMPTED;
+        }
+        if (!currentAndFenced() || !stored.isProvisioned() || !matchesLoadedState()) {
+            return Result.REJECTED;
+        }
+        FuelOperation operation = FuelCheckpointPlanner.restore(machine, stored, recipe);
+        // Decode/validation can be nontrivial. Recheck the reservation and live
+        // identity before any mutation of the native processor.
+        if (!currentAndFenced() || !matchesLoadedState()) {
+            return Result.REJECTED;
+        }
+        if (processor.getOperation(location) != null) {
+            return Result.OCCUPIED;
+        }
+        if (operation == null) {
+            return Result.IDLE;
+        }
+        return processor.startOperation(location, operation) ? Result.RESTORED : Result.OCCUPIED;
+    }
+
+    private boolean currentAndFenced() {
+        if (!fenceHeld.getAsBoolean() || !currentNativeOwner.getAsBoolean()
+                || !owner.isDataLoaded() || owner.isPendingRemove() || owner.getBlockMenu() != menu
+                || !machine.slimefunId().equals(owner.getSfId())
+                || !machine.location().equals(owner.getKey())) {
+            return false;
+        }
+        Location now = owner.getLocation();
+        var world = now.getWorld();
+        return world != null && machine.worldId().equals(world.getUID())
+                && machine.worldName().equals(world.getName())
+                && machine.x() == now.getBlockX() && machine.y() == now.getBlockY()
+                && machine.z() == now.getBlockZ()
+                && location.getWorld() == world && location.getBlockX() == now.getBlockX()
+                && location.getBlockY() == now.getBlockY() && location.getBlockZ() == now.getBlockZ();
+    }
+
+    private boolean matchesLoadedState() {
+        // The SQL snapshot contains raw stored representations; the loaded
+        // container exposes decoded metadata. Compare every reserved field,
+        // including absences, using the independently configured encoding.
+        for (String key : FuelCheckpointBatch.KEYS) {
+            String value = owner.getData(key);
+            String actual = value == null ? null : machine.encode(value);
+            if (!Objects.equals(stored.data().get(key), actual)) {
+                return false;
+            }
+        }
+        var inventory = stored.inventory();
+        ItemStack[] contents = owner.getMenuContents();
+        if (contents == null || contents.length > 54) {
+            return false;
+        }
+        for (int slot = 0; slot < 54; slot++) {
+            ItemStack actual = slot < contents.length ? contents[slot] : null;
+            if (actual != null && (actual.getType().isAir() || actual.getAmount() <= 0)) {
+                actual = null;
+            }
+            // Only current native or empty payloads are qualified here. An
+            // opaque historical slot holds recovery; do not rewrite or decode
+            // unknown Java-object representations through a new path.
+            ItemStack wanted = FuelCheckpointPlanner.nativeItem(inventory.get(slot));
+            if (!Objects.equals(wanted, actual)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}

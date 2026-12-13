@@ -265,7 +265,7 @@ public final class FuelCheckpointPlanner {
     }
 
     @Nullable
-    private static ItemStack nativeItem(@Nullable byte[] bytes) {
+    static ItemStack nativeItem(@Nullable byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
             return null;
         }
