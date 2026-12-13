@@ -18,6 +18,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.task.DatabaseThreadFactory;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.QueuedWriteTask;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,6 +49,9 @@ import lombok.extern.slf4j.Slf4j;
 public abstract class ADataController {
     private final DataType dataType;
     private final Map<ScopeKey, QueuedWriteTask> scheduledWriteTasks;
+    // An aborted queue may still own a claimed database write. Keep its exact scope
+    // visible to completion snapshots and admission until the body actually settles.
+    private final Map<ScopeKey, QueuedWriteTask> abortingWriteTasks;
     /** Generic bodies have unknown mutation scope and remain tracked even on executor fallback threads. */
     private final Set<GenericWriteTask> genericWriteTasks;
 
@@ -93,6 +97,7 @@ public abstract class ADataController {
     protected ADataController(DataType dataType) {
         this.dataType = dataType;
         scheduledWriteTasks = new ConcurrentHashMap<>();
+        abortingWriteTasks = new ConcurrentHashMap<>();
         genericWriteTasks = ConcurrentHashMap.newKeySet();
         lock = new ScopedLock();
         writeSubmissionLock = new Object();
@@ -343,6 +348,9 @@ public abstract class ADataController {
             try {
                 checkDestroy();
                 var scopeToUse = forceScopeKey ? scopeKey : key;
+                if (abortingWriteTasks.containsKey(scopeKey) || abortingWriteTasks.containsKey(scopeToUse)) {
+                    throw new IllegalStateException("Previous database write scope is still settling after abort");
+                }
                 var queuedTask = scheduledWriteTasks.get(scopeKey);
                 if (queuedTask == null && scopeKey != scopeToUse) {
                     queuedTask = scheduledWriteTasks.get(scopeToUse);
@@ -430,6 +438,10 @@ public abstract class ADataController {
                 if (task != null) {
                     completions.add(task.getCompletionFuture());
                 }
+                var aborting = abortingWriteTasks.get(scopeKey);
+                if (aborting != null && aborting != task) {
+                    completions.add(aborting.getCompletionFuture());
+                }
                 return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
             } finally {
                 lock.unlock(scopeKey);
@@ -458,6 +470,11 @@ public abstract class ADataController {
                     completions.add(task.getCompletionFuture());
                 }
             });
+            abortingWriteTasks.forEach((scope, task) -> {
+                if (scopeFilter.test(scope)) {
+                    completions.add(task.getCompletionFuture());
+                }
+            });
             return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
         }
     }
@@ -482,7 +499,8 @@ public abstract class ADataController {
         synchronized (writeSubmissionLock) {
             checkDestroy();
             if (!genericWriteTasks.isEmpty()
-                    || scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
+                    || scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)
+                    || abortingWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
                 return false;
             }
             action.run();
@@ -506,6 +524,7 @@ public abstract class ADataController {
             checkDestroy();
             if (!genericWriteTasks.isEmpty()
                     || !scheduledWriteTasks.isEmpty()
+                    || !abortingWriteTasks.isEmpty()
                     || !isExecutorIdle(writeExecutor)
                     || !isExecutorIdle(serialWriteExecutor)) {
                 return false;
@@ -628,7 +647,8 @@ public abstract class ADataController {
 
         Map<ScopeKey, QueuedWriteTask> pending;
         synchronized (writeSubmissionLock) {
-            pending = Map.copyOf(scheduledWriteTasks);
+            pending = new HashMap<>(scheduledWriteTasks);
+            pending.putAll(abortingWriteTasks);
         }
         for (var entry : pending.entrySet()) {
             var scope = entry.getKey();
@@ -638,7 +658,10 @@ public abstract class ADataController {
             // its registration. A claimed entry must remain tracked until its
             // actual body returns, even if shutdown has cancelled the queued tail.
             // Conditional removal cannot detach a later queue for the same scope.
-            completion.whenComplete((unused, failure) -> scheduledWriteTasks.remove(scope, task));
+            completion.whenComplete((unused, failure) -> {
+                scheduledWriteTasks.remove(scope, task);
+                abortingWriteTasks.remove(scope, task);
+            });
             if (!completion.isDone()) {
                 writeFailureObserved = true;
                 lastShutdownClean = false;
@@ -785,14 +808,28 @@ public abstract class ADataController {
     }
 
     protected void abortScopeTask(ScopeKey key) {
-        var task = scheduledWriteTasks.remove(key);
-        if (task != null) {
-            task.abort();
+        QueuedWriteTask task;
+        synchronized (writeSubmissionLock) {
+            task = scheduledWriteTasks.get(key);
+            if (task == null) {
+                return;
+            }
+            // Transfer under the same monitor used by scoped admission and idle
+            // gates. Publish the hold before detaching the ordinary registration.
+            abortingWriteTasks.put(key, task);
+            scheduledWriteTasks.remove(key, task);
         }
+        // Aborting may complete individual receipts inline. Never invoke their
+        // continuations under the admission monitor. A late completion cannot
+        // remove a different queue registered for the same scope.
+        task.getCompletionFuture().whenComplete((unused, failure) -> abortingWriteTasks.remove(key, task));
+        task.abort();
     }
 
     public int getPendingWriteTaskCount() {
-        return scheduledWriteTasks.size() + genericWriteTasks.size();
+        // During the short transfer a concurrent diagnostic can count the same
+        // queue twice, but must not report it absent while a claimed body runs.
+        return scheduledWriteTasks.size() + abortingWriteTasks.size() + genericWriteTasks.size();
     }
 
     public boolean isShuttingDown() {

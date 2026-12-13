@@ -135,6 +135,11 @@ public class QueuedWriteTask implements Runnable {
     public void abort() {
         var discarded = new ArrayList<WriteEntry>();
         synchronized (this) {
+            // Scope retirement and shutdown may both request cancellation.
+            // Only the first abort owns the discarded entries and their receipts.
+            if (aborted) {
+                return;
+            }
             aborted = true;
             discarded.addAll(queue);
             queue.clear();

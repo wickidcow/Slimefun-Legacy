@@ -397,6 +397,31 @@ class QueuedWriteTaskTest {
         assertNull(task.queueBlockRecordWithReceipt(parent(), () -> ran.set(true)));
     }
 
+    @Test
+    void reentrantAbortDoesNotSettleBeforeDiscardedReceipts() {
+        var task = new QueuedWriteTask();
+        var first = task.queueBlockRecordWithReceipt(parent(), () -> {
+            throw new AssertionError("Discarded first write ran");
+        });
+        var second = task.queueBlockRecordWithReceipt(parent(), () -> {
+            throw new AssertionError("Discarded second write ran");
+        });
+        var completion = task.getCompletionFuture();
+        var observer = first.handle((unused, failure) -> {
+            task.abort();
+            assertFalse(completion.isDone());
+            assertFalse(second.isDone());
+            return true;
+        });
+
+        task.abort();
+
+        assertTrue(observer.join());
+        assertTrue(assertThrows(CompletionException.class, first::join).getCause() instanceof CancellationException);
+        assertTrue(assertThrows(CompletionException.class, second::join).getCause() instanceof CancellationException);
+        assertTrue(assertThrows(CompletionException.class, completion::join).getCause() instanceof CancellationException);
+    }
+
     private static RecordKey parent() {
         return new RecordKey(DataScope.BLOCK_RECORD);
     }
