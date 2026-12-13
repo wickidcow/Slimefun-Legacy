@@ -46,6 +46,25 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
         self.assertEqual("SlimefunRP-item-models-yml.zip", manifest["assets"]["models"]["name"])
 
 
+    def test_unreleased_v84_is_explicitly_distinguished_from_published_v83(self):
+        self.assertIn("Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily", self.readme)
+        self.assertIn("unpublished draft", self.readme)
+        published = next(line for line in self.readme.splitlines() if line.startswith("**Latest published release:**"))
+        self.assertIn("Slimefun Legacy 4.1.83", published)
+        self.assertNotIn("4.1.84", published)
+
+    def test_paused_ultimategenerators_does_not_enter_v84_bundle_or_untracked_coverage(self):
+        exclusions = json.loads((ROOT / "compatibility/addon-compatibility-exclusions.json").read_text(encoding="utf-8"))
+        reasons = [entry["reason"] for entry in exclusions["exclusions"]
+                   if entry["repository"] == "wickidcow/SF_UltimateGen"]
+        self.assertEqual(1, len(reasons))
+        self.assertIn("owner hold", reasons[0])
+        self.assertIn("4.1.84", reasons[0])
+        matrix = json.loads((ROOT / "compatibility/sfl-addon-release-matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual(45, len(matrix["addons"]))
+        self.assertNotIn("wickidcow/SF_UltimateGen",
+                         [entry["repository"] for entry in matrix["addons"]])
+
     def test_release_jar_requires_crafting_restrictions_and_identity_diagnostics(self):
         def check(omitted=None, empty=None):
             data = io.BytesIO()
