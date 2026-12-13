@@ -201,8 +201,7 @@ class ADataControllerFinalWriteBarrierTest {
         private TestController() {
             super(DataType.BLOCK_STORAGE);
             readExecutor = Executors.newSingleThreadExecutor();
-            writeExecutor = new ThreadPoolExecutor(
-                    1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
+            writeExecutor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
             callbackExecutor = Executors.newSingleThreadExecutor();
         }
 

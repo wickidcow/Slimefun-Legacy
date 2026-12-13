@@ -203,7 +203,9 @@ class ADataControllerScopedShutdownTest {
                 assertFalse(filtered.isDone());
                 assertFalse(controller.scopeIdle(PARENT_SCOPE));
                 assertFalse(controller.allIdle());
-                assertThrows(IllegalStateException.class, () -> controller.parent(PARENT_SCOPE, replacement::incrementAndGet));
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> controller.parent(PARENT_SCOPE, replacement::incrementAndGet));
 
                 // Disjoint queues may still be admitted and completed while the old writer drains.
                 var independent = controller.child(CHILD_SCOPE, CHILD_LOCATION, "independent", () -> {});

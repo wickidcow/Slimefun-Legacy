@@ -35,8 +35,8 @@ final class OrdinaryRelocationJournal {
         requireDirectory(directory);
         byte[] body = encode(intent);
         Path destination = directory.resolve(intent.id() + ".intent");
-        try (var channel = FileChannel.open(destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE,
-                LinkOption.NOFOLLOW_LINKS)) {
+        try (var channel = FileChannel.open(
+                destination, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
             writeAll(channel, body);
             writeAll(channel, digest(body));
             channel.force(true);
@@ -69,7 +69,8 @@ final class OrdinaryRelocationJournal {
     }
 
     private static OrdinaryRelocationIntent read(Path file) throws IOException {
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid relocation intent file");
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Invalid relocation intent file");
         byte[] all;
         try (var channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = channel.size();
@@ -86,10 +87,11 @@ final class OrdinaryRelocationJournal {
             throw new IOException("Relocation intent checksum mismatch");
         }
         try (var in = new DataInputStream(new ByteArrayInputStream(body))) {
-            if (in.readInt() != MAGIC || in.readInt() != VERSION) throw new IOException("Unknown relocation intent format");
+            if (in.readInt() != MAGIC || in.readInt() != VERSION)
+                throw new IOException("Unknown relocation intent format");
             var id = new UUID(in.readLong(), in.readLong());
-            var intent = new OrdinaryRelocationIntent(id, in.readUTF(), in.readUTF(), in.readUTF(), in.readUTF(),
-                    in.readUTF(), in.readUTF());
+            var intent = new OrdinaryRelocationIntent(
+                    id, in.readUTF(), in.readUTF(), in.readUTF(), in.readUTF(), in.readUTF(), in.readUTF());
             if (!file.getFileName().toString().equals(id + ".intent") || in.read() != -1) {
                 throw new IOException("Relocation intent filename or contents do not match");
             }

@@ -14,7 +14,12 @@ import java.util.UUID;
 
 /** A staged database identity, not authorization to mutate or publish either endpoint. */
 public record OrdinaryRelocationIntent(
-        UUID id, String source, String target, String sourceChunk, String targetChunk, String slimefunId,
+        UUID id,
+        String source,
+        String target,
+        String sourceChunk,
+        String targetChunk,
+        String slimefunId,
         String childrenSha256) {
 
     public OrdinaryRelocationIntent {
@@ -31,8 +36,14 @@ public record OrdinaryRelocationIntent(
 
     /** The inputs must be complete persisted rows captured after the owning writer scopes have drained. */
     public static OrdinaryRelocationIntent capture(
-            UUID id, String source, String target, String sourceChunk, String targetChunk, String slimefunId,
-            Map<String, String> data, Map<Integer, byte[]> inventory) {
+            UUID id,
+            String source,
+            String target,
+            String sourceChunk,
+            String targetChunk,
+            String slimefunId,
+            Map<String, String> data,
+            Map<Integer, byte[]> inventory) {
         return new OrdinaryRelocationIntent(
                 id, source, target, sourceChunk, targetChunk, slimefunId, fingerprint(data, inventory));
     }

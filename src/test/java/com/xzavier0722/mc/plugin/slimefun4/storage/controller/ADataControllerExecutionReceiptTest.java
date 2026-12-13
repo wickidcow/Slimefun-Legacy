@@ -123,7 +123,8 @@ class ADataControllerExecutionReceiptTest {
             controller.replaceAdapter(capable);
             var intent = stagedIntent();
             var receipt = controller.staged(intent);
-            assertEquals(State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
+            assertEquals(
+                    State.RETURNED, receipt.outcome().get(5, TimeUnit.SECONDS).state());
             verify((OrdinaryRelocationStore) capable).relocateOrdinaryBlock(intent);
             verifyNoMoreInteractions(capable);
         }
@@ -140,8 +141,14 @@ class ADataControllerExecutionReceiptTest {
 
     private static OrdinaryRelocationIntent stagedIntent() {
         return OrdinaryRelocationIntent.capture(
-                UUID.randomUUID(), "world;0:64:0", "world;32:64:0", "world;0:0", "world;2:0",
-                "MACHINE", Map.of("owner", "owner"), Map.of(4, new byte[] {1, 2, 3}));
+                UUID.randomUUID(),
+                "world;0:64:0",
+                "world;32:64:0",
+                "world;0:0",
+                "world;2:0",
+                "MACHINE",
+                Map.of("owner", "owner"),
+                Map.of(4, new byte[] {1, 2, 3}));
     }
 
     private static void await(CountDownLatch latch) {

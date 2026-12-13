@@ -40,7 +40,8 @@ final class SqlVerifiedBlockRelocation {
             String target,
             String sourceChunk,
             String targetChunk,
-            String id) throws SQLException {
+            String id)
+            throws SQLException {
         var tables = tables(table, source, target);
         return transact(connection, tables, false, () -> {
             var before = snapshot(connection, tables, source);
@@ -69,18 +70,26 @@ final class SqlVerifiedBlockRelocation {
     }
 
     private static void execute(
-            Connection connection, String table, String source, String target, String chunk, String id,
-            OrdinaryRelocationIntent intent) throws SQLException {
+            Connection connection,
+            String table,
+            String source,
+            String target,
+            String chunk,
+            String id,
+            OrdinaryRelocationIntent intent)
+            throws SQLException {
         var tables = tables(table, source, target);
         transact(connection, tables, true, () -> {
             var before = snapshot(connection, tables, source);
             require(before.parent != null && id.equals(before.parent.id), "Relocation source identity changed");
             if (intent != null) {
-                require(before.matches(intent, intent.sourceChunk()), "Relocation source no longer matches the staged intent");
+                require(
+                        before.matches(intent, intent.sourceChunk()),
+                        "Relocation source no longer matches the staged intent");
             }
             require(snapshot(connection, tables, target).empty(), "Relocation destination is not empty");
-            try (var statement = connection.prepareStatement("UPDATE " + table
-                    + " SET loc = ?, chunk = ? WHERE loc = ? AND sf_id = ?")) {
+            try (var statement = connection.prepareStatement(
+                    "UPDATE " + table + " SET loc = ?, chunk = ? WHERE loc = ? AND sf_id = ?")) {
                 statement.setString(1, target);
                 statement.setString(2, chunk);
                 statement.setString(3, source);
@@ -175,8 +184,8 @@ final class SqlVerifiedBlockRelocation {
 
     private static Snapshot snapshot(Connection connection, Tables tables, String location) throws SQLException {
         Parent parent = null;
-        try (var statement = connection.prepareStatement("SELECT loc, sf_id, chunk FROM " + tables.parent
-                + " WHERE loc = ?")) {
+        try (var statement =
+                connection.prepareStatement("SELECT loc, sf_id, chunk FROM " + tables.parent + " WHERE loc = ?")) {
             statement.setString(1, location);
             try (var rows = statement.executeQuery()) {
                 if (rows.next()) {
@@ -187,23 +196,26 @@ final class SqlVerifiedBlockRelocation {
             }
         }
         Map<String, String> data = new HashMap<>();
-        try (var statement = connection.prepareStatement("SELECT loc, data_key, data_val FROM " + tables.data
-                + " WHERE loc = ?")) {
+        try (var statement =
+                connection.prepareStatement("SELECT loc, data_key, data_val FROM " + tables.data + " WHERE loc = ?")) {
             statement.setString(1, location);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     String key = rows.getString(2);
                     String value = rows.getString(3);
                     require(
-                            location.equals(rows.getString(1)) && key != null && value != null && !data.containsKey(key),
+                            location.equals(rows.getString(1))
+                                    && key != null
+                                    && value != null
+                                    && !data.containsKey(key),
                             "Invalid or duplicated relocation metadata");
                     data.put(key, value);
                 }
             }
         }
         Map<Integer, byte[]> inventory = new HashMap<>();
-        try (var statement = connection.prepareStatement("SELECT loc, i_slot, i_item FROM " + tables.inventory
-                + " WHERE loc = ?")) {
+        try (var statement =
+                connection.prepareStatement("SELECT loc, i_slot, i_item FROM " + tables.inventory + " WHERE loc = ?")) {
             statement.setString(1, location);
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
@@ -214,7 +226,8 @@ final class SqlVerifiedBlockRelocation {
                     } catch (NumberFormatException invalidSlot) {
                         throw new SQLException("Invalid relocation inventory slot", invalidSlot);
                     }
-                    require(slot >= 0 && slot < 54 && Integer.toString(slot).equals(storedSlot),
+                    require(
+                            slot >= 0 && slot < 54 && Integer.toString(slot).equals(storedSlot),
                             "Invalid relocation inventory slot");
                     byte[] item = rows.getBytes(3);
                     require(

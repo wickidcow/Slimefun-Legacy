@@ -100,7 +100,8 @@ class OrdinaryRelocationReservationsTest {
                     if (!start.await(5, TimeUnit.SECONDS)) {
                         throw new IllegalStateException("Timed out waiting for start");
                     }
-                    return reservations.tryReserve(reverse ? unique : "shared", reverse ? "shared" : unique, new Object())
+                    return reservations
+                            .tryReserve(reverse ? unique : "shared", reverse ? "shared" : unique, new Object())
                             .isPresent();
                 }));
             }

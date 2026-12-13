@@ -91,7 +91,13 @@ class OrdinaryRelocationJournalTest {
 
     private static OrdinaryRelocationIntent intent(String source, String target) {
         return OrdinaryRelocationIntent.capture(
-                UUID.randomUUID(), source, target, "oldChunk", "newChunk", "MACHINE", Map.of("owner", "value"),
+                UUID.randomUUID(),
+                source,
+                target,
+                "oldChunk",
+                "newChunk",
+                "MACHINE",
+                Map.of("owner", "value"),
                 Map.of(4, new byte[] {0, -1, 42}));
     }
 }

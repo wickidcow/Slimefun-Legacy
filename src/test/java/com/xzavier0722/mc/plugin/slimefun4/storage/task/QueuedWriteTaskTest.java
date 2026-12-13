@@ -419,7 +419,8 @@ class QueuedWriteTaskTest {
         assertTrue(observer.join());
         assertTrue(assertThrows(CompletionException.class, first::join).getCause() instanceof CancellationException);
         assertTrue(assertThrows(CompletionException.class, second::join).getCause() instanceof CancellationException);
-        assertTrue(assertThrows(CompletionException.class, completion::join).getCause() instanceof CancellationException);
+        assertTrue(
+                assertThrows(CompletionException.class, completion::join).getCause() instanceof CancellationException);
     }
 
     @Test
@@ -457,8 +458,11 @@ class QueuedWriteTaskTest {
         }
         assertFalse(aborter.isAlive());
         observer.get(5, TimeUnit.SECONDS);
-        assertEquals(BlockRecordWriteReceipt.State.NOT_EXECUTED, second.outcome().join().state());
-        assertTrue(assertThrows(CompletionException.class, aggregate::join).getCause() instanceof CancellationException);
+        assertEquals(
+                BlockRecordWriteReceipt.State.NOT_EXECUTED,
+                second.outcome().join().state());
+        assertTrue(
+                assertThrows(CompletionException.class, aggregate::join).getCause() instanceof CancellationException);
     }
 
     private static RecordKey parent() {

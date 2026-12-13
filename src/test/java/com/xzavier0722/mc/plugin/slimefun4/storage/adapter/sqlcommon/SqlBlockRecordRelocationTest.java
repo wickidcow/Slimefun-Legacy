@@ -215,8 +215,7 @@ class SqlBlockRecordRelocationTest {
             SqlVerifiedBlockRelocation.execute(connection, "block_record", intent);
             assertChildren(connection, "", "new");
             assertThrows(
-                    SQLException.class,
-                    () -> SqlVerifiedBlockRelocation.execute(connection, "block_record", intent));
+                    SQLException.class, () -> SqlVerifiedBlockRelocation.execute(connection, "block_record", intent));
             assertChildren(connection, "", "new");
         }
     }
@@ -243,8 +242,7 @@ class SqlBlockRecordRelocationTest {
             var intent = stagedIntent("oldChunk", ITEM);
             statement.executeUpdate("UPDATE block_data SET data_val='changed' WHERE loc='old'");
             assertThrows(
-                    SQLException.class,
-                    () -> SqlVerifiedBlockRelocation.execute(connection, "block_record", intent));
+                    SQLException.class, () -> SqlVerifiedBlockRelocation.execute(connection, "block_record", intent));
             try (var rows = statement.executeQuery("SELECT loc, data_val FROM block_data")) {
                 assertTrue(rows.next());
                 assertEquals("old", rows.getString(1));
@@ -291,12 +289,18 @@ class SqlBlockRecordRelocationTest {
                 var statement = connection.createStatement()) {
             var intent = stagedIntent("oldChunk", ITEM);
             statement.executeUpdate("INSERT INTO block_record VALUES ('new','newChunk','OTHER')");
-            assertEquals(
-                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            assertEquals(Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
             assertThrows(
                     SQLException.class,
                     () -> SqlVerifiedBlockRelocation.capture(
-                            connection, "block_record", UUID.randomUUID(), "old", "new", "oldChunk", "newChunk", "MACHINE"));
+                            connection,
+                            "block_record",
+                            UUID.randomUUID(),
+                            "old",
+                            "new",
+                            "oldChunk",
+                            "newChunk",
+                            "MACHINE"));
             try (var rows = statement.executeQuery("SELECT loc, sf_id FROM block_record ORDER BY loc")) {
                 assertTrue(rows.next());
                 assertEquals("new", rows.getString(1));
@@ -308,8 +312,7 @@ class SqlBlockRecordRelocationTest {
             }
             statement.executeUpdate("DELETE FROM block_record WHERE loc='new'");
             statement.executeUpdate("UPDATE block_inventory SET i_item=X'CAFE' WHERE loc='old'");
-            assertEquals(
-                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            assertEquals(Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
             try (var rows = statement.executeQuery("SELECT loc, i_item FROM block_inventory")) {
                 assertTrue(rows.next());
                 assertEquals("old", rows.getString(1));
@@ -327,13 +330,11 @@ class SqlBlockRecordRelocationTest {
             var intent = stagedIntent("oldChunk", ITEM);
             statement.execute("PRAGMA foreign_keys=OFF");
             statement.executeUpdate("INSERT INTO block_inventory VALUES ('new',9,X'CAFE')");
-            assertEquals(
-                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            assertEquals(Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
             statement.executeUpdate("DELETE FROM block_inventory");
             statement.executeUpdate("DELETE FROM block_data");
             statement.executeUpdate("DELETE FROM block_record");
-            assertEquals(
-                    Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+            assertEquals(Observation.CONFLICT, SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
             try (var rows = statement.executeQuery("SELECT loc FROM block_record")) {
                 assertFalse(rows.next());
             }
@@ -349,12 +350,18 @@ class SqlBlockRecordRelocationTest {
             connection.setAutoCommit(false);
             statement.executeUpdate("UPDATE block_data SET data_val='uncommitted'");
             assertThrows(
-                    SQLException.class,
-                    () -> SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
+                    SQLException.class, () -> SqlVerifiedBlockRelocation.inspect(connection, "block_record", intent));
             assertThrows(
                     SQLException.class,
                     () -> SqlVerifiedBlockRelocation.capture(
-                            connection, "block_record", UUID.randomUUID(), "old", "new", "oldChunk", "newChunk", "MACHINE"));
+                            connection,
+                            "block_record",
+                            UUID.randomUUID(),
+                            "old",
+                            "new",
+                            "oldChunk",
+                            "newChunk",
+                            "MACHINE"));
             assertFalse(connection.getAutoCommit());
             connection.rollback();
             connection.setAutoCommit(true);
@@ -364,8 +371,14 @@ class SqlBlockRecordRelocationTest {
 
     private static OrdinaryRelocationIntent stagedIntent(String chunk, byte[] item) {
         return OrdinaryRelocationIntent.capture(
-                UUID.randomUUID(), "old", "new", chunk, "newChunk", "MACHINE",
-                Map.of("owner", "owner"), Map.of(4, item));
+                UUID.randomUUID(),
+                "old",
+                "new",
+                chunk,
+                "newChunk",
+                "MACHINE",
+                Map.of("owner", "owner"),
+                Map.of(4, item));
     }
 
     private static void assertSourcePreserved(Connection connection) throws SQLException {
@@ -402,9 +415,10 @@ class SqlBlockRecordRelocationTest {
             statement.execute("PRAGMA foreign_keys=ON");
             statement.execute("CREATE TABLE " + prefix
                     + "block_record (loc TEXT PRIMARY KEY, chunk TEXT NOT NULL, sf_id TEXT NOT NULL)");
-            statement.execute("CREATE TABLE " + prefix
-                    + "block_data (loc TEXT REFERENCES " + prefix
-                    + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, data_key TEXT NOT NULL, data_val TEXT NOT NULL, PRIMARY KEY (loc, data_key))");
+            statement.execute(
+                    "CREATE TABLE " + prefix
+                            + "block_data (loc TEXT REFERENCES " + prefix
+                            + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, data_key TEXT NOT NULL, data_val TEXT NOT NULL, PRIMARY KEY (loc, data_key))");
             statement.execute("CREATE TABLE " + prefix
                     + "block_inventory (loc TEXT REFERENCES " + prefix
                     + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, i_slot INTEGER, i_item BLOB)");

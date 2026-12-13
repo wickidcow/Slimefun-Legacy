@@ -790,11 +790,12 @@ public abstract class ADataController {
             return reader.readInventoryParents(recordScope);
         }
         RecordKey key = new RecordKey(recordScope);
-        key.addField(switch (recordScope) {
-            case BLOCK_RECORD -> FieldKey.LOCATION;
-            case UNIVERSAL_RECORD -> FieldKey.UNIVERSAL_UUID;
-            default -> throw new IllegalArgumentException("Unsupported inventory parent scope: " + recordScope);
-        });
+        key.addField(
+                switch (recordScope) {
+                    case BLOCK_RECORD -> FieldKey.LOCATION;
+                    case UNIVERSAL_RECORD -> FieldKey.UNIVERSAL_UUID;
+                    default -> throw new IllegalArgumentException("Unsupported inventory parent scope: " + recordScope);
+                });
         key.addField(FieldKey.SLIMEFUN_ID);
         return getData(key);
     }

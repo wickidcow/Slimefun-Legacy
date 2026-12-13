@@ -44,7 +44,8 @@ class TestDoctorNativeNbtRedactedGroups {
 
         assertEquals("DISPLAY_TEXT", DoctorNativeNbtEvidence.redactedGroups(old, fresh));
         // Labels are evidence only, never an item copy, replacement, or new matcher.
-        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(old, fresh));
     }
 
@@ -64,10 +65,12 @@ class TestDoctorNativeNbtRedactedGroups {
         byte[] original = integerOwner.clone();
 
         assertEquals("CUSTOM_DATA", DoctorNativeNbtEvidence.redactedGroups(integerOwner, longOwner));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(integerOwner, longOwner));
         assertEquals("MATCH", DoctorNativeNbtEvidence.redactedGroups(integerOwner, countOnly));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(integerOwner, countOnly));
         assertArrayEquals(original, integerOwner);
     }
@@ -116,15 +119,18 @@ class TestDoctorNativeNbtRedactedGroups {
     @Test
     void identicalCorruptSnapshotsMustNotBeCalledExactNativeBytes() throws IOException {
         byte[] bad = {1, 2, 3};
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                 DoctorNativeNbtEvidence.compareNativeBytes(bad, bad.clone()));
 
         byte[] valid = item(1, "Same", "same", 2200500, false);
-        assertEquals(DoctorNativeNbtEvidence.Verdict.EXACT_NATIVE_BYTES,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.EXACT_NATIVE_BYTES,
                 DoctorNativeNbtEvidence.compareNativeBytes(valid, valid.clone()));
 
         byte[] truncated = Arrays.copyOf(valid, valid.length - 2);
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                 DoctorNativeNbtEvidence.compareNativeBytes(truncated, truncated.clone()));
     }
 
@@ -143,9 +149,11 @@ class TestDoctorNativeNbtRedactedGroups {
         System.arraycopy(emptyMember.toByteArray(), 0, additional, valid.length, emptyMember.size());
 
         for (byte[] invalid : new byte[][] {garbage, additional}) {
-            assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+            assertEquals(
+                    DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                     DoctorNativeNbtEvidence.compareNativeBytes(invalid, invalid.clone()));
-            assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+            assertEquals(
+                    DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                     DoctorNativeNbtEvidence.compareNativeBytes(valid, invalid));
             assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(valid, invalid));
         }
@@ -157,7 +165,8 @@ class TestDoctorNativeNbtRedactedGroups {
         for (int offset : new int[] {8, 4}) {
             byte[] invalid = valid.clone();
             invalid[invalid.length - offset] ^= 1;
-            assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+            assertEquals(
+                    DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                     DoctorNativeNbtEvidence.compareNativeBytes(invalid, invalid.clone()));
             assertEquals("UNAVAILABLE", DoctorNativeNbtEvidence.redactedGroups(valid, invalid));
         }
@@ -168,7 +177,8 @@ class TestDoctorNativeNbtRedactedGroups {
         byte[] old = rootWithComponents("synthetic-private-root", true);
         byte[] fresh = rootWithComponents("different-root", true);
         assertEquals("OTHER_ROOT_METADATA", DoctorNativeNbtEvidence.redactedGroups(old, fresh));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(old, fresh));
     }
 
@@ -201,8 +211,7 @@ class TestDoctorNativeNbtRedactedGroups {
         return buffer.toByteArray();
     }
 
-    private static byte[] item(int amount, String name, String secret, int model, boolean reversed)
-            throws IOException {
+    private static byte[] item(int amount, String name, String secret, int model, boolean reversed) throws IOException {
         var buffer = new ByteArrayOutputStream();
         try (var gzip = new GZIPOutputStream(buffer);
                 var out = new DataOutputStream(gzip)) {

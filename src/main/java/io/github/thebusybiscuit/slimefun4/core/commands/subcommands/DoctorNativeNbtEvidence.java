@@ -62,8 +62,10 @@ final class DoctorNativeNbtEvidence {
 
     /** Diagnostic-only result; never infer an authorized repair operation. */
     static Verdict compareNativeBytes(byte[] historical, byte[] current) {
-        if (historical == null || current == null
-                || historical.length == 0 || current.length == 0
+        if (historical == null
+                || current == null
+                || historical.length == 0
+                || current.length == 0
                 || historical.length > MAX_COMPRESSED_BYTES
                 || current.length > MAX_COMPRESSED_BYTES) {
             return Verdict.UNAVAILABLE;
@@ -256,8 +258,7 @@ final class DoctorNativeNbtEvidence {
     }
 
     private static byte[] canonical(byte[] nativeBytes) throws IOException {
-        if (nativeBytes == null || nativeBytes.length == 0
-                || nativeBytes.length > MAX_COMPRESSED_BYTES) {
+        if (nativeBytes == null || nativeBytes.length == 0 || nativeBytes.length > MAX_COMPRESSED_BYTES) {
             throw new IOException("Untrusted or oversized native snapshot");
         }
         byte[] data = inflateSingleMember(nativeBytes);
@@ -308,8 +309,8 @@ final class DoctorNativeNbtEvidence {
             if (inflater.getRemaining() != 8) {
                 throw new IOException("Unexpected trailing native GZIP data");
             }
-            var trailer = ByteBuffer.wrap(nativeBytes, nativeBytes.length - 8, 8)
-                    .order(ByteOrder.LITTLE_ENDIAN);
+            var trailer =
+                    ByteBuffer.wrap(nativeBytes, nativeBytes.length - 8, 8).order(ByteOrder.LITTLE_ENDIAN);
             if (Integer.toUnsignedLong(trailer.getInt()) != crc.getValue()
                     || Integer.toUnsignedLong(trailer.getInt()) != data.size()) {
                 throw new IOException("Invalid native GZIP trailer");
@@ -393,7 +394,8 @@ final class DoctorNativeNbtEvidence {
                     var entryBytes = new ByteArrayOutputStream();
                     var entry = new DataOutputStream(entryBytes);
                     entry.writeByte(element);
-                    if (depth == 0 && (name.equals("count") || name.equals("Count"))
+                    if (depth == 0
+                            && (name.equals("count") || name.equals("Count"))
                             && (element == 1 || element == 3)) {
                         // Root ItemStack quantity is intentionally ignored.
                         // Preserve its original primitive tag type, but never

@@ -132,8 +132,17 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     @Override
     public OrdinaryRelocationIntent captureRelocation(
             UUID operationId, String source, String target, String sourceChunk, String targetChunk, String slimefunId) {
-        return withRelocationConnection("Capture ordinary relocation", connection -> SqlVerifiedBlockRelocation.capture(
-                connection, relocationTable(), operationId, source, target, sourceChunk, targetChunk, slimefunId));
+        return withRelocationConnection(
+                "Capture ordinary relocation",
+                connection -> SqlVerifiedBlockRelocation.capture(
+                        connection,
+                        relocationTable(),
+                        operationId,
+                        source,
+                        target,
+                        sourceChunk,
+                        targetChunk,
+                        slimefunId));
     }
 
     @Override
@@ -146,7 +155,8 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
 
     @Override
     public Observation inspectRelocation(OrdinaryRelocationIntent intent) {
-        return withRelocationConnection("Inspect ordinary relocation",
+        return withRelocationConnection(
+                "Inspect ordinary relocation",
                 connection -> SqlVerifiedBlockRelocation.inspect(connection, relocationTable(), intent));
     }
 

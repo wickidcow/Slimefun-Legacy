@@ -45,10 +45,10 @@ class TestDoctorQuickShopReadOnly {
         item.editMeta(meta -> {
             meta.displayName(Component.text("Carbonado").decoration(TextDecoration.BOLD, false));
             meta.lore(List.of(Component.text("Black Diamond")));
-            meta.getPersistentDataContainer().set(
-                    new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, id);
-            meta.getPersistentDataContainer().set(
-                    new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG, 75123L);
+            meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, id);
+            meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG, 75123L);
         });
         return item;
     }
@@ -125,8 +125,9 @@ class TestDoctorQuickShopReadOnly {
         ItemStack current = current("CARBONADO");
         ItemStack other = historical(current("CARBON_CHUNK"), 13);
         AtomicInteger checked = new AtomicInteger();
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                current, other, current, ignored -> {
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compare(current, other, current, ignored -> {
                     checked.incrementAndGet();
                     return true;
                 }));
@@ -161,14 +162,16 @@ class TestDoctorQuickShopReadOnly {
     @Test
     void refusesMaliciousMatcherThatMutatesInputAndThrows() {
         ItemStack template = current("CARBONADO");
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                template, template, template, ignored -> {
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compare(template, template, template, ignored -> {
                     throw new IllegalArgumentException("Matcher unavailable");
                 }));
         ItemStack original = historical(template, 24);
         byte[] before = original.serializeAsBytes();
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                original, original, template, ignored -> {
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compare(original, original, template, ignored -> {
                     original.setAmount(25);
                     return true;
                 }));
@@ -195,10 +198,13 @@ class TestDoctorQuickShopReadOnly {
         // rebuilding a component-bearing item. That drift is UNSAFE to
         // normalize as just a styling change. The native Paper test checks
         // its own separate serialized compatibility.
-        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA,
-                result.cachedDifference());
-        assertEquals("CARBONADO", result.item().getItemMeta().getPersistentDataContainer().get(
-                new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING));
+        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA, result.cachedDifference());
+        assertEquals(
+                "CARBONADO",
+                result.item()
+                        .getItemMeta()
+                        .getPersistentDataContainer()
+                        .get(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING));
         assertArrayEquals(savedOld, old.serializeAsBytes());
         assertArrayEquals(savedCurrent, current.serializeAsBytes());
         assertArrayEquals(savedStock, stock.serializeAsBytes());
@@ -211,8 +217,7 @@ class TestDoctorQuickShopReadOnly {
         ItemStack stock = historical(current, 42);
         byte[] savedStock = stock.serializeAsBytes();
         var result = DoctorQuickShopReadOnly.compareCached(cachedYaml(current), oldView, stock, current);
-        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA,
-                result.cachedDifference());
+        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA, result.cachedDifference());
         assertFalse(result.cachedMatchesView());
         assertFalse(result.cachedMatchesStock());
         assertEquals(DoctorNativeNbtEvidence.compare(result.item(), current), result.cachedTypedCurrent());
@@ -230,8 +235,7 @@ class TestDoctorQuickShopReadOnly {
                 .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 75123));
         byte[] saved = changed.serializeAsBytes();
         var result = DoctorQuickShopReadOnly.compareCached(cachedYaml(changed), changed, null, current);
-        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA,
-                result.cachedDifference());
+        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA, result.cachedDifference());
         assertTrue(result.cachedMatchesView());
         assertFalse(result.cachedMatchesStock());
         assertArrayEquals(saved, changed.serializeAsBytes());
@@ -241,18 +245,24 @@ class TestDoctorQuickShopReadOnly {
     void malformedOrWrongIdentityCacheCannotAuthorizePrivateShopEvidence() {
         ItemStack current = current("CARBONADO");
         ItemStack wrongId = current("CARBON_CHUNK");
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(
-                cachedYaml(wrongId), current, current, current));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(
-                "item: [this is not an ItemStack", current, current, current));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(
-                "item: plain text", current, current, current));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(
-                cachedYaml(current) + "another: private\\n", current, current, current));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(
-                " ", current, current, current));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(
-                "x".repeat(1024 * 1024 + 1), current, current, current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compareCached(cachedYaml(wrongId), current, current, current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compareCached(
+                        "item: [this is not an ItemStack", current, current, current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compareCached("item: plain text", current, current, current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compareCached(
+                        cachedYaml(current) + "another: private\\n", current, current, current));
+        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compareCached(" ", current, current, current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compareCached("x".repeat(1024 * 1024 + 1), current, current, current));
     }
 
     @Test
@@ -260,10 +270,9 @@ class TestDoctorQuickShopReadOnly {
         ItemStack actual = historical(current("CARBONADO"), 63);
         byte[] before = actual.serializeAsBytes();
         String encoded = "opaque-encrypted-or-encoded-item-with-private-pdc";
-        var first = DoctorQuickShopReadOnly.checkedProspective(
-                encoded, "private-owner", 27.25, "private-owner", 27.25);
-        var second = DoctorQuickShopReadOnly.checkedProspective(
-                encoded, "private-owner", 27.25, "private-owner", 27.25);
+        var first = DoctorQuickShopReadOnly.checkedProspective(encoded, "private-owner", 27.25, "private-owner", 27.25);
+        var second =
+                DoctorQuickShopReadOnly.checkedProspective(encoded, "private-owner", 27.25, "private-owner", 27.25);
         assertEquals(first, second);
         assertEquals(encoded, first.encodedItem());
         assertEquals("private-owner", first.owner());
@@ -275,22 +284,26 @@ class TestDoctorQuickShopReadOnly {
 
     @Test
     void prospectiveShopStorageRefusesMissingChangedOrMispricedData() throws Exception {
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                null, "owner", 2, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "", "owner", 2, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "x".repeat(1024 * 1024 + 1), "owner", 2, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "secret", null, 2, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "secret", "other-owner", 2, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "secret", "owner", 2.01, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "secret", "owner", Double.NaN, "owner", 2));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(
-                "secret", "owner", Double.POSITIVE_INFINITY, "owner", 2));
+        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective(null, "owner", 2, "owner", 2));
+        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective("", "owner", 2, "owner", 2));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.checkedProspective("x".repeat(1024 * 1024 + 1), "owner", 2, "owner", 2));
+        assertThrows(
+                IOException.class, () -> DoctorQuickShopReadOnly.checkedProspective("secret", null, 2, "owner", 2));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.checkedProspective("secret", "other-owner", 2, "owner", 2));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.checkedProspective("secret", "owner", 2.01, "owner", 2));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.checkedProspective("secret", "owner", Double.NaN, "owner", 2));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.checkedProspective(
+                        "secret", "owner", Double.POSITIVE_INFINITY, "owner", 2));
     }
 
     @Test
@@ -312,8 +325,11 @@ class TestDoctorQuickShopReadOnly {
         assertArrayEquals(stockBytes, stock.serializeAsBytes());
         assertArrayEquals(freshBytes, fresh.serializeAsBytes());
         assertEquals(63, stock.getAmount());
-        assertEquals(75123L, stock.getItemMeta().getPersistentDataContainer()
-                .get(new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG));
+        assertEquals(
+                75123L,
+                stock.getItemMeta()
+                        .getPersistentDataContainer()
+                        .get(new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG));
     }
 
     @Test
@@ -335,8 +351,9 @@ class TestDoctorQuickShopReadOnly {
     void differentSlimefunIdCannotCreateShopEvidenceReceipts() throws Exception {
         ItemStack fresh = current("CARBONADO");
         ItemStack different = current("CARBON_CHUNK");
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.captureEvidence(
-                data, UUID.randomUUID(), fresh, different, fresh));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.captureEvidence(data, UUID.randomUUID(), fresh, different, fresh));
         assertFalse(Files.exists(data.resolve("recovery")));
     }
 
@@ -344,8 +361,8 @@ class TestDoctorQuickShopReadOnly {
     void mockShopNativeGroupsRefuseOpaqueBytesAndNeverChangeStock() {
         ItemStack fresh = current("CARBONADO");
         ItemStack oldStock = historical(fresh, 37);
-        oldStock.editMeta(meta -> meta.getPersistentDataContainer().set(
-                new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 75123));
+        oldStock.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 75123));
         byte[] beforeOld = oldStock.serializeAsBytes();
         byte[] beforeFresh = fresh.serializeAsBytes();
         String groups = DoctorQuickShopReadOnly.redactedNativeGroups(oldStock, fresh);
@@ -362,10 +379,8 @@ class TestDoctorQuickShopReadOnly {
         countOnly.setAmount(37);
         assertEquals("UNAVAILABLE", DoctorQuickShopReadOnly.redactedNativeGroups(countOnly, fresh));
         var owner = new NamespacedKey("addon", "stored_owner");
-        assertEquals(75123, oldStock.getItemMeta().getPersistentDataContainer()
-                .get(owner, PersistentDataType.INTEGER));
-        assertEquals(75123L, fresh.getItemMeta().getPersistentDataContainer()
-                .get(owner, PersistentDataType.LONG));
+        assertEquals(75123, oldStock.getItemMeta().getPersistentDataContainer().get(owner, PersistentDataType.INTEGER));
+        assertEquals(75123L, fresh.getItemMeta().getPersistentDataContainer().get(owner, PersistentDataType.LONG));
         assertFalse(Files.exists(data.resolve("recovery")));
     }
 
@@ -376,7 +391,8 @@ class TestDoctorQuickShopReadOnly {
     }
 
     private byte[] saved(UUID owner, UUID receipt) throws IOException {
-        return DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, receipt).serializeAsBytes();
+        return DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, receipt)
+                .serializeAsBytes();
     }
 
     @Test
@@ -387,8 +403,9 @@ class TestDoctorQuickShopReadOnly {
         byte[] beforeTemplate = template.serializeAsBytes();
         AtomicInteger attempts = new AtomicInteger();
 
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                old, old, template, candidate -> {
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compare(old, old, template, candidate -> {
                     attempts.incrementAndGet();
                     candidate.setAmount(candidate.getAmount() + 1);
                     return true;
@@ -402,11 +419,13 @@ class TestDoctorQuickShopReadOnly {
     @Test
     void emptyOrUnregisteredSaleSourceIsNeverTreatedAsCurrent() {
         ItemStack current = current("CARBONADO");
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                null, current, current, ignored -> true));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                new ItemStack(Material.STONE), current, current, ignored -> true));
-        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(
-                current("UNKNOWN_ADDON"), current, current, ignored -> true));
+        assertThrows(IOException.class, () -> DoctorQuickShopReadOnly.compare(null, current, current, ignored -> true));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compare(
+                        new ItemStack(Material.STONE), current, current, ignored -> true));
+        assertThrows(
+                IOException.class,
+                () -> DoctorQuickShopReadOnly.compare(current("UNKNOWN_ADDON"), current, current, ignored -> true));
     }
 }
