@@ -10,6 +10,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
@@ -1311,6 +1312,11 @@ public class BlockDataController extends ADataController {
                 incompleteBlockInventoryLoads.put(blockData.getKey(), attempt);
             }
             var kvData = getData(key);
+            // A persisted fuel lifecycle is not an ordinary idle machine. Until
+            // the owner-qualified restore path is available, fail before loading
+            // inventory, publishing cached metadata/menu or enabling its ticker.
+            // The existing exact load-attempt recovery hold remains in place.
+            requireOrdinaryFuelLoad(kvData, blockData.getKey());
             var menuKey = new RecordKey(DataScope.BLOCK_INVENTORY);
             menuKey.addCondition(FieldKey.LOCATION, blockData.getKey());
             menuKey.addField(FieldKey.INVENTORY_SLOT);
@@ -1412,6 +1418,15 @@ public class BlockDataController extends ADataController {
             }
         }
         return isCurrentBlockData(blockData) ? blockData : null;
+    }
+
+    private static void requireOrdinaryFuelLoad(List<RecordSet> metadata, String owner) {
+        for (RecordSet row : metadata) {
+            if (FuelCheckpointBatch.isTrackingKey(row.getString(FieldKey.DATA_KEY))) {
+                throw StoredInventoryReader.refused(
+                        owner, "native fuel lifecycle requires owner-qualified restoration", null);
+            }
+        }
     }
 
     private boolean ownsBlockLoadAttempt(SlimefunBlockData blockData, Object attempt) {
@@ -2542,6 +2557,9 @@ public class BlockDataController extends ADataController {
         PendingUniversalMigration pending = pendingUniversalMigrations.get(source);
         try {
             if (pending == null) {
+                // Never convert a tracked ordinary fuel owner into an idle
+                // universal owner as a side effect of a storage type change.
+                requireOrdinaryFuelLoad(kvData, source);
                 var inv = StoredInventoryReader.read(invData, 54, "migration " + source);
                 var preset = UniversalMenuPreset.getPreset(sfId);
                 if (preset == null && StoredInventoryReader.hasItems(inv)) {

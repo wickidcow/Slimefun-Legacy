@@ -8,10 +8,12 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.UniversalDataTrait;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
@@ -212,6 +214,97 @@ class InventoryReadFailureTest {
         assertEquals(1, callbacks.get());
     }
 
+    @Test
+    void fuelTrackedRecordsRemainUnpublishedAndImmutableAcrossLoadRetry() throws Exception {
+        // Cover a fully shaped active/idle record, partial tracking, and an
+        // unknown or inexact reserved namespace. Values need not be decoded
+        // by the ordinary loader, even when a future format is unreadable.
+        var generation = UUID.randomUUID().toString();
+        var revision = UUID.randomUUID().toString();
+        List<Map<String, String>> cases = List.of(
+                Map.of(FuelCheckpointBatch.GENERATION, generation,
+                        FuelCheckpointBatch.REVISION, revision,
+                        FuelCheckpointBatch.OPERATION, UUID.randomUUID().toString(),
+                        FuelCheckpointBatch.CHECKPOINT, "opaque checkpoint payload",
+                        FuelCheckpointBatch.CHARGE, "73"),
+                Map.of(FuelCheckpointBatch.GENERATION, generation,
+                        FuelCheckpointBatch.REVISION, revision,
+                        FuelCheckpointBatch.CHARGE, "73"),
+                Map.of(FuelCheckpointBatch.OPERATION, "partial"),
+                Map.of(" NATIVE-FUEL-CHECKPOINT ", "inexact"),
+                Map.of("native-fuel-future-format", "future"));
+        for (var metadata : cases) {
+            try (Harness harness = new Harness(Kind.BLOCK)) {
+                byte[] item = ItemStackDataCodec.serialize(StoredInventoryReaderTest.item());
+                harness.store.put("8", item);
+                metadata.forEach((key, value) -> harness.store.putMetadata(key, value));
+                Map<String, String> before = harness.store.rawMetadata();
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    assertThrows(IllegalStateException.class, harness::load);
+                    harness.assertUnpublished();
+                    assertTrue(harness.blocks.isInventoryMutationBlocked(harness.block.getLocation()));
+                    assertEquals(1, harness.recoverySnapshot().totalEntries());
+                    assertTrue(harness.save().isCompletedExceptionally());
+                    assertThrows(IllegalStateException.class,
+                            () -> harness.blocks.removeBlock(harness.block.getLocation()));
+                    assertThrows(IllegalStateException.class,
+                            () -> harness.blocks.createBlock(harness.block.getLocation(), "READ_BLOCK"));
+                    assertEquals(0, harness.writes.get());
+                    assertEquals(0, harness.blocks.inventoryReads.get(),
+                            "Ordinary hydration must not read/deserialize a tracked inventory");
+                    assertSame(harness.block, harness.blocks.getBlockDataFromCache(harness.block.getLocation()));
+                    assertArrayEquals(item, harness.store.raw("8"));
+                    assertEquals(before, harness.store.rawMetadata());
+                    harness.store.reopen();
+                }
+            }
+        }
+    }
+
+    @Test
+    void fuelOrdinaryUntrackedEnergyAndUnrelatedMetadataStillHydrateNormally() throws Exception {
+        try (Harness harness = new Harness(Kind.BLOCK)) {
+            byte[] item = ItemStackDataCodec.serialize(StoredInventoryReaderTest.item());
+            harness.store.put("8", item);
+            harness.store.putMetadata(FuelCheckpointBatch.CHARGE, DataUtils.blockDataBase64("73"));
+            harness.store.putMetadata("addon:unrelated-fuel", DataUtils.blockDataBase64("ordinary"));
+            var before = harness.store.rawMetadata();
+            ItemStack[] contents = harness.load();
+            assertTrue(harness.block.isDataLoaded());
+            assertEquals("73", harness.block.getData(FuelCheckpointBatch.CHARGE));
+            assertEquals("ordinary", harness.block.getData("addon:unrelated-fuel"));
+            assertEquals(37, contents[8].getAmount());
+            assertEquals(1, harness.blocks.inventoryReads.get());
+            assertFalse(harness.blocks.isInventoryMutationBlocked(harness.block.getLocation()));
+            assertFalse(harness.recoverySnapshot().hasEntries());
+            assertEquals(before, harness.store.rawMetadata());
+            assertArrayEquals(item, harness.store.raw("8"));
+            assertEquals(0, harness.writes.get());
+        }
+    }
+
+    @Test
+    void fuelTrackedOrdinarySourceCannotEnterUniversalMigration() throws Exception {
+        try (Harness harness = new Harness(Kind.BLOCK)) {
+            byte[] item = ItemStackDataCodec.serialize(StoredInventoryReaderTest.item());
+            harness.store.put("8", item);
+            harness.store.putMetadata(FuelCheckpointBatch.GENERATION, UUID.randomUUID().toString());
+            var before = harness.store.rawMetadata();
+            var method = BlockDataController.class.getDeclaredMethod(
+                    "migrateUniversalData", Location.class, String.class, List.class, List.class);
+            method.setAccessible(true);
+            var failure = assertThrows(InvocationTargetException.class, () -> method.invoke(
+                    harness.blocks, harness.block.getLocation(), "READ_UNIVERSAL",
+                    harness.store.readMetadata(), harness.store.read()));
+            assertInstanceOf(IllegalStateException.class, failure.getCause());
+            assertTrue(harness.blocks.getAllLoadedUniversalData().isEmpty());
+            harness.assertUnpublished();
+            assertEquals(0, harness.writes.get());
+            assertEquals(before, harness.store.rawMetadata());
+            assertArrayEquals(item, harness.store.raw("8"));
+        }
+    }
+
     private Location location() {
         return new Location(server.getWorld("old_world"), 10, 64, -20);
     }
@@ -324,6 +417,7 @@ class InventoryReadFailureTest {
     private static class TestBlocks extends BlockDataController {
         final Store store;
         final AtomicInteger writes;
+        final AtomicInteger inventoryReads = new AtomicInteger();
 
         TestBlocks(Store store, AtomicInteger writes) {
             this.store = store;
@@ -336,9 +430,14 @@ class InventoryReadFailureTest {
 
         @Override
         protected List<RecordSet> getData(RecordKey key) {
-            return key.getScope() == DataScope.BLOCK_INVENTORY || key.getScope() == DataScope.UNIVERSAL_INVENTORY
-                    ? store.read()
-                    : List.of();
+            if (key.getScope() == DataScope.BLOCK_DATA) {
+                return store.readMetadata();
+            }
+            if (key.getScope() == DataScope.BLOCK_INVENTORY || key.getScope() == DataScope.UNIVERSAL_INVENTORY) {
+                inventoryReads.incrementAndGet();
+                return store.read();
+            }
+            return List.of();
         }
 
         @Override
@@ -454,6 +553,7 @@ class InventoryReadFailureTest {
             connection = DriverManager.getConnection(jdbc);
             try (var statement = connection.createStatement()) {
                 statement.execute("CREATE TABLE saved_inventory(slot TEXT PRIMARY KEY, item BLOB NOT NULL)");
+                statement.execute("CREATE TABLE saved_metadata(data_key TEXT PRIMARY KEY, data_val TEXT NOT NULL)");
             }
         }
 
@@ -463,6 +563,40 @@ class InventoryReadFailureTest {
                 statement.setBytes(2, item);
                 statement.executeUpdate();
             }
+        }
+
+        void putMetadata(String key, String value) {
+            try (var statement = connection.prepareStatement("INSERT OR REPLACE INTO saved_metadata VALUES (?, ?)")) {
+                statement.setString(1, key);
+                statement.setString(2, value);
+                statement.executeUpdate();
+            } catch (SQLException failure) {
+                throw new IllegalStateException(failure);
+            }
+        }
+
+        Map<String, String> rawMetadata() {
+            Map<String, String> result = new java.util.HashMap<>();
+            try (var statement = connection.createStatement();
+                    var rows = statement.executeQuery("SELECT data_key,data_val FROM saved_metadata")) {
+                while (rows.next()) {
+                    result.put(rows.getString(1), rows.getString(2));
+                }
+                return result;
+            } catch (SQLException failure) {
+                throw new IllegalStateException(failure);
+            }
+        }
+
+        List<RecordSet> readMetadata() {
+            var result = new ArrayList<RecordSet>();
+            rawMetadata().forEach((key, value) -> {
+                var row = new RecordSet();
+                row.put(FieldKey.DATA_KEY, key);
+                row.put(FieldKey.DATA_VALUE, value);
+                result.add(row);
+            });
+            return result;
         }
 
         List<RecordSet> read() {

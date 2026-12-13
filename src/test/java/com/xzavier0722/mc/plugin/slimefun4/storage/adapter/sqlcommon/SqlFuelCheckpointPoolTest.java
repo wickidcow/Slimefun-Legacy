@@ -113,6 +113,29 @@ class SqlFuelCheckpointPoolTest {
         }
     }
 
+    @Test
+    void unknownTrackingNamespaceRefusesReadAndCommitWithoutChangingRows() throws Exception {
+        String url = "jdbc:sqlite:" + directory.resolve("pool-future-key.db") + "?foreign_keys=on&journal_mode=WAL";
+        try (var pool = pool(url, null, null, "TRANSACTION_SERIALIZABLE", true)) {
+            FuelCheckpointBatch plan;
+            Map<String, String> before;
+            try (var connection = pool.getConnection()) {
+                SqlMigrationFixtures.create(connection, "");
+                plan = plan(connection, "");
+                SqlMigrationFixtures.execute(connection, "INSERT INTO block_data VALUES (?,?,?)",
+                        LOC, "native-fuel-future-format", "unrecognized saved value");
+                before = SqlMigrationFixtures.dump(connection, "");
+            }
+            assertThrows(IllegalStateException.class,
+                    () -> SqlFuelCheckpointStore.read(pool, "", LOC, CHUNK, ID));
+            assertThrows(IllegalStateException.class, () -> SqlFuelCheckpointStore.commit(pool, "", plan));
+            try (var connection = pool.getConnection()) {
+                assertEquals(before, SqlMigrationFixtures.dump(connection, ""));
+                assertTrue(connection.getAutoCommit());
+            }
+        }
+    }
+
     @TestFactory
     Stream<DynamicTest> externalPoolsRestoreOriginalIsolationAndRejectStalePlans() {
         return Stream.of("MYSQL", "POSTGRES")

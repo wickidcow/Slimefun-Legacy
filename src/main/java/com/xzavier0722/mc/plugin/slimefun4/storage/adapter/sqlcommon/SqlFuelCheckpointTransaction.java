@@ -233,8 +233,9 @@ final class SqlFuelCheckpointTransaction {
                     }
                     String key = rows.getString(2);
                     if (key != null && !FuelCheckpointBatch.KEYS.contains(key)
-                            && FuelCheckpointBatch.KEYS.contains(key.strip().toLowerCase(Locale.ROOT))) {
-                        throw new SQLException("Inexact reserved fuel checkpoint key");
+                            && (FuelCheckpointBatch.isTrackingKey(key)
+                                    || FuelCheckpointBatch.KEYS.contains(key.strip().toLowerCase(Locale.ROOT)))) {
+                        throw new SQLException("Unknown or inexact reserved fuel checkpoint key");
                     }
                     if (key != null && FuelCheckpointBatch.KEYS.contains(key)) {
                         String value = rows.getString(3);

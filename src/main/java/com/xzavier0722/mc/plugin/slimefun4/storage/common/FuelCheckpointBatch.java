@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -22,6 +23,15 @@ public final class FuelCheckpointBatch {
     public static final String CHECKPOINT = "native-fuel-checkpoint";
     public static final String CHARGE = "energy-charge";
     public static final Set<String> KEYS = Set.of(GENERATION, REVISION, OPERATION, CHECKPOINT, CHARGE);
+
+    /**
+     * The reserved native-fuel namespace is not ordinary addon metadata. Unknown
+     * versions/fields and case or whitespace aliases require lifecycle recovery
+     * rather than ordinary hydration. Legacy energy-charge alone is not tracking.
+     */
+    public static boolean isTrackingKey(String key) {
+        return key != null && key.strip().toLowerCase(Locale.ROOT).startsWith("native-fuel-");
+    }
 
     /** Durable acknowledgement of the exact immutable plan, not permission to resume a live machine. */
     public enum CommitResult {

@@ -80,11 +80,14 @@ jobs:
           }
           assert expected <= names, names
           pool = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointPoolTest.xml"))).getroot()
-          assert int(pool.get("tests")) == 6, pool.attrib
+          assert int(pool.get("tests")) == 7, pool.attrib
           assert all(int(pool.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), pool.attrib
           assert {"MYSQL pooled fuel checkpoint", "POSTGRES pooled fuel checkpoint"} <= {
               t.get("name") for t in pool.findall("testcase")
           }
+          assert "unknownTrackingNamespaceRefusesReadAndCommitWithoutChangingRows" in {
+              t.get("name", "").removesuffix("()") for t in pool.findall("testcase")
+          }, pool.attrib
           print("FOCUSED_FUEL_POOL_PASS", pool.attrib)
           print("FOCUSED_FUEL_TRANSACTIONS_PASS", suite.attrib)
           for name in sorted(names):
@@ -99,7 +102,7 @@ jobs:
       - name: Compile actual adapter API and test native item checkpoint transitions
         run: |
           chmod +x gradlew
-          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --no-daemon --no-build-cache
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --no-daemon --no-build-cache
       - name: Require actual adapter and unsupported-adapter test evidence
         run: |
           python3 - <<'PYTHON'
@@ -110,11 +113,12 @@ jobs:
           assert int(suite.get("tests")) == 2, suite.attrib
           assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
           print("FUEL_ADAPTER_API_PASS", suite.attrib)
-          for name, count in (("SqlFuelCheckpointLifecycleTest", 4), ("FuelOperationCheckpointTest", 6), ("FuelCheckpointHandoffTest", 12), ("FuelCheckpointRecipeIdentityTest", 3), ("MachineProcessorCheckpointDetachTest", 3)):
+          for name, count in (("SqlFuelCheckpointLifecycleTest", 4), ("FuelOperationCheckpointTest", 6), ("FuelCheckpointHandoffTest", 12), ("FuelCheckpointRecipeIdentityTest", 3), ("MachineProcessorCheckpointDetachTest", 3), ("InventoryReadFailureTest", 3)):
               result = ET.parse(next(root.glob("TEST-*" + name + ".xml"))).getroot()
               assert int(result.get("tests")) == count, result.attrib
               assert all(int(result.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), result.attrib
               required = {
+                  "InventoryReadFailureTest": {"fuelTrackedRecordsRemainUnpublishedAndImmutableAcrossLoadRetry", "fuelOrdinaryUntrackedEnergyAndUnrelatedMetadataStillHydrateNormally", "fuelTrackedOrdinarySourceCannotEnterUniversalMigration"},
                   "FuelOperationCheckpointTest": {"rateBoundEnvelopeRejectsChangedConfigurationAndUnratedCheckpoints"},
                   "FuelCheckpointHandoffTest": {"mismatchedRateOrUnratedReceiptCannotInstallAnOperation", "rejectsFenceLostDuringFinalMenuReadback", "durablyCheckpointedPartialAndFinishedOperationsSuspendWithoutInventoryOrChargeMutation", "staleSuspensionCannotDetachAnEquivalentReplacementOperation", "suspensionRejectsProgressOrChargeThatDoesNotMatchDurableReadback", "suspensionRejectsAuthorityLostAtFinalReadback"},
                   "MachineProcessorCheckpointDetachTest": {"checkpointDetachIsSilentAndDoesNotInvokeFinishOrCancelHooks", "detachUsesReferenceIdentityEvenForOperationsWithValueEquality", "legacyCancellationStillInvokesItsOriginalHookExactlyOnce"},
@@ -136,4 +140,5 @@ jobs:
             build/test-results/test/TEST-*FuelCheckpointHandoffTest.xml
             build/test-results/test/TEST-*FuelCheckpointRecipeIdentityTest.xml
             build/test-results/test/TEST-*MachineProcessorCheckpointDetachTest.xml
+            build/test-results/test/TEST-*InventoryReadFailureTest.xml
           if-no-files-found: warn
