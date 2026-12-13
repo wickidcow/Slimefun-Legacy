@@ -1,0 +1,86 @@
+name: V84 Registered Give and Cheat Template Parity
+
+on:
+  push:
+    branches: ['workbench/v84-directed-relocation-fence-20261213']
+    paths:
+      - '.github/workflows/v84-give-template-parity.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v84-give-template-parity
+  cancel-in-progress: false
+
+# Pinned source-only test. Never edits stored items, alters shop matching, or publishes releases.
+jobs:
+  template-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 'ac6145db92d4d8e006d1a931d4b9ec6523d065a7'
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Require the exact source and both changed blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'ac6145db92d4d8e006d1a931d4b9ec6523d065a7'
+          test "$(git rev-parse HEAD^{tree})" = 'f022750407069d44e7bee855d62d35b6877a28db'
+          test "$(git rev-parse HEAD^)" = 'a2b7f859f3658ce8a074d89ace15d49bc46606f0'
+          test "$(git hash-object src/main/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/GiveCommand.java)" = '28a018197fc16f2394a9c2c5c1543f91af6a254d'
+          test "$(git hash-object src/test/java/io/github/thebusybiscuit/slimefun4/core/commands/subcommands/TestGiveCommandTemplateParity.java)" = 'd050b8cd8801c7b031b1e849411dd1a9f7c98160'
+          test -z "$(git status --porcelain)"
+          mkdir -p qualification
+          git show -s --format=fuller HEAD > qualification/source.txt
+          java -version 2>&1 | tee qualification/java.txt
+      - name: Compile and test registered grant identity and read-only Doctor comparisons
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          python3 scripts/run_gradle_with_repository_retry.py --log qualification/gradle.log -- ./gradlew test \
+            --tests '*TestGiveCommandTemplateParity' \
+            --tests '*TestDoctorIdentityCommand' \
+            --console=plain --no-daemon --no-configuration-cache
+      - name: Check exact JUnit counts and zero failures or skipped invocations
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          rootdir=Path('build/test-results/test')
+          prefix='io.github.thebusybiscuit.slimefun4.core.commands.subcommands.'
+          expected={'TestGiveCommandTemplateParity':5,'TestDoctorIdentityCommand':None}
+          reports={}
+          for short,count in expected.items():
+              paths=list(rootdir.glob('TEST-'+prefix+short+'.xml'))
+              if len(paths)!=1: raise SystemExit(f'Missing or duplicate JUnit suite: {short} ({len(paths)})')
+              suite=ET.parse(paths[0]).getroot()
+              got={k:int(suite.get(k,'0')) for k in ('tests','failures','errors','skipped')}
+              if got['failures'] or got['errors'] or got['skipped'] or (got['tests']!=count if count is not None else got['tests']<1):
+                  raise SystemExit(f'Unqualified JUnit suite: {short} {got}')
+              reports[short]=got
+          Path('qualification/suites.json').write_text(json.dumps(reports,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(reports,indent=2,sort_keys=True))
+          PY
+      - name: Retain JUnit receipts without publishing candidate binaries
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-give-template-parity-evidence
+          retention-days: 14
+          path: |
+            qualification/
+            build/test-results/test/TEST-*.xml
+          if-no-files-found: warn
