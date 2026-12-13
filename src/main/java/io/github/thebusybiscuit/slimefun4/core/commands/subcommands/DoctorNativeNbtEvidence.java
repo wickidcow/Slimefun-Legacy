@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.zip.GZIPInputStream;
 import org.bukkit.inventory.ItemStack;
 
@@ -71,6 +72,171 @@ final class DoctorNativeNbtEvidence {
             return Verdict.UNAVAILABLE;
         }
         return same ? Verdict.SAME_TYPED_NBT : Verdict.DIFFERENT_TYPED_NBT;
+    }
+
+    /**
+     * Return only fixed, redacted native component group labels for two held items.
+     * Removing Adventure name/lore happens on fresh native copies; never modify a
+     * live item, expose third-party keys/values, or authorize a Doctor repair.
+     *
+     * <p>This helps distinguish changed custom data or other functional components
+     * from an old display tooltip. A group identifies neither the altered value nor
+     * which historical version should be authoritative.
+     */
+    static String nonPresentationGroups(ItemStack historical, ItemStack current) {
+        if (historical == null || current == null) {
+            return "UNAVAILABLE";
+        }
+        if (historical.getType() != current.getType()) {
+            return "MATERIAL_ID";
+        }
+        try {
+            ItemStack old = ItemStack.deserializeBytes(historical.serializeAsBytes());
+            ItemStack fresh = ItemStack.deserializeBytes(current.serializeAsBytes());
+            if (old.getItemMeta() == null || fresh.getItemMeta() == null) {
+                return "UNAVAILABLE";
+            }
+            old.editMeta(meta -> {
+                meta.displayName(null);
+                meta.lore(null);
+            });
+            fresh.editMeta(meta -> {
+                meta.displayName(null);
+                meta.lore(null);
+            });
+            return redactedGroups(old.serializeAsBytes(), fresh.serializeAsBytes());
+        } catch (RuntimeException exception) {
+            return "UNAVAILABLE";
+        }
+    }
+
+    /**
+     * Inspect two already serialized snapshots. The only output is a bounded set
+     * of fixed category names: never NBT field names, hashes, values or user data.
+     * This is read-only diagnostic evidence, NOT a repair eligibility decision.
+     */
+    static String redactedGroups(byte[] historical, byte[] current) {
+        if (historical == null
+                || current == null
+                || historical.length == 0
+                || current.length == 0
+                || historical.length > MAX_COMPRESSED_BYTES
+                || current.length > MAX_COMPRESSED_BYTES) {
+            return "UNAVAILABLE";
+        }
+        try {
+            var leftRoot = rootFields(canonical(historical));
+            var rightRoot = rootFields(canonical(current));
+            Map<String, byte[]> left = leftRoot.fields();
+            Map<String, byte[]> right = rightRoot.fields();
+            var groups = new TreeSet<String>();
+            if (!leftRoot.name().equals(rightRoot.name())) {
+                groups.add("OTHER_ROOT_METADATA");
+            }
+            var keys = new TreeSet<String>();
+            keys.addAll(left.keySet());
+            keys.addAll(right.keySet());
+            for (String key : keys) {
+                if (Arrays.equals(left.get(key), right.get(key))) {
+                    continue;
+                }
+                if ("components".equals(key)) {
+                    var leftComponents = componentFields(left.get(key));
+                    var rightComponents = componentFields(right.get(key));
+                    // An absent compound is not identical to an explicitly empty one.
+                    if (leftComponents.isEmpty() && rightComponents.isEmpty()) {
+                        groups.add("OTHER_COMPONENT");
+                    }
+                    var componentKeys = new TreeSet<String>();
+                    componentKeys.addAll(leftComponents.keySet());
+                    componentKeys.addAll(rightComponents.keySet());
+                    for (String component : componentKeys) {
+                        if (!Arrays.equals(leftComponents.get(component), rightComponents.get(component))) {
+                            groups.add(componentGroup(component));
+                        }
+                    }
+                } else if ("tag".equals(key)) {
+                    groups.add("LEGACY_TAG_DATA");
+                } else if ("id".equals(key)) {
+                    groups.add("MATERIAL_ID");
+                } else {
+                    groups.add("OTHER_ROOT_METADATA");
+                }
+            }
+            return groups.isEmpty() ? "MATCH" : String.join(", ", groups);
+        } catch (IOException | RuntimeException exception) {
+            return "UNAVAILABLE";
+        }
+    }
+
+    private static String componentGroup(String key) {
+        return switch (key) {
+            case "minecraft:custom_data" -> "CUSTOM_DATA";
+            case "minecraft:item_model", "minecraft:custom_model_data" -> "MODEL_DATA";
+            case "minecraft:profile" -> "PROFILE";
+            case "minecraft:custom_name", "minecraft:lore" -> "DISPLAY_TEXT";
+            case "minecraft:item_name" -> "ITEM_NAME";
+            case "minecraft:attribute_modifiers",
+                    "minecraft:enchantments",
+                    "minecraft:stored_enchantments",
+                    "minecraft:damage",
+                    "minecraft:max_damage",
+                    "minecraft:max_stack_size",
+                    "minecraft:unbreakable" -> "FUNCTIONAL_COMPONENT";
+            default -> "OTHER_COMPONENT";
+        };
+    }
+
+    private record RootFields(String name, Map<String, byte[]> fields) {}
+
+    private static RootFields rootFields(byte[] canonical) throws IOException {
+        var in = new DataInputStream(new ByteArrayInputStream(canonical));
+        if (in.readUnsignedByte() != 10) {
+            throw new IOException("Expected item compound");
+        }
+        String name = in.readUTF();
+        var fields = compoundFields(in, 1);
+        if (in.available() != 0) {
+            throw new IOException("Trailing native data");
+        }
+        return new RootFields(name, fields);
+    }
+
+    private static Map<String, byte[]> componentFields(byte[] tagged) throws IOException {
+        if (tagged == null) {
+            return Map.of();
+        }
+        if (tagged.length <= 1 || (tagged[0] & 0xff) != 10) {
+            throw new IOException("Unexpected item components encoding");
+        }
+        var in = new DataInputStream(new ByteArrayInputStream(tagged, 1, tagged.length - 1));
+        var fields = compoundFields(in, 2);
+        if (in.available() != 0) {
+            throw new IOException("Trailing component data");
+        }
+        return fields;
+    }
+
+    private static Map<String, byte[]> compoundFields(DataInputStream in, int depth) throws IOException {
+        var fields = new TreeMap<String, byte[]>();
+        int entries = 0;
+        while (true) {
+            int type = in.readUnsignedByte();
+            if (type == 0) {
+                return fields;
+            }
+            if (type < 1 || type > 12 || ++entries > MAX_ENTRIES) {
+                throw new IOException("Invalid native field");
+            }
+            String key = in.readUTF();
+            var buffer = new ByteArrayOutputStream();
+            var output = new DataOutputStream(buffer);
+            output.writeByte(type);
+            canonicalPayload(in, output, type, depth);
+            if (fields.putIfAbsent(key, buffer.toByteArray()) != null) {
+                throw new IOException("Duplicate native field");
+            }
+        }
     }
 
     /** Null means malformed, unsupported or over-budget native input. */
