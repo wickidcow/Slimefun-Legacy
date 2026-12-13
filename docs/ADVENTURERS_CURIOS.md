@@ -179,6 +179,11 @@ Activator coverage is derived from its effective tier:
 - Tier II: 3x3 chunks
 - Tier III: 5x5 chunks
 
+A newly placed beacon may report zero power while Minecraft checks the pyramid. A dormant Activator releases
+its own chunk tickets and keeps the owner's selection. When the beacon is loaded and powered again, it can
+recover on a later pulse. Overlapping beacons keep their own references. Turning Activator off in the beacon
+menu still saves that choice.
+
 Activator retains hard server safety caps of 64 active Resonance Beacon loaders and 256 unique ticketed chunks. Overlapping loaders are reference-counted, and disabling Activator releases its coverage instead of allowing the stored chunk mode to re-enable the selection.
 
 ### Global chunk-loader policy (Slimefun Legacy)

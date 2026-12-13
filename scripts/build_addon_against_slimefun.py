@@ -11,6 +11,7 @@ from pathlib import Path
 # Importing this wrapper installs its Maven-coordinate normalization into the shared base engine.
 import compare_addon_slimefun_compatibility  # noqa: F401
 import compare_addon_slimefun_compatibility_base as compatibility
+from compile_addon_paper_26_3 import stream_gradle_command
 
 
 def parse_args() -> argparse.Namespace:
@@ -49,6 +50,7 @@ def main() -> int:
             project=project,
             jar=slimefun_jar,
             report_dir=report,
+            gradle_runner=stream_gradle_command,
         )
     except Exception as error:
         print(f"Addon runtime build instrumentation failed: {error}", file=sys.stderr)

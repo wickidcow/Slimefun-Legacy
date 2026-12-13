@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "software": "Paper",
+  "minecraft": "26.4-rc-2",
+  "build": 48,
+  "channel": "experimental",
+  "java": 25,
+  "url": "https://fill-data.papermc.io/v1/objects/d6a8c8f2a9856da689ff3a702c280591cc33384fef41c246f0850153ee8f214a/paper-26.4-rc-2-48.jar",
+  "sha256": "d6a8c8f2a9856da689ff3a702c280591cc33384fef41c246f0850153ee8f214a",
+  "launcher_bytes": 55526585,
+  "metadata_channel": "ALPHA",
+  "reviewed_reference": "wickidcow/Slimefun-Legacy#742",
+  "scope": "Exact previously tested experimental launcher; not final 26.4."
+}

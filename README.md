@@ -24,6 +24,8 @@ Slimefun Legacy turns a normal Minecraft server into a modpack-like experience w
 [Release History](EVERYTHING_THAT_CHANGED.md)
 
 **Latest published release:** [Slimefun Legacy 4.1.83](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.83) — **Folia work continued** (December 2, 2026, Eastern), published from immutable source `07999236e2a66a55fb4fb510c869afc3f19194b4`. Its Java core, coordinated 45-addon ZIP and two resource-pack assets passed the protected source/checksum gates; [download the coordinated archive](https://github.com/wickidcow/Slimefun-Legacy/releases/download/v4.1.83/SF_Addons_1.21.11-26.3.zip) (published SHA-256 `b6a65dbd382c49fa054284a52b44fc1ab4440b129e6f114bca5db0fe410d56e3`). Previous [v4.1.82](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.82) and older tags/assets remain immutable.
+
+**Development candidate:** Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily against Paper 26.3, with additional experimental Minecraft 26.4 compatibility checks. **This is an unpublished draft, not an approved server update.** The v4.1.83 download above remains the latest public release. See [v84 integration PR #747](https://github.com/wickidcow/Slimefun-Legacy/pull/747) and the [upgrade/Doctor instructions](docs/RESOURCE_PACK.md).
 [Contributing](CONTRIBUTING.md)
 
 </div>
@@ -223,6 +225,40 @@ For existing translated servers, use:
 Always review the dry-run results before confirming a repair. Unknown IDs, malformed state, and ambiguous dynamic lore are reported and skipped rather than guessed.
 
 ---
+## Texture upgrades in v4.1.84 (development)
+
+### 🎨 Want to enable Slimefun textures?
+
+> [!IMPORTANT]
+> **Back up your server first.** Include worlds, player data, plugin files, the original `item-models.yml` and all databases. Test a restore on an isolated copy.
+
+Choose a single sender for the matching Java pack using [the setup guide](docs/RESOURCE_PACK.md#enable-slimefun-textures). If you already use ItemsAdder, merge the assets into your combined pack and leave the Legacy sender disabled.
+
+**Resource-Pack Doctor is optional.** Use it only for a server-wide update to model numbers saved on existing items. Fresh installations assign supported models automatically. If only the artwork changed, distribute the new pack and have players reconnect. Leave live repair off.
+
+With the matching pack loaded, compare a newly crafted item with an older copy.
+
+| What you see | Next step |
+| --- | --- |
+| Both copies look right | You’re done. |
+| Only old items look wrong | Keep your `item-models.yml`. Use **sync** below. |
+| New items look wrong too | Check the client pack and compare its numbers with `plugins/Slimefun/item-models.yml`. If you change the file, restart normally and check a new item again. |
+
+Review the preview before confirming during maintenance. **Choose one path.**
+
+| Goal | Preview | Confirm |
+| --- | --- | --- |
+| Keep the loaded server mappings | `/sf doctor rp sync scan` | `/sf doctor rp sync confirm` starts one pass immediately. |
+| Adopt the official v84 mappings, including eligible zero entries | `/sf doctor rp refresh scan` | `/sf doctor rp refresh confirm` prepares the file. Stop normally and restart for one pass. |
+
+Wait for `/sf doctor rp status` to show the completed repair. If needed, run `/sf doctor rp live confirm` and revisit builds and player shops. Eligible items can update as players join, containers open and regular or glow item frames load. Verify each shop’s listing and stock together. Doctor defers managed QuickShop stock and uncertain ownership.
+
+Use `/sf doctor rp off` or restart to end live repair. Use `/sf doctor rp resume` only to repeat the saved operation with unchanged mappings.
+
+See the [server-owner checklist](docs/RESOURCE_PACK.md#do-i-need-to-update-item-modelsyml) and [coverage limits](docs/RESOURCE_PACK.md#v84-numeric-texture-refresh-pending-release-qualification).
+
+Automatic English name and lore repair is separate. Its four event options default to off in new configurations. Upgrades preserve saved options.
+
 ## 🛡️ Maintenance highlights
 
 Slimefun Legacy currently includes:

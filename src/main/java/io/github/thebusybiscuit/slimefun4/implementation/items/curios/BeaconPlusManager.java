@@ -43,7 +43,10 @@ public final class BeaconPlusManager {
     private final Slimefun plugin;
     private final Path registryPath;
     private final Map<LocationKey, BeaconRecord> records = new HashMap<>();
-    private final Map<ChunkKey, Integer> ticketReferences = new HashMap<>();
+    // Only locations actually admitted to a chunk own a reference. Suspended and
+    // cap-skipped records must never release a neighbouring beacon's ticket.
+    private final BeaconTicketReferences<LocationKey, ChunkKey> ticketReferences = new BeaconTicketReferences<>();
+    private final Set<LocationKey> suspended = new HashSet<>();
     // A malformed or unreadable saved registry must never be replaced by a
     // partial in-memory copy on restart, shutdown or later admin changes.
     private boolean registryHealthy = true;
@@ -83,6 +86,7 @@ public final class BeaconPlusManager {
             return;
         }
         LocationKey key = LocationKey.from(location);
+        suspended.remove(key);
         BeaconRecord previous = records.get(key);
         if (previous != null) {
             releaseCoverage(previous);
@@ -98,7 +102,9 @@ public final class BeaconPlusManager {
         if (!registryHealthy) {
             return;
         }
-        BeaconRecord record = records.remove(LocationKey.from(location));
+        LocationKey key = LocationKey.from(location);
+        suspended.remove(key);
+        BeaconRecord record = records.remove(key);
         if (record != null) {
             releaseCoverage(record);
             saveRegistry();
@@ -187,6 +193,7 @@ public final class BeaconPlusManager {
 
         boolean coverageChanged = previous.chunkMode() != replacement.chunkMode();
         if (coverageChanged) {
+            suspended.remove(key);
             releaseCoverage(previous);
         }
 
@@ -200,6 +207,32 @@ public final class BeaconPlusManager {
         return true;
     }
 
+    /** A cold pyramid or failed energy payment stops loading without rewriting the owner's selection. */
+    synchronized void suspendCoverage(Location location) {
+        LocationKey key = LocationKey.from(location);
+        BeaconRecord record = records.get(key);
+        if (record != null && record.chunkMode().isActive() && suspended.add(key)) {
+            releaseCoverage(record);
+        }
+    }
+
+    /** Called only after a fresh positive tier and power check. A resumed selection still obeys the caps. */
+    synchronized boolean resumeCoverage(Location location) {
+        if (suspended.isEmpty()) {
+            return true;
+        }
+        LocationKey key = LocationKey.from(location);
+        if (!suspended.contains(key)) {
+            return true;
+        }
+        BeaconRecord record = records.get(key);
+        if (!registryHealthy || record == null || !record.chunkMode().isActive() || !canActivate(record, record)) {
+            return false;
+        }
+
+        return acquireCoverage(record);
+    }
+
     /** Applies the global admin switch without changing any beacon's saved Activator selection. */
     public synchronized void applyGlobalChunkLoadingState() {
         if (!BeaconPlusChunkLoadingControl.shouldHoldTickets()) {
@@ -207,7 +240,7 @@ public final class BeaconPlusManager {
             return;
         }
 
-        if (ticketReferences.isEmpty()) {
+        if (ticketReferences.hasNoOwners()) {
             restoreTickets();
             // Startup validation deliberately skips intentionally unloaded
             // ONLINE chunks. When the first player returns and we restore
@@ -241,32 +274,16 @@ public final class BeaconPlusManager {
             return false;
         }
 
-        if (!BeaconPlusChunkLoadingControl.shouldHoldTickets()) {
-            Set<ChunkKey> configuredCoverage = new HashSet<>();
-            for (BeaconRecord record : records.values()) {
-                if (!record.location().equals(replacement.location())) {
-                    configuredCoverage.addAll(coverage(record));
-                }
-            }
-            configuredCoverage.addAll(coverage(replacement));
-            return configuredCoverage.size() <= MAX_UNIQUE_CHUNKS;
-        }
-
-        Set<ChunkKey> previousCoverage = coverage(previous);
-        Set<ChunkKey> replacementCoverage = coverage(replacement);
-        int projected = ticketReferences.size();
-
-        for (ChunkKey key : previousCoverage) {
-            if (ticketReferences.getOrDefault(key, 0) == 1 && !replacementCoverage.contains(key)) {
-                projected--;
+        // Reserve the configured footprint even while the beacon is suspended
+        // or the global policy has released its tickets. This also bounds resume.
+        Set<ChunkKey> configuredCoverage = new HashSet<>();
+        for (BeaconRecord record : records.values()) {
+            if (record.chunkMode().isActive() && !record.location().equals(replacement.location())) {
+                configuredCoverage.addAll(coverage(record));
             }
         }
-        for (ChunkKey key : replacementCoverage) {
-            if (!ticketReferences.containsKey(key) && !previousCoverage.contains(key)) {
-                projected++;
-            }
-        }
-        return projected <= MAX_UNIQUE_CHUNKS;
+        configuredCoverage.addAll(coverage(replacement));
+        return configuredCoverage.size() <= MAX_UNIQUE_CHUNKS;
     }
 
     private void restoreTickets() {
@@ -278,13 +295,13 @@ public final class BeaconPlusManager {
 
         for (Map.Entry<LocationKey, BeaconRecord> entry : new HashMap<>(records).entrySet()) {
             BeaconRecord record = entry.getValue();
-            if (!record.chunkMode().isActive()) {
+            if (!record.chunkMode().isActive() || suspended.contains(record.location())) {
                 continue;
             }
 
             Set<ChunkKey> recordCoverage = coverage(record);
             long newChunks = recordCoverage.stream()
-                    .filter(key -> !ticketReferences.containsKey(key))
+                    .filter(key -> !ticketReferences.contains(key))
                     .count();
             if (restoredActive >= MAX_ACTIVE_BEACONS || ticketReferences.size() + newChunks > MAX_UNIQUE_CHUNKS) {
                 // Limits apply to the LIVE ticket set, never to saved player
@@ -299,8 +316,9 @@ public final class BeaconPlusManager {
                 continue;
             }
 
-            acquireCoverage(record);
-            restoredActive++;
+            if (acquireCoverage(record)) {
+                restoredActive++;
+            }
         }
 
     }
@@ -368,73 +386,62 @@ public final class BeaconPlusManager {
         }
     }
 
-    private void acquireCoverage(BeaconRecord record) {
+    private boolean acquireCoverage(BeaconRecord record) {
         if (!BeaconPlusChunkLoadingControl.shouldHoldTickets() || !record.chunkMode().isActive()) {
-            return;
+            suspended.remove(record.location());
+            return true;
         }
 
-        for (ChunkKey key : coverage(record)) {
-            int references = ticketReferences.getOrDefault(key, 0);
-            if (references == 0) {
-                World world = Bukkit.getWorld(key.worldId());
-                if (world == null) {
-                    continue;
-                }
-                try {
-                    world.addPluginChunkTicket(key.x(), key.z(), plugin);
-                } catch (RuntimeException exception) {
-                    plugin.getLogger()
-                            .log(Level.WARNING, "Could not load Resonance Beacon chunk " + key.describe(), exception);
-                    continue;
-                }
-            }
-            ticketReferences.put(key, references + 1);
+        boolean acquired = ticketReferences.acquire(
+                record.location(), coverage(record), this::addTicket, this::removeTicket);
+        if (acquired) {
+            suspended.remove(record.location());
+        } else {
+            // A missing world or a failed add can recover on a later powered pulse.
+            suspended.add(record.location());
         }
+        return acquired;
+    }
+
+    private boolean addTicket(ChunkKey key) {
+        World world = Bukkit.getWorld(key.worldId());
+        if (world == null) {
+            return false;
+        }
+        if (ticketReferences.size() >= MAX_UNIQUE_CHUNKS) {
+            return false;
+        }
+        try {
+            // Another Slimefun feature may already hold the plugin's ticket.
+            // Only remove tickets that this manager actually acquired.
+            return world.addPluginChunkTicket(key.x(), key.z(), plugin);
+        } catch (RuntimeException exception) {
+            plugin.getLogger().log(Level.WARNING, "Could not load Resonance Beacon chunk " + key.describe(), exception);
+            return false;
+        }
+    }
+
+    private boolean removeTicket(ChunkKey key) {
+        World world = Bukkit.getWorld(key.worldId());
+        if (world != null) {
+            try {
+                world.removePluginChunkTicket(key.x(), key.z(), plugin);
+            } catch (RuntimeException exception) {
+                plugin.getLogger()
+                        .log(Level.WARNING, "Could not release Resonance Beacon chunk " + key.describe(), exception);
+                return false;
+            }
+        }
+        // A false Bukkit result means the plugin ticket was already absent.
+        return true;
     }
 
     private void releaseCoverage(BeaconRecord record) {
-        for (ChunkKey key : coverage(record)) {
-            Integer references = ticketReferences.get(key);
-            if (references == null) {
-                continue;
-            }
-
-            if (references <= 1) {
-                ticketReferences.remove(key);
-                World world = Bukkit.getWorld(key.worldId());
-                if (world != null) {
-                    try {
-                        world.removePluginChunkTicket(key.x(), key.z(), plugin);
-                    } catch (RuntimeException exception) {
-                        plugin.getLogger()
-                                .log(
-                                        Level.WARNING,
-                                        "Could not release Resonance Beacon chunk " + key.describe(),
-                                        exception);
-                    }
-                }
-            } else {
-                ticketReferences.put(key, references - 1);
-            }
-        }
+        ticketReferences.release(record.location(), coverage(record), this::removeTicket);
     }
 
     private void releaseAllChunkTickets() {
-        for (ChunkKey key : new HashSet<>(ticketReferences.keySet())) {
-            World world = Bukkit.getWorld(key.worldId());
-            if (world != null) {
-                try {
-                    world.removePluginChunkTicket(key.x(), key.z(), plugin);
-                } catch (RuntimeException exception) {
-                    plugin.getLogger()
-                            .log(
-                                    Level.WARNING,
-                                    "Could not release Resonance Beacon chunk " + key.describe(),
-                                    exception);
-                }
-            }
-        }
-        ticketReferences.clear();
+        ticketReferences.clear(this::removeTicket);
     }
 
     private Set<ChunkKey> coverage(BeaconRecord record) {

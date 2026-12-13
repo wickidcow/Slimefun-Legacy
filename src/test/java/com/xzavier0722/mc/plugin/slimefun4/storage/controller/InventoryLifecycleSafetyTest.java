@@ -4,29 +4,45 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import city.norain.slimefun4.api.menu.UniversalMenuPreset;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCondition;
+import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.task.DelayedTask;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.thebusybiscuit.slimefun4.core.networks.NetworkManager;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BlockListener;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
@@ -44,7 +60,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 
@@ -60,6 +78,9 @@ class InventoryLifecycleSafetyTest {
     private Location location;
     private SlimefunChunkData chunk;
     private SlimefunBlockData data;
+    private HeldReadExecutor callbackTasks;
+    private final AtomicInteger successfulLoadCallbacks = new AtomicInteger();
+    private final AtomicInteger missingLoadCallbacks = new AtomicInteger();
 
     @TempDir
     Path directory;
@@ -71,6 +92,9 @@ class InventoryLifecycleSafetyTest {
         server.addSimpleWorld("old_world");
         server.addSimpleWorld("unrelated_world");
         fixture = new InventoryReadTestPlugin(server);
+        // The retained test constructor does not invoke onUnitTestStart.
+        // Use its real, empty network service so bulk cleanup is exercised.
+        field(Slimefun.class, "networkManager").set(Slimefun.instance(), new NetworkManager(200));
         new BlockPreset();
         new UniversalPreset();
         store = new Store(directory.resolve("legacy.db"));
@@ -112,6 +136,38 @@ class InventoryLifecycleSafetyTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"chunk,BLOCK_RECORD", "chunk,CHUNK_DATA", "world,BLOCK_RECORD", "world,CHUNK_DATA"})
+    void unsupportedLiteralSelectionPreservesOwnersAndPendingMetadata(String scope, DataScope rejectedScope) {
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "cached");
+        controller.rejectValidationScope = rejectedScope;
+
+        assertThrows(UnsupportedOperationException.class, () -> removeChunkMetadataScope(scope));
+
+        assertSame(chunk, controller.getChunkDataFromCache(location.getChunk()));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertFalse(chunk.isPersistenceRetired());
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals("cached", chunk.getData("generation"));
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        assertTrue(controller.directDeletes.isEmpty());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+    }
+
+    @Test
+    void unsupportedChunkMetadataSelectionDoesNotRegisterADelayedTask() {
+        controller.setDelayedSavingEnable(true);
+        controller.rejectValidationScope = DataScope.CHUNK_DATA;
+
+        assertThrows(UnsupportedOperationException.class, () -> chunk.setData("generation", "retained"));
+
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertEquals("retained", chunk.getData("generation"));
+        assertFalse(chunk.isPersistenceRetired());
+    }
+
     @Test
     void tickerChunkKeyFastPathPreservesCacheIdentityAndChunkIsolation() {
         String chunkKey = LocationUtils.getChunkKey(location);
@@ -132,6 +188,377 @@ class InventoryLifecycleSafetyTest {
         assertNull(controller.getBlockDataFromCache(anotherChunk, otherKey));
         assertNull(controller.getBlockDataFromCache(location, otherKey));
         assertSame(data, controller.getBlockDataFromCache(location, chunkKey));
+    }
+
+    @Test
+    void blockMetadataWriteDeleteAndRewriteUseOneStableLocationQueueKey() {
+        data.setIsDataLoaded(true);
+        data.setData("energy-charge", "first");
+        data.removeData("energy-charge");
+        data.setData("energy-charge", "last");
+
+        var submissions = controller.metadataSubmissions;
+        assertEquals(3, submissions.size());
+        assertEquals(
+                List.of(false, true, false),
+                submissions.stream().map(MetadataSubmission::deletion).toList());
+        var expectedScope = new LocationKey(DataScope.NONE, location);
+        var key = submissions.getFirst().key();
+        assertEquals(java.util.Set.of(FieldKey.DATA_VALUE), key.getFields());
+        for (var submission : submissions) {
+            assertEquals(expectedScope, submission.scope());
+            assertTrue(submission.forceScope());
+            assertEquals(key, submission.key());
+            assertEquals(key.hashCode(), submission.key().hashCode());
+        }
+        assertEquals("last", data.getData("energy-charge"));
+    }
+
+    @Test
+    void delayedBlockMetadataKeyRemainsStableAcrossFlushAndSubsequentRemoval() {
+        data.setIsDataLoaded(true);
+        controller.setDelayedSavingEnable(true);
+        var looper = controller.createDelayedSavingLooper(0);
+        data.setData("energy-charge", "first");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        data.removeData("energy-charge");
+        data.setData("energy-charge", "last");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        assertEquals(2, controller.metadataSubmissions.size());
+        var first = controller.metadataSubmissions.getFirst();
+        var last = controller.metadataSubmissions.getLast();
+        assertEquals(first.key(), last.key());
+        assertEquals(first.key().hashCode(), last.key().hashCode());
+        assertFalse(last.deletion());
+        assertTrue(last.forceScope());
+        assertEquals("last", data.getData("energy-charge"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retiredMetadataSnapshotCannotSubmitOrReplaceNewGenerationTask() throws Exception {
+        data.setIsDataLoaded(true);
+        controller.setDelayedSavingEnable(true);
+        data.setData("generation", "old");
+        var delayed = (Map<LinkedKey, DelayedTask>)
+                field(BlockDataController.class, "delayedWriteTasks").get(controller);
+        assertEquals(1, delayed.size());
+        var capturedOldTask = delayed.values().iterator().next();
+
+        controller.removeBlock(location);
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertTrue(delayed.isEmpty());
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        replacement.setData("generation", "replacement");
+        var replacementTask = delayed.values().iterator().next();
+
+        // Model a looper snapshot taken before removal, then a stale caller
+        // attempting both metadata set and delete after the new task is registered.
+        assertTrue(capturedOldTask.runNow());
+        data.setData("generation", "stale");
+        data.removeData("generation");
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertEquals(1, delayed.size());
+        assertSame(replacementTask, delayed.values().iterator().next());
+
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertFalse(controller.metadataSubmissions.getFirst().deletion());
+        var lastWrite = controller.writes.getLast();
+        assertEquals("replacement", DataUtils.blockDataDebase64(lastWrite.getString(FieldKey.DATA_VALUE)));
+    }
+
+    @Test
+    void immediateMetadataWritesFromRemovedContainerDoNotReachReplacement() {
+        data.setIsDataLoaded(true);
+        data.setData("generation", "old");
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        replacement.setData("generation", "replacement");
+
+        data.setData("generation", "stale");
+        data.removeData("generation");
+
+        assertEquals(2, controller.metadataSubmissions.size());
+        assertEquals("replacement", replacement.getData("generation"));
+        assertEquals(
+                "replacement",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = DataScope.class,
+            names = {"UNIVERSAL_DATA", "CHUNK_DATA"})
+    void otherMetadataSetDeleteAndRewriteUseStableQueueIdentity(DataScope scope) {
+        var owner = metadataOwner(scope);
+        owner.setData("custom-metadata", "first");
+        owner.removeData("custom-metadata");
+        owner.setData("custom-metadata", "last");
+
+        assertMetadataSubmissions(scope, owner, List.of(false, true, false));
+        assertEquals("last", owner.getData("custom-metadata"));
+        assertEquals(
+                "last", DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = DataScope.class,
+            names = {"UNIVERSAL_DATA", "CHUNK_DATA"})
+    void otherDelayedMetadataRetiresEachFlushAndKeepsLatestMutation(DataScope scope) {
+        var owner = metadataOwner(scope);
+        controller.setDelayedSavingEnable(true);
+        var looper = controller.createDelayedSavingLooper(0);
+
+        owner.setData("custom-metadata", "first");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        owner.removeData("custom-metadata");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        owner.setData("custom-metadata", "obsolete");
+        owner.removeData("custom-metadata");
+        owner.setData("custom-metadata", "last");
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        looper.run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+        assertMetadataSubmissions(scope, owner, List.of(false, true, false));
+        assertEquals("last", owner.getData("custom-metadata"));
+        assertEquals(
+                "last", DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    private ADataContainer metadataOwner(DataScope scope) {
+        if (scope == DataScope.UNIVERSAL_DATA) {
+            var owner = new SlimefunUniversalData(UUID.randomUUID(), "LIFECYCLE_UNIVERSAL");
+            owner.setIsDataLoaded(true);
+            return owner;
+        }
+        assertEquals(DataScope.CHUNK_DATA, scope);
+        return chunk;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    @SuppressWarnings("unchecked")
+    void capturedChunkMetadataCannotResurrectAfterBulkRemoval(String scope) throws Exception {
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "old");
+        var delayed = (Map<LinkedKey, DelayedTask>)
+                field(BlockDataController.class, "delayedWriteTasks").get(controller);
+        var capturedOldTask = delayed.values().iterator().next();
+
+        removeChunkMetadataScope(scope);
+
+        // The looper may already hold this task after the owner's index was cleared.
+        assertTrue(capturedOldTask.runNow());
+        assertTrue(controller.metadataSubmissions.isEmpty(), "Removed chunk metadata must not be resubmitted");
+        assertTrue(delayed.isEmpty());
+        assertNull(controller.getChunkDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    @SuppressWarnings("unchecked")
+    void retiredChunkMetadataCannotReplaceNewGenerationTask(String scope) throws Exception {
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "old");
+        var delayed = (Map<LinkedKey, DelayedTask>)
+                field(BlockDataController.class, "delayedWriteTasks").get(controller);
+        var capturedOldTask = delayed.values().iterator().next();
+
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        replacement.setData("generation", "replacement");
+        assertEquals(1, delayed.size());
+        var replacementTask = delayed.values().iterator().next();
+        assertNotSame(capturedOldTask, replacementTask);
+
+        assertTrue(capturedOldTask.runNow());
+        // An old loader finishing must not revive this owner's write permission.
+        chunk.setIsDataLoaded(true);
+        chunk.setData("generation", "stale");
+        chunk.removeData("generation");
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertEquals(1, delayed.size());
+        assertSame(replacementTask, delayed.values().iterator().next());
+
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertFalse(controller.metadataSubmissions.getFirst().deletion());
+        assertEquals("replacement", replacement.getData("generation"));
+        assertEquals(
+                "replacement",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void retiredChunkImmediateMetadataCannotReachReplacement(String scope) {
+        chunk.setData("generation", "old");
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        replacement.setData("generation", "replacement");
+
+        chunk.setIsDataLoaded(true);
+        chunk.setData("generation", "stale");
+        chunk.removeData("generation");
+
+        assertEquals(2, controller.metadataSubmissions.size());
+        assertEquals("replacement", replacement.getData("generation"));
+        assertEquals(
+                "replacement",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    @SuppressWarnings("unchecked")
+    void chunkMetadataRetirementPreservesUnrelatedOwnerTasks(String scope) throws Exception {
+        var unrelated = new SlimefunChunkData(server.getWorld("unrelated_world").getChunkAt(0, 0));
+        unrelated.setIsDataLoaded(true);
+        ((Map<String, SlimefunChunkData>)
+                        field(BlockDataController.class, "loadedChunk").get(controller))
+                .put(unrelated.getKey(), unrelated);
+        controller.setDelayedSavingEnable(true);
+        chunk.setData("generation", "old");
+        unrelated.setData("generation", "unrelated");
+        assertEquals(2, controller.getPendingDelayedWriteTaskCount());
+
+        removeChunkMetadataScope(scope);
+
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        assertSame(unrelated, controller.getChunkDataFromCache(unrelated.getChunk()));
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertEquals("unrelated", unrelated.getData("generation"));
+        assertEquals(
+                "unrelated",
+                DataUtils.blockDataDebase64(controller.writes.getLast().getString(FieldKey.DATA_VALUE)));
+    }
+
+    private void removeChunkMetadataScope(String scope) {
+        if ("world".equals(scope)) {
+            controller.removeAllDataInWorld(location.getWorld());
+        } else {
+            if ("partial-chunk".equals(scope)) {
+                chunk.setIsDataLoaded(false);
+            }
+            controller.removeAllDataInChunk(location.getChunk());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void retainedRemovedChunkCannotCreateNewParentRecords(String scope) {
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        Location empty = location.clone().add(1, 0, 0);
+        var initializers = new AtomicInteger();
+        ((BlockPreset) BlockMenuPreset.getPreset("LIFECYCLE_BLOCK")).onInitialize = initializers::incrementAndGet;
+        int parentWrites = controller.blockRecordSubmissions.size();
+
+        assertThrows(IllegalStateException.class, () -> chunk.createBlockData(empty, "LIFECYCLE_BLOCK"));
+
+        assertEquals(parentWrites, controller.blockRecordSubmissions.size());
+        assertEquals(0, initializers.get());
+        assertNull(chunk.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertNull(replacement.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertSame(replacement, controller.getChunkDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void retainedRemovedChunkCannotDeleteReplacementParent(String scope) {
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        var liveBlock = controller.getBlockDataFromCache(location);
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> chunk.removeBlockData(location));
+
+        assertEquals(deletes, controller.deleted.size());
+        assertSame(liveBlock, controller.getBlockDataFromCache(location));
+        assertSame(replacement, controller.getChunkDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void replacementChunkRetainsDirectCreateAndRemoveBehavior(String scope) {
+        removeChunkMetadataScope(scope);
+        var replacement = replacementChunk();
+        Location empty = location.clone().add(1, 0, 0);
+        int parentWrites = controller.blockRecordSubmissions.size();
+        int deletes = controller.deleted.size();
+
+        var created = replacement.createBlockData(empty, "LIFECYCLE_BLOCK");
+
+        assertEquals(parentWrites + 1, controller.blockRecordSubmissions.size());
+        assertSame(created, controller.getBlockDataFromCache(empty));
+        assertSame(created, replacement.removeBlockData(empty));
+        assertEquals(deletes + 1, controller.deleted.size());
+        assertNull(controller.getBlockDataFromCache(empty));
+        assertSame(replacement, controller.getChunkDataFromCache(location));
+    }
+
+    @Test
+    void unregisteredChunkCannotMutateRegisteredOwners() {
+        var unregistered = new SlimefunChunkData(location.getChunk());
+        unregistered.setIsDataLoaded(true);
+        Location empty = location.clone().add(1, 0, 0);
+        int parentWrites = controller.blockRecordSubmissions.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> unregistered.createBlockData(empty, "LIFECYCLE_BLOCK"));
+        assertThrows(IllegalStateException.class, () -> unregistered.removeBlockData(location));
+
+        assertEquals(parentWrites, controller.blockRecordSubmissions.size());
+        assertEquals(deletes, controller.deleted.size());
+        assertNull(unregistered.getBlockCacheInternal(LocationUtils.getLocKey(empty)));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(chunk, controller.getChunkDataFromCache(location));
+    }
+
+    private SlimefunChunkData replacementChunk() {
+        controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var replacement = controller.getChunkDataFromCache(location);
+        assertNotSame(chunk, replacement);
+        replacement.setIsDataLoaded(true);
+        return replacement;
+    }
+
+    private void assertMetadataSubmissions(DataScope scope, ADataContainer owner, List<Boolean> operations) {
+        var submissions = controller.metadataSubmissions;
+        assertEquals(
+                operations,
+                submissions.stream().map(MetadataSubmission::deletion).toList());
+        var key = submissions.getFirst().key();
+        boolean forceScope = scope == DataScope.UNIVERSAL_DATA;
+        ScopeKey expectedScope =
+                forceScope ? new UUIDKey(DataScope.NONE, owner.getKey()) : new ChunkKey(DataScope.NONE, owner.getKey());
+        assertEquals(scope, key.getScope());
+        assertEquals(java.util.Set.of(FieldKey.DATA_VALUE), key.getFields());
+        for (var submission : submissions) {
+            assertEquals(expectedScope, submission.scope());
+            assertEquals(forceScope, submission.forceScope());
+            assertEquals(key, submission.key());
+            assertEquals(key.hashCode(), submission.key().hashCode());
+        }
     }
 
     @Test
@@ -237,6 +664,262 @@ class InventoryLifecycleSafetyTest {
         assertFalse(controller.isInventoryMutationBlocked(location));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retiredInventorySavesCannotWriteOrAcknowledgeAgainstReplacement(boolean failOldWrite) throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var oldMenu = data.getBlockMenu();
+        assertNotNull(oldMenu);
+        var firstItem = new ItemStack(Material.DIAMOND, 12);
+        oldMenu.replaceExistingItem(8, firstItem);
+        var oldCompletion = new CompletableFuture<Void>();
+        controller.inventoryCompletion = oldCompletion;
+        var first = controller.saveBlockInventoryAsync(data);
+        assertFalse(first.isDone());
+        int oldSubmissions = controller.inventorySubmissions.size();
+        assertTrue(oldSubmissions > 0);
+
+        oldMenu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var deferred = controller.saveBlockInventoryAsync(data);
+        assertFalse(deferred.isDone());
+        assertEquals(oldSubmissions, controller.inventorySubmissions.size());
+
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var replacementMenu = replacement.getBlockMenu();
+        assertNotNull(replacementMenu);
+        // Matching the old in-flight snapshot must not allow its late completion
+        // to hide an unwritten replacement inventory.
+        replacementMenu.replaceExistingItem(8, firstItem.clone());
+        var replacementCompletion = new CompletableFuture<Void>();
+        controller.inventoryCompletion = replacementCompletion;
+        var replacementSave = controller.saveBlockInventoryAsync(replacement);
+        assertFalse(replacementSave.isDone());
+
+        if (failOldWrite) {
+            oldCompletion.completeExceptionally(new IllegalStateException("controlled old inventory failure"));
+            assertTrue(first.isCompletedExceptionally());
+        } else {
+            oldCompletion.complete(null);
+            first.join();
+        }
+        deferred.join();
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertFalse(replacement.isInventoryPersistenceRetired());
+        assertFalse(replacementSave.isDone());
+        assertTrue(replacementMenu.isDirty());
+        var newSubmissions =
+                controller.inventorySubmissions.subList(oldSubmissions, controller.inventorySubmissions.size());
+        assertEquals(54, newSubmissions.size());
+        var written = newSubmissions.stream()
+                .filter(submission -> submission.record() != null)
+                .toList();
+        assertEquals(1, written.size(), "The old deferred emerald slot must never be written");
+        var record = written.getFirst().record();
+        assertEquals("8", record.getString(FieldKey.INVENTORY_SLOT));
+        assertEquals(firstItem, ItemStackDataCodec.deserialize((byte[]) record.getValue(FieldKey.INVENTORY_ITEM)));
+
+        replacementCompletion.complete(null);
+        replacementSave.join();
+        int submitted = controller.inventorySubmissions.size();
+        controller.saveBlockInventoryAsync(replacement).join();
+        controller.saveBlockInventoryAsync(data).join();
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertFalse(replacementMenu.isDirty());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+    }
+
+    @Test
+    void exactQueueReceiptDistinguishesSkippedAndRetiredOwners() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var database = new CompletableFuture<Void>();
+        controller.inventoryCompletion = database;
+        var first = controller.saveBlockInventoryQueueReceiptAsync(data);
+        assertFalse(first.isDone());
+        int oldSubmissions = controller.inventorySubmissions.size();
+        assertTrue(oldSubmissions > 0);
+        menu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var deferred = controller.saveBlockInventoryQueueReceiptAsync(data);
+        assertFalse(deferred.isDone());
+
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var skipped = BlockDataController.BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER;
+        assertEquals(
+                skipped, controller.saveBlockInventoryQueueReceiptAsync(data).join());
+        assertEquals(
+                skipped,
+                controller
+                        .saveBlockInventoryQueueReceiptAsync(new SlimefunBlockData(location, "LIFECYCLE_BLOCK"))
+                        .join());
+
+        database.complete(null);
+        assertEquals(BlockDataController.BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION, first.join());
+        assertEquals(skipped, deferred.join());
+        assertEquals(oldSubmissions, controller.inventorySubmissions.size());
+
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        var current = BlockDataController.BlockInventoryQueueReceipt.QUEUE_COMPLETED;
+        assertEquals(
+                current,
+                controller.saveBlockInventoryQueueReceiptAsync(replacement).join());
+        int submitted = controller.inventorySubmissions.size();
+        assertEquals(
+                current,
+                controller.saveBlockInventoryQueueReceiptAsync(replacement).join());
+        assertNull(controller.saveBlockInventoryAsync(data).join());
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+    }
+
+    @Test
+    void doctorSaveRejectsBothRetirementWindowsWithoutWritingTheReplacement() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var database = new CompletableFuture<Void>();
+        controller.inventoryCompletion = database;
+        var running = controller.saveCurrentBlockInventoryAsync(data);
+        assertFalse(running.isDone());
+        int submissions = controller.inventorySubmissions.size();
+        assertTrue(submissions > 0);
+        menu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var waiting = controller.saveCurrentBlockInventoryAsync(data);
+        assertFalse(waiting.isDone());
+
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        assertTrue(controller.saveCurrentBlockInventoryAsync(data).isCompletedExceptionally());
+        database.complete(null);
+        assertTrue(running.isCompletedExceptionally());
+        assertTrue(waiting.isCompletedExceptionally());
+        assertEquals(submissions, controller.inventorySubmissions.size());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+        assertNull(controller.saveBlockInventoryAsync(data).join());
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        assertNull(controller.saveCurrentBlockInventoryAsync(replacement).join());
+        int submitted = controller.inventorySubmissions.size();
+        assertNull(controller.saveCurrentBlockInventoryAsync(replacement).join());
+        assertEquals(submitted, controller.inventorySubmissions.size());
+    }
+
+    @Test
+    void doctorSavePropagatesWriterFailureAndPermitsDirtyRetry() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var failed = new IllegalStateException("controlled writer failure");
+        controller.inventoryCompletion = CompletableFuture.failedFuture(failed);
+        var save = controller.saveCurrentBlockInventoryAsync(data);
+        assertSame(
+                failed,
+                assertThrows(java.util.concurrent.CompletionException.class, save::join)
+                        .getCause());
+        assertTrue(menu.isDirty());
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        assertNull(controller.saveCurrentBlockInventoryAsync(data).join());
+        assertFalse(menu.isDirty());
+    }
+
+    @Test
+    void exactQueueReceiptRetainsFailureAndCannotReleaseInternalBarrier() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 12));
+        var database = new CompletableFuture<Void>();
+        controller.inventoryCompletion = database;
+        var caller = controller.saveBlockInventoryQueueReceiptAsync(data);
+        var second = controller.saveBlockInventoryQueueReceiptAsync(data);
+        assertFalse(second.isDone());
+        int submitted = controller.inventorySubmissions.size();
+        assertTrue(caller.cancel(false));
+        assertFalse(second.isDone());
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        database.completeExceptionally(new IllegalStateException("controlled database failure"));
+        assertThrows(java.util.concurrent.CompletionException.class, second::join);
+        assertTrue(menu.isDirty());
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        assertEquals(
+                BlockDataController.BlockInventoryQueueReceipt.QUEUE_COMPLETED,
+                controller.saveBlockInventoryQueueReceiptAsync(data).join());
+        assertFalse(menu.isDirty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"chunk", "partial-chunk", "world"})
+    void bulkRemovalRetiresCachedOwnerBeforeDeferredInventorySave(String scope) throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var oldMenu = data.getBlockMenu();
+        assertNotNull(oldMenu);
+        var item = new ItemStack(Material.DIAMOND, 12);
+        oldMenu.replaceExistingItem(8, item);
+        var oldCompletion = new CompletableFuture<Void>();
+        controller.inventoryCompletion = oldCompletion;
+        var first = controller.saveBlockInventoryAsync(data);
+        assertFalse(first.isDone());
+        int oldSubmissions = controller.inventorySubmissions.size();
+        assertTrue(oldSubmissions > 0);
+        oldMenu.replaceExistingItem(0, new ItemStack(Material.EMERALD, 17));
+        var deferred = controller.saveBlockInventoryAsync(data);
+        assertFalse(deferred.isDone());
+
+        if ("world".equals(scope)) {
+            controller.removeAllDataInWorld(location.getWorld());
+        } else {
+            if ("partial-chunk".equals(scope)) {
+                chunk.setIsDataLoaded(false);
+            }
+            controller.removeAllDataInChunk(location.getChunk());
+        }
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertNull(controller.getBlockDataFromCache(location));
+        assertEquals(2, controller.directDeletes.size());
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var replacementMenu = replacement.getBlockMenu();
+        assertNotNull(replacementMenu);
+        replacementMenu.replaceExistingItem(8, item.clone());
+        var replacementCompletion = new CompletableFuture<Void>();
+        controller.inventoryCompletion = replacementCompletion;
+        var replacementSave = controller.saveBlockInventoryAsync(replacement);
+        assertFalse(replacementSave.isDone());
+
+        oldCompletion.complete(null);
+        first.join();
+        deferred.join();
+        assertFalse(replacementSave.isDone());
+        assertTrue(replacementMenu.isDirty());
+        var writes = controller.inventorySubmissions.subList(oldSubmissions, controller.inventorySubmissions.size());
+        assertEquals(54, writes.size());
+        var items = writes.stream()
+                .filter(submission -> submission.record() != null)
+                .toList();
+        assertEquals(1, items.size(), "Retired deferred emerald must not reach the replacement");
+        var record = items.getFirst().record();
+        assertEquals("8", record.getString(FieldKey.INVENTORY_SLOT));
+        assertEquals(item, ItemStackDataCodec.deserialize((byte[]) record.getValue(FieldKey.INVENTORY_ITEM)));
+
+        replacementCompletion.complete(null);
+        replacementSave.join();
+        int submitted = controller.inventorySubmissions.size();
+        controller.saveBlockInventoryAsync(data).join();
+        controller.saveBlockInventoryAsync(replacement).join();
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertFalse(replacementMenu.isDirty());
+    }
+
     @Test
     void ordinaryEmptyTombstonesStillPreventRepeatedDeletes() throws Exception {
         chunk.removeBlockDataCacheInternal(data.getKey());
@@ -250,9 +933,523 @@ class InventoryLifecycleSafetyTest {
         assertFalse(chunk.hasBlockCache(data.getKey()));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void newBlockParentPrecedesMenuInitializerMetadata(boolean delayedSaving) {
+        controller.removeBlock(location);
+        controller.setDelayedSavingEnable(delayedSaving);
+        var preset = new BlockPreset();
+        preset.onInitialize = () -> {
+            var live = controller.getBlockDataFromCache(location);
+            assertNotNull(live);
+            live.setData("initializer", "ready");
+        };
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        assertEquals("ready", replacement.getData("initializer"));
+        if (delayedSaving) {
+            assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+            controller.createDelayedSavingLooper(0).run();
+            assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        }
+
+        assertEquals(2, controller.writes.size());
+        var parent = controller.writes.getFirst();
+        var metadata = controller.writes.getLast();
+        assertEquals("LIFECYCLE_BLOCK", parent.getString(FieldKey.SLIMEFUN_ID));
+        assertEquals("initializer", metadata.getString(FieldKey.DATA_KEY));
+        assertEquals("ready", DataUtils.blockDataDebase64(metadata.getString(FieldKey.DATA_VALUE)));
+    }
+
     @Test
-    void ordinaryMoveStillPreservesIdentityAndOnlyUpdatesItsExistingRecord() throws Exception {
+    void staleSourceMoveCannotDetachReplacementOrCreateGhostDestination() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
         Location target = location.clone().add(1, 0, 0);
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+    }
+
+    @Test
+    void occupiedMoveDestinationPreservesBothMachineOwners() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        Location target = location.clone().add(1, 0, 0);
+        var existing = controller.createBlock(target, "LIFECYCLE_BLOCK");
+        var sourceMenu = data.getBlockMenu();
+        var targetMenu = existing.getBlockMenu();
+        assertNotNull(sourceMenu);
+        assertNotNull(targetMenu);
+        targetMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(existing, controller.getBlockDataFromCache(target));
+        assertEquals(37, sourceMenu.getItemInSlot(8).getAmount());
+        assertEquals(9, targetMenu.getItemInSlot(8).getAmount());
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void moveRefusesPendingInventoryAtEitherEndpoint(boolean destination) {
+        Location target = location.clone().add(32, 0, 0);
+        String endpoint = LocationUtils.getLocKey(destination ? target : location);
+        var pending = new CompletableFuture<Void>();
+        var reserved = controller.chainInventorySave("block:" + endpoint, () -> pending);
+        assertFalse(reserved.isDone());
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertTrue(controller.writes.isEmpty());
+        assertTrue(controller.deleted.isEmpty());
+
+        pending.complete(null);
+        reserved.join();
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.blockRecordSubmissions.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void moveRetainsFailedDelayedMetadataAndLeavesSourceAttached(boolean deletion) {
+        data.setIsDataLoaded(true);
+        data.setCacheInternal("move-metadata", "original", true);
+        controller.setDelayedSavingEnable(true);
+        if (deletion) {
+            data.removeData("move-metadata");
+        } else {
+            data.setData("move-metadata", "updated");
+        }
+        Location target = location.clone().add(32, 0, 0);
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+
+        controller.rejectMetadataSubmissions = true;
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertTrue(controller.blockRecordSubmissions.isEmpty());
+        assertTrue(controller.writes.isEmpty());
+        assertTrue(controller.deleted.isEmpty());
+
+        controller.rejectMetadataSubmissions = false;
+        controller.move(data, target);
+        assertNull(controller.getBlockDataFromCache(location));
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertEquals(deletion ? null : "updated", moved.getData("move-metadata"));
+        assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+        assertEquals(1, controller.metadataSubmissions.size());
+        assertEquals(deletion, controller.metadataSubmissions.getFirst().deletion());
+        assertEquals(1, controller.blockRecordSubmissions.size());
+        assertEquals(deletion ? 1 : 2, controller.writes.size());
+        assertEquals(deletion ? 1 : 0, controller.deleted.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 32, -32})
+    void rejectedOrdinaryRelocationParentPreservesLiveSourceAndAllowsOneRetry(int offset) throws Exception {
+        byte[] storedInventory = validBytes();
+        store.put(storedInventory);
+        controller.loadBlockData(data);
+        assertTrue(data.isDataLoaded());
+        assertFalse(controller.isInventoryMutationBlocked(location));
+        var sourceMenu = data.getBlockMenu();
+        assertNotNull(sourceMenu);
+        var sourceInventory = sourceMenu.getInventory();
+        assertNotNull(sourceInventory);
+        var expectedContents = Arrays.stream(sourceInventory.getContents())
+                .map(item -> item == null ? null : item.clone())
+                .toArray(ItemStack[]::new);
+        assertEquals(37, sourceMenu.getItemInSlot(8).getAmount());
+        sourceMenu.markDirty();
+        data.setCacheInternal("relocation-owner", "hydrated-source", false);
+        var inventorySnapshots =
+                (Map<?, ?>) field(BlockDataController.class, "invSnapshots").get(controller);
+        var sourceSnapshot = inventorySnapshots.get(data.getKey());
+        assertNotNull(sourceSnapshot);
+        var sourceGenerationLock = data.inventoryPersistenceLock();
+
+        Location target = location.clone().add(offset, 0, 0);
+        String targetKey = LocationUtils.getLocKey(target);
+        assertNull(controller.getBlockDataFromCache(target));
+        assertNull(inventorySnapshots.get(targetKey));
+        var targetInitializations = new AtomicInteger();
+        ((BlockPreset) sourceMenu.getPreset()).onInitialize = targetInitializations::incrementAndGet;
+
+        // Exercise real ticker removal effects without starting the ticker coordinator.
+        Slimefun.getRegistry().getTickerBlocks().add(data.getSfId());
+        var ticker = Slimefun.getTickerTask();
+        ticker.enableTicker(location);
+        assertTrue(ticker.pauseMachineTicker(location));
+        ticker.setInventoryViewed(location, true);
+        var sourceRegistrations = List.copyOf(ticker.getTickLocations(location.getChunk()));
+        assertEquals(1, sourceRegistrations.size());
+        var sourceRegistration = sourceRegistrations.getFirst();
+        assertEquals(location, sourceRegistration.getLocation());
+        assertTrue(controller.writes.isEmpty());
+
+        // Arm only after hydration: the failure belongs to this relocation's parent admission.
+        controller.rejectRelocationParentSubmissions = true;
+        var failure = assertThrows(RejectedExecutionException.class, () -> controller.move(data, target));
+        assertEquals("controlled ordinary relocation parent rejection", failure.getMessage());
+        assertEquals(1, controller.relocationParentSubmissionAttempts);
+
+        assertAll(
+                "A refused parent admission must leave the hydrated source generation usable",
+                () -> assertSame(data, controller.getBlockDataFromCache(location)),
+                () -> assertSame(chunk, controller.getChunkDataFromCache(location.getChunk())),
+                () -> assertNull(controller.getBlockDataFromCache(target)),
+                () -> assertEquals(location, data.getLocation()),
+                () -> assertEquals("LIFECYCLE_BLOCK", data.getSfId()),
+                () -> assertEquals("hydrated-source", data.getData("relocation-owner")),
+                () -> assertTrue(data.isDataLoaded()),
+                () -> assertFalse(data.isPendingRemove()),
+                () -> assertFalse(data.isInventoryPersistenceRetired()),
+                () -> assertSame(sourceGenerationLock, data.inventoryPersistenceLock()),
+                () -> assertSame(sourceMenu, data.getBlockMenu()),
+                () -> assertSame(sourceInventory, sourceMenu.getInventory()),
+                () -> assertArrayEquals(expectedContents, sourceInventory.getContents()),
+                () -> assertTrue(sourceMenu.isDirty()),
+                () -> assertFalse(sourceMenu.locked()),
+                () -> assertSame(sourceSnapshot, inventorySnapshots.get(data.getKey())),
+                () -> assertNull(inventorySnapshots.get(targetKey)),
+                () -> assertEquals(0, targetInitializations.get()),
+                () -> assertEquals(Set.of(location), ticker.getLocations(location.getChunk())),
+                () -> assertSame(
+                        sourceRegistration,
+                        ticker.getTickLocations(location.getChunk()).stream()
+                                .findFirst()
+                                .orElse(null)),
+                () -> assertFalse(ticker.getLocations(target.getChunk()).contains(target)),
+                () -> assertTrue(ticker.isMachineTickerPaused(location)),
+                () -> assertTrue(ticker.isInventoryViewed(location)),
+                () -> assertTrue(controller.blockRecordSubmissions.isEmpty()),
+                () -> assertTrue(controller.metadataSubmissions.isEmpty()),
+                () -> assertTrue(controller.inventorySubmissions.isEmpty()),
+                () -> assertTrue(controller.writes.isEmpty()),
+                () -> assertTrue(controller.deleted.isEmpty()),
+                () -> assertTrue(controller.directDeletes.isEmpty()),
+                () -> assertArrayEquals(storedInventory, store.raw()));
+
+        controller.rejectRelocationParentSubmissions = false;
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertNotSame(data, moved);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertEquals(target, moved.getLocation());
+        assertEquals("LIFECYCLE_BLOCK", moved.getSfId());
+        assertEquals("hydrated-source", moved.getData("relocation-owner"));
+        assertTrue(moved.isDataLoaded());
+        assertFalse(moved.isInventoryPersistenceRetired());
+        assertNotNull(moved.getBlockMenu());
+        assertSame(sourceInventory, moved.getBlockMenu().getInventory());
+        assertArrayEquals(expectedContents, moved.getBlockMenu().getInventory().getContents());
+        assertEquals(1, targetInitializations.get());
+        assertFalse(ticker.getLocations(location.getChunk()).contains(location));
+        assertEquals(Set.of(target), ticker.getLocations(target.getChunk()));
+        assertEquals(
+                1,
+                ticker.getTickLocations().values().stream().mapToInt(Set::size).sum());
+        assertEquals(2, controller.relocationParentSubmissionAttempts);
+        assertEquals(1, controller.blockRecordSubmissions.size());
+        assertEquals(1, controller.writes.size());
+        var submission = controller.blockRecordSubmissions.getFirst();
+        assertEquals(new LocationKey(DataScope.NONE, location), submission.scope());
+        assertTrue(submission.forceScope());
+        assertEquals(Set.of(FieldKey.LOCATION, FieldKey.CHUNK), submission.key().getFields());
+        assertEquals(1, submission.key().getConditions().size());
+        var condition = submission.key().getConditions().getFirst();
+        assertEquals(FieldKey.LOCATION, condition.getFirstValue());
+        assertEquals(data.getKey(), condition.getSecondValue());
+        var record = controller.writes.getFirst();
+        assertEquals(targetKey, record.getString(FieldKey.LOCATION));
+        assertEquals(LocationUtils.getChunkKey(target), record.getString(FieldKey.CHUNK));
+        assertEquals("LIFECYCLE_BLOCK", record.getString(FieldKey.SLIMEFUN_ID));
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        assertTrue(controller.inventorySubmissions.isEmpty());
+        assertTrue(controller.deleted.isEmpty());
+        assertTrue(controller.directDeletes.isEmpty());
+        assertArrayEquals(storedInventory, store.raw());
+    }
+
+    @Test
+    void delayedChunkCacheInsertionCannotRestoreRetiredMoveSource() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var target = location.clone().add(1, 0, 0);
+        // A chunk loader can observe this cache hit before a move, then attempt insertion afterwards.
+        var observed = chunk.getBlockCacheInternal(data.getKey());
+        assertSame(data, observed);
+        controller.move(data, target);
+        assertTrue(observed.isInventoryPersistenceRetired());
+        chunk.addBlockCacheInternal(observed, false);
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNotNull(controller.getBlockDataFromCache(target));
+    }
+
+    @Test
+    void fastDestinationReadDuringSubmissionReturnsTheMovedOwner() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var sourceMenu = data.getBlockMenu();
+        var target = location.clone().add(32, 0, 0);
+        // Simulate a fast writer. The row is visible to a reader before submit returns to the owner.
+        store.putOwner(target, data.getSfId());
+        var result = new CompletableFuture<SlimefunBlockData>();
+        var reader = new Thread(
+                () -> {
+                    try {
+                        result.complete(controller.getBlockData(target));
+                    } catch (Throwable failure) {
+                        result.completeExceptionally(failure);
+                    }
+                },
+                "ordinary-destination-read");
+        reader.setDaemon(true);
+        var owner = Thread.currentThread();
+        controller.duringRelocationSubmission = () -> {
+            reader.start();
+            var threads = ManagementFactory.getThreadMXBean();
+            var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!result.isDone()) {
+                var state = threads.getThreadInfo(reader.threadId());
+                if (state != null
+                        && state.getThreadState() == Thread.State.BLOCKED
+                        && state.getLockOwnerId() == owner.threadId()) {
+                    break;
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw new AssertionError("Reader neither finished nor reached the move handoff");
+                }
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+        };
+        try {
+            controller.move(data, target);
+            var moved = controller.getBlockDataFromCache(target);
+            assertNotNull(moved);
+            assertSame(moved, result.get(5, TimeUnit.SECONDS));
+            assertSame(sourceMenu.getInventory(), moved.getBlockMenu().getInventory());
+        } finally {
+            reader.join(5000);
+            assertFalse(reader.isAlive());
+        }
+    }
+
+    @Test
+    void ordinaryMoveDoesNotReactivateDestinationRemovedByItsInitializer() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        var target = location.clone().add(32, 0, 0);
+        Slimefun.getRegistry().getTickerBlocks().add(data.getSfId());
+        var ticker = Slimefun.getTickerTask();
+        ticker.enableTicker(location);
+        ((BlockPreset) menu.getPreset()).onInitialize = () -> {
+            assertNotNull(controller.getBlockDataFromCache(target));
+            controller.removeBlock(target);
+        };
+
+        controller.move(data, target);
+
+        assertNull(controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertFalse(menu.locked());
+        assertFalse(ticker.getLocations(location.getChunk()).contains(location));
+        assertFalse(ticker.getLocations(target.getChunk()).contains(target));
+    }
+
+    @Test
+    void ordinaryMoveDoesNotReleaseAnotherOperationsMenuLock() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        var target = location.clone().add(1, 0, 0);
+        menu.lock();
+        try {
+            assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+            assertTrue(menu.locked());
+            assertSame(data, controller.getBlockDataFromCache(location));
+            assertNull(controller.getBlockDataFromCache(target));
+            assertEquals(0, controller.relocationParentSubmissionAttempts);
+        } finally {
+            menu.unlock();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ordinaryMoveRechecksSavesStartedDuringMenuClose(boolean destination) throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var target = location.clone().add(32, 0, 0);
+        var endpoint = LocationUtils.getLocKey(destination ? target : location);
+        var pending = new CompletableFuture<Void>();
+        var original = data.getBlockMenu();
+        var menu = new BlockMenu(original.getPreset(), location, original.getInventory()) {
+            @Override
+            public void lock() {
+                super.lock();
+                controller.chainInventorySave("block:" + endpoint, () -> pending);
+            }
+        };
+        data.setBlockMenu(menu);
+        try {
+            assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+            assertSame(data, controller.getBlockDataFromCache(location));
+            assertNull(controller.getBlockDataFromCache(target));
+            assertFalse(data.isInventoryPersistenceRetired());
+            assertFalse(menu.locked());
+            assertEquals(0, controller.relocationParentSubmissionAttempts);
+            assertEquals(37, menu.getItemInSlot(8).getAmount());
+        } finally {
+            pending.complete(null);
+        }
+    }
+
+    @Test
+    void ordinaryMoveRejectsReplacedMenuWithoutPublishingItsOldInventory() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var current = data.getBlockMenu();
+        var stale = new BlockMenu(current.getPreset(), location, current.getInventory()) {
+            @Override
+            public void lock() {
+                super.lock();
+                data.setBlockMenu(current);
+            }
+        };
+        data.setBlockMenu(stale);
+        var target = location.clone().add(1, 0, 0);
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(current, data.getBlockMenu());
+        assertFalse(stale.locked());
+        assertFalse(data.isInventoryPersistenceRetired());
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertNull(controller.getBlockDataFromCache(target));
+        assertEquals(0, controller.relocationParentSubmissionAttempts);
+    }
+
+    @Test
+    void ordinaryMoveQueuesCloseMetadataThenParentBeforeDestinationInitializer() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        controller.setDelayedSavingEnable(true);
+        var requested = location.clone().add(32, 0, 0);
+        var target = requested.clone();
+        var original = data.getBlockMenu();
+        var menu = new BlockMenu(original.getPreset(), location, original.getInventory()) {
+            @Override
+            public void lock() {
+                super.lock();
+                requested.add(32, 0, 0);
+                data.setData("closed", "at-source");
+            }
+        };
+        data.setBlockMenu(menu);
+        var initialized = new AtomicInteger();
+        ((BlockPreset) menu.getPreset()).onInitialize = () -> {
+            assertFalse(Thread.holdsLock(data));
+            assertFalse(Thread.holdsLock(data.inventoryPersistenceLock()));
+            assertEquals(1, controller.relocationParentSubmissionAttempts);
+            assertEquals(2, controller.writes.size());
+            var moved = controller.getBlockDataFromCache(target);
+            assertEquals("at-source", moved.getData("closed"));
+            moved.setData("opened", "at-destination");
+            initialized.incrementAndGet();
+        };
+        controller.move(data, requested);
+        controller.createDelayedSavingLooper(0).run();
+        assertEquals(1, initialized.get());
+        assertEquals(3, controller.writes.size());
+        assertEquals("closed", controller.writes.getFirst().getString(FieldKey.DATA_KEY));
+        assertEquals(LocationUtils.getLocKey(target), controller.writes.get(1).getString(FieldKey.LOCATION));
+        assertEquals(LocationUtils.getChunkKey(target), controller.writes.get(1).getString(FieldKey.CHUNK));
+        assertEquals("opened", controller.writes.getLast().getString(FieldKey.DATA_KEY));
+        assertNull(controller.getBlockDataFromCache(requested));
+        assertEquals(target, controller.getBlockDataFromCache(target).getLocation());
+        assertFalse(menu.locked());
+    }
+
+    @Test
+    void moveRefusesFailedInventoryUntilSourceSaveIsConfirmed() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var menu = data.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        controller.inventoryCompletion = CompletableFuture.failedFuture(new IllegalStateException("failed write"));
+        var failed = controller.saveBlockInventoryAsync(data);
+        assertTrue(failed.isCompletedExceptionally());
+        Location target = location.clone().add(32, 0, 0);
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        assertThrows(IllegalStateException.class, () -> controller.move(data, target));
+        assertSame(data, controller.getBlockDataFromCache(location));
+        assertSame(menu, data.getBlockMenu());
+        assertEquals(9, menu.getItemInSlot(8).getAmount());
+        assertNull(controller.getBlockDataFromCache(target));
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+
+        controller.inventoryCompletion = CompletableFuture.completedFuture(null);
+        controller.saveBlockInventoryAsync(data).join();
+        controller.move(data, target);
+        assertNotNull(controller.getBlockDataFromCache(target));
+        assertEquals(1, controller.blockRecordSubmissions.size());
+    }
+
+    @Test
+    void staleMenuSaveCannotAcknowledgeReplacementInventory() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var oldMenu = data.getBlockMenu();
+        assertNotNull(oldMenu);
+        oldMenu.markDirty();
+        controller.removeBlock(location);
+        int submitted = controller.inventorySubmissions.size();
+        oldMenu.save(location);
+        assertEquals(submitted, controller.inventorySubmissions.size());
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var liveMenu = replacement.getBlockMenu();
+        assertNotNull(liveMenu);
+        liveMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        assertTrue(liveMenu.isDirty());
+        oldMenu.save(location);
+        assertEquals(submitted, controller.inventorySubmissions.size());
+        assertTrue(liveMenu.isDirty());
+
+        liveMenu.save(location);
+        assertTrue(controller.inventorySubmissions.size() > submitted);
+        assertFalse(liveMenu.isDirty());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 32, -32})
+    void ordinaryMoveStillPreservesIdentityAndOnlyUpdatesItsExistingRecord(int offset) {
+        Location target = location.clone().add(offset, 0, 0);
         controller.move(data, target);
         assertNull(controller.getBlockDataFromCache(location));
         var moved = controller.getBlockDataFromCache(target);
@@ -263,6 +1460,567 @@ class InventoryLifecycleSafetyTest {
         assertEquals(
                 LocationUtils.getLocKey(target), controller.writes.getFirst().getString(FieldKey.LOCATION));
         assertTrue(controller.deleted.isEmpty());
+        assertEquals(1, controller.blockRecordSubmissions.size());
+        var submission = controller.blockRecordSubmissions.getFirst();
+        assertEquals(new LocationKey(DataScope.NONE, location), submission.scope());
+        assertTrue(submission.forceScope());
+        assertEquals(
+                java.util.Set.of(FieldKey.LOCATION, FieldKey.CHUNK),
+                submission.key().getFields());
+        assertEquals(1, submission.key().getConditions().size());
+        var condition = submission.key().getConditions().getFirst();
+        assertEquals(FieldKey.LOCATION, condition.getFirstValue());
+        assertEquals(LocationUtils.getLocKey(location), condition.getSecondValue());
+        assertEquals(
+                LocationUtils.getChunkKey(target), controller.writes.getFirst().getString(FieldKey.CHUNK));
+        assertEquals("LIFECYCLE_BLOCK", controller.writes.getFirst().getString(FieldKey.SLIMEFUN_ID));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void retainedMoveSourceCannotMutateMovedGenerationMetadata(boolean deletion, boolean delayedSaving)
+            throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        data.setCacheInternal("move-owner", "live-value", false);
+        controller.setDelayedSavingEnable(delayedSaving);
+        Location target = location.clone().add(32, 0, 0);
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        assertNotSame(data, moved);
+        assertEquals("live-value", moved.getData("move-owner"));
+        var movedMenu = moved.getBlockMenu();
+        assertNotNull(movedMenu);
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+        int metadata = controller.metadataSubmissions.size();
+
+        // A real caller can retain the pre-move container after the new generation is published.
+        // Rejecting its eventual persistence is insufficient if the cached map was already shared.
+        if (deletion) {
+            data.removeData("move-owner");
+        } else {
+            data.setData("move-owner", "stale-value");
+        }
+        controller.createDelayedSavingLooper(0).run();
+
+        assertAll(
+                () -> assertEquals("live-value", moved.getData("move-owner")),
+                () -> assertSame(moved, controller.getBlockDataFromCache(target)),
+                () -> assertNull(controller.getBlockDataFromCache(location)),
+                () -> assertSame(movedMenu, moved.getBlockMenu()),
+                () -> assertEquals(37, movedMenu.getItemInSlot(8).getAmount()),
+                () -> assertEquals(writes, controller.writes.size()),
+                () -> assertEquals(deletes, controller.deleted.size()),
+                () -> assertEquals(metadata, controller.metadataSubmissions.size()),
+                () -> assertEquals(0, controller.getPendingDelayedWriteTaskCount()));
+    }
+
+    @Test
+    void retainedMoveSourceCannotSaveIntoReplacementAndTargetRemainsWritable() throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        var oldMenu = data.getBlockMenu();
+        assertNotNull(oldMenu);
+        var inventory = oldMenu.getInventory();
+        oldMenu.markDirty();
+        Location target = location.clone().add(32, 0, 0);
+        controller.move(data, target);
+        var moved = controller.getBlockDataFromCache(target);
+        assertNotNull(moved);
+        var targetMenu = moved.getBlockMenu();
+        assertNotNull(targetMenu);
+        assertSame(inventory, targetMenu.getInventory());
+        assertEquals(37, targetMenu.getItemInSlot(8).getAmount());
+
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var replacementMenu = replacement.getBlockMenu();
+        assertNotNull(replacementMenu);
+        replacementMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        controller.saveBlockInventoryAsync(replacement).join();
+        var snapshots =
+                (Map<?, ?>) field(BlockDataController.class, "invSnapshots").get(controller);
+        var replacementSnapshot = snapshots.get(replacement.getKey());
+        assertNotNull(replacementSnapshot);
+        int beforeStale = controller.inventorySubmissions.size();
+
+        controller.saveBlockInventoryAsync(data).join();
+        controller.saveBlockInventorySlot(data, 8);
+        controller.saveBlockInventory(data);
+        int afterStale = controller.inventorySubmissions.size();
+        var snapshotAfterStale = snapshots.get(replacement.getKey());
+        boolean oldDirtyAfterStale = oldMenu.isDirty();
+        int targetAmountAfterStale = targetMenu.getItemInSlot(8).getAmount();
+
+        targetMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 11));
+        controller.saveBlockInventoryAsync(moved).join();
+        var targetWrites = controller.inventorySubmissions.subList(afterStale, controller.inventorySubmissions.size());
+
+        assertAll(
+                () -> assertEquals(beforeStale, afterStale),
+                () -> assertSame(replacementSnapshot, snapshotAfterStale),
+                () -> assertSame(replacementSnapshot, snapshots.get(replacement.getKey())),
+                () -> assertTrue(oldDirtyAfterStale),
+                () -> assertEquals(37, targetAmountAfterStale),
+                () -> assertSame(replacement, controller.getBlockDataFromCache(location)),
+                () -> assertEquals(9, replacementMenu.getItemInSlot(8).getAmount()),
+                () -> assertSame(moved, controller.getBlockDataFromCache(target)),
+                () -> assertSame(inventory, targetMenu.getInventory()),
+                () -> assertEquals(11, targetMenu.getItemInSlot(8).getAmount()),
+                () -> assertFalse(targetMenu.isDirty()),
+                () -> assertFalse(targetWrites.isEmpty()),
+                () -> assertTrue(targetWrites.stream()
+                        .allMatch(write -> write.key().getConditions().stream()
+                                .anyMatch(condition -> condition.getFirstValue() == FieldKey.LOCATION
+                                        && LocationUtils.getLocKey(target).equals(condition.getSecondValue())))));
+    }
+
+    enum StaleLoadEntry {
+        BLOCK,
+        GENERIC,
+        COLLECTION
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "false, BLOCK",
+        "true, BLOCK",
+        "false, GENERIC",
+        "true, GENERIC",
+        "false, COLLECTION",
+        "true, COLLECTION"
+    })
+    void queuedStaleLoaderCannotPublishOrEraseCurrentGenerationState(boolean malformedOldBytes, StaleLoadEntry entry)
+            throws Exception {
+        store.put(validBytes());
+        var reads = queueOldLoad(entry);
+
+        // The old read was admitted but has not entered hydration, so ordinary removal is still permitted.
+        controller.removeBlock(location);
+        assertTrue(data.isInventoryPersistenceRetired());
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        var liveMenu = replacement.getBlockMenu();
+        assertNotNull(liveMenu);
+        liveMenu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        controller.saveBlockInventoryAsync(replacement).join();
+        liveMenu.markDirty();
+        var snapshots =
+                (Map<?, ?>) field(BlockDataController.class, "invSnapshots").get(controller);
+        var liveSnapshot = snapshots.get(replacement.getKey());
+        assertNotNull(liveSnapshot);
+        assertFalse(controller.isInventoryMutationBlocked(location));
+        var initializations = new AtomicInteger();
+        ((BlockPreset) liveMenu.getPreset()).onInitialize = initializations::incrementAndGet;
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+        store.put(malformedOldBytes ? BAD : validBytes());
+
+        // Drain the actual ADataController-submitted FutureTask only after replacement publication.
+        Throwable staleFailure = drainOldLoad(reads);
+        assertTrue(staleFailure == null || staleFailure instanceof IllegalStateException);
+
+        assertAll(
+                () -> assertSame(replacement, controller.getBlockDataFromCache(location)),
+                () -> assertTrue(replacement.isDataLoaded()),
+                () -> assertSame(liveMenu, replacement.getBlockMenu()),
+                () -> assertEquals(9, liveMenu.getItemInSlot(8).getAmount()),
+                () -> assertTrue(liveMenu.isDirty()),
+                () -> assertSame(liveSnapshot, snapshots.get(replacement.getKey())),
+                () -> assertFalse(controller.isInventoryMutationBlocked(location)),
+                () -> assertFalse(data.isDataLoaded()),
+                () -> assertNull(data.getBlockMenu()),
+                () -> assertEquals(0, initializations.get()),
+                () -> assertEquals(0, successfulLoadCallbacks.get()),
+                () -> assertEquals(1, missingLoadCallbacks.get()),
+                () -> assertEquals(writes, controller.writes.size()),
+                () -> assertEquals(deletes, controller.deleted.size()),
+                () -> assertEquals(0, reads.queued.size()));
+    }
+
+    @Test
+    void queuedStaleLoaderCannotClearReplacementRecoveryHold() throws Exception {
+        var reads = queueOldLoad(StaleLoadEntry.BLOCK);
+        controller.removeAllDataInChunk(location.getChunk());
+        assertTrue(data.isInventoryPersistenceRetired());
+        assertNull(controller.getChunkDataFromCache(location.getChunk()));
+
+        // Seed a different persisted generation, then use the public lookup to construct its real unloaded owner.
+        store.putOwner(location, "LIFECYCLE_BLOCK");
+        var replacement = controller.getBlockData(location);
+        assertNotNull(replacement);
+        assertNotSame(data, replacement);
+        assertFalse(replacement.isDataLoaded());
+        assertSame(replacement, controller.getBlockDataFromCache(location));
+        store.put(BAD);
+        assertThrows(IllegalStateException.class, () -> controller.loadBlockData(replacement));
+        assertTrue(controller.isInventoryMutationBlocked(location));
+        assertNull(replacement.getBlockMenu());
+        var snapshots =
+                (Map<?, ?>) field(BlockDataController.class, "invSnapshots").get(controller);
+        assertNull(snapshots.get(replacement.getKey()));
+        var initializations = new AtomicInteger();
+        ((BlockPreset) BlockMenuPreset.getPreset("LIFECYCLE_BLOCK")).onInitialize = initializations::incrementAndGet;
+
+        // An external byte repair alone does not complete this current owner's hydration.
+        // A read retained for a retired owner must not release its successor's recovery hold.
+        store.put(validBytes());
+        Throwable staleFailure = drainOldLoad(reads);
+        assertTrue(staleFailure == null || staleFailure instanceof IllegalStateException);
+
+        assertAll(
+                () -> assertSame(replacement, controller.getBlockDataFromCache(location)),
+                () -> assertFalse(replacement.isDataLoaded()),
+                () -> assertNull(replacement.getBlockMenu()),
+                () -> assertTrue(controller.isInventoryMutationBlocked(location)),
+                () -> assertNull(snapshots.get(replacement.getKey())),
+                () -> assertFalse(data.isDataLoaded()),
+                () -> assertNull(data.getBlockMenu()),
+                () -> assertEquals(0, initializations.get()),
+                () -> assertEquals(0, successfulLoadCallbacks.get()),
+                () -> assertEquals(1, missingLoadCallbacks.get()),
+                () -> assertEquals(0, reads.queued.size()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void stalePendingRemoveReplayCannotMutateCurrentGeneration(boolean replacementAtSource, boolean deletion)
+            throws Exception {
+        store.put(validBytes());
+        controller.loadBlockData(data);
+        controller.setDelayedSavingEnable(false);
+        data.setCacheInternal("pending-owner", "before-pending", false);
+        data.setPendingRemove(true);
+        if (deletion) {
+            data.removeData("pending-owner");
+        } else {
+            data.setData("pending-owner", "captured-before-retirement");
+        }
+        assertTrue(data.isPendingRemove());
+        assertTrue(controller.metadataSubmissions.isEmpty());
+        Location liveLocation;
+        SlimefunBlockData live;
+        if (replacementAtSource) {
+            controller.removeBlock(location);
+            liveLocation = location;
+            live = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        } else {
+            liveLocation = location.clone().add(32, 0, 0);
+            controller.move(data, liveLocation);
+            live = controller.getBlockDataFromCache(liveLocation);
+        }
+        assertNotNull(live);
+        assertNotSame(data, live);
+        live.setData("pending-owner", "current-generation");
+        live.setData("current-only", "preserved");
+        String retainedValue = data.getData("pending-owner");
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+        int metadata = controller.metadataSubmissions.size();
+
+        // Replay captured while this owner was current must not cancel retirement or reach its successor.
+        data.setPendingRemove(false);
+
+        assertAll(
+                () -> assertSame(live, controller.getBlockDataFromCache(liveLocation)),
+                () -> assertEquals("current-generation", live.getData("pending-owner")),
+                () -> assertEquals("preserved", live.getData("current-only")),
+                () -> assertEquals(retainedValue, data.getData("pending-owner")),
+                () -> assertTrue(data.isPendingRemove()),
+                () -> assertFalse(live.isPendingRemove()),
+                () -> assertEquals(writes, controller.writes.size()),
+                () -> assertEquals(deletes, controller.deleted.size()),
+                () -> assertEquals(metadata, controller.metadataSubmissions.size()),
+                () -> assertEquals(0, controller.getPendingDelayedWriteTaskCount()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(StaleLoadEntry.class)
+    void loadedCallbackDeliveredAfterReplacementReportsNotFound(StaleLoadEntry entry) throws Exception {
+        store.put(validBytes());
+        var reads = queueOldLoad(entry);
+        assertNull(reads.runNext());
+        assertTrue(data.isDataLoaded());
+        assertNotNull(data.getBlockMenu());
+        assertEquals(1, callbackTasks.queued.size());
+        assertEquals(0, successfulLoadCallbacks.get());
+        assertEquals(0, missingLoadCallbacks.get());
+
+        // The database read succeeded for this exact owner. Its callback has not been delivered yet.
+        controller.removeBlock(location);
+        var replacement = controller.createBlock(location, "LIFECYCLE_BLOCK");
+        replacement.setData("callback-owner", "replacement");
+        var menu = replacement.getBlockMenu();
+        assertNotNull(menu);
+        menu.replaceExistingItem(8, new ItemStack(Material.DIAMOND, 9));
+        controller.saveBlockInventoryAsync(replacement).join();
+        menu.markDirty();
+        var snapshots =
+                (Map<?, ?>) field(BlockDataController.class, "invSnapshots").get(controller);
+        var snapshot = snapshots.get(replacement.getKey());
+        assertNotNull(snapshot);
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+
+        drainCallbacks();
+
+        assertAll(
+                () -> assertEquals(0, successfulLoadCallbacks.get()),
+                () -> assertEquals(1, missingLoadCallbacks.get()),
+                () -> assertSame(replacement, controller.getBlockDataFromCache(location)),
+                () -> assertEquals("replacement", replacement.getData("callback-owner")),
+                () -> assertSame(menu, replacement.getBlockMenu()),
+                () -> assertEquals(9, menu.getItemInSlot(8).getAmount()),
+                () -> assertTrue(menu.isDirty()),
+                () -> assertSame(snapshot, snapshots.get(replacement.getKey())),
+                () -> assertFalse(controller.isInventoryMutationBlocked(location)),
+                () -> assertEquals(writes, controller.writes.size()),
+                () -> assertEquals(deletes, controller.deleted.size()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(StaleLoadEntry.class)
+    void loadedCallbackDeliveredAfterShutdownReportsNotFound(StaleLoadEntry entry) throws Exception {
+        store.put(validBytes());
+        var reads = queueOldLoad(entry);
+        assertNull(reads.runNext());
+        assertTrue(data.isDataLoaded());
+        assertEquals(1, callbackTasks.queued.size());
+        // Model a worker that dequeued its callback before shutdown but has not entered the callback body.
+        var dispatched = callbackTasks.queued.removeFirst();
+        var completion = assertInstanceOf(Future.class, dispatched);
+        controller.writeExecutor = new HeldReadExecutor();
+        controller.shutdown();
+        assertTrue(controller.isDestroyed());
+
+        dispatched.run();
+        assertDoesNotThrow(() -> completion.get(5, TimeUnit.SECONDS));
+        assertEquals(0, successfulLoadCallbacks.get());
+        assertEquals(1, missingLoadCallbacks.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void collectionLoadRetainsSubmittedMembershipThroughCallback(boolean mutateBeforeRead) throws Exception {
+        store.put(validBytes());
+        var other = new SlimefunBlockData(location.clone().add(1, 0, 0), "LIFECYCLE_BLOCK");
+        chunk.addBlockCacheInternal(other, false);
+        var requested = new ArrayList<>(List.of(data));
+        var delivered = new AtomicReference<List<SlimefunBlockData>>();
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        controller.loadBlockDataAsync(requested, new IAsyncReadCallback<>() {
+            @Override
+            public void onResult(List<SlimefunBlockData> result) {
+                successfulLoadCallbacks.incrementAndGet();
+                delivered.set(List.copyOf(result));
+                // Captured request membership must not make the callback's result read-only.
+                result.clear();
+            }
+
+            @Override
+            public void onResultNotFound() {
+                missingLoadCallbacks.incrementAndGet();
+            }
+        });
+        if (!mutateBeforeRead) assertNull(reads.runNext());
+        requested.clear();
+        requested.add(other);
+        if (mutateBeforeRead) assertNull(reads.runNext());
+        drainCallbacks();
+
+        assertAll(
+                () -> assertEquals(1, successfulLoadCallbacks.get()),
+                () -> assertEquals(0, missingLoadCallbacks.get()),
+                () -> assertEquals(List.of(data), delivered.get()),
+                () -> assertTrue(data.isDataLoaded()),
+                () -> assertFalse(other.isDataLoaded()),
+                () -> assertSame(data, controller.getBlockDataFromCache(location)),
+                () -> assertSame(other, controller.getBlockDataFromCache(other.getLocation())));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void requestLoadClearsMarkerAfterCurrentOrRetiredOwner(boolean retired) throws Exception {
+        store.put(validBytes());
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        var loading = (Set<?>) field(StorageCacheUtils.class, "loadingData").get(null);
+        assertFalse(loading.contains(data));
+        try {
+            StorageCacheUtils.requestLoad(data);
+            StorageCacheUtils.requestLoad(data);
+            assertTrue(loading.contains(data));
+            assertEquals(1, reads.queued.size(), "A pending utility request must still deduplicate");
+            SlimefunBlockData live = data;
+            if (retired) {
+                controller.removeBlock(location);
+                live = controller.createBlock(location, "LIFECYCLE_BLOCK");
+                live.setData("request-owner", "replacement");
+            }
+
+            Throwable readFailure = drainOldLoad(reads);
+            assertTrue(readFailure == null || readFailure instanceof IllegalStateException);
+            assertFalse(loading.contains(data), "Both success and not-found delivery must release the request marker");
+            assertSame(live, controller.getBlockDataFromCache(location));
+            if (retired) {
+                assertFalse(data.isDataLoaded());
+                assertNull(data.getBlockMenu());
+                assertEquals("replacement", live.getData("request-owner"));
+                assertFalse(controller.isInventoryMutationBlocked(location));
+            } else {
+                assertTrue(data.isDataLoaded());
+                assertNotNull(data.getBlockMenu());
+                assertEquals(37, data.getBlockMenu().getItemInSlot(8).getAmount());
+            }
+        } finally {
+            // Preserve isolation even when reproducing a leaked production marker on the baseline.
+            loading.remove(data);
+            reads.shutdownNow();
+            callbackTasks.shutdownNow();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void admittedMetadataSetterSettlesBeforeMoveCopiesItsGeneration(boolean delayedSaving) throws Exception {
+        var source = new HeldMetadataBlockData(location, "LIFECYCLE_BLOCK");
+        data = source;
+        chunk.addBlockCacheInternal(source, true);
+        store.put(validBytes());
+        controller.loadBlockData(source);
+        controller.setDelayedSavingEnable(delayedSaving);
+        source.holdNextMutation = true;
+        var setterFinished = new CompletableFuture<Void>();
+        var releaseFinished = new CompletableFuture<Void>();
+        var moveReturned = new CountDownLatch(1);
+        Thread owner = Thread.currentThread();
+        var setter = new Thread(
+                () -> {
+                    try {
+                        source.setData(HeldMetadataBlockData.KEY, "admitted-value");
+                        setterFinished.complete(null);
+                    } catch (Throwable failure) {
+                        setterFinished.completeExceptionally(failure);
+                    }
+                },
+                "ordinary-metadata-setter");
+        setter.setDaemon(true);
+        var releaser = new Thread(
+                () -> {
+                    try {
+                        var threads = ManagementFactory.getThreadMXBean();
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                        while (moveReturned.getCount() != 0) {
+                            var state = threads.getThreadInfo(owner.threadId());
+                            if (state != null
+                                    && state.getThreadState() == Thread.State.BLOCKED
+                                    && state.getLockOwnerId() == setter.threadId()
+                                    && state.getLockInfo() != null
+                                    && state.getLockInfo().getIdentityHashCode() == System.identityHashCode(source)) {
+                                break;
+                            }
+                            if (System.nanoTime() >= deadline) {
+                                throw new AssertionError("Owner did not reach the admitted setter or finish its move");
+                            }
+                            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                        }
+                        releaseFinished.complete(null);
+                    } catch (Throwable failure) {
+                        releaseFinished.completeExceptionally(failure);
+                    } finally {
+                        // Only the owner thread below performs relocation or touches Bukkit state.
+                        source.releaseMutation.countDown();
+                    }
+                },
+                "ordinary-metadata-release");
+        releaser.setDaemon(true);
+        Location target = location.clone().add(32, 0, 0);
+        try {
+            setter.start();
+            assertTrue(source.beforeMutation.await(5, TimeUnit.SECONDS));
+            releaser.start();
+            boolean returnedBeforeSetterSubmission;
+            try {
+                controller.move(source, target);
+                returnedBeforeSetterSubmission = source.submitted.getCount() != 0;
+            } finally {
+                moveReturned.countDown();
+            }
+            setterFinished.get(5, TimeUnit.SECONDS);
+            releaseFinished.get(5, TimeUnit.SECONDS);
+            var moved = controller.getBlockDataFromCache(target);
+            assertNotNull(moved);
+            assertNotSame(source, moved);
+
+            assertAll(
+                    () -> assertFalse(returnedBeforeSetterSubmission),
+                    () -> assertEquals("admitted-value", moved.getData(HeldMetadataBlockData.KEY)),
+                    () -> assertNull(controller.getBlockDataFromCache(location)),
+                    () -> assertEquals(2, controller.writes.size()),
+                    () -> assertEquals(
+                            HeldMetadataBlockData.KEY,
+                            controller.writes.getFirst().getString(FieldKey.DATA_KEY)),
+                    () -> assertEquals(
+                            LocationUtils.getLocKey(target),
+                            controller.writes.getLast().getString(FieldKey.LOCATION)),
+                    () -> assertEquals(1, controller.metadataSubmissions.size()),
+                    () -> assertEquals(1, controller.blockRecordSubmissions.size()),
+                    () -> assertEquals(0, controller.getPendingDelayedWriteTaskCount()));
+        } finally {
+            moveReturned.countDown();
+            source.releaseMutation.countDown();
+            setter.join(5000L);
+            if (releaser.isAlive()) releaser.join(5000L);
+            assertFalse(setter.isAlive());
+            assertFalse(releaser.isAlive());
+        }
+    }
+
+    private HeldReadExecutor queueOldLoad(StaleLoadEntry entry) {
+        assertFalse(data.isDataLoaded());
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        switch (entry) {
+            case BLOCK -> controller.loadBlockDataAsync(data, staleLoadCallback());
+            case GENERIC -> controller.loadDataAsync(data, staleLoadCallback());
+            case COLLECTION -> controller.loadBlockDataAsync(List.of(data), staleLoadCallback());
+        }
+        assertEquals(1, reads.queued.size());
+        assertFalse(data.isDataLoaded());
+        return reads;
+    }
+
+    private <T> IAsyncReadCallback<T> staleLoadCallback() {
+        return new IAsyncReadCallback<>() {
+            @Override
+            public void onResult(T result) {
+                successfulLoadCallbacks.incrementAndGet();
+            }
+
+            @Override
+            public void onResultNotFound() {
+                missingLoadCallbacks.incrementAndGet();
+            }
+        };
+    }
+
+    private Throwable drainOldLoad(HeldReadExecutor reads) throws Exception {
+        Throwable failure = reads.runNext();
+        drainCallbacks();
+        return failure;
+    }
+
+    private void drainCallbacks() throws Exception {
+        while (!callbackTasks.queued.isEmpty()) {
+            assertNull(callbackTasks.runNext());
+        }
     }
 
     @Test
@@ -392,6 +2150,20 @@ class InventoryLifecycleSafetyTest {
         assertTrue(
                 controller.isInventoryMutationBlocked(location),
                 "Only the complete outer loader may release the source guard");
+        assertTrue(data.isInventoryPersistenceRetired(), "Committed migration must retire the old source generation");
+        assertNull(controller.getBlockDataFromCache(location));
+        int writes = controller.writes.size();
+        int deletes = controller.deleted.size();
+        int inventoryWrites = controller.inventorySubmissions.size();
+        int metadataWrites = controller.metadataSubmissions.size();
+        // Retained addon/ticker references cannot submit data after the source
+        // row has been removed by the migration transaction.
+        controller.saveBlockInventoryAsync(data).join();
+        data.scheduleUpdateData("late-source-callback");
+        assertEquals(writes, controller.writes.size());
+        assertEquals(deletes, controller.deleted.size());
+        assertEquals(inventoryWrites, controller.inventorySubmissions.size());
+        assertEquals(metadataWrites, controller.metadataSubmissions.size());
         // This test intercepts the atomic adapter boundary; separate production-adapter tests exercise persistence
         // ordering.
     }
@@ -435,9 +2207,22 @@ class InventoryLifecycleSafetyTest {
         return field;
     }
 
+    private record MetadataSubmission(ScopeKey scope, RecordKey key, boolean forceScope, boolean deletion) {}
+
+    private record InventorySubmission(RecordKey key, RecordSet record) {}
+
     private static final class RecordingController extends BlockDataController {
         final Store store;
         final List<RecordSet> writes = new ArrayList<>();
+        final List<MetadataSubmission> metadataSubmissions = new ArrayList<>();
+        final List<MetadataSubmission> blockRecordSubmissions = new ArrayList<>();
+        final List<InventorySubmission> inventorySubmissions = new ArrayList<>();
+        CompletableFuture<Void> inventoryCompletion = CompletableFuture.completedFuture(null);
+        boolean rejectMetadataSubmissions;
+        boolean rejectRelocationParentSubmissions;
+        Runnable duringRelocationSubmission;
+        int relocationParentSubmissionAttempts;
+        DataScope rejectValidationScope;
         final List<RecordKey> deleted = new ArrayList<>();
         final List<RecordKey> directDeletes = new ArrayList<>();
         final List<Runnable> queued = new ArrayList<>();
@@ -451,11 +2236,24 @@ class InventoryLifecycleSafetyTest {
         }
 
         @Override
+        protected void validateRecordKey(RecordKey key) {
+            if (key.getScope() == rejectValidationScope) {
+                throw new UnsupportedOperationException("controlled unsupported literal selector");
+            }
+            SqlCondition.build(key, SqlCondition.Dialect.SQLITE);
+        }
+
+        @Override
         protected List<RecordSet> getData(RecordKey key) {
             if (onRead != null) {
                 var task = onRead;
                 onRead = null;
                 task.run();
+            }
+            if (key.getScope() == DataScope.BLOCK_RECORD
+                    && key.getConditions().size() == 1
+                    && key.getConditions().getFirst().getFirstValue() == FieldKey.LOCATION) {
+                return store.owner(key.getConditions().getFirst().getSecondValue());
             }
             if (committedMigration != null && key.getScope() == DataScope.UNIVERSAL_INVENTORY) {
                 return committedMigration.inventory().entrySet().stream()
@@ -494,17 +2292,54 @@ class InventoryLifecycleSafetyTest {
         @Override
         protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(
                 ScopeKey scope, RecordKey key, RecordSet record, boolean serial) {
+            if (key.getScope() == DataScope.BLOCK_RECORD
+                    && key.getFields().equals(Set.of(FieldKey.LOCATION, FieldKey.CHUNK))
+                    && key.getConditions().size() == 1
+                    && key.getConditions().getFirst().getFirstValue() == FieldKey.LOCATION) {
+                relocationParentSubmissionAttempts++;
+                if (rejectRelocationParentSubmissions) {
+                    throw new RejectedExecutionException("controlled ordinary relocation parent rejection");
+                }
+                if (duringRelocationSubmission != null) duringRelocationSubmission.run();
+            }
             if (key.getScope() == DataScope.UNIVERSAL_RECORD && beforeUniversalRecord != null)
                 beforeUniversalRecord.run();
+            if (isMetadataScope(key.getScope())) {
+                if (rejectMetadataSubmissions) {
+                    throw new IllegalStateException("controlled metadata submission failure");
+                }
+                metadataSubmissions.add(new MetadataSubmission(scope, key, serial, false));
+            }
+            if (key.getScope() == DataScope.BLOCK_RECORD) {
+                blockRecordSubmissions.add(new MetadataSubmission(scope, key, serial, false));
+            }
             writes.add(record);
+            if (key.getScope() == DataScope.BLOCK_INVENTORY) {
+                inventorySubmissions.add(new InventorySubmission(key, record));
+                return inventoryCompletion;
+            }
             return CompletableFuture.completedFuture(null);
         }
 
         @Override
         protected CompletableFuture<Void> scheduleDeleteTaskWithCompletion(
                 ScopeKey scope, RecordKey key, boolean serial) {
+            if (isMetadataScope(key.getScope())) {
+                if (rejectMetadataSubmissions) {
+                    throw new IllegalStateException("controlled metadata submission failure");
+                }
+                metadataSubmissions.add(new MetadataSubmission(scope, key, serial, true));
+            }
             deleted.add(key);
+            if (key.getScope() == DataScope.BLOCK_INVENTORY) {
+                inventorySubmissions.add(new InventorySubmission(key, null));
+                return inventoryCompletion;
+            }
             return CompletableFuture.completedFuture(null);
+        }
+
+        private static boolean isMetadataScope(DataScope scope) {
+            return scope == DataScope.BLOCK_DATA || scope == DataScope.UNIVERSAL_DATA || scope == DataScope.CHUNK_DATA;
         }
 
         @Override
@@ -518,7 +2353,96 @@ class InventoryLifecycleSafetyTest {
         }
     }
 
+    /** Deterministically holds the real submitted read body without replacing controller scheduling. */
+    private static final class HeldReadExecutor extends AbstractExecutorService {
+        final List<Runnable> queued = new ArrayList<>();
+        private boolean stopped;
+
+        @Override
+        public void execute(Runnable task) {
+            if (stopped) throw new RejectedExecutionException("Held read executor is closed");
+            queued.add(task);
+        }
+
+        Throwable runNext() throws Exception {
+            assertFalse(queued.isEmpty());
+            var task = queued.removeFirst();
+            var completion = assertInstanceOf(Future.class, task);
+            task.run();
+            try {
+                completion.get(5, TimeUnit.SECONDS);
+                return null;
+            } catch (ExecutionException failure) {
+                return failure.getCause();
+            }
+        }
+
+        @Override
+        public void shutdown() {
+            stopped = true;
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            stopped = true;
+            var remaining = List.copyOf(queued);
+            queued.clear();
+            return remaining;
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return stopped;
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return stopped && queued.isEmpty();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) {
+            return isTerminated();
+        }
+    }
+
+    private static final class HeldMetadataBlockData extends SlimefunBlockData {
+        static final String KEY = "admitted-before-move";
+        final CountDownLatch beforeMutation = new CountDownLatch(1);
+        final CountDownLatch releaseMutation = new CountDownLatch(1);
+        final CountDownLatch submitted = new CountDownLatch(1);
+        volatile boolean holdNextMutation;
+
+        HeldMetadataBlockData(Location location, String id) {
+            super(location, id);
+        }
+
+        @Override
+        protected void setCacheInternal(String key, String value, boolean override) {
+            if (holdNextMutation && KEY.equals(key)) {
+                assertTrue(Thread.holdsLock(this), "The metadata setter must retain its existing owner monitor");
+                holdNextMutation = false;
+                beforeMutation.countDown();
+                try {
+                    assertTrue(releaseMutation.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(failure);
+                }
+            }
+            super.setCacheInternal(key, value, override);
+        }
+
+        @Override
+        public void scheduleUpdateData(String key) {
+            super.scheduleUpdateData(key);
+            if (KEY.equals(key)) submitted.countDown();
+        }
+    }
+
     private static final class BlockPreset extends BlockMenuPreset {
+        Runnable onInitialize;
+
         BlockPreset() {
             super("LIFECYCLE_BLOCK", "Existing machine");
         }
@@ -539,7 +2463,11 @@ class InventoryLifecycleSafetyTest {
         }
 
         @Override
-        public void newInstance(BlockMenu menu, Location location) {}
+        public void newInstance(BlockMenu menu, Location location) {
+            if (onInitialize != null) {
+                onInitialize.run();
+            }
+        }
     }
 
     private static final class UniversalPreset extends UniversalMenuPreset {
@@ -577,6 +2505,29 @@ class InventoryLifecycleSafetyTest {
             connection = DriverManager.getConnection(jdbc);
             try (var sql = connection.createStatement()) {
                 sql.execute("CREATE TABLE item (slot INTEGER PRIMARY KEY, bytes BLOB NOT NULL)");
+                sql.execute("CREATE TABLE block_owner (location TEXT PRIMARY KEY, sf_id TEXT NOT NULL)");
+            }
+        }
+
+        void putOwner(Location location, String id) throws Exception {
+            try (var sql = connection.prepareStatement("INSERT OR REPLACE INTO block_owner VALUES (?,?)")) {
+                sql.setString(1, LocationUtils.getLocKey(location));
+                sql.setString(2, id);
+                sql.executeUpdate();
+            }
+        }
+
+        List<RecordSet> owner(String location) {
+            try (var sql = connection.prepareStatement("SELECT sf_id FROM block_owner WHERE location=?")) {
+                sql.setString(1, location);
+                try (var rows = sql.executeQuery()) {
+                    if (!rows.next()) return List.of();
+                    var record = new RecordSet();
+                    record.put(FieldKey.SLIMEFUN_ID, rows.getString(1));
+                    return List.of(record);
+                }
+            } catch (Exception failure) {
+                throw new IllegalStateException(failure);
             }
         }
 

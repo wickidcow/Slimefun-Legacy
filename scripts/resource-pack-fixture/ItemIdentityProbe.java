@@ -16,8 +16,8 @@ import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.Color;
 import org.bukkit.ChatColor;
+import org.bukkit.Color;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
@@ -41,23 +41,27 @@ final class ItemIdentityProbe {
         byte[] before = template.serializeAsBytes();
         require(crafted.getAmount() == 8 && given.getAmount() == 8, "persisted actual output quantities");
         require(crafted.isSimilar(given) && given.isSimilar(crafted), "persisted craft/give identity");
-        require(template.isSimilar(crafted) && crafted.isSimilar(template)
+        require(
+                template.isSimilar(crafted)
+                        && crafted.isSimilar(template)
                         && template.getItemMeta().equals(crafted.getItemMeta()),
                 "persisted crafted output differs from current template");
         require(flag(inspect(crafted, given), "isSimilar"), "doctor persisted producer identity");
         var inventory = Bukkit.createInventory(null, 9);
         require(inventory.addItem(crafted, given).isEmpty(), "persisted outputs overflowed");
         var stacks = Arrays.stream(inventory.getContents())
-                .filter(item -> item != null && !item.getType().isAir()).toList();
-        require(stacks.size() == 1 && stacks.getFirst().getAmount() == 16,
+                .filter(item -> item != null && !item.getType().isAir())
+                .toList();
+        require(
+                stacks.size() == 1 && stacks.getFirst().getAmount() == 16,
                 "persisted actual outputs did not merge without loss/duplication");
         require(Arrays.equals(before, template.serializeAsBytes()), "restart mutated wire template");
-        require(Arrays.equals(craftedBytes, Files.readAllBytes(folder.resolve("identity-crafted-wire.bin")))
+        require(
+                Arrays.equals(craftedBytes, Files.readAllBytes(folder.resolve("identity-crafted-wire.bin")))
                         && Arrays.equals(givenBytes, Files.readAllBytes(folder.resolve("identity-given-wire.bin"))),
                 "restart verification rewrote saved producer evidence");
         verifyCapturedCompressorRestart(folder, "CARBON", "identity-produced-carbon.bin", 9);
-        verifyCapturedCompressorRestart(
-                folder, "COMPRESSED_CARBON", "identity-produced-compressed-carbon.bin", 1);
+        verifyCapturedCompressorRestart(folder, "COMPRESSED_CARBON", "identity-produced-compressed-carbon.bin", 1);
     }
 
     /**
@@ -97,38 +101,308 @@ final class ItemIdentityProbe {
                 "Compressor restart validation modified template or captured item: " + itemId);
     }
 
-    static void verify(Path folder, boolean restart) throws Exception {
-        verifyRegisteredPresentationAudit(folder, restart);
-        verifyTranslationComponents(folder, restart);
-        ItemStack reference = fixture();
-        if (restart) {
+    /** One complete native assertion unit per next; the owner scheduler supplies the yield boundary. */
+    static IdentityProbeWork sequence(Path folder, boolean restart) {
+        return new IdentitySequence(folder, restart);
+    }
+
+    @FunctionalInterface
+    interface UnitAction {
+        void run(IdentityProbeTiming timing) throws Exception;
+    }
+
+    @FunctionalInterface
+    interface UnitCollector {
+        void add(String stage, String itemId, UnitAction action);
+    }
+
+    private record Unit(String stage, String itemId, UnitAction action) {}
+
+    private static final ThreadLocal<org.bukkit.World> ACTIVE_WORLD = new ThreadLocal<>();
+
+    /** Resolve the pinned live fixture world again at each native helper entry. */
+    static org.bukkit.World fixtureWorld() {
+        var world = ACTIVE_WORLD.get();
+        require(world != null, "Identity native helper ran outside its pinned owner unit");
+        require(
+                Bukkit.getWorld(world.getUID()) == world
+                        && !Bukkit.getWorlds().isEmpty()
+                        && Bukkit.getWorlds().getFirst() == world,
+                "Identity fixture world was retired or replaced");
+        return world;
+    }
+
+    private record RegisteredIdentity(
+            int position, SlimefunItem item, Object provider, String id, String plugin, String version) {
+        static RegisteredIdentity capture(int position, SlimefunItem item) {
+            return new RegisteredIdentity(
+                    position,
+                    item,
+                    item.getAddon(),
+                    item.getId(),
+                    item.getAddon().getName(),
+                    item.getAddon().getPluginVersion());
+        }
+
+        void verify(List<SlimefunItem> live) {
+            require(
+                    position < live.size()
+                            && live.get(position) == item
+                            && item.getAddon() == provider
+                            && id.equals(item.getId())
+                            && plugin.equals(item.getAddon().getName())
+                            && java.util.Objects.equals(version, item.getAddon().getPluginVersion()),
+                    "Identity registry entry/provider changed during sliced verification: " + id);
+        }
+    }
+
+    private static final class RegistryInventory {
+        final List<RegisteredIdentity> entries;
+
+        RegistryInventory() {
+            var live = Slimefun.getRegistry().getAllSlimefunItems();
+            var captured = new java.util.ArrayList<RegisteredIdentity>();
+            var ids = new java.util.HashSet<String>();
+            for (int index = 0; index < live.size(); index++) {
+                var entry = RegisteredIdentity.capture(index, live.get(index));
+                require(ids.add(entry.id()), "Duplicate registered identity: " + entry.id());
+                captured.add(entry);
+            }
+            entries = captured.stream()
+                    .sorted(java.util.Comparator.comparing(RegisteredIdentity::id))
+                    .toList();
+        }
+
+        void verifySize() {
+            require(
+                    Slimefun.getRegistry().getAllSlimefunItems().size() == entries.size(),
+                    "Identity registry membership changed during sliced verification");
+        }
+
+        void verifyItem(RegisteredIdentity entry) {
+            verifySize();
+            entry.verify(Slimefun.getRegistry().getAllSlimefunItems());
+        }
+
+        void verifyAll() {
+            verifySize();
+            var live = Slimefun.getRegistry().getAllSlimefunItems();
+            for (var entry : entries) entry.verify(live);
+        }
+    }
+
+    private static final class IdentitySequence implements IdentityProbeWork {
+        private final Path folder;
+        private final boolean restart;
+        private final java.util.ArrayDeque<Unit> units = new java.util.ArrayDeque<>();
+        private org.bukkit.World world;
+        private RegistryInventory registry;
+        private PresentationAudit presentation;
+        private CloneAudit copies;
+        private IdentityControls controls;
+        private NativeChestEvidence chest;
+        private final java.util.ArrayList<Map<String, String>> registryRows = new java.util.ArrayList<>();
+
+        IdentitySequence(Path folder, boolean restart) {
+            this.folder = folder;
+            this.restart = restart;
+            add("registry-capture", "", timing -> initialize());
+        }
+
+        private void add(String stage, String id, UnitAction action) {
+            units.addLast(new Unit(stage, id, action));
+        }
+
+        @Override
+        public boolean hasNext() {
+            return !units.isEmpty();
+        }
+
+        @Override
+        public String stage() {
+            return units.isEmpty() ? "complete" : units.getFirst().stage();
+        }
+
+        @Override
+        public String itemId() {
+            return units.isEmpty() ? "" : units.getFirst().itemId();
+        }
+
+        @Override
+        public void next(IdentityProbeTiming timing) throws Exception {
+            Unit next = units.getFirst();
+            if (world == null) world = Bukkit.getWorlds().getFirst();
+            var previous = ACTIVE_WORLD.get();
+            require(previous == null, "Nested identity fixture execution is not permitted");
+            ACTIVE_WORLD.set(world);
+            try {
+                fixtureWorld();
+                if (registry != null) registry.verifySize();
+                next.action().run(timing);
+                require(units.getFirst() == next, "Identity sequence replaced its unfinished unit");
+                units.removeFirst();
+            } finally {
+                ACTIVE_WORLD.remove();
+            }
+        }
+
+        private void initialize() throws Exception {
+            registry = new RegistryInventory();
+            presentation = new PresentationAudit(folder, restart, registry.entries.size());
+            for (var entry : registry.entries) {
+                add("registered-style", entry.id(), timing -> {
+                    registry.verifyItem(entry);
+                    timing.measureVoid("registered-style-item", () -> presentation.verify(entry.item()));
+                });
+            }
+            add("registered-style-finalize", "", timing -> {
+                registry.verifyAll();
+                timing.measureVoid("style-report-write", presentation::finish);
+            });
+            add("translation-components", "", timing -> verifyTranslationComponents(folder, restart));
+            add("reference-controls-setup", "", timing -> controls = new IdentityControls());
+            if (restart) {
+                add("reference-restart", "", timing -> controls.verifyRestart(folder));
+            } else {
+                add("reference-clone-controls", "", timing -> controls.verifyInitial());
+                for (String field : List.of("floats", "flags", "strings", "colors")) {
+                    add("reference-model-control", field, timing -> controls.verifyModel(field));
+                }
+                add("reference-metadata-controls", "", timing -> controls.verifyMetadata());
+                add("registered-reference-controls", "SMALL_URANIUM", timing -> controls.verifyRegistered());
+            }
+            for (String id : List.of("RAW_CARBONADO", "CARBON_CHUNK")) {
+                add("registered-carbon-history", id, timing -> verifyRegisteredCarbonHistory(folder, id, restart));
+            }
+            add("static-carbonado-lore", "CARBONADO", timing -> verifyStaticCarbonadoLore(folder, restart));
+            addLegacyTextUnits(this::add, folder, restart);
+            add("historical-evidence-export", "", timing -> verifyEvidenceExport(folder, restart));
+            add("historical-inventory-batch", "", timing -> verifyLivePlayerInventoryBatch(folder, restart));
+            add("native-chest-capture", "CARBONADO", timing -> {
+                chest = new NativeChestEvidence(folder, restart);
+                chest.capture();
+            });
+            add("native-chest-private-replay", "CARBONADO", timing -> chest.verifyPrivate());
+            add(
+                    "native-chest-persistence",
+                    "CARBONADO",
+                    timing -> verifyPhysicalChestPersistence(
+                            chest.directory, restart, chest.oldBytes, chest.currentBytes, chest.registeredBytes));
+            add(
+                    "native-chest-style-migration",
+                    "CARBONADO",
+                    timing -> verifyPhysicalChestStyleMigration(
+                            chest.directory, restart, chest.oldBytes, chest.currentBytes, chest.registeredBytes));
+            add(
+                    "native-chest-full-envelope",
+                    "CARBONADO",
+                    timing -> verifyPhysicalChestFullEnvelope(
+                            chest.directory, restart, chest.oldBytes, chest.currentBytes, chest.registeredBytes));
+            add(
+                    "native-chest-proposed-journal",
+                    "CARBONADO",
+                    timing -> verifyPhysicalChestProposedJournal(
+                            chest.directory, restart, chest.oldBytes, chest.currentBytes, chest.registeredBytes));
+            add(
+                    "native-chest-partial-journal",
+                    "CARBONADO",
+                    timing -> verifyPhysicalChestPartialJournal(
+                            chest.directory, restart, chest.oldBytes, chest.currentBytes, chest.registeredBytes));
+            ContainerAttemptProbe.addUnits(
+                    this::add,
+                    restart,
+                    () -> new ContainerAttemptProbe.Input(
+                            chest.directory, chest.oldBytes, chest.currentBytes, chest.registeredBytes));
+            add("native-chest-finalize", "CARBONADO", timing -> chest.finish());
+            add("historical-presentation-finalize", "", timing -> verifyHistoricalFinal(folder, restart));
+            if (!restart) {
+                add("registered-copy-setup", "", timing -> {
+                    registry.verifyAll();
+                    copies = new CloneAudit(folder, registry.entries.size());
+                });
+                for (var entry : registry.entries) {
+                    add("registered-copy", entry.id(), timing -> {
+                        registry.verifyItem(entry);
+                        copies.verify(entry.item(), timing);
+                    });
+                }
+                add("registered-copy-finalize", "", timing -> {
+                    registry.verifyAll();
+                    timing.measureVoid("clone-report-write", copies::finish);
+                });
+                add(
+                        "reference-evidence-write",
+                        "",
+                        timing -> Files.write(folder.resolve("identity-item.bin"), controls.untouched));
+                for (var entry : registry.entries) {
+                    add("registry-evidence-item", entry.id(), timing -> {
+                        registry.verifyItem(entry);
+                        registryRows.add(Map.of(
+                                "item_id", entry.id(), "plugin", entry.plugin(), "plugin_version", entry.version()));
+                    });
+                }
+                add("registry-evidence-write", "", timing -> {
+                    registry.verifyAll();
+                    require(registryRows.size() == registry.entries.size(), "Identity registry evidence lost an item");
+                    var report = Map.of(
+                            "schema",
+                            1,
+                            "software",
+                            Bukkit.getName(),
+                            "minecraft",
+                            Bukkit.getMinecraftVersion(),
+                            "server_version",
+                            Bukkit.getVersion(),
+                            "items",
+                            registryRows);
+                    timing.measureVoid(
+                            "registry-report-write",
+                            () -> Files.writeString(
+                                    folder.resolve("identity-registry.json"),
+                                    new GsonBuilder()
+                                            .setPrettyPrinting()
+                                            .create()
+                                            .toJson(report)));
+                });
+            }
+            add("identity-final-consistency", "", timing -> registry.verifyAll());
+        }
+    }
+
+    private static final class IdentityControls {
+        private final ItemStack reference = fixture();
+        private byte[] untouched;
+        private org.bukkit.inventory.Inventory inventory;
+
+        void verifyRestart(Path folder) throws Exception {
             ItemStack persisted = ItemStack.deserializeBytes(Files.readAllBytes(folder.resolve("identity-item.bin")));
             require(reference.isSimilar(persisted) && persisted.getAmount() == 17, "saved item identity/quantity");
             require(flag(inspect(reference, persisted), "isSimilar"), "doctor saved item identity");
-            verifyHistoricalPresentation(folder, true);
-            return;
         }
 
-        byte[] untouched = reference.serializeAsBytes();
-        ItemStack noClone = new ItemStack(reference) {
-            @Override
-            public ItemStack clone() {
-                throw new AssertionError("Diagnostic invoked subclass clone hook");
-            }
-        };
-        require(flag(inspect(reference, noClone), "isSimilar"), "read without subclass clone hooks");
-        ItemStack copy = reference.clone();
-        copy.setAmount(31);
-        Object equal = inspect(reference, copy);
-        require(flag(equal, "isSimilar") && flag(equal, "customModelDataSame"), "quantity-independent clone");
-        require(Arrays.equals(untouched, reference.serializeAsBytes()) && copy.getAmount() == 31,
-                "diagnostic mutated input");
-        require(reference.isSimilar(ItemStack.deserializeBytes(untouched)), "native component byte round trip");
-        var inventory = Bukkit.createInventory(null, 9);
-        require(inventory.addItem(reference.clone(), copy).isEmpty(), "native inventory capacity");
-        require(inventory.getItem(0).getAmount() == 48 && inventory.getItem(1) == null, "native inventory merge");
+        void verifyInitial() throws Exception {
+            untouched = reference.serializeAsBytes();
+            ItemStack noClone = new ItemStack(reference) {
+                @Override
+                public ItemStack clone() {
+                    throw new AssertionError("Diagnostic invoked subclass clone hook");
+                }
+            };
+            require(flag(inspect(reference, noClone), "isSimilar"), "read without subclass clone hooks");
+            ItemStack copy = reference.clone();
+            copy.setAmount(31);
+            Object equal = inspect(reference, copy);
+            require(flag(equal, "isSimilar") && flag(equal, "customModelDataSame"), "quantity-independent clone");
+            require(
+                    Arrays.equals(untouched, reference.serializeAsBytes()) && copy.getAmount() == 31,
+                    "diagnostic mutated input");
+            require(reference.isSimilar(ItemStack.deserializeBytes(untouched)), "native component byte round trip");
+            inventory = Bukkit.createInventory(null, 9);
+            require(inventory.addItem(reference.clone(), copy).isEmpty(), "native inventory capacity");
+            require(inventory.getItem(0).getAmount() == 48 && inventory.getItem(1) == null, "native inventory merge");
+        }
 
-        for (String field : List.of("floats", "flags", "strings", "colors")) {
+        void verifyModel(String field) throws Exception {
             ItemStack changed = reference.clone();
             changed.editMeta(meta -> {
                 var model = meta.getCustomModelDataComponent();
@@ -147,68 +421,66 @@ final class ItemIdentityProbe {
             require(!flag(different, "customModelDataSame"), field + " diagnostic mismatch");
             inventory.clear();
             require(inventory.addItem(reference.clone(), changed.clone()).isEmpty(), field + " inventory capacity");
-            require(inventory.getItem(0).getAmount() == 17 && inventory.getItem(1).getAmount() == 17,
+            require(
+                    inventory.getItem(0).getAmount() == 17
+                            && inventory.getItem(1).getAmount() == 17,
                     field + " mismatched items merged");
             require(Arrays.equals(before, changed.serializeAsBytes()), field + " input mutated");
         }
 
-        ItemStack typed = reference.clone();
-        typed.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.INTEGER, 77));
-        Object pdc = inspect(reference, typed);
-        require(flag(pdc, "pdcKeysSame") && !flag(pdc, "isSimilar") && !flag(pdc, "itemMetaSame"),
-                "typed PDC distinction");
-        ItemStack decorated = reference.clone();
-        decorated.editMeta(meta -> meta.displayName(meta.displayName().decoration(TextDecoration.BOLD, false)));
-        require(!flag(inspect(reference, decorated), "displayNameSame"), "Adventure decoration distinction");
+        void verifyMetadata() throws Exception {
+            ItemStack typed = reference.clone();
+            typed.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.INTEGER, 77));
+            Object pdc = inspect(reference, typed);
+            require(
+                    flag(pdc, "pdcKeysSame") && !flag(pdc, "isSimilar") && !flag(pdc, "itemMetaSame"),
+                    "typed PDC distinction");
+            ItemStack decorated = reference.clone();
+            decorated.editMeta(meta -> meta.displayName(meta.displayName().decoration(TextDecoration.BOLD, false)));
+            require(!flag(inspect(reference, decorated), "displayNameSame"), "Adventure decoration distinction");
+        }
 
-        SlimefunItem registered = SlimefunItem.getById("SMALL_URANIUM");
-        require(registered != null, "registered SMALL_URANIUM missing");
-        ItemStack template = registered.getItem();
-        byte[] templateBefore = template.serializeAsBytes();
-        require(flag(inspect(template, template.clone()), "isSimilar"), "registered template clone");
-        // SlimefunItemStack is a registered subclass, not CraftItemStack.
-        // Native Paper must classify a Craft held item against this raw template
-        // without calling CraftItemStack.isSimilar(SlimefunItemStack).
-        ItemStack historicAgainstRegistered = ItemStack.deserializeBytes(templateBefore);
-        historicAgainstRegistered.editMeta(meta -> {
-            var name = meta.displayName();
-            if (name == null) throw new IllegalStateException("registered SMALL_URANIUM lacks display name");
-            meta.displayName(name.decoration(TextDecoration.BOLD,
-                    name.decoration(TextDecoration.BOLD) == TextDecoration.State.TRUE
-                            ? TextDecoration.State.FALSE
-                            : TextDecoration.State.TRUE));
-        });
-        require(flag(historical(historicAgainstRegistered, template), "candidate"),
-                "native historical classification rejected safe registered subclass template");
-        // The server-wide scanner runs across real machine/storage inventories,
-        // not only held stacks. Test a counted old CraftItemStack against the
-        // live addon-owned registered SlimefunItemStack without clone hooks.
-        historicAgainstRegistered.setAmount(37);
-        require(
-                "PRESENTATION_ONLY_CANDIDATE".equals(scanHistorical(historicAgainstRegistered, template)),
-                "native read-only scanner rejected registered subclass / 37-count cosmetic candidate");
-        ItemStack differentTypedPdc = ItemStack.deserializeBytes(historicAgainstRegistered.serializeAsBytes());
-        differentTypedPdc.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 99L));
-        require(
-                "OTHER_DIFFERENCE".equals(scanHistorical(differentTypedPdc, template)),
-                "native scanner mislabeled a typed-PDC mismatch as cosmetic");
-        require(
-                historicAgainstRegistered.getAmount() == 37 && template.getAmount() == 1,
-                "native read-only scanner changed source/reference quantity");
-        require(Arrays.equals(templateBefore, template.serializeAsBytes()), "registered template mutated");
-        require(Arrays.equals(untouched, reference.serializeAsBytes()), "reference mutated by control cases");
-        verifyHistoricalPresentation(folder, false);
-        verifyRegisteredCloneIdentity(folder);
-        Files.write(folder.resolve("identity-item.bin"), untouched);
-        var items = Slimefun.getRegistry().getAllSlimefunItems().stream()
-                .map(item -> Map.of("item_id", item.getId(), "plugin", item.getAddon().getName(),
-                        "plugin_version", item.getAddon().getPluginVersion()))
-                .sorted(java.util.Comparator.comparing(item -> item.get("item_id")))
-                .toList();
-        var registry = Map.of("schema", 1, "software", Bukkit.getName(),
-                "minecraft", Bukkit.getMinecraftVersion(), "server_version", Bukkit.getVersion(), "items", items);
-        Files.writeString(folder.resolve("identity-registry.json"),
-                new GsonBuilder().setPrettyPrinting().create().toJson(registry));
+        void verifyRegistered() throws Exception {
+            SlimefunItem registered = SlimefunItem.getById("SMALL_URANIUM");
+            require(registered != null, "registered SMALL_URANIUM missing");
+            ItemStack template = registered.getItem();
+            byte[] templateBefore = template.serializeAsBytes();
+            require(flag(inspect(template, template.clone()), "isSimilar"), "registered template clone");
+            // SlimefunItemStack is a registered subclass, not CraftItemStack.
+            // Native Paper must classify a Craft held item against this raw template
+            // without calling CraftItemStack.isSimilar(SlimefunItemStack).
+            ItemStack historicAgainstRegistered = ItemStack.deserializeBytes(templateBefore);
+            historicAgainstRegistered.editMeta(meta -> {
+                var name = meta.displayName();
+                if (name == null) throw new IllegalStateException("registered SMALL_URANIUM lacks display name");
+                meta.displayName(name.decoration(
+                        TextDecoration.BOLD,
+                        name.decoration(TextDecoration.BOLD) == TextDecoration.State.TRUE
+                                ? TextDecoration.State.FALSE
+                                : TextDecoration.State.TRUE));
+            });
+            require(
+                    flag(historical(historicAgainstRegistered, template), "candidate"),
+                    "native historical classification rejected safe registered subclass template");
+            // The server-wide scanner runs across real machine/storage inventories,
+            // not only held stacks. Test a counted old CraftItemStack against the
+            // live addon-owned registered SlimefunItemStack without clone hooks.
+            historicAgainstRegistered.setAmount(37);
+            require(
+                    "PRESENTATION_ONLY_CANDIDATE".equals(scanHistorical(historicAgainstRegistered, template)),
+                    "native read-only scanner rejected registered subclass / 37-count cosmetic candidate");
+            ItemStack differentTypedPdc = ItemStack.deserializeBytes(historicAgainstRegistered.serializeAsBytes());
+            differentTypedPdc.editMeta(
+                    meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 99L));
+            require(
+                    "OTHER_DIFFERENCE".equals(scanHistorical(differentTypedPdc, template)),
+                    "native scanner mislabeled a typed-PDC mismatch as cosmetic");
+            require(
+                    historicAgainstRegistered.getAmount() == 37 && template.getAmount() == 1,
+                    "native read-only scanner changed source/reference quantity");
+            require(Arrays.equals(templateBefore, template.serializeAsBytes()), "registered template mutated");
+            require(Arrays.equals(untouched, reference.serializeAsBytes()), "reference mutated by control cases");
+        }
     }
 
     /** Actual Doctor translation repair on detached native stacks, with independent second-JVM readback. */
@@ -228,21 +500,31 @@ final class ItemIdentityProbe {
             translated.setAmount(37);
             translated.editMeta(meta -> {
                 meta.displayName(Component.text("旧版黑钻石"));
-                meta.lore(canonicalLore.stream().map(line -> Component.text("旧版说明")).toList());
+                meta.lore(canonicalLore.stream()
+                        .map(line -> Component.text("旧版说明"))
+                        .toList());
             });
             byte[] originalBytes = translated.serializeAsBytes();
             var scan = new ItemDoctorReport(false);
-            require(!doctor.inspectItem(translated, false, scan)
+            require(
+                    !doctor.inspectItem(translated, false, scan)
                             && scan.getFailures() == 0
                             && Arrays.equals(originalBytes, translated.serializeAsBytes()),
                     "translation component scan mutated native item");
             var repair = new ItemDoctorReport(true);
-            require(doctor.inspectItem(translated, true, repair)
-                            && repair.getFailures() == 0 && repair.getRepairedStacks() == 1,
+            require(
+                    doctor.inspectItem(translated, true, repair)
+                            && repair.getFailures() == 0
+                            && repair.getRepairedStacks() == 1,
                     "translation component native repair failed");
-            require(translated.getAmount() == 37 && translated.isSimilar(template),
+            require(
+                    translated.getAmount() == 37 && translated.isSimilar(template),
                     "translated native item does not stack with exact current template");
-            require(translated.getItemMeta().displayName().equals(template.getItemMeta().displayName())
+            require(
+                    translated
+                                    .getItemMeta()
+                                    .displayName()
+                                    .equals(template.getItemMeta().displayName())
                             && translated.getItemMeta().lore().equals(canonicalLore),
                     "translation repair flattened exact native canonical components");
             Files.write(evidence.resolve("original-static.bin"), originalBytes);
@@ -260,16 +542,19 @@ final class ItemIdentityProbe {
             byte[] mixedOriginal = mixed.serializeAsBytes();
             Component retained = mixed.getItemMeta().lore().getLast();
             var mixedRepair = new ItemDoctorReport(true);
-            require(doctor.inspectItem(mixed, true, mixedRepair) && mixedRepair.getFailures() == 0,
+            require(
+                    doctor.inspectItem(mixed, true, mixedRepair) && mixedRepair.getFailures() == 0,
                     "mixed native translation repair failed");
-            require(retained.equals(mixed.getItemMeta().lore().getLast()),
+            require(
+                    retained.equals(mixed.getItemMeta().lore().getLast()),
                     "translation repair changed unrelated native English component");
             ItemStack originalMixed = ItemStack.deserializeBytes(mixedOriginal);
             var expectedMeta = originalMixed.getItemMeta();
             expectedMeta.displayName(mixed.getItemMeta().displayName());
             expectedMeta.lore(mixed.getItemMeta().lore());
             originalMixed.setItemMeta(expectedMeta);
-            require(originalMixed.equals(mixed) && mixed.getAmount() == 37,
+            require(
+                    originalMixed.equals(mixed) && mixed.getAmount() == 37,
                     "mixed translation repair changed protected native metadata or quantity");
             Files.write(evidence.resolve("original-mixed.bin"), mixedOriginal);
             Files.write(evidence.resolve("repaired-mixed.bin"), mixed.serializeAsBytes());
@@ -281,34 +566,49 @@ final class ItemIdentityProbe {
         byte[] repairedMixed = Files.readAllBytes(evidence.resolve("repaired-mixed.bin"));
         ItemStack original = ItemStack.deserializeBytes(originalStatic);
         ItemStack repaired = ItemStack.deserializeBytes(repairedStatic);
-        require(!original.isSimilar(template) && original.getAmount() == 37
-                        && repaired.isSimilar(template) && repaired.getAmount() == 37,
+        require(
+                !original.isSimilar(template)
+                        && original.getAmount() == 37
+                        && repaired.isSimilar(template)
+                        && repaired.getAmount() == 37,
                 "persisted translation component identity or quantity changed");
         var inventory = Bukkit.createInventory(null, 9);
         ItemStack fresh = template.clone();
         fresh.setAmount(27);
-        require(inventory.addItem(repaired.clone(), fresh).isEmpty()
-                        && inventory.getItem(0).getAmount() == 64 && inventory.getItem(1) == null,
+        require(
+                inventory.addItem(repaired.clone(), fresh).isEmpty()
+                        && inventory.getItem(0).getAmount() == 64
+                        && inventory.getItem(1) == null,
                 "native repaired translation did not merge 37+27 into 64");
         ItemStack mixedBefore = ItemStack.deserializeBytes(originalMixed);
         ItemStack mixedAfter = ItemStack.deserializeBytes(repairedMixed);
-        require(mixedBefore.getItemMeta().lore().getLast().equals(mixedAfter.getItemMeta().lore().getLast())
-                        && Long.valueOf(57319L).equals(mixedAfter.getItemMeta()
-                                .getPersistentDataContainer().get(OWNER, PersistentDataType.LONG))
-                        && mixedAfter.getAmount() == 37 && !mixedAfter.isSimilar(template),
+        require(
+                mixedBefore
+                                .getItemMeta()
+                                .lore()
+                                .getLast()
+                                .equals(mixedAfter.getItemMeta().lore().getLast())
+                        && Long.valueOf(57319L)
+                                .equals(mixedAfter
+                                        .getItemMeta()
+                                        .getPersistentDataContainer()
+                                        .get(OWNER, PersistentDataType.LONG))
+                        && mixedAfter.getAmount() == 37
+                        && !mixedAfter.isSimilar(template),
                 "persisted translation changed English components or typed ownership");
-        require(!doctor.inspectItem(repaired, true, new ItemDoctorReport(true))
+        require(
+                !doctor.inspectItem(repaired, true, new ItemDoctorReport(true))
                         && !doctor.inspectItem(mixedAfter, true, new ItemDoctorReport(true))
                         && Arrays.equals(repairedStatic, repaired.serializeAsBytes())
                         && Arrays.equals(repairedMixed, mixedAfter.serializeAsBytes()),
                 "repeated translation repair changed already repaired native bytes");
-        require(Arrays.equals(templateBytes, registered.getItem().serializeAsBytes())
+        require(
+                Arrays.equals(templateBytes, registered.getItem().serializeAsBytes())
                         && Arrays.equals(originalStatic, Files.readAllBytes(evidence.resolve("original-static.bin")))
                         && Arrays.equals(originalMixed, Files.readAllBytes(evidence.resolve("original-mixed.bin"))),
                 "translation verification changed registered template or original evidence");
         Bukkit.getLogger().info("IDENTITY_TRANSLATION_COMPONENTS_" + (restart ? "RESTART" : "SEED") + "_PASS");
     }
-
 
     /**
      * System-wide registered-item STYLE audit: derive only a hypothetical
@@ -326,26 +626,35 @@ final class ItemIdentityProbe {
      * never print privately serialized stacks, PDC contents or owners.
      */
     @SuppressWarnings("deprecation")
-    private static void verifyRegisteredPresentationAudit(Path folder, boolean restart) throws Exception {
-        Class<?> updateType = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
-        Method lookup = updateType.getDeclaredMethod("registeredTemplate", ItemStack.class);
-        lookup.setAccessible(true);
-        var all = Slimefun.getRegistry().getAllSlimefunItems().stream()
-                .sorted(java.util.Comparator.comparing(SlimefunItem::getId)).toList();
-        require(all.size() >= 26 && all.size() <= 8192,
-                "Registered-wide presentation gate has no valid bounded inventory of item templates");
-        var serializer = LegacyComponentSerializer.legacySection();
-        var rows = new java.util.ArrayList<Map<String, Object>>();
-        var perAddon = new java.util.TreeMap<String, int[]>();
-        int matched = 0;
-        int eligible = 0;
-        int refused = 0;
-        int unsupported = 0;
-        int typedGuards = 0;
-        int meaningfulGuards = 0;
+    private static final class PresentationAudit {
+        private final Path folder;
+        private final boolean restart;
+        private final int expectedItems;
+        private final Method lookup;
+        private final LegacyComponentSerializer serializer = LegacyComponentSerializer.legacySection();
+        private final java.util.ArrayList<Map<String, Object>> rows = new java.util.ArrayList<>();
+        private final java.util.TreeMap<String, int[]> perAddon = new java.util.TreeMap<>();
+        private int matched;
+        private int eligible;
+        private int refused;
+        private int unsupported;
+        private int typedGuards;
+        private int meaningfulGuards;
 
-        for (SlimefunItem item : all) {
+        PresentationAudit(Path folder, boolean restart, int expectedItems) throws Exception {
+            this.folder = folder;
+            this.restart = restart;
+            this.expectedItems = expectedItems;
+            Class<?> updateType =
+                    Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
+            lookup = updateType.getDeclaredMethod("registeredTemplate", ItemStack.class);
+            lookup.setAccessible(true);
+            require(
+                    expectedItems >= 26 && expectedItems <= 8192,
+                    "Registered-wide presentation gate has no valid bounded inventory of item templates");
+        }
+
+        void verify(SlimefunItem item) throws Exception {
             String id = item.getId();
             String plugin = item.getAddon().getName();
             int[] group = perAddon.computeIfAbsent(plugin, ignored -> new int[4]);
@@ -355,27 +664,31 @@ final class ItemIdentityProbe {
                 rows.add(Map.of("item_id", id, "addon", plugin, "classification", "NO_TEMPLATE"));
                 unsupported++;
                 group[3]++;
-                continue;
+                return;
             }
             byte[] templateBytes = sourceTemplate.serializeAsBytes();
             ItemStack current = ItemStack.deserializeBytes(templateBytes);
             var meta = current.getItemMeta();
-            if (meta == null || meta.displayName() == null
-                    || meta.getPersistentDataContainer().get(
-                            new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING) == null) {
+            if (meta == null
+                    || meta.displayName() == null
+                    || meta.getPersistentDataContainer()
+                                    .get(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING)
+                            == null) {
                 rows.add(Map.of("item_id", id, "addon", plugin, "classification", "NO_STATIC_NAME_OR_ID"));
-                require(Arrays.equals(templateBytes, sourceTemplate.serializeAsBytes()),
+                require(
+                        Arrays.equals(templateBytes, sourceTemplate.serializeAsBytes()),
                         "Registered template changed while inspecting untestable ID: " + id);
                 unsupported++;
                 group[3]++;
-                continue;
+                return;
             }
             ItemStack hypotheticalOld = ItemStack.deserializeBytes(templateBytes);
             int amount = Math.max(1, Math.min(31, hypotheticalOld.getMaxStackSize()));
             hypotheticalOld.setAmount(amount);
             String originalName = serializer.serialize(meta.displayName());
             var currentLore = meta.lore();
-            List<String> oldLore = currentLore == null ? null
+            List<String> oldLore = currentLore == null
+                    ? null
                     : currentLore.stream().map(serializer::serialize).toList();
             hypotheticalOld.editMeta(oldMeta -> {
                 oldMeta.setDisplayName(originalName);
@@ -392,17 +705,18 @@ final class ItemIdentityProbe {
                 rows.add(Map.of("item_id", id, "addon", plugin, "classification", "UNKNOWN_PRODUCTION_ID"));
                 refused++;
                 group[2]++;
-                require(Arrays.equals(templateBytes, sourceTemplate.serializeAsBytes()),
+                require(
+                        Arrays.equals(templateBytes, sourceTemplate.serializeAsBytes()),
                         "Registered template changed after lookup refusal: " + id);
-                continue;
+                return;
             }
-            require(sameNativeItemIgnoringCount(registeredTemplate, sourceTemplate),
+            require(
+                    sameNativeItemIgnoringCount(registeredTemplate, sourceTemplate),
                     "Production resolver found a noncanonical registered template for " + id);
             ItemStack proposed = repairCandidate(hypotheticalOld, current, registeredTemplate);
             String status;
             if (hypotheticalOld.isSimilar(current)) {
-                require(proposed == null,
-                        "Doctor proposed rewriting an already compatible registered item: " + id);
+                require(proposed == null, "Doctor proposed rewriting an already compatible registered item: " + id);
                 matched++;
                 group[1]++;
                 status = "MATCH";
@@ -410,7 +724,8 @@ final class ItemIdentityProbe {
                 Object assessment = historical(hypotheticalOld, current);
                 boolean strictCandidate = flag(assessment, "candidate");
                 if (strictCandidate) {
-                    require(proposed != null
+                    require(
+                            proposed != null
                                     && proposed.getAmount() == amount
                                     && proposed.isSimilar(current)
                                     && sameNativeItemIgnoringCount(proposed, current)
@@ -421,69 +736,84 @@ final class ItemIdentityProbe {
                     status = "STYLE_ONLY_REPAIRABLE";
                     if (typedGuards < 48) {
                         ItemStack owned = ItemStack.deserializeBytes(hypotheticalBytes);
-                        owned.editMeta(ownedMeta -> ownedMeta.getPersistentDataContainer().set(
-                                OWNER, PersistentDataType.LONG, 919001L));
-                        require(repairCandidate(owned, current, registeredTemplate) == null,
+                        owned.editMeta(ownedMeta ->
+                                ownedMeta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 919001L));
+                        require(
+                                repairCandidate(owned, current, registeredTemplate) == null,
                                 "Doctor accepted typed-owner PDC on registered item " + id);
                         typedGuards++;
                     }
                     if (meaningfulGuards < 48) {
                         ItemStack altered = ItemStack.deserializeBytes(hypotheticalBytes);
                         altered.editMeta(alteredMeta -> alteredMeta.displayName(Component.text("Custom item rename")));
-                        require(repairCandidate(altered, current, registeredTemplate) == null,
+                        require(
+                                repairCandidate(altered, current, registeredTemplate) == null,
                                 "Doctor accepted changed meaningful registered item name " + id);
                         meaningfulGuards++;
                     }
                 } else {
-                    require(proposed == null,
-                            "Doctor bypassed its own strict historical presentation refusal: " + id);
+                    require(proposed == null, "Doctor bypassed its own strict historical presentation refusal: " + id);
                     refused++;
                     group[2]++;
                     status = flag(assessment, "nonPresentationSame")
-                            ? "MEANINGFUL_OR_UNSUPPORTED_TEXT" : "FUNCTIONAL_METADATA_REFUSED";
+                            ? "MEANINGFUL_OR_UNSUPPORTED_TEXT"
+                            : "FUNCTIONAL_METADATA_REFUSED";
                 }
             }
             // Every source and template is immutable, even for refused cases.
-            require(Arrays.equals(hypotheticalBytes, hypotheticalOld.serializeAsBytes())
+            require(
+                    Arrays.equals(hypotheticalBytes, hypotheticalOld.serializeAsBytes())
                             && Arrays.equals(templateBytes, sourceTemplate.serializeAsBytes()),
                     "Registered-item audit mutated its source or template: " + id);
             rows.add(Map.of("item_id", id, "addon", plugin, "classification", status));
         }
 
-        var addonSummary = new java.util.ArrayList<Map<String, Object>>();
-        for (var entry : perAddon.entrySet()) {
-            int[] counts = entry.getValue();
-            addonSummary.add(Map.of(
-                    "addon", entry.getKey(), "registered", counts[0],
-                    "presentation_verified", counts[1], "refused", counts[2],
-                    "unsupported", counts[3]));
+        void finish() throws Exception {
+            var addonSummary = new java.util.ArrayList<Map<String, Object>>();
+            for (var entry : perAddon.entrySet()) {
+                int[] counts = entry.getValue();
+                addonSummary.add(Map.of(
+                        "addon",
+                        entry.getKey(),
+                        "registered",
+                        counts[0],
+                        "presentation_verified",
+                        counts[1],
+                        "refused",
+                        counts[2],
+                        "unsupported",
+                        counts[3]));
+            }
+            require(
+                    rows.size() == expectedItems && matched + eligible + refused + unsupported == expectedItems,
+                    "Registered-item audit lost an item or double counted a source");
+            // This is a broad registry gate, not a blanket claim that saved old
+            // inventory items are safe. Both seed and restart must run the audit.
+            Map<String, Object> report = new java.util.LinkedHashMap<>();
+            report.put("schema", 1);
+            report.put("scope", "reconstructed_legacy_text_from_current_registered_templates");
+            report.put("real_historical_addon_acceptance", "UNTESTED");
+            report.put("boot", restart ? "restart" : "seed");
+            report.put("registered_count", expectedItems);
+            report.put("already_matching", matched);
+            report.put("strict_style_repairable", eligible);
+            report.put("refused", refused);
+            report.put("unsupported", unsupported);
+            report.put("typed_pdc_guard_count", typedGuards);
+            report.put("meaningful_text_guard_count", meaningfulGuards);
+            report.put("addons", addonSummary);
+            report.put("items", rows);
+            String suffix = restart ? "restart" : "seed";
+            Files.writeString(
+                    folder.resolve("identity-registry-style-audit-" + suffix + ".json"),
+                    new GsonBuilder().setPrettyPrinting().create().toJson(report));
+            Bukkit.getLogger()
+                    .info("SFL_REGISTERED_STYLE_AUDIT_" + suffix.toUpperCase(java.util.Locale.ROOT)
+                            + "_PASS items=" + expectedItems + " style=" + eligible + " match=" + matched
+                            + " refused=" + refused + " unsupported=" + unsupported
+                            + " guarded=" + typedGuards + "/" + meaningfulGuards
+                            + " addons=" + perAddon.size());
         }
-        require(rows.size() == all.size() && matched + eligible + refused + unsupported == all.size(),
-                "Registered-item audit lost an item or double counted a source");
-        // This is a broad registry gate, not a blanket claim that saved old
-        // inventory items are safe. Both seed and restart must run the audit.
-        Map<String, Object> report = new java.util.LinkedHashMap<>();
-        report.put("schema", 1);
-        report.put("scope", "reconstructed_legacy_text_from_current_registered_templates");
-        report.put("real_historical_addon_acceptance", "UNTESTED");
-        report.put("boot", restart ? "restart" : "seed");
-        report.put("registered_count", all.size());
-        report.put("already_matching", matched);
-        report.put("strict_style_repairable", eligible);
-        report.put("refused", refused);
-        report.put("unsupported", unsupported);
-        report.put("typed_pdc_guard_count", typedGuards);
-        report.put("meaningful_text_guard_count", meaningfulGuards);
-        report.put("addons", addonSummary);
-        report.put("items", rows);
-        String suffix = restart ? "restart" : "seed";
-        Files.writeString(folder.resolve("identity-registry-style-audit-" + suffix + ".json"),
-                new GsonBuilder().setPrettyPrinting().create().toJson(report));
-        Bukkit.getLogger().info("SFL_REGISTERED_STYLE_AUDIT_" + suffix.toUpperCase(java.util.Locale.ROOT)
-                + "_PASS items=" + all.size() + " style=" + eligible + " match=" + matched
-                + " refused=" + refused + " unsupported=" + unsupported
-                + " guarded=" + typedGuards + "/" + meaningfulGuards
-                + " addons=" + perAddon.size());
     }
 
     /**
@@ -494,69 +824,99 @@ final class ItemIdentityProbe {
      * anything to a player and does not claim crafting/machine or historical
      * persisted-world evidence.
      */
-    private static void verifyRegisteredCloneIdentity(Path folder) throws Exception {
-        var items = Slimefun.getRegistry().getAllSlimefunItems().stream()
-                .sorted(java.util.Comparator.comparing(SlimefunItem::getId)).toList();
-        require(!items.isEmpty(), "registered copy-path identity probe has no items");
-        var results = new java.util.ArrayList<Map<String, Object>>();
-        var failures = new java.util.ArrayList<String>();
-        int byteExactCopies = 0;
-        int compatibleCopies = 0;
-        int physicalMerges = 0;
-        int intentionallyUnstackable = 0;
-        for (var item : items) {
+    private static final class CloneAudit {
+        private final Path folder;
+        private final int expectedItems;
+        private final java.util.ArrayList<Map<String, Object>> results = new java.util.ArrayList<>();
+        private final java.util.ArrayList<String> failures = new java.util.ArrayList<>();
+        private int byteExactCopies;
+        private int compatibleCopies;
+        private int physicalMerges;
+        private int intentionallyUnstackable;
+
+        CloneAudit(Path folder, int expectedItems) {
+            this.folder = folder;
+            this.expectedItems = expectedItems;
+            require(expectedItems > 0, "registered copy-path identity probe has no items");
+        }
+
+        void verify(SlimefunItem item, IdentityProbeTiming timing) throws Exception {
             ItemStack template = item.getItem();
-            byte[] before = template.serializeAsBytes();
+            byte[] before = timing.measure("template-serialize-before", template::serializeAsBytes);
 
             // Exercise production paths, not a substitute synthetic copy:
             // IndexedSurvivalSlimefunGuide -> getItem().clone()
             // GiveCommand -> new CustomItemStack(getItem(), amount).
-            ItemStack cheat = template.clone();
-            ItemStack second = cheat.clone();
+            ItemStack cheat = timing.measure("template-first-clone", template::clone);
+            ItemStack second = timing.measure("cheat-second-clone", cheat::clone);
             // Dough's CustomItemStack is relocated inside the published
             // Slimefun JAR. Resolve the actual shaded class that production
             // GiveCommand invokes; the standalone probe classpath has no
             // unshaded Dough artifact. This path was verified against the
             // exact candidate JAR's declared bytecode constructor.
-            ItemStack given = (ItemStack) Class.forName(
+            Class<?> givenType = timing.measure(
+                    "dough-class-lookup",
+                    () -> Class.forName(
                             "io.github.thebusybiscuit.slimefun4.libraries.dough.items.CustomItemStack",
-                            true, Slimefun.class.getClassLoader())
-                    .getConstructor(ItemStack.class, int.class)
-                    .newInstance(template, 1);
+                            true,
+                            Slimefun.class.getClassLoader()));
+            var givenConstructor = timing.measure(
+                    "dough-constructor-lookup", () -> givenType.getConstructor(ItemStack.class, int.class));
+            ItemStack given =
+                    timing.measure("dough-copy-invoke", () -> (ItemStack) givenConstructor.newInstance(template, 1));
 
-            boolean unchanged = Arrays.equals(before, template.serializeAsBytes());
-            boolean firstExact = Arrays.equals(before, cheat.serializeAsBytes());
-            boolean secondExact = Arrays.equals(before, second.serializeAsBytes());
+            boolean unchanged = timing.measure(
+                    "template-bytes-unchanged", () -> Arrays.equals(before, template.serializeAsBytes()));
+            boolean firstExact =
+                    timing.measure("first-clone-bytes", () -> Arrays.equals(before, cheat.serializeAsBytes()));
+            boolean secondExact =
+                    timing.measure("second-clone-bytes", () -> Arrays.equals(before, second.serializeAsBytes()));
             boolean amounts = template.getAmount() == cheat.getAmount()
-                    && template.getAmount() == second.getAmount() && given.getAmount() == 1;
-            ItemStack normalizedCheat = ItemStack.deserializeBytes(cheat.serializeAsBytes());
-            ItemStack normalizedGiven = ItemStack.deserializeBytes(given.serializeAsBytes());
+                    && template.getAmount() == second.getAmount()
+                    && given.getAmount() == 1;
+            byte[] rawCheat = timing.measure("cheat-serialize-normalization", cheat::serializeAsBytes);
+            ItemStack normalizedCheat =
+                    timing.measure("cheat-deserialize-normalization", () -> ItemStack.deserializeBytes(rawCheat));
+            byte[] rawGiven = timing.measure("given-serialize-normalization", given::serializeAsBytes);
+            ItemStack normalizedGiven =
+                    timing.measure("given-deserialize-normalization", () -> ItemStack.deserializeBytes(rawGiven));
             normalizedCheat.setAmount(1);
             normalizedGiven.setAmount(1);
-            byte[] cheatBytes = normalizedCheat.serializeAsBytes();
-            byte[] givenBytes = normalizedGiven.serializeAsBytes();
+            byte[] cheatBytes = timing.measure("normalized-cheat-serialize", normalizedCheat::serializeAsBytes);
+            byte[] givenBytes = timing.measure("normalized-given-serialize", normalizedGiven::serializeAsBytes);
             boolean copyByteExact = Arrays.equals(cheatBytes, givenBytes);
-            boolean copyStackable = normalizedCheat.isSimilar(normalizedGiven)
-                    && normalizedGiven.isSimilar(normalizedCheat);
+            boolean copyStackable = timing.measure(
+                    "normalized-symmetric-similarity",
+                    () -> normalizedCheat.isSimilar(normalizedGiven) && normalizedGiven.isSimilar(normalizedCheat));
             boolean mergeValid = false;
-            int maxStackSize = Math.min(normalizedCheat.getMaxStackSize(), normalizedGiven.getMaxStackSize());
+            int maxStackSize = timing.measure(
+                    "maximum-stack-size",
+                    () -> Math.min(normalizedCheat.getMaxStackSize(), normalizedGiven.getMaxStackSize()));
             if (copyStackable && maxStackSize == 1) {
                 // Armor/equipment and other legitimate 1-item max stacks
                 // cannot physically merge, even when metadata is identical.
                 mergeValid = true;
                 intentionallyUnstackable++;
             } else if (copyStackable && maxStackSize > 1) {
-                var inventory = Bukkit.createInventory(null, 9);
-                boolean noOverflow = inventory.addItem(normalizedCheat, normalizedGiven).isEmpty();
-                var stacks = Arrays.stream(inventory.getContents())
-                        .filter(stack -> stack != null && !stack.getType().isAir()).toList();
-                mergeValid = noOverflow && stacks.size() == 1 && stacks.getFirst().getAmount() == 2;
+                var inventory = timing.measure("merge-inventory-create", () -> Bukkit.createInventory(null, 9));
+                boolean noOverflow = timing.measure(
+                        "merge-inventory-add",
+                        () -> inventory
+                                .addItem(normalizedCheat, normalizedGiven)
+                                .isEmpty());
+                var stacks = timing.measure(
+                        "merge-inventory-read",
+                        () -> Arrays.stream(inventory.getContents())
+                                .filter(stack ->
+                                        stack != null && !stack.getType().isAir())
+                                .toList());
+                mergeValid =
+                        noOverflow && stacks.size() == 1 && stacks.getFirst().getAmount() == 2;
                 if (mergeValid) {
                     physicalMerges++;
                 }
             }
-            boolean passed = unchanged && firstExact && secondExact && amounts
-                    && copyStackable && mergeValid;
+            boolean passed = unchanged && firstExact && secondExact && amounts && copyStackable && mergeValid;
             if (copyByteExact) {
                 byteExactCopies++;
             }
@@ -580,30 +940,34 @@ final class ItemIdentityProbe {
             }
         }
 
-        // Public IDs and categorical boolean outcomes only. Deliberately no
-        // serialized bytes, text content, typed PDC data or player identities.
-        var report = Map.ofEntries(
-                Map.entry("schema", 2),
-                Map.entry("scope", "current_registered_template_cheat_clone_and_give_factory_copy"),
-                Map.entry("software", Bukkit.getName()),
-                Map.entry("server_version", Bukkit.getVersion()),
-                Map.entry("historical_world_acceptance", "UNTESTED"),
-                Map.entry("crafting_machine_cargo_acceptance", "UNTESTED"),
-                Map.entry("give_cheat_byte_exact", byteExactCopies),
-                Map.entry("give_cheat_bukkit_similar", compatibleCopies),
-                Map.entry("give_cheat_physical_merges", physicalMerges),
-                Map.entry("intentionally_unstackable", intentionallyUnstackable),
-                Map.entry("items", results));
-        Files.writeString(folder.resolve("identity-registry-clone.json"),
-                new GsonBuilder().setPrettyPrinting().create().toJson(report));
-        require(failures.isEmpty(), "registered /sf cheat vs /sf give copy-path drift: " + failures);
-        Bukkit.getLogger().info("SFL_REGISTERED_CLONE_IDENTITY_PASS items=" + items.size()
-                + " give_similar=" + compatibleCopies + " exact=" + byteExactCopies
-                + " merged=" + physicalMerges + " max_one=" + intentionallyUnstackable);
+        void finish() throws Exception {
+            require(results.size() == expectedItems, "Registered copy-path probe lost or repeated an item");
+            // Public IDs and categorical boolean outcomes only. Deliberately no
+            // serialized bytes, text content, typed PDC data or player identities.
+            var report = Map.ofEntries(
+                    Map.entry("schema", 2),
+                    Map.entry("scope", "current_registered_template_cheat_clone_and_give_factory_copy"),
+                    Map.entry("software", Bukkit.getName()),
+                    Map.entry("server_version", Bukkit.getVersion()),
+                    Map.entry("historical_world_acceptance", "UNTESTED"),
+                    Map.entry("crafting_machine_cargo_acceptance", "UNTESTED"),
+                    Map.entry("give_cheat_byte_exact", byteExactCopies),
+                    Map.entry("give_cheat_bukkit_similar", compatibleCopies),
+                    Map.entry("give_cheat_physical_merges", physicalMerges),
+                    Map.entry("intentionally_unstackable", intentionallyUnstackable),
+                    Map.entry("items", results));
+            Files.writeString(
+                    folder.resolve("identity-registry-clone.json"),
+                    new GsonBuilder().setPrettyPrinting().create().toJson(report));
+            require(failures.isEmpty(), "registered /sf cheat vs /sf give copy-path drift: " + failures);
+            Bukkit.getLogger()
+                    .info("SFL_REGISTERED_CLONE_IDENTITY_PASS items=" + expectedItems
+                            + " give_similar=" + compatibleCopies + " exact=" + byteExactCopies
+                            + " merged=" + physicalMerges + " max_one=" + intentionallyUnstackable);
+        }
     }
 
-    private static void verifyRegisteredCarbonHistory(Path folder, String id, boolean restart)
-            throws Exception {
+    private static void verifyRegisteredCarbonHistory(Path folder, String id, boolean restart) throws Exception {
         var registered = SlimefunItem.getById(id);
         require(registered != null, "Core must register actual historical item ID: " + id);
         Path caseFolder = folder.resolve("identity-history-" + id.toLowerCase(java.util.Locale.ROOT));
@@ -617,33 +981,42 @@ final class ItemIdentityProbe {
             ItemStack old = ItemStack.deserializeBytes(oldBytes);
             ItemStack current = ItemStack.deserializeBytes(currentBytes);
             ItemStack repaired = ItemStack.deserializeBytes(Files.readAllBytes(repairedFile));
-            require(old.getAmount() == 63 && current.getAmount() == 1 && repaired.getAmount() == 63,
+            require(
+                    old.getAmount() == 63 && current.getAmount() == 1 && repaired.getAmount() == 63,
                     "native " + id + " quantity changed on second boot");
-            require(!old.isSimilar(current) && repaired.isSimilar(current),
+            require(
+                    !old.isSimilar(current) && repaired.isSimilar(current),
                     "native " + id + " lost old-vs-current identity across restart");
             var storage = Bukkit.createInventory(null, 9);
-            require(storage.addItem(repaired, current).isEmpty()
-                            && storage.getItem(0).getAmount() == 64 && storage.getItem(1) == null,
+            require(
+                    storage.addItem(repaired, current).isEmpty()
+                            && storage.getItem(0).getAmount() == 64
+                            && storage.getItem(1) == null,
                     "native " + id + " could not physically merge 63+1 into 64 after restart");
             try (var entries = Files.list(caseFolder.resolve("recovery/identity"))) {
                 var backups = entries.filter(Files::isRegularFile).toList();
-                require(backups.size() == 1 && Arrays.equals(oldBytes, Files.readAllBytes(backups.getFirst())),
+                require(
+                        backups.size() == 1 && Arrays.equals(oldBytes, Files.readAllBytes(backups.getFirst())),
                         "native " + id + " old source bytes not intact across restart");
                 String filename = backups.getFirst().getFileName().toString();
                 java.util.UUID owner = java.util.UUID.fromString(filename.substring(0, 36));
                 java.util.UUID receipt = java.util.UUID.fromString(filename.substring(37, 73));
                 ItemStack verified = readDoctorBackup(caseFolder, owner, receipt);
-                require(Arrays.equals(oldBytes, verified.serializeAsBytes())
+                require(
+                        Arrays.equals(oldBytes, verified.serializeAsBytes())
                                 && matchesDoctorBackup(verified, repaired, current, current),
                         "native " + id + " verified rollback identity or amount changed after restart");
                 ItemStack changedQuantity = ItemStack.deserializeBytes(repaired.serializeAsBytes());
                 changedQuantity.setAmount(62);
-                require(!matchesDoctorBackup(verified, changedQuantity, current, current),
+                require(
+                        !matchesDoctorBackup(verified, changedQuantity, current, current),
                         "native " + id + " rollback would accept changed quantity");
-                require(!matchesDoctorBackup(verified, repaired, old, current),
+                require(
+                        !matchesDoctorBackup(verified, repaired, old, current),
                         "native " + id + " rollback would accept unregistered old reference");
             }
-            require(Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
+            require(
+                    Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
                             && Arrays.equals(currentBytes, Files.readAllBytes(referenceFile)),
                     "native " + id + " test changed its immutable old/current snapshots");
             return;
@@ -658,24 +1031,27 @@ final class ItemIdentityProbe {
         var display = old.getItemMeta().displayName();
         require(display != null, "native " + id + " registered item lacks display name");
         boolean originalBold = display.decoration(TextDecoration.BOLD) == TextDecoration.State.TRUE;
-        old.editMeta(meta -> meta.displayName(meta.displayName()
-                .decoration(TextDecoration.BOLD, !originalBold)));
+        old.editMeta(meta -> meta.displayName(meta.displayName().decoration(TextDecoration.BOLD, !originalBold)));
         byte[] oldBytes = old.serializeAsBytes();
         byte[] currentBytes = current.serializeAsBytes();
         require(!old.isSimilar(current), "native " + id + " synthetic old styling did not differ");
         Object classification = historical(old, current);
-        require(flag(classification, "candidate") && flag(classification, "nonPresentationSame"),
+        require(
+                flag(classification, "candidate") && flag(classification, "nonPresentationSame"),
                 "native " + id + " cosmetic candidate altered functional typed components");
         ItemStack repaired = repairCandidate(old, current, current);
-        require(repaired != null && repaired.isSimilar(current) && repaired.getAmount() == 63,
+        require(
+                repaired != null && repaired.isSimilar(current) && repaired.getAmount() == 63,
                 "native " + id + " exact original typed data could not be styling repaired");
         Path saved = backupHistorical(caseFolder, oldBytes);
-        require(Arrays.equals(oldBytes, Files.readAllBytes(saved)),
+        require(
+                Arrays.equals(oldBytes, Files.readAllBytes(saved)),
                 "native " + id + " original backing bytes were modified");
         Files.write(oldFile, oldBytes);
         Files.write(referenceFile, currentBytes);
         Files.write(repairedFile, repaired.serializeAsBytes());
-        require(Arrays.equals(templateBytes, registered.getItem().serializeAsBytes())
+        require(
+                Arrays.equals(templateBytes, registered.getItem().serializeAsBytes())
                         && Arrays.equals(oldBytes, old.serializeAsBytes())
                         && Arrays.equals(currentBytes, current.serializeAsBytes()),
                 "native " + id + " altered registered/current/old input item");
@@ -700,31 +1076,39 @@ final class ItemIdentityProbe {
             ItemStack original = ItemStack.deserializeBytes(oldBytes);
             ItemStack fresh = ItemStack.deserializeBytes(freshBytes);
             ItemStack repaired = ItemStack.deserializeBytes(Files.readAllBytes(repairedFile));
-            require(original.getAmount() == 63 && fresh.getAmount() == 1 && repaired.getAmount() == 63,
+            require(
+                    original.getAmount() == 63 && fresh.getAmount() == 1 && repaired.getAmount() == 63,
                     "native historical CARBONADO lore repair amount changed after restart");
-            require(!original.isSimilar(fresh) && repaired.isSimilar(fresh),
+            require(
+                    !original.isSimilar(fresh) && repaired.isSimilar(fresh),
                     "native historical CARBONADO old/new identity lost after restart");
             var storage = Bukkit.createInventory(null, 9);
-            require(storage.addItem(repaired, fresh).isEmpty()
-                            && storage.getItem(0).getAmount() == 64 && storage.getItem(1) == null,
+            require(
+                    storage.addItem(repaired, fresh).isEmpty()
+                            && storage.getItem(0).getAmount() == 64
+                            && storage.getItem(1) == null,
                     "native historical CARBONADO repaired 63+1 would not stack after restart");
             try (var files = Files.list(caseFolder.resolve("recovery/identity"))) {
                 var backups = files.filter(Files::isRegularFile).toList();
-                require(backups.size() == 1 && Arrays.equals(oldBytes, Files.readAllBytes(backups.getFirst())),
+                require(
+                        backups.size() == 1 && Arrays.equals(oldBytes, Files.readAllBytes(backups.getFirst())),
                         "native historical CARBONADO original backup altered across restart");
                 String filename = backups.getFirst().getFileName().toString();
                 java.util.UUID owner = java.util.UUID.fromString(filename.substring(0, 36));
                 java.util.UUID receipt = java.util.UUID.fromString(filename.substring(37, 73));
                 ItemStack verified = readDoctorBackup(caseFolder, owner, receipt);
-                require(Arrays.equals(oldBytes, verified.serializeAsBytes())
+                require(
+                        Arrays.equals(oldBytes, verified.serializeAsBytes())
                                 && matchesDoctorBackup(verified, repaired, fresh, fresh),
                         "native CARBONADO static-lore backup/rollback verification failed after restart");
                 ItemStack changed = ItemStack.deserializeBytes(repaired.serializeAsBytes());
                 changed.setAmount(62);
-                require(!matchesDoctorBackup(verified, changed, fresh, fresh),
+                require(
+                        !matchesDoctorBackup(verified, changed, fresh, fresh),
                         "native CARBONADO static-lore rollback accepted changed quantity");
             }
-            require(Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
+            require(
+                    Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
                             && Arrays.equals(freshBytes, Files.readAllBytes(freshFile)),
                     "native CARBONADO static-lore verification modified immutable snapshots");
             return;
@@ -743,35 +1127,45 @@ final class ItemIdentityProbe {
                         .serialize(component)
                         .isBlank())
                 .toList();
-        require(!oldLore.isEmpty() && oldLore.size() < canonicalLore.size(),
+        require(
+                !oldLore.isEmpty() && oldLore.size() < canonicalLore.size(),
                 "registered CARBONADO has no blank-line legacy variant to test");
         old.editMeta(meta -> meta.lore(oldLore));
         byte[] oldBytes = old.serializeAsBytes();
         byte[] freshBytes = fresh.serializeAsBytes();
         Object before = historical(old, fresh);
-        require(!flag(before, "plainTextSame") && flag(before, "nonPresentationSame")
-                        && !flag(before, "candidate") && !old.isSimilar(fresh),
+        require(
+                !flag(before, "plainTextSame")
+                        && flag(before, "nonPresentationSame")
+                        && !flag(before, "candidate")
+                        && !old.isSimilar(fresh),
                 "native historical CARBONADO plain lore mismatch classified as safe by default");
-        require(repairCandidate(old, fresh, fresh) == null,
+        require(
+                repairCandidate(old, fresh, fresh) == null,
                 "native standard Doctor repair bypassed CARBONADO plain-text guard");
         ItemStack fixed = repairStaticLoreCandidate(old, fresh, fresh);
-        require(fixed != null && fixed.getAmount() == 63 && fixed.isSimilar(fresh),
+        require(
+                fixed != null && fixed.getAmount() == 63 && fixed.isSimilar(fresh),
                 "native explicit CARBONADO lore recovery failed strict current template equivalence");
         ItemStack typed = ItemStack.deserializeBytes(oldBytes);
         typed.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 777L));
-        require(repairStaticLoreCandidate(typed, fresh, fresh) == null,
+        require(
+                repairStaticLoreCandidate(typed, fresh, fresh) == null,
                 "native CARBONADO static-lore recovery would overwrite typed ownership metadata");
         ItemStack named = ItemStack.deserializeBytes(oldBytes);
         named.editMeta(meta -> meta.displayName(Component.text("Private renamed Carbonado")));
-        require(repairStaticLoreCandidate(named, fresh, fresh) == null,
+        require(
+                repairStaticLoreCandidate(named, fresh, fresh) == null,
                 "native CARBONADO static-lore recovery would erase a player-custom name");
         Path backup = backupHistorical(caseFolder, oldBytes);
-        require(Arrays.equals(oldBytes, Files.readAllBytes(backup)),
+        require(
+                Arrays.equals(oldBytes, Files.readAllBytes(backup)),
                 "native CARBONADO static-lore original bytes not durably backed up");
         Files.write(oldFile, oldBytes);
         Files.write(freshFile, freshBytes);
         Files.write(repairedFile, fixed.serializeAsBytes());
-        require(Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes())
+        require(
+                Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes())
                         && Arrays.equals(oldBytes, old.serializeAsBytes())
                         && Arrays.equals(freshBytes, fresh.serializeAsBytes()),
                 "native CARBONADO static-lore fixture mutated original or registered templates");
@@ -812,7 +1206,8 @@ final class ItemIdentityProbe {
             String first = mainReceipt.invoke(evidence).toString();
             String second = offReceipt.invoke(evidence).toString();
             require(!first.equals(second), "export receipts must be independent");
-            require(Arrays.equals(mainBytes, main.serializeAsBytes())
+            require(
+                    Arrays.equals(mainBytes, main.serializeAsBytes())
                             && Arrays.equals(offBytes, off.serializeAsBytes())
                             && Arrays.equals(templateBytes, registered.getItem().serializeAsBytes()),
                     "export mutated inputs or registered template");
@@ -835,18 +1230,27 @@ final class ItemIdentityProbe {
             Path backup = directory.resolve(owner + "-" + receipt + ".bin");
             require(Arrays.equals(expected, Files.readAllBytes(backup)), "export backup original bytes changed");
             ItemStack restored = readDoctorBackup(root, owner, receipt);
-            require(Arrays.equals(expected, restored.serializeAsBytes())
+            require(
+                    Arrays.equals(expected, restored.serializeAsBytes())
                             && restored.getAmount() == (index == 0 ? 1 : 63),
                     "export native reload changed metadata or quantity");
             if (index == 1) {
-                require(Long.valueOf(75123L).equals(restored.getItemMeta().getPersistentDataContainer()
-                                .get(OWNER, PersistentDataType.LONG)),
+                require(
+                        Long.valueOf(75123L)
+                                .equals(restored.getItemMeta()
+                                        .getPersistentDataContainer()
+                                        .get(OWNER, PersistentDataType.LONG)),
                         "export lost typed owner data");
             }
             require(Arrays.equals(expected, Files.readAllBytes(backup)), "export readback rewrote backup");
         }
-        verifyPrivateEvidenceReplay(root, owner, java.util.UUID.fromString(ids.get(2)),
-                java.util.UUID.fromString(ids.get(1)), "FUNCTIONAL_METADATA", restart);
+        verifyPrivateEvidenceReplay(
+                root,
+                owner,
+                java.util.UUID.fromString(ids.get(2)),
+                java.util.UUID.fromString(ids.get(1)),
+                "FUNCTIONAL_METADATA",
+                restart);
         require(Arrays.equals(receiptBytes, Files.readAllBytes(receipts)), "export receipt index changed");
         Bukkit.getLogger().info("IDENTITY_EXPORT_SYNTHETIC_" + (restart ? "RESTART" : "SEED") + "_PASS");
     }
@@ -859,59 +1263,151 @@ final class ItemIdentityProbe {
      * do not invent a mismatch when current Bukkit setters serialize equally.
      */
     @SuppressWarnings("deprecation")
-    private static void verifyOldBukkitTextApiMatrix(Path folder, boolean restart) throws Exception {
+    private static void addLegacyTextUnits(UnitCollector units, Path folder, boolean restart) {
         // Raw names/lore reviewed against v4.1.55 commit
         // 0b2d862a111f87b94288c51297cd3d5795eeef51, implementation/SlimefunItems.java.
         // Only the historical TEXT setter path is emulated; other metadata comes
         // from today's registered template. These are not full old-world items.
-        verifyOldBukkitTextApi(folder, restart, "CARBONADO", "&b&lCarbonado", List.of("", "&7&o\"Black Diamond\""));
-        verifyOldBukkitTextApi(folder, restart, "COPPER_DUST", "&6Copper Dust", List.of());
-        verifyOldBukkitTextApi(folder, restart, "COPPER_INGOT", "&bCopper Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "TIN_INGOT", "&bTin Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "SILVER_INGOT", "&bSilver Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "CARBON", "&eCarbon", List.of());
-        verifyOldBukkitTextApi(folder, restart, "COMPRESSED_CARBON", "&cCompressed Carbon", List.of());
+        units.add(
+                "legacy-bukkit-text",
+                "CARBONADO",
+                timing -> verifyOldBukkitTextApi(
+                        folder, restart, "CARBONADO", "&b&lCarbonado", List.of("", "&7&o\"Black Diamond\"")));
+        units.add(
+                "legacy-bukkit-text",
+                "COPPER_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "COPPER_DUST", "&6Copper Dust", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "COPPER_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "COPPER_INGOT", "&bCopper Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "TIN_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "TIN_INGOT", "&bTin Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "SILVER_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "SILVER_INGOT", "&bSilver Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "CARBON",
+                timing -> verifyOldBukkitTextApi(folder, restart, "CARBON", "&eCarbon", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "COMPRESSED_CARBON",
+                timing ->
+                        verifyOldBukkitTextApi(folder, restart, "COMPRESSED_CARBON", "&cCompressed Carbon", List.of()));
         // Reviewed unchanged static item definitions across v4.1.55 and v4.1.81.
         // Widen the identity contract to resources, intermediate components,
         // alloys, gold grades, and dusts (not just the reported CARBONADO).
-        verifyOldBukkitTextApi(folder, restart, "CARBON_CHUNK", "&4Carbon Chunk", List.of());
-        verifyOldBukkitTextApi(folder, restart, "RAW_CARBONADO", "&bRaw Carbonado", List.of());
-        verifyOldBukkitTextApi(folder, restart, "BASIC_CIRCUIT_BOARD", "&bBasic Circuit Board", List.of());
-        verifyOldBukkitTextApi(folder, restart, "ADVANCED_CIRCUIT_BOARD", "&bAdvanced Circuit Board", List.of());
-        verifyOldBukkitTextApi(folder, restart, "REINFORCED_ALLOY_INGOT", "&b&lReinforced Alloy Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "ALUMINUM_INGOT", "&bAluminum Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "LEAD_INGOT", "&bLead Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "STEEL_INGOT", "&bSteel Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "NICKEL_INGOT", "&bNickel Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "COBALT_INGOT", "&9Cobalt Ingot", List.of());
-        verifyOldBukkitTextApi(folder, restart, "GOLD_18K", "&fGold Ingot &7(18-Carat)", List.of());
-        verifyOldBukkitTextApi(folder, restart, "GOLD_22K", "&fGold Ingot &7(22-Carat)", List.of());
-        verifyOldBukkitTextApi(folder, restart, "GOLD_24K", "&fGold Ingot &7(24-Carat)", List.of());
-        verifyOldBukkitTextApi(folder, restart, "GOLD_DUST", "&6Gold Dust", List.of());
-        verifyOldBukkitTextApi(folder, restart, "SILVER_DUST", "&6Silver Dust", List.of());
-        verifyOldBukkitTextApi(folder, restart, "ALUMINUM_DUST", "&6Aluminum Dust", List.of());
-        verifyOldBukkitTextApi(folder, restart, "LEAD_DUST", "&6Lead Dust", List.of());
-        verifyOldBukkitTextApi(folder, restart, "ZINC_DUST", "&6Zinc Dust", List.of());
-        verifyOldBukkitTextApi(folder, restart, "MAGNESIUM_DUST", "&6Magnesium", List.of());
-        ItemStack tin = SlimefunItem.getById("TIN_INGOT").getItem();
-        ItemStack silver = SlimefunItem.getById("SILVER_INGOT").getItem();
-        require(tin.getType() == silver.getType() && !tin.isSimilar(silver) && !silver.isSimilar(tin),
-                "distinct registered ingot IDs sharing a vanilla material became stack-compatible");
-        ItemStack gold18 = SlimefunItem.getById("GOLD_18K").getItem();
-        ItemStack gold24 = SlimefunItem.getById("GOLD_24K").getItem();
-        require(gold18.getType() == gold24.getType()
-                        && !gold18.isSimilar(gold24) && !gold24.isSimilar(gold18),
-                "distinct registered gold grades sharing a vanilla material became stack-compatible");
-        ItemStack silverDust = SlimefunItem.getById("SILVER_DUST").getItem();
-        ItemStack aluminumDust = SlimefunItem.getById("ALUMINUM_DUST").getItem();
-        require(silverDust.getType() == aluminumDust.getType()
-                        && !silverDust.isSimilar(aluminumDust) && !aluminumDust.isSimilar(silverDust),
-                "distinct registered dust IDs sharing a vanilla material became stack-compatible");
+        units.add(
+                "legacy-bukkit-text",
+                "CARBON_CHUNK",
+                timing -> verifyOldBukkitTextApi(folder, restart, "CARBON_CHUNK", "&4Carbon Chunk", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "RAW_CARBONADO",
+                timing -> verifyOldBukkitTextApi(folder, restart, "RAW_CARBONADO", "&bRaw Carbonado", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "BASIC_CIRCUIT_BOARD",
+                timing -> verifyOldBukkitTextApi(
+                        folder, restart, "BASIC_CIRCUIT_BOARD", "&bBasic Circuit Board", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "ADVANCED_CIRCUIT_BOARD",
+                timing -> verifyOldBukkitTextApi(
+                        folder, restart, "ADVANCED_CIRCUIT_BOARD", "&bAdvanced Circuit Board", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "REINFORCED_ALLOY_INGOT",
+                timing -> verifyOldBukkitTextApi(
+                        folder, restart, "REINFORCED_ALLOY_INGOT", "&b&lReinforced Alloy Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "ALUMINUM_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "ALUMINUM_INGOT", "&bAluminum Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "LEAD_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "LEAD_INGOT", "&bLead Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "STEEL_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "STEEL_INGOT", "&bSteel Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "NICKEL_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "NICKEL_INGOT", "&bNickel Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "COBALT_INGOT",
+                timing -> verifyOldBukkitTextApi(folder, restart, "COBALT_INGOT", "&9Cobalt Ingot", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "GOLD_18K",
+                timing -> verifyOldBukkitTextApi(folder, restart, "GOLD_18K", "&fGold Ingot &7(18-Carat)", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "GOLD_22K",
+                timing -> verifyOldBukkitTextApi(folder, restart, "GOLD_22K", "&fGold Ingot &7(22-Carat)", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "GOLD_24K",
+                timing -> verifyOldBukkitTextApi(folder, restart, "GOLD_24K", "&fGold Ingot &7(24-Carat)", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "GOLD_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "GOLD_DUST", "&6Gold Dust", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "SILVER_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "SILVER_DUST", "&6Silver Dust", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "ALUMINUM_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "ALUMINUM_DUST", "&6Aluminum Dust", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "LEAD_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "LEAD_DUST", "&6Lead Dust", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "ZINC_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "ZINC_DUST", "&6Zinc Dust", List.of()));
+        units.add(
+                "legacy-bukkit-text",
+                "MAGNESIUM_DUST",
+                timing -> verifyOldBukkitTextApi(folder, restart, "MAGNESIUM_DUST", "&6Magnesium", List.of()));
+        units.add("legacy-distinct-ingot-ids", "TIN_INGOT:SILVER_INGOT", timing -> {
+            ItemStack tin = SlimefunItem.getById("TIN_INGOT").getItem();
+            ItemStack silver = SlimefunItem.getById("SILVER_INGOT").getItem();
+            require(
+                    tin.getType() == silver.getType() && !tin.isSimilar(silver) && !silver.isSimilar(tin),
+                    "distinct registered ingot IDs sharing a vanilla material became stack-compatible");
+        });
+        units.add("legacy-distinct-gold-ids", "GOLD_18K:GOLD_24K", timing -> {
+            ItemStack gold18 = SlimefunItem.getById("GOLD_18K").getItem();
+            ItemStack gold24 = SlimefunItem.getById("GOLD_24K").getItem();
+            require(
+                    gold18.getType() == gold24.getType() && !gold18.isSimilar(gold24) && !gold24.isSimilar(gold18),
+                    "distinct registered gold grades sharing a vanilla material became stack-compatible");
+        });
+        units.add("legacy-distinct-dust-ids", "SILVER_DUST:ALUMINUM_DUST", timing -> {
+            ItemStack silverDust = SlimefunItem.getById("SILVER_DUST").getItem();
+            ItemStack aluminumDust = SlimefunItem.getById("ALUMINUM_DUST").getItem();
+            require(
+                    silverDust.getType() == aluminumDust.getType()
+                            && !silverDust.isSimilar(aluminumDust)
+                            && !aluminumDust.isSimilar(silverDust),
+                    "distinct registered dust IDs sharing a vanilla material became stack-compatible");
+        });
     }
 
     @SuppressWarnings("deprecation")
-    private static void verifyOldBukkitTextApi(
-            Path folder, boolean restart, String id, String name, List<String> lore) throws Exception {
+    private static void verifyOldBukkitTextApi(Path folder, boolean restart, String id, String name, List<String> lore)
+            throws Exception {
         var registered = SlimefunItem.getById(id);
         require(registered != null, "historical Bukkit text API probe missing registration: " + id);
         Path caseFolder = folder.resolve("identity-old-bukkit-text-api-" + id.toLowerCase(java.util.Locale.ROOT));
@@ -924,7 +1420,8 @@ final class ItemIdentityProbe {
             byte[] currentBytes = Files.readAllBytes(currentFile);
             ItemStack oldApi = ItemStack.deserializeBytes(legacyBytes);
             ItemStack modern = ItemStack.deserializeBytes(currentBytes);
-            require(oldApi.getAmount() == 31 && modern.getAmount() == 1,
+            require(
+                    oldApi.getAmount() == 31 && modern.getAmount() == 1,
                     "old Bukkit text API fixture quantities changed on separate Paper boot");
             String expected = Files.readString(classificationFile);
             String observed = classifyOldBukkitTextApi(oldApi, modern);
@@ -936,27 +1433,34 @@ final class ItemIdentityProbe {
                 // resource-pack model mapping between boot 1 and boot 2.
                 // Preserve the seed-era reference for validating a previously
                 // saved repair; the NEW template must refuse the OLD model.
-                require(Slimefun.getItemTextureService().getModelData(id) == 0,
+                require(
+                        Slimefun.getItemTextureService().getModelData(id) == 0,
                         "Doctor checkpoint did not retire the historical steel model");
-                require(!sameNativeItemIgnoringCount(modern, registeredAfterRestart),
+                require(
+                        !sameNativeItemIgnoringCount(modern, registeredAfterRestart),
                         "Doctor checkpoint did not change the model-dependent STEEL_INGOT template");
-                require(repairCandidate(oldApi, registeredAfterRestart, registeredAfterRestart) == null,
+                require(
+                        repairCandidate(oldApi, registeredAfterRestart, registeredAfterRestart) == null,
                         "Historical styling migration improperly bypassed Steel Ingot model transition");
                 Bukkit.getLogger().info("SFL_LEGACY_STEEL_MODEL_TRANSITION_EXPECTED_RESTART_PASS");
             } else {
-                require(sameNativeItemIgnoringCount(modern, registeredAfterRestart),
+                require(
+                        sameNativeItemIgnoringCount(modern, registeredAfterRestart),
                         "Unexplained current registered item drift across restart: " + id);
             }
             // The rollback receipt is bound to the EXACT source reference
             // captured in boot 1, not the deliberately changed template in
             // boot 2. Do not authorize conversion to an unverified new model.
             verifyLegacyStyleRecovery(caseFolder, id, oldApi, modern, modern, true);
-            require(expected.equals(observed),
+            require(
+                    expected.equals(observed),
                     "old Bukkit text API fixture provenance classification drifted after restart");
             String alternatives = compareConstructorAlternatives(oldApi, modern, name, lore);
-            require(Files.readString(alternativesFile).equals(alternatives),
+            require(
+                    Files.readString(alternativesFile).equals(alternatives),
                     "legacy Bukkit/Adventure constructor alternatives changed after restart: " + id);
-            require(Arrays.equals(legacyBytes, oldApi.serializeAsBytes())
+            require(
+                    Arrays.equals(legacyBytes, oldApi.serializeAsBytes())
                             && Arrays.equals(currentBytes, modern.serializeAsBytes()),
                     "old Bukkit text API fixture bytes changed during separate Paper restart");
             return;
@@ -974,7 +1478,9 @@ final class ItemIdentityProbe {
             meta.lore(null);
             meta.setDisplayName(ChatColor.translateAlternateColorCodes('&', name));
             if (!lore.isEmpty()) {
-                meta.setLore(lore.stream().map(line -> ChatColor.translateAlternateColorCodes('&', line)).toList());
+                meta.setLore(lore.stream()
+                        .map(line -> ChatColor.translateAlternateColorCodes('&', line))
+                        .toList());
             }
         });
         byte[] legacyBytes = oldApi.serializeAsBytes();
@@ -989,27 +1495,33 @@ final class ItemIdentityProbe {
         // record of whatever the current constructor happens to produce.
         ItemStack changedText = ItemStack.deserializeBytes(currentBytes);
         changedText.editMeta(meta -> meta.displayName(Component.text("Changed meaningful name")));
-        require("MEANINGFUL_TEXT".equals(classifyOldBukkitTextApi(changedText, modern)),
+        require(
+                "MEANINGFUL_TEXT".equals(classifyOldBukkitTextApi(changedText, modern)),
                 "legacy API classification ignored changed meaningful name: " + id);
         ItemStack changedLore = ItemStack.deserializeBytes(currentBytes);
         changedLore.editMeta(meta -> meta.lore(List.of(Component.text("Custom player lore"))));
-        require("MEANINGFUL_TEXT".equals(classifyOldBukkitTextApi(changedLore, modern)),
+        require(
+                "MEANINGFUL_TEXT".equals(classifyOldBukkitTextApi(changedLore, modern)),
                 "legacy API classification ignored changed meaningful lore: " + id);
         ItemStack changedOwner = ItemStack.deserializeBytes(legacyBytes);
         changedOwner.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 913L));
-        require("OTHER_METADATA".equals(classifyOldBukkitTextApi(changedOwner, modern)),
+        require(
+                "OTHER_METADATA".equals(classifyOldBukkitTextApi(changedOwner, modern)),
                 "legacy API classification ignored typed owner difference: " + id);
         ItemStack integerOwner = ItemStack.deserializeBytes(legacyBytes);
         integerOwner.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.INTEGER, 913));
-        require("OTHER_METADATA".equals(classifyOldBukkitTextApi(integerOwner, changedOwner)),
+        require(
+                "OTHER_METADATA".equals(classifyOldBukkitTextApi(integerOwner, changedOwner)),
                 "legacy API classification conflated INTEGER and LONG owner values: " + id);
-        require(Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes()),
+        require(
+                Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes()),
                 "old Bukkit text API probe mutated registered template");
         Files.write(legacyFile, legacyBytes);
         Files.write(currentFile, currentBytes);
         Files.writeString(classificationFile, classification);
         Files.writeString(alternativesFile, alternatives);
-        require(Arrays.equals(legacyBytes, oldApi.serializeAsBytes())
+        require(
+                Arrays.equals(legacyBytes, oldApi.serializeAsBytes())
                         && Arrays.equals(currentBytes, modern.serializeAsBytes()),
                 "old Bukkit text API probe modified its detached inputs");
     }
@@ -1040,19 +1552,21 @@ final class ItemIdentityProbe {
         });
         adventureNoItalic.editMeta(meta -> {
             meta.displayName(parser.deserialize(name).decoration(TextDecoration.ITALIC, false));
-            meta.lore(rawLore.isEmpty()
-                    ? null
-                    : plainLore.stream()
-                            .map(line -> line.decoration(TextDecoration.ITALIC, false))
-                            .toList());
+            meta.lore(
+                    rawLore.isEmpty()
+                            ? null
+                            : plainLore.stream()
+                                    .map(line -> line.decoration(TextDecoration.ITALIC, false))
+                                    .toList());
         });
         boolean defaultMatches = oldApi.isSimilar(adventureDefault);
         boolean forcedNoItalicMatches = oldApi.isSimilar(adventureNoItalic);
-        require(Arrays.equals(oldBytes, oldApi.serializeAsBytes())
+        require(
+                Arrays.equals(oldBytes, oldApi.serializeAsBytes())
                         && Arrays.equals(modernBytes, modern.serializeAsBytes()),
                 "legacy setter alternative comparison mutated a source item");
-        return "DEFAULT_" + (defaultMatches ? "MATCH" : "DIFFERENT")
-                + "_ITALIC_OFF_" + (forcedNoItalicMatches ? "MATCH" : "DIFFERENT");
+        return "DEFAULT_" + (defaultMatches ? "MATCH" : "DIFFERENT") + "_ITALIC_OFF_"
+                + (forcedNoItalicMatches ? "MATCH" : "DIFFERENT");
     }
 
     /** Count-normalized, exact native identity comparison; never ignores typed data. */
@@ -1099,23 +1613,32 @@ final class ItemIdentityProbe {
         if (!backupExact || !quantitiesPreserved || !stackingCompatible || !templateStable || !rollbackCompatible) {
             // Metadata may be owner/private: emit classification flags only,
             // not item names, lore, PDC values, or native serialized bytes.
-            Bukkit.getLogger().warning("SFL_LEGACY_STYLE_RECOVERY_REFUSED_" + id
-                    + " backup=" + backupExact + " count=" + quantitiesPreserved
-                    + " stacks=" + stackingCompatible + " registeredTemplateStable=" + templateStable
-                    + " rollback=" + rollbackCompatible);
+            Bukkit.getLogger()
+                    .warning("SFL_LEGACY_STYLE_RECOVERY_REFUSED_" + id
+                            + " backup=" + backupExact + " count=" + quantitiesPreserved
+                            + " stacks=" + stackingCompatible + " registeredTemplateStable=" + templateStable
+                            + " rollback=" + rollbackCompatible);
         }
-        require(backupExact && quantitiesPreserved && stackingCompatible && templateStable && rollbackCompatible,
+        require(
+                backupExact && quantitiesPreserved && stackingCompatible && templateStable && rollbackCompatible,
                 "legacy style backup/restart/rollback identity mismatch: " + id);
         ItemStack changedAmount = ItemStack.deserializeBytes(repaired.serializeAsBytes());
         changedAmount.setAmount(30);
-        require(!matchesDoctorBackup(verified, changedAmount, fresh, template),
+        require(
+                !matchesDoctorBackup(verified, changedAmount, fresh, template),
                 "legacy style rollback accepted changed quantity: " + id);
         var inventory = Bukkit.createInventory(null, 9);
-        require(inventory.addItem(ItemStack.deserializeBytes(repaired.serializeAsBytes()),
-                        ItemStack.deserializeBytes(freshBytes)).isEmpty()
-                        && inventory.getItem(0).getAmount() == 32 && inventory.getItem(1) == null,
+        require(
+                inventory
+                                .addItem(
+                                        ItemStack.deserializeBytes(repaired.serializeAsBytes()),
+                                        ItemStack.deserializeBytes(freshBytes))
+                                .isEmpty()
+                        && inventory.getItem(0).getAmount() == 32
+                        && inventory.getItem(1) == null,
                 "legacy style repair failed exact 31+1 merge: " + id);
-        require(Arrays.equals(originalBytes, old.serializeAsBytes())
+        require(
+                Arrays.equals(originalBytes, old.serializeAsBytes())
                         && Arrays.equals(freshBytes, fresh.serializeAsBytes())
                         && Arrays.equals(templateBytes, template.serializeAsBytes()),
                 "legacy style recovery changed input/template bytes: " + id);
@@ -1129,7 +1652,8 @@ final class ItemIdentityProbe {
         // A future exact native match is welcome;
         // new blank-line, meaningful-text or functional-data drift must fail CI.
         // This does not certify genuine old-world bytes or approve any repair.
-        require("MATCH".equals(classification) || "STYLE_OR_COMPONENT".equals(classification),
+        require(
+                "MATCH".equals(classification) || "STYLE_OR_COMPONENT".equals(classification),
                 "legacy text constructor compatibility regressed for " + id + ": " + classification);
     }
 
@@ -1144,15 +1668,14 @@ final class ItemIdentityProbe {
         if (flag(evidence, "plainTextSame")) {
             return "STYLE_OR_COMPONENT";
         }
-        Class<?> doctor = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
+        Class<?> doctor =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
         Method plain = doctor.getDeclaredMethod("inspectPlainPresentation", ItemStack.class, ItemStack.class);
         Method blank = doctor.getDeclaredMethod("sameNonblankPlainLore", ItemStack.class, ItemStack.class);
         plain.setAccessible(true);
         blank.setAccessible(true);
         boolean sameName = flag(plain.invoke(null, oldApi, modern), "nameSame");
-        return sameName && (Boolean) blank.invoke(null, oldApi, modern)
-                ? "BLANK_LORE_LAYOUT" : "MEANINGFUL_TEXT";
+        return sameName && (Boolean) blank.invoke(null, oldApi, modern) ? "BLANK_LORE_LAYOUT" : "MEANINGFUL_TEXT";
     }
 
     /** Native Paper demonstration for #578: classification only, never a historical repair. */
@@ -1177,23 +1700,29 @@ final class ItemIdentityProbe {
             ItemStack original = ItemStack.deserializeBytes(oldBytes);
             ItemStack fresh = ItemStack.deserializeBytes(freshBytes);
             ItemStack updated = ItemStack.deserializeBytes(updatedBytes);
-            require(original.getAmount() == 63 && fresh.getAmount() == 1 && updated.getAmount() == 63,
+            require(
+                    original.getAmount() == 63 && fresh.getAmount() == 1 && updated.getAmount() == 63,
                     "native live-batch CARBONADO amounts changed after restart");
-            require(!original.isSimilar(fresh) && updated.isSimilar(fresh),
+            require(
+                    !original.isSimilar(fresh) && updated.isSimilar(fresh),
                     "native live-batch did not preserve original mismatch/repaired identity across restart");
             String[] tokens = Files.readString(receiptFile).trim().split(":", -1);
             require(tokens.length == 2, "native live-batch private receipt malformed");
             java.util.UUID owner = java.util.UUID.fromString(tokens[0]);
             java.util.UUID receipt = java.util.UUID.fromString(tokens[1]);
             ItemStack saved = readDoctorBackup(directory, owner, receipt);
-            require(Arrays.equals(oldBytes, saved.serializeAsBytes())
+            require(
+                    Arrays.equals(oldBytes, saved.serializeAsBytes())
                             && matchesDoctorBackup(saved, updated, fresh, fresh),
                     "native live-batch original receipt or exact rollback eligibility lost across restart");
             var inventory = Bukkit.createInventory(null, 9);
-            require(inventory.addItem(updated, fresh).isEmpty()
-                            && inventory.getItem(0).getAmount() == 64 && inventory.getItem(1) == null,
+            require(
+                    inventory.addItem(updated, fresh).isEmpty()
+                            && inventory.getItem(0).getAmount() == 64
+                            && inventory.getItem(1) == null,
                     "native live-batch repaired CARBONADO 63+1 merge failed after restart");
-            require(Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
+            require(
+                    Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
                             && Arrays.equals(updatedBytes, Files.readAllBytes(updatedFile)),
                     "native live-batch old/new evidence changed during restart");
             Bukkit.getLogger().info("SFL_LIVE_BATCH_CARBONADO_RESTART_PASS");
@@ -1218,8 +1747,8 @@ final class ItemIdentityProbe {
         inventory.setItem(0, old);
         inventory.setItem(1, fresh);
         java.util.function.Function<ItemStack, ItemStack> resolver = observed -> registered.getItem();
-        Class<?> engine = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
+        Class<?> engine =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
         Method previewMethod = engine.getDeclaredMethod(
                 "preview", org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
         previewMethod.setAccessible(true);
@@ -1230,8 +1759,12 @@ final class ItemIdentityProbe {
 
         java.util.UUID owner = java.util.UUID.randomUUID();
         Method apply = engine.getDeclaredMethod(
-                "apply", org.bukkit.inventory.Inventory.class, plan.getClass(),
-                java.util.function.Function.class, Path.class, java.util.UUID.class);
+                "apply",
+                org.bukkit.inventory.Inventory.class,
+                plan.getClass(),
+                java.util.function.Function.class,
+                Path.class,
+                java.util.UUID.class);
         apply.setAccessible(true);
         var receipts = (java.util.List<?>) apply.invoke(null, inventory, plan, resolver, directory, owner);
         require(receipts.size() == 1, "native live-batch expected one exact-original private backup");
@@ -1240,11 +1773,15 @@ final class ItemIdentityProbe {
         receiptId.setAccessible(true);
         java.util.UUID receipt = (java.util.UUID) receiptId.invoke(firstReceipt);
         ItemStack updated = inventory.getItem(0);
-        require(updated != null && updated.getAmount() == 63 && updated.isSimilar(fresh),
+        require(
+                updated != null && updated.getAmount() == 63 && updated.isSimilar(fresh),
                 "native live-batch verified player slot did not become current registered CARBONADO");
-        require(Arrays.equals(oldBytes, readDoctorBackup(directory, owner, receipt).serializeAsBytes()),
+        require(
+                Arrays.equals(
+                        oldBytes, readDoctorBackup(directory, owner, receipt).serializeAsBytes()),
                 "native live-batch original receipt was not exact");
-        require(Arrays.equals(oldBytes, old.serializeAsBytes())
+        require(
+                Arrays.equals(oldBytes, old.serializeAsBytes())
                         && Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes()),
                 "native live-batch altered old source or global registered template");
         Files.write(oldFile, oldBytes);
@@ -1260,105 +1797,135 @@ final class ItemIdentityProbe {
      * Restart reopens saved receipts; this does not test physical world-chest
      * persistence or any QuickShop record. No production inventory is used.
      */
-    private static void verifyNativeChestEvidence(Path folder, boolean restart) throws Exception {
-        SlimefunItem registered = SlimefunItem.getById("CARBONADO");
-        require(registered != null, "native chest export registered CARBONADO unavailable");
-        Path directory = folder.resolve("identity-chest-private-evidence");
-        Path originalFile = directory.resolve("old-chest.bin");
-        Path currentFile = directory.resolve("current-template.bin");
-        Path receiptFile = directory.resolve("receipts.txt");
+    private static final class NativeChestEvidence {
+        final boolean restart;
+        final Path directory;
+        final Path originalFile;
+        final Path currentFile;
+        final Path receiptFile;
+        final SlimefunItem registered;
+        byte[] oldBytes;
+        byte[] currentBytes;
+        byte[] registeredBytes;
+        java.util.UUID owner;
+        java.util.UUID originalReceipt;
+        java.util.UUID currentReceipt;
+        org.bukkit.inventory.Inventory chest;
 
-        if (restart) {
-            byte[] oldBytes = Files.readAllBytes(originalFile);
-            byte[] currentBytes = Files.readAllBytes(currentFile);
-            ItemStack old = ItemStack.deserializeBytes(oldBytes);
-            ItemStack current = ItemStack.deserializeBytes(currentBytes);
-            ItemStack registeredNative = ItemStack.deserializeBytes(registered.getItem().serializeAsBytes());
-            require(old.getAmount() == 63 && current.getAmount() == 1
-                            && !old.isSimilar(current) && current.isSimilar(registeredNative),
-                    "native chest evidence original/current identity changed after restart");
-            String[] tokens = Files.readString(receiptFile).trim().split(":", -1);
-            require(tokens.length == 3, "native chest evidence receipt is malformed");
-            java.util.UUID owner = java.util.UUID.fromString(tokens[0]);
-            java.util.UUID oldReceipt = java.util.UUID.fromString(tokens[1]);
-            java.util.UUID templateReceipt = java.util.UUID.fromString(tokens[2]);
-            require(Arrays.equals(oldBytes, readDoctorBackup(directory, owner, oldReceipt).serializeAsBytes())
-                            && Arrays.equals(
-                                    currentBytes,
-                                    readDoctorBackup(directory, owner, templateReceipt).serializeAsBytes()),
-                    "native chest evidence private original/template bytes changed after restart");
-            verifyPrivateEvidenceReplay(directory, owner, oldReceipt, templateReceipt,
-                    "STYLE_ONLY_CANDIDATE", true);
-            verifyPhysicalChestPersistence(directory, true, oldBytes, currentBytes, registeredNative.serializeAsBytes());
-            verifyPhysicalChestStyleMigration(directory, true, oldBytes, currentBytes, registeredNative.serializeAsBytes());
-            verifyPhysicalChestFullEnvelope(directory, true, oldBytes, currentBytes, registeredNative.serializeAsBytes());
-            verifyPhysicalChestProposedJournal(directory, true, oldBytes, currentBytes, registeredNative.serializeAsBytes());
-            verifyPhysicalChestPartialJournal(directory, true, oldBytes, currentBytes, registeredNative.serializeAsBytes());
-            ContainerAttemptProbe.verify(directory, true, oldBytes, currentBytes, registeredNative.serializeAsBytes());
-            require(Arrays.equals(oldBytes, Files.readAllBytes(originalFile))
-                            && Arrays.equals(currentBytes, Files.readAllBytes(currentFile)),
-                    "native chest evidence source files were rewritten after restart");
-            Bukkit.getLogger().info("SFL_CHEST_ITEM_EVIDENCE_RESTART_PASS");
-            return;
+        NativeChestEvidence(Path folder, boolean restart) {
+            this.restart = restart;
+            registered = SlimefunItem.getById("CARBONADO");
+            require(registered != null, "native chest export registered CARBONADO unavailable");
+            directory = folder.resolve("identity-chest-private-evidence");
+            originalFile = directory.resolve("old-chest.bin");
+            currentFile = directory.resolve("current-template.bin");
+            receiptFile = directory.resolve("receipts.txt");
         }
 
-        Files.createDirectories(directory);
-        byte[] registeredBytes = registered.getItem().serializeAsBytes();
-        ItemStack current = ItemStack.deserializeBytes(registeredBytes);
-        current.setAmount(1);
-        ItemStack old = ItemStack.deserializeBytes(registeredBytes);
-        old.setAmount(63);
-        var name = old.getItemMeta().displayName();
-        require(name != null, "native chest evidence CARBONADO display name missing");
-        boolean bold = name.decoration(TextDecoration.BOLD) == TextDecoration.State.TRUE;
-        old.editMeta(meta -> meta.displayName(meta.displayName().decoration(TextDecoration.BOLD, !bold)));
-        byte[] oldBytes = old.serializeAsBytes();
-        byte[] currentBytes = current.serializeAsBytes();
-        var chest = Bukkit.createInventory(null, 54);
-        chest.setItem(53, old);
-        java.util.UUID owner = java.util.UUID.randomUUID();
+        void capture() throws Exception {
+            if (restart) {
+                oldBytes = Files.readAllBytes(originalFile);
+                currentBytes = Files.readAllBytes(currentFile);
+                ItemStack old = ItemStack.deserializeBytes(oldBytes);
+                ItemStack current = ItemStack.deserializeBytes(currentBytes);
+                ItemStack registeredNative =
+                        ItemStack.deserializeBytes(registered.getItem().serializeAsBytes());
+                registeredBytes = registeredNative.serializeAsBytes();
+                require(
+                        old.getAmount() == 63
+                                && current.getAmount() == 1
+                                && !old.isSimilar(current)
+                                && current.isSimilar(registeredNative),
+                        "native chest evidence original/current identity changed after restart");
+                String[] tokens = Files.readString(receiptFile).trim().split(":", -1);
+                require(tokens.length == 3, "native chest evidence receipt is malformed");
+                owner = java.util.UUID.fromString(tokens[0]);
+                originalReceipt = java.util.UUID.fromString(tokens[1]);
+                currentReceipt = java.util.UUID.fromString(tokens[2]);
+                require(
+                        Arrays.equals(
+                                        oldBytes,
+                                        readDoctorBackup(directory, owner, originalReceipt)
+                                                .serializeAsBytes())
+                                && Arrays.equals(
+                                        currentBytes,
+                                        readDoctorBackup(directory, owner, currentReceipt)
+                                                .serializeAsBytes()),
+                        "native chest evidence private original/template bytes changed after restart");
+                return;
+            }
+            Files.createDirectories(directory);
+            registeredBytes = registered.getItem().serializeAsBytes();
+            ItemStack current = ItemStack.deserializeBytes(registeredBytes);
+            current.setAmount(1);
+            ItemStack old = ItemStack.deserializeBytes(registeredBytes);
+            old.setAmount(63);
+            var name = old.getItemMeta().displayName();
+            require(name != null, "native chest evidence CARBONADO display name missing");
+            boolean bold = name.decoration(TextDecoration.BOLD) == TextDecoration.State.TRUE;
+            old.editMeta(meta -> meta.displayName(meta.displayName().decoration(TextDecoration.BOLD, !bold)));
+            oldBytes = old.serializeAsBytes();
+            currentBytes = current.serializeAsBytes();
+            chest = Bukkit.createInventory(null, 54);
+            chest.setItem(53, old);
+            owner = java.util.UUID.randomUUID();
 
-        Class<?> engine = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
-        Method export = engine.getDeclaredMethod(
-                "captureContainer",
-                org.bukkit.inventory.Inventory.class,
-                int.class,
-                java.util.function.Function.class,
-                Path.class,
-                java.util.UUID.class);
-        export.setAccessible(true);
-        java.util.function.Function<ItemStack, ItemStack> resolver = observed -> registered.getItem();
-        Object receipts = export.invoke(null, chest, 53, resolver, directory, owner);
-        Method oldId = receipts.getClass().getDeclaredMethod("mainReceipt");
-        Method templateId = receipts.getClass().getDeclaredMethod("offhandReceipt");
-        oldId.setAccessible(true);
-        templateId.setAccessible(true);
-        java.util.UUID originalReceipt = (java.util.UUID) oldId.invoke(receipts);
-        java.util.UUID currentReceipt = (java.util.UUID) templateId.invoke(receipts);
-        require(Arrays.equals(oldBytes, readDoctorBackup(directory, owner, originalReceipt).serializeAsBytes())
-                        && Arrays.equals(
-                                currentBytes,
-                                readDoctorBackup(directory, owner, currentReceipt).serializeAsBytes()),
-                "native chest evidence private receipts failed exact-byte seed readback");
-        verifyPrivateEvidenceReplay(directory, owner, originalReceipt, currentReceipt,
-                "STYLE_ONLY_CANDIDATE", false);
-        verifyPhysicalChestPersistence(directory, false, oldBytes, currentBytes, registeredBytes);
-        verifyPhysicalChestStyleMigration(directory, false, oldBytes, currentBytes, registeredBytes);
-        verifyPhysicalChestFullEnvelope(directory, false, oldBytes, currentBytes, registeredBytes);
-        verifyPhysicalChestProposedJournal(directory, false, oldBytes, currentBytes, registeredBytes);
-        verifyPhysicalChestPartialJournal(directory, false, oldBytes, currentBytes, registeredBytes);
-        ContainerAttemptProbe.verify(directory, false, oldBytes, currentBytes, registeredBytes);
-        require(Arrays.equals(oldBytes, chest.getItem(53).serializeAsBytes())
-                        && chest.getItem(52) == null
-                        && Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes()),
-                "native chest evidence export modified old stock, adjacent slots or registered template");
-        Files.write(originalFile, oldBytes);
-        Files.write(currentFile, currentBytes);
-        Files.writeString(receiptFile, owner + ":" + originalReceipt + ":" + currentReceipt);
-        Bukkit.getLogger().info("SFL_CHEST_ITEM_EVIDENCE_SEED_PASS");
+            Class<?> engine =
+                    Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
+            Method export = engine.getDeclaredMethod(
+                    "captureContainer",
+                    org.bukkit.inventory.Inventory.class,
+                    int.class,
+                    java.util.function.Function.class,
+                    Path.class,
+                    java.util.UUID.class);
+            export.setAccessible(true);
+            java.util.function.Function<ItemStack, ItemStack> resolver = observed -> registered.getItem();
+            Object receipts = export.invoke(null, chest, 53, resolver, directory, owner);
+            Method oldId = receipts.getClass().getDeclaredMethod("mainReceipt");
+            Method templateId = receipts.getClass().getDeclaredMethod("offhandReceipt");
+            oldId.setAccessible(true);
+            templateId.setAccessible(true);
+            originalReceipt = (java.util.UUID) oldId.invoke(receipts);
+            currentReceipt = (java.util.UUID) templateId.invoke(receipts);
+            require(
+                    Arrays.equals(
+                                    oldBytes,
+                                    readDoctorBackup(directory, owner, originalReceipt)
+                                            .serializeAsBytes())
+                            && Arrays.equals(
+                                    currentBytes,
+                                    readDoctorBackup(directory, owner, currentReceipt)
+                                            .serializeAsBytes()),
+                    "native chest evidence private receipts failed exact-byte seed readback");
+        }
+
+        void verifyPrivate() throws Exception {
+            verifyPrivateEvidenceReplay(
+                    directory, owner, originalReceipt, currentReceipt, "STYLE_ONLY_CANDIDATE", restart);
+        }
+
+        void finish() throws Exception {
+            if (restart) {
+                require(
+                        Arrays.equals(oldBytes, Files.readAllBytes(originalFile))
+                                && Arrays.equals(currentBytes, Files.readAllBytes(currentFile)),
+                        "native chest evidence source files were rewritten after restart");
+                Bukkit.getLogger().info("SFL_CHEST_ITEM_EVIDENCE_RESTART_PASS");
+                return;
+            }
+            require(
+                    Arrays.equals(oldBytes, chest.getItem(53).serializeAsBytes())
+                            && chest.getItem(52) == null
+                            && Arrays.equals(
+                                    registeredBytes, registered.getItem().serializeAsBytes()),
+                    "native chest evidence export modified old stock, adjacent slots or registered template");
+            Files.write(originalFile, oldBytes);
+            Files.write(currentFile, currentBytes);
+            Files.writeString(receiptFile, owner + ":" + originalReceipt + ":" + currentReceipt);
+            Bukkit.getLogger().info("SFL_CHEST_ITEM_EVIDENCE_SEED_PASS");
+        }
     }
-
 
     /**
      * Disposable native WORLD chest, not Bukkit.createInventory. The first boot
@@ -1376,7 +1943,7 @@ final class ItemIdentityProbe {
     private static void verifyPhysicalChestFullEnvelope(
             Path directory, boolean restart, byte[] oldBytes, byte[] currentBytes, byte[] registeredBytes)
             throws Exception {
-        var block = Bukkit.getWorlds().getFirst().getBlockAt(10, 180, 3);
+        var block = fixtureWorld().getBlockAt(10, 180, 3);
         Path fixture = directory.resolve("physical-chest-full-envelope");
         Path receiptFile = fixture.resolve("owner-receipt.txt");
         Path originalFile = fixture.resolve("old.bin");
@@ -1390,7 +1957,8 @@ final class ItemIdentityProbe {
             require(block.getType().isAir(), "full-envelope disposable block was already occupied");
             block.setType(Material.CHEST);
         }
-        require(block.getState() instanceof org.bukkit.block.Chest,
+        require(
+                block.getState() instanceof org.bukkit.block.Chest,
                 "full-envelope fixture must have an actual world chest state");
         var contents = ((org.bukkit.block.Chest) block.getState()).getBlockInventory();
         require(contents.getSize() == 27, "full-envelope fixture must use one 27-slot chest");
@@ -1409,13 +1977,18 @@ final class ItemIdentityProbe {
             Files.write(freshFile, currentBytes);
             Files.write(typedFile, typedBytes);
         } else {
-            require(Arrays.equals(oldBytes, Files.readAllBytes(originalFile))
+            require(
+                    Arrays.equals(oldBytes, Files.readAllBytes(originalFile))
                             && Arrays.equals(currentBytes, Files.readAllBytes(freshFile))
                             && Arrays.equals(typedBytes, Files.readAllBytes(typedFile)),
                     "full-envelope original source files changed across restart");
         }
-        require(contents.getItem(0) != null && contents.getItem(1) != null && contents.getItem(2) != null
-                        && contents.getItem(26) != null && contents.getItem(3) == null
+        require(
+                contents.getItem(0) != null
+                        && contents.getItem(1) != null
+                        && contents.getItem(2) != null
+                        && contents.getItem(26) != null
+                        && contents.getItem(3) == null
                         && Arrays.equals(oldBytes, contents.getItem(0).serializeAsBytes())
                         && Arrays.equals(currentBytes, contents.getItem(1).serializeAsBytes())
                         && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes())
@@ -1428,13 +2001,19 @@ final class ItemIdentityProbe {
         Class<?> bindingClass = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerEvidenceEnvelope$Binding");
         Method from = bindingClass.getDeclaredMethod(
-                "from", org.bukkit.Location.class, org.bukkit.block.BlockState.class,
+                "from",
+                org.bukkit.Location.class,
+                org.bukkit.block.BlockState.class,
                 org.bukkit.inventory.Inventory.class);
         from.setAccessible(true);
         Object binding = from.invoke(null, block.getLocation(), block.getState(), contents);
         Method verify = evidence.getDeclaredMethod(
-                "verify", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class);
+                "verify",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class);
         verify.setAccessible(true);
 
         java.util.UUID owner;
@@ -1447,8 +2026,7 @@ final class ItemIdentityProbe {
         } else {
             owner = java.util.UUID.randomUUID();
             Method capture = evidence.getDeclaredMethod(
-                    "capture", Path.class, java.util.UUID.class, bindingClass,
-                    org.bukkit.inventory.Inventory.class);
+                    "capture", Path.class, java.util.UUID.class, bindingClass, org.bukkit.inventory.Inventory.class);
             capture.setAccessible(true);
             Object receipt = capture.invoke(null, fixture, owner, binding, contents);
             Method receiptIdMethod = receipt.getClass().getDeclaredMethod("id");
@@ -1460,12 +2038,18 @@ final class ItemIdentityProbe {
         Object verified = verify.invoke(null, fixture, owner, receiptId, binding, contents);
         Method unchanged = verified.getClass().getDeclaredMethod("unchanged");
         unchanged.setAccessible(true);
-        require((boolean) unchanged.invoke(verified),
+        require(
+                (boolean) unchanged.invoke(verified),
                 "physical full-container original evidence does not match world chest");
 
         Method assess = evidence.getDeclaredMethod(
-                "assess", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
+                "assess",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class,
+                java.util.function.Function.class);
         assess.setAccessible(true);
         java.util.function.Function<ItemStack, ItemStack> templateResolver =
                 observed -> SlimefunItem.getById("CARBONADO").getItem();
@@ -1474,25 +2058,30 @@ final class ItemIdentityProbe {
         Method refused = assessment.getClass().getDeclaredMethod("refused");
         eligible.setAccessible(true);
         refused.setAccessible(true);
-        require((int) eligible.invoke(assessment) == 1 && (int) refused.invoke(assessment) >= 1,
+        require(
+                (int) eligible.invoke(assessment) == 1 && (int) refused.invoke(assessment) >= 1,
                 "physical receipt-bound assessment did not isolate style-only stock from typed-PDC refusal");
-
 
         Class<?> preflight = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerMigrationPreflight");
         Method preparePlan = preflight.getDeclaredMethod(
-                "prepare", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
+                "prepare",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class,
+                java.util.function.Function.class);
         preparePlan.setAccessible(true);
-        Object plan = preparePlan.invoke(
-                null, fixture, owner, receiptId, binding, contents, templateResolver);
+        Object plan = preparePlan.invoke(null, fixture, owner, receiptId, binding, contents, templateResolver);
         Method changeCount = plan.getClass().getDeclaredMethod("changedStacks");
         Method beforeCount = plan.getClass().getDeclaredMethod("originalItems");
         Method afterCount = plan.getClass().getDeclaredMethod("proposedItems");
         changeCount.setAccessible(true);
         beforeCount.setAccessible(true);
         afterCount.setAccessible(true);
-        require((int) changeCount.invoke(plan) == 1
+        require(
+                (int) changeCount.invoke(plan) == 1
                         && (long) beforeCount.invoke(plan) == 90L
                         && (long) afterCount.invoke(plan) == 90L,
                 "native physical full-envelope preflight failed item/typed-owner conservation");
@@ -1500,9 +2089,9 @@ final class ItemIdentityProbe {
         Method matchesAfter = preflight.getDeclaredMethod(
                 "matchesProposedAfter", plan.getClass(), bindingClass, org.bukkit.inventory.Inventory.class);
         matchesAfter.setAccessible(true);
-        require(!(boolean) matchesAfter.invoke(null, plan, binding, contents),
+        require(
+                !(boolean) matchesAfter.invoke(null, plan, binding, contents),
                 "native read-only draft treated unmodified source chest as a committed after-image");
-
 
         // A durable, diagnostic-only transaction journal persists the exact
         // hypothetical before/after fingerprints on first boot. On the second
@@ -1510,19 +2099,28 @@ final class ItemIdentityProbe {
         Class<?> journalClass = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerTransactionJournal");
         Method createJournal = journalClass.getDeclaredMethod(
-                "begin", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
+                "begin",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class,
+                java.util.function.Function.class);
         createJournal.setAccessible(true);
         Method inspectJournal = journalClass.getDeclaredMethod(
-                "inspect", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class);
+                "inspect",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class);
         inspectJournal.setAccessible(true);
         java.util.UUID journalId;
         if (restart) {
             journalId = java.util.UUID.fromString(Files.readString(journalFile).trim());
         } else {
-            Object draftJournal = createJournal.invoke(
-                    null, fixture, owner, receiptId, binding, contents, templateResolver);
+            Object draftJournal =
+                    createJournal.invoke(null, fixture, owner, receiptId, binding, contents, templateResolver);
             Method journalIdAccessor = draftJournal.getClass().getDeclaredMethod("id");
             journalIdAccessor.setAccessible(true);
             journalId = (java.util.UUID) journalIdAccessor.invoke(draftJournal);
@@ -1531,7 +2129,8 @@ final class ItemIdentityProbe {
         Object status = inspectJournal.invoke(null, fixture, owner, journalId, binding, contents);
         Method state = status.getClass().getDeclaredMethod("state");
         state.setAccessible(true);
-        require("ORIGINAL".equals(state.invoke(status).toString()),
+        require(
+                "ORIGINAL".equals(state.invoke(status).toString()),
                 "physical chest crash-replay journal must identify untouched original world chest");
 
         if (restart) {
@@ -1540,42 +2139,50 @@ final class ItemIdentityProbe {
             // the unchanged chest again after the test restores its own value.
             contents.setItem(26, new ItemStack(Material.STONE, 16));
             Object changed = verify.invoke(null, fixture, owner, receiptId, binding, contents);
-            require(!(boolean) unchanged.invoke(changed),
-                    "physical full-envelope ignored unrelated inventory drift");
+            require(!(boolean) unchanged.invoke(changed), "physical full-envelope ignored unrelated inventory drift");
             Object diverged = inspectJournal.invoke(null, fixture, owner, journalId, binding, contents);
-            require("DIVERGED".equals(state.invoke(diverged).toString()),
+            require(
+                    "DIVERGED".equals(state.invoke(diverged).toString()),
                     "physical chest journal must flag unrelated stock drift as DIVERGED");
             try {
                 preparePlan.invoke(null, fixture, owner, receiptId, binding, contents, templateResolver);
                 throw new IllegalStateException("Stale physical chest original unexpectedly yielded transaction draft");
             } catch (java.lang.reflect.InvocationTargetException refusedDraft) {
-                require(refusedDraft.getCause() instanceof java.io.IOException,
+                require(
+                        refusedDraft.getCause() instanceof java.io.IOException,
                         "physical chest preflight must refuse changed unrelated stock with IOException");
             }
             try {
                 assess.invoke(null, fixture, owner, receiptId, binding, contents, templateResolver);
                 throw new IllegalStateException("Stale physical receipt unexpectedly produced migration candidates");
             } catch (java.lang.reflect.InvocationTargetException refusedPreview) {
-                require(refusedPreview.getCause() instanceof java.io.IOException,
+                require(
+                        refusedPreview.getCause() instanceof java.io.IOException,
                         "stale physical receipt must refuse preview with a checked IO error");
             }
             contents.setItem(26, new ItemStack(Material.STONE, 17));
             Object restored = verify.invoke(null, fixture, owner, receiptId, binding, contents);
-            require((boolean) unchanged.invoke(restored),
+            require(
+                    (boolean) unchanged.invoke(restored),
                     "physical full-envelope did not revalidate original stock after idempotent restore");
             Object replayed = inspectJournal.invoke(null, fixture, owner, journalId, binding, contents);
-            require("ORIGINAL".equals(state.invoke(replayed).toString()),
+            require(
+                    "ORIGINAL".equals(state.invoke(replayed).toString()),
                     "physical chest original recovery journal should remain valid across restart");
-            require(contents.getItem(2) != null
+            require(
+                    contents.getItem(2) != null
                             && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes())
                             && contents.getItem(3) == null,
                     "physical full-envelope regression changed typed PDC or neighboring stock");
-            require(Arrays.equals(registeredBytes,
-                    SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
+            require(
+                    Arrays.equals(
+                            registeredBytes,
+                            SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                     "physical full-envelope replay changed registered Slimefun item");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_FULL_ENVELOPE_RESTART_PASS");
         } else {
-            require(Arrays.equals(oldBytes, contents.getItem(0).serializeAsBytes())
+            require(
+                    Arrays.equals(oldBytes, contents.getItem(0).serializeAsBytes())
                             && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes()),
                     "physical full-envelope evidence capture changed chest stock");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_FULL_ENVELOPE_SEED_PASS");
@@ -1594,12 +2201,13 @@ final class ItemIdentityProbe {
     private static void verifyPhysicalChestProposedJournal(
             Path directory, boolean restart, byte[] oldBytes, byte[] currentBytes, byte[] registeredBytes)
             throws Exception {
-        var block = Bukkit.getWorlds().getFirst().getBlockAt(8, 180, 6);
+        var block = fixtureWorld().getBlockAt(8, 180, 6);
         Path fixture = directory.resolve("physical-chest-proposed-journal");
         Path idsFile = fixture.resolve("owner-origin-journal.txt");
         Path proposedFile = fixture.resolve("proposed-native.bin");
         if (restart) {
-            require(block.getType() == Material.CHEST,
+            require(
+                    block.getType() == Material.CHEST,
                     "test-only proposed after-image chest failed to persist across JVM restart");
         } else {
             require(block.getType().isAir(), "test-only proposed after-image chest location occupied");
@@ -1607,7 +2215,8 @@ final class ItemIdentityProbe {
             Files.createDirectories(fixture);
         }
 
-        require(block.getState() instanceof org.bukkit.block.Chest,
+        require(
+                block.getState() instanceof org.bukkit.block.Chest,
                 "test-only proposed after-image target is not a physical chest");
         var contents = ((org.bukkit.block.Chest) block.getState()).getBlockInventory();
         require(contents.getSize() == 27, "test-only proposed after-image requires one physical chest");
@@ -1625,7 +2234,9 @@ final class ItemIdentityProbe {
         Class<?> bindingClass = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerEvidenceEnvelope$Binding");
         Method bindingFrom = bindingClass.getDeclaredMethod(
-                "from", org.bukkit.Location.class, org.bukkit.block.BlockState.class,
+                "from",
+                org.bukkit.Location.class,
+                org.bukkit.block.BlockState.class,
                 org.bukkit.inventory.Inventory.class);
         bindingFrom.setAccessible(true);
         Object binding = bindingFrom.invoke(null, block.getLocation(), block.getState(), contents);
@@ -1633,23 +2244,41 @@ final class ItemIdentityProbe {
                 "capture", Path.class, java.util.UUID.class, bindingClass, org.bukkit.inventory.Inventory.class);
         capture.setAccessible(true);
         Method verifyOrigin = envelope.getDeclaredMethod(
-                "verify", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class);
+                "verify",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class);
         verifyOrigin.setAccessible(true);
 
         Class<?> journal = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerTransactionJournal");
         Method begin = journal.getDeclaredMethod(
-                "begin", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
+                "begin",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class,
+                java.util.function.Function.class);
         begin.setAccessible(true);
         Method inspect = journal.getDeclaredMethod(
-                "inspect", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class);
+                "inspect",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class);
         inspect.setAccessible(true);
         Method apply = journal.getDeclaredMethod(
-                "applyVerifiedProposal", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
+                "applyVerifiedProposal",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class,
+                java.util.function.Function.class);
         apply.setAccessible(true);
         java.util.function.Function<ItemStack, ItemStack> resolver =
                 observed -> SlimefunItem.getById("CARBONADO").getItem();
@@ -1663,14 +2292,16 @@ final class ItemIdentityProbe {
             owner = java.util.UUID.fromString(tokens[0]);
             receiptId = java.util.UUID.fromString(tokens[1]);
             journalId = java.util.UUID.fromString(tokens[2]);
-            require(Arrays.equals(expectedUpdated, Files.readAllBytes(proposedFile)),
+            require(
+                    Arrays.equals(expectedUpdated, Files.readAllBytes(proposedFile)),
                     "test-only journal persisted proposed source bytes changed across JVM restart");
         } else {
             contents.setItem(0, ItemStack.deserializeBytes(oldBytes));
             contents.setItem(1, ItemStack.deserializeBytes(currentBytes));
             contents.setItem(2, typed);
             contents.setItem(26, new ItemStack(Material.STONE, 17));
-            require(contents.getItem(0) != null
+            require(
+                    contents.getItem(0) != null
                             && Arrays.equals(oldBytes, contents.getItem(0).serializeAsBytes())
                             && contents.getItem(2) != null
                             && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes()),
@@ -1687,7 +2318,8 @@ final class ItemIdentityProbe {
             Object before = inspect.invoke(null, fixture, owner, journalId, binding, contents);
             Method stateAccessor = before.getClass().getDeclaredMethod("state");
             stateAccessor.setAccessible(true);
-            require("ORIGINAL".equals(stateAccessor.invoke(before).toString()),
+            require(
+                    "ORIGINAL".equals(stateAccessor.invoke(before).toString()),
                     "test-only proposed journal did not recognize unmodified native source chest");
             Files.writeString(idsFile, owner + ":" + receiptId + ":" + journalId);
             Files.write(proposedFile, expectedUpdated);
@@ -1695,10 +2327,11 @@ final class ItemIdentityProbe {
             // Native failure injection on this disposable physical chest:
             // a synchronous third-party write changes unrelated vanilla stock.
             var writes = new java.util.concurrent.atomic.AtomicInteger();
-            org.bukkit.inventory.Inventory hooked = (org.bukkit.inventory.Inventory)
-                    java.lang.reflect.Proxy.newProxyInstance(
+            org.bukkit.inventory.Inventory hooked =
+                    (org.bukkit.inventory.Inventory) java.lang.reflect.Proxy.newProxyInstance(
                             org.bukkit.inventory.Inventory.class.getClassLoader(),
-                            new Class<?>[] {org.bukkit.inventory.Inventory.class}, (proxy, method, arguments) -> {
+                            new Class<?>[] {org.bukkit.inventory.Inventory.class},
+                            (proxy, method, arguments) -> {
                                 try {
                                     Object result = method.invoke(contents, arguments);
                                     if (method.getName().equals("setItem") && writes.incrementAndGet() == 1) {
@@ -1715,19 +2348,25 @@ final class ItemIdentityProbe {
             } catch (java.lang.reflect.InvocationTargetException exception) {
                 interrupted = exception.getCause() instanceof java.io.IOException;
             }
-            require(interrupted && writes.get() == 2
+            require(
+                    interrupted
+                            && writes.get() == 2
                             && Arrays.equals(oldBytes, contents.getItem(0).serializeAsBytes())
                             && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes())
                             && contents.getItem(26).getType() == Material.STONE
                             && contents.getItem(26).getAmount() == 16,
                     "native journal apply failed to restore own write or preserve foreign stock");
             Object failed = inspect.invoke(null, fixture, owner, journalId, binding, contents);
-            require("DIVERGED".equals(stateAccessor.invoke(failed).toString()),
+            require(
+                    "DIVERGED".equals(stateAccessor.invoke(failed).toString()),
                     "native interrupted apply did not retain readable divergent journal");
             // Test-only reset of injected stock; no automatic repair or resume.
             contents.setItem(26, new ItemStack(Material.STONE, 17));
-            require("ORIGINAL".equals(stateAccessor.invoke(
-                            inspect.invoke(null, fixture, owner, journalId, binding, contents)).toString()),
+            require(
+                    "ORIGINAL"
+                            .equals(stateAccessor
+                                    .invoke(inspect.invoke(null, fixture, owner, journalId, binding, contents))
+                                    .toString()),
                     "native interrupted apply did not retain exact original evidence");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_APPLY_FAULT_PASS");
 
@@ -1736,7 +2375,8 @@ final class ItemIdentityProbe {
             apply.invoke(null, fixture, owner, journalId, binding, contents, resolver);
         }
 
-        require(contents.getItem(0) != null
+        require(
+                contents.getItem(0) != null
                         && Arrays.equals(expectedUpdated, contents.getItem(0).serializeAsBytes())
                         && contents.getItem(1) != null
                         && Arrays.equals(currentBytes, contents.getItem(1).serializeAsBytes())
@@ -1751,7 +2391,8 @@ final class ItemIdentityProbe {
         Object after = inspect.invoke(null, fixture, owner, journalId, binding, contents);
         Method stateAccessor = after.getClass().getDeclaredMethod("state");
         stateAccessor.setAccessible(true);
-        require("PROPOSED".equals(stateAccessor.invoke(after).toString()),
+        require(
+                "PROPOSED".equals(stateAccessor.invoke(after).toString()),
                 "test-only physically persisted proposed chest not recognized by exact-native journal");
 
         boolean replayRefused = false;
@@ -1760,39 +2401,48 @@ final class ItemIdentityProbe {
         } catch (java.lang.reflect.InvocationTargetException exception) {
             replayRefused = exception.getCause() instanceof java.io.IOException;
         }
-        require(replayRefused
+        require(
+                replayRefused
                         && Arrays.equals(expectedUpdated, contents.getItem(0).serializeAsBytes())
                         && Arrays.equals(currentBytes, contents.getItem(1).serializeAsBytes())
                         && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes())
                         && contents.getItem(26).getAmount() == 17,
                 "native journal apply replay did not refuse without changing stock");
-        Bukkit.getLogger().info(restart
-                ? "SFL_PHYSICAL_CHEST_APPLY_RESTART_PASS" : "SFL_PHYSICAL_CHEST_APPLY_SEED_PASS");
+        Bukkit.getLogger()
+                .info(restart ? "SFL_PHYSICAL_CHEST_APPLY_RESTART_PASS" : "SFL_PHYSICAL_CHEST_APPLY_SEED_PASS");
 
         Object originCheck = verifyOrigin.invoke(null, fixture, owner, receiptId, binding, contents);
         Method unchanged = originCheck.getClass().getDeclaredMethod("unchanged");
         unchanged.setAccessible(true);
-        require(!(boolean) unchanged.invoke(originCheck),
+        require(
+                !(boolean) unchanged.invoke(originCheck),
                 "test-only proposed chest incorrectly classified as unchanged original source");
 
         var merge = Bukkit.createInventory(null, 9);
-        require(merge.addItem(contents.getItem(0).clone(), contents.getItem(1).clone()).isEmpty()
-                        && merge.getItem(0) != null && merge.getItem(0).getAmount() == 64
+        require(
+                merge.addItem(contents.getItem(0).clone(), contents.getItem(1).clone())
+                                .isEmpty()
+                        && merge.getItem(0) != null
+                        && merge.getItem(0).getAmount() == 64
                         && merge.getItem(1) == null,
                 "test-only persisted proposed CARBONADO 63+1 native merge lost items");
 
         if (restart) {
             contents.setItem(26, new ItemStack(Material.STONE, 16));
             Object diverged = inspect.invoke(null, fixture, owner, journalId, binding, contents);
-            require("DIVERGED".equals(stateAccessor.invoke(diverged).toString()),
+            require(
+                    "DIVERGED".equals(stateAccessor.invoke(diverged).toString()),
                     "test-only proposed journal overlooked unrelated vanilla slot amount mutation");
             contents.setItem(26, new ItemStack(Material.STONE, 17));
             Object unchangedAfter = inspect.invoke(null, fixture, owner, journalId, binding, contents);
-            require("PROPOSED".equals(stateAccessor.invoke(unchangedAfter).toString()),
+            require(
+                    "PROPOSED".equals(stateAccessor.invoke(unchangedAfter).toString()),
                     "test-only proposed chest did not recover correct journal state after stock reset");
-            require(contents.getItem(2) != null
+            require(
+                    contents.getItem(2) != null
                             && Arrays.equals(typedBytes, contents.getItem(2).serializeAsBytes())
-                            && Arrays.equals(registeredBytes,
+                            && Arrays.equals(
+                                    registeredBytes,
                                     SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                     "test-only proposed journal modified registered item or owner-PDC negative stock");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_PROPOSED_JOURNAL_RESTART_PASS");
@@ -1812,18 +2462,20 @@ final class ItemIdentityProbe {
     private static void verifyPhysicalChestPartialJournal(
             Path directory, boolean restart, byte[] oldBytes, byte[] currentBytes, byte[] registeredBytes)
             throws Exception {
-        var block = Bukkit.getWorlds().getFirst().getBlockAt(12, 180, 6);
+        var block = fixtureWorld().getBlockAt(12, 180, 6);
         Path fixture = directory.resolve("physical-chest-partial-journal");
         Path idsFile = fixture.resolve("operator-source-journal.txt");
         if (restart) {
-            require(block.getType() == Material.CHEST,
+            require(
+                    block.getType() == Material.CHEST,
                     "disposable partial-journal chest did not persist across actual JVM restart");
         } else {
             require(block.getType().isAir(), "disposable partial-journal chest already occupied");
             block.setType(Material.CHEST);
             Files.createDirectories(fixture);
         }
-        require(block.getState() instanceof org.bukkit.block.Chest,
+        require(
+                block.getState() instanceof org.bukkit.block.Chest,
                 "disposable partial-journal target is not a physical chest");
         var contents = ((org.bukkit.block.Chest) block.getState()).getBlockInventory();
         require(contents.getSize() == 27, "disposable partial-journal chest must have 27 slots");
@@ -1847,7 +2499,9 @@ final class ItemIdentityProbe {
         Class<?> bindingClass = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerEvidenceEnvelope$Binding");
         Method from = bindingClass.getDeclaredMethod(
-                "from", org.bukkit.Location.class, org.bukkit.block.BlockState.class,
+                "from",
+                org.bukkit.Location.class,
+                org.bukkit.block.BlockState.class,
                 org.bukkit.inventory.Inventory.class);
         from.setAccessible(true);
         Object binding = from.invoke(null, block.getLocation(), block.getState(), contents);
@@ -1855,19 +2509,32 @@ final class ItemIdentityProbe {
                 "capture", Path.class, java.util.UUID.class, bindingClass, org.bukkit.inventory.Inventory.class);
         capture.setAccessible(true);
         Method verify = evidence.getDeclaredMethod(
-                "verify", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class);
+                "verify",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class);
         verify.setAccessible(true);
 
         Class<?> journal = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorContainerTransactionJournal");
         Method begin = journal.getDeclaredMethod(
-                "begin", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
+                "begin",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class,
+                java.util.function.Function.class);
         begin.setAccessible(true);
         Method inspect = journal.getDeclaredMethod(
-                "inspect", Path.class, java.util.UUID.class, java.util.UUID.class,
-                bindingClass, org.bukkit.inventory.Inventory.class);
+                "inspect",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                bindingClass,
+                org.bukkit.inventory.Inventory.class);
         inspect.setAccessible(true);
         java.util.function.Function<ItemStack, ItemStack> resolver =
                 observed -> SlimefunItem.getById("CARBONADO").getItem();
@@ -1898,14 +2565,16 @@ final class ItemIdentityProbe {
             journalId = (java.util.UUID) journalAccessor.invoke(savedJournal);
             Method changedSlots = savedJournal.getClass().getDeclaredMethod("changedSlots");
             changedSlots.setAccessible(true);
-            require(java.util.List.of(0, 1).equals(changedSlots.invoke(savedJournal)),
+            require(
+                    java.util.List.of(0, 1).equals(changedSlots.invoke(savedJournal)),
                     "partial-journal setup must have exactly two independently eligible source stacks");
             Files.writeString(idsFile, operator + ":" + receiptId + ":" + journalId);
             // ONLY a synthetic crash at the first of two planned changes.
             contents.setItem(0, proposed63);
         }
 
-        require(contents.getItem(0) != null
+        require(
+                contents.getItem(0) != null
                         && Arrays.equals(after63, contents.getItem(0).serializeAsBytes())
                         && contents.getItem(1) != null
                         && Arrays.equals(old8Bytes, contents.getItem(1).serializeAsBytes())
@@ -1913,13 +2582,15 @@ final class ItemIdentityProbe {
                         && Arrays.equals(currentBytes, contents.getItem(2).serializeAsBytes())
                         && contents.getItem(3) != null
                         && Arrays.equals(typedBytes, contents.getItem(3).serializeAsBytes())
-                        && contents.getItem(26) != null && contents.getItem(26).getAmount() == 17
+                        && contents.getItem(26) != null
+                        && contents.getItem(26).getAmount() == 17
                         && contents.getItem(4) == null,
                 "partial-journal source/stock/owner-PDC did not persist native-exactly");
         Object partial = inspect.invoke(null, fixture, operator, journalId, binding, contents);
         Method status = partial.getClass().getDeclaredMethod("state");
         status.setAccessible(true);
-        require("DIVERGED".equals(status.invoke(partial).toString()),
+        require(
+                "DIVERGED".equals(status.invoke(partial).toString()),
                 "partially migrated physical chest must NEVER be classified as PROPOSED or ORIGINAL");
         Method expectedOnlyPartial = partial.getClass().getDeclaredMethod("expectedOnlyPartial");
         expectedOnlyPartial.setAccessible(true);
@@ -1929,7 +2600,8 @@ final class ItemIdentityProbe {
         originalCandidates.setAccessible(true);
         Method unexpectedSlots = partial.getClass().getDeclaredMethod("unexpectedSlots");
         unexpectedSlots.setAccessible(true);
-        require((boolean) expectedOnlyPartial.invoke(partial)
+        require(
+                (boolean) expectedOnlyPartial.invoke(partial)
                         && (int) appliedCandidates.invoke(partial) == 1
                         && (int) originalCandidates.invoke(partial) == 1
                         && (int) unexpectedSlots.invoke(partial) == 0,
@@ -1937,17 +2609,18 @@ final class ItemIdentityProbe {
         Object origin = verify.invoke(null, fixture, operator, receiptId, binding, contents);
         Method unchanged = origin.getClass().getDeclaredMethod("unchanged");
         unchanged.setAccessible(true);
-        require(!(boolean) unchanged.invoke(origin),
-                "partially migrated chest must not be certified unchanged source");
+        require(!(boolean) unchanged.invoke(origin), "partially migrated chest must not be certified unchanged source");
 
         if (restart) {
             // Simulates a manual operator completing ONLY THE TEST FIXTURE;
             // NEVER call a production recovery writer.
             contents.setItem(1, proposed8);
             Object completed = inspect.invoke(null, fixture, operator, journalId, binding, contents);
-            require("PROPOSED".equals(status.invoke(completed).toString()),
+            require(
+                    "PROPOSED".equals(status.invoke(completed).toString()),
                     "full after-image did not validate after test-only second-slot completion");
-            require(!(boolean) expectedOnlyPartial.invoke(completed)
+            require(
+                    !(boolean) expectedOnlyPartial.invoke(completed)
                             && (int) appliedCandidates.invoke(completed) == 2
                             && (int) originalCandidates.invoke(completed) == 0
                             && (int) unexpectedSlots.invoke(completed) == 0,
@@ -1958,22 +2631,32 @@ final class ItemIdentityProbe {
                 total += contents.getItem(slot).getAmount();
             }
             require(total == 98, "partial-journal two-slot migration lost or duplicated stock");
-            require(quantity.addItem(contents.getItem(0).clone(), contents.getItem(2).clone()).isEmpty()
-                            && quantity.getItem(0) != null && quantity.getItem(0).getAmount() == 64,
+            require(
+                    quantity.addItem(
+                                            contents.getItem(0).clone(),
+                                            contents.getItem(2).clone())
+                                    .isEmpty()
+                            && quantity.getItem(0) != null
+                            && quantity.getItem(0).getAmount() == 64,
                     "partial-journal 63+1 stacking failed after test-only completion");
             contents.setItem(26, new ItemStack(Material.STONE, 16));
             Object drift = inspect.invoke(null, fixture, operator, journalId, binding, contents);
-            require("DIVERGED".equals(status.invoke(drift).toString()),
+            require(
+                    "DIVERGED".equals(status.invoke(drift).toString()),
                     "partial-journal completion failed to reject unrelated stock mutation");
-            require(!(boolean) expectedOnlyPartial.invoke(drift)
-                            && (int) unexpectedSlots.invoke(drift) == 1,
+            require(
+                    !(boolean) expectedOnlyPartial.invoke(drift) && (int) unexpectedSlots.invoke(drift) == 1,
                     "unrelated vanilla stock drift must never look like an expected-only interruption");
             contents.setItem(26, new ItemStack(Material.STONE, 17));
-            require("PROPOSED".equals(status.invoke(
-                            inspect.invoke(null, fixture, operator, journalId, binding, contents)).toString()),
+            require(
+                    "PROPOSED"
+                            .equals(status.invoke(inspect.invoke(null, fixture, operator, journalId, binding, contents))
+                                    .toString()),
                     "partial-journal after-image did not recover after test-only stock restoration");
-            require(Arrays.equals(typedBytes, contents.getItem(3).serializeAsBytes())
-                            && Arrays.equals(registeredBytes,
+            require(
+                    Arrays.equals(typedBytes, contents.getItem(3).serializeAsBytes())
+                            && Arrays.equals(
+                                    registeredBytes,
                                     SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                     "partial-journal fixture modified typed-PDC original or global CARBONADO");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_PARTIAL_JOURNAL_RESTART_PASS");
@@ -1986,7 +2669,7 @@ final class ItemIdentityProbe {
             Path directory, boolean restart, byte[] oldBytes, byte[] currentBytes, byte[] registeredBytes)
             throws Exception {
         Path fixture = directory.resolve("physical-world-chest");
-        var block = Bukkit.getWorlds().getFirst().getBlockAt(3, 180, 3);
+        var block = fixtureWorld().getBlockAt(3, 180, 3);
         if (restart) {
             require(block.getType() == Material.CHEST, "disposable physical chest was not persisted");
         } else {
@@ -2003,32 +2686,51 @@ final class ItemIdentityProbe {
         Path receiptsFile = fixture.resolve("receipts.txt");
         if (restart) {
             byte[] typedBytes = Files.readAllBytes(savedTyped);
-            require(Arrays.equals(oldBytes, Files.readAllBytes(savedOld))
+            require(
+                    Arrays.equals(oldBytes, Files.readAllBytes(savedOld))
                             && Arrays.equals(currentBytes, Files.readAllBytes(savedCurrent)),
                     "physical chest evidence files were changed");
-            require(contents.getItem(26) != null && contents.getItem(25) != null
-                            && contents.getItem(24) != null && contents.getItem(23) == null
+            require(
+                    contents.getItem(26) != null
+                            && contents.getItem(25) != null
+                            && contents.getItem(24) != null
+                            && contents.getItem(23) == null
                             && Arrays.equals(oldBytes, contents.getItem(26).serializeAsBytes())
                             && Arrays.equals(currentBytes, contents.getItem(25).serializeAsBytes())
                             && Arrays.equals(typedBytes, contents.getItem(24).serializeAsBytes()),
                     "actual saved chest lost/rewrote/duplicated item metadata or slots");
-            require(contents.getItem(26).getAmount() == 63
+            require(
+                    contents.getItem(26).getAmount() == 63
                             && contents.getItem(25).getAmount() == 1
                             && contents.getItem(24).getAmount() == 9
-                            && Long.valueOf(75123L).equals(contents.getItem(24).getItemMeta()
-                                    .getPersistentDataContainer().get(OWNER, PersistentDataType.LONG)),
+                            && Long.valueOf(75123L)
+                                    .equals(contents.getItem(24)
+                                            .getItemMeta()
+                                            .getPersistentDataContainer()
+                                            .get(OWNER, PersistentDataType.LONG)),
                     "physical chest count or typed owner changed across restart");
             var receiptLines = Files.readAllLines(receiptsFile);
             require(receiptLines.size() == 3, "physical chest original receipts missing");
             var owner = java.util.UUID.fromString(receiptLines.get(0));
-            verifyPrivateEvidenceReplay(fixture, owner,
+            verifyPrivateEvidenceReplay(
+                    fixture,
+                    owner,
                     java.util.UUID.fromString(receiptLines.get(1)),
                     java.util.UUID.fromString(receiptLines.get(2)),
-                    "STYLE_ONLY_CANDIDATE", true);
+                    "STYLE_ONLY_CANDIDATE",
+                    true);
             verifySyntheticShopMatcherReplay(
-                    oldBytes, currentBytes, typedBytes, contents.getItem(26), contents.getItem(25),
-                    contents.getItem(24), true);
-            require(Arrays.equals(registeredBytes, SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
+                    oldBytes,
+                    currentBytes,
+                    typedBytes,
+                    contents.getItem(26),
+                    contents.getItem(25),
+                    contents.getItem(24),
+                    true);
+            require(
+                    Arrays.equals(
+                            registeredBytes,
+                            SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                     "physical chest restart altered registered template");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_RESTART_PASS");
             return;
@@ -2043,7 +2745,8 @@ final class ItemIdentityProbe {
         contents.setItem(26, old);
         contents.setItem(25, current);
         contents.setItem(24, typed);
-        require(Arrays.equals(oldBytes, contents.getItem(26).serializeAsBytes())
+        require(
+                Arrays.equals(oldBytes, contents.getItem(26).serializeAsBytes())
                         && Arrays.equals(currentBytes, contents.getItem(25).serializeAsBytes())
                         && Arrays.equals(typedBytes, contents.getItem(24).serializeAsBytes())
                         && contents.getItem(23) == null,
@@ -2053,11 +2756,15 @@ final class ItemIdentityProbe {
         Files.write(savedCurrent, currentBytes);
         Files.write(savedTyped, typedBytes);
         java.util.UUID owner = java.util.UUID.randomUUID();
-        Class<?> engine = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
+        Class<?> engine =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
         Method capture = engine.getDeclaredMethod(
-                "captureContainer", org.bukkit.inventory.Inventory.class, int.class,
-                java.util.function.Function.class, Path.class, java.util.UUID.class);
+                "captureContainer",
+                org.bukkit.inventory.Inventory.class,
+                int.class,
+                java.util.function.Function.class,
+                Path.class,
+                java.util.UUID.class);
         capture.setAccessible(true);
         java.util.function.Function<ItemStack, ItemStack> resolve =
                 observed -> SlimefunItem.getById("CARBONADO").getItem();
@@ -2068,19 +2775,25 @@ final class ItemIdentityProbe {
         second.setAccessible(true);
         var originalReceipt = (java.util.UUID) first.invoke(receiptPair);
         var referenceReceipt = (java.util.UUID) second.invoke(receiptPair);
-        verifyPrivateEvidenceReplay(fixture, owner, originalReceipt, referenceReceipt,
-                "STYLE_ONLY_CANDIDATE", false);
+        verifyPrivateEvidenceReplay(fixture, owner, originalReceipt, referenceReceipt, "STYLE_ONLY_CANDIDATE", false);
         verifySyntheticShopMatcherReplay(
-                oldBytes, currentBytes, typedBytes, contents.getItem(26), contents.getItem(25),
-                contents.getItem(24), false);
-        require(Arrays.equals(oldBytes, contents.getItem(26).serializeAsBytes())
+                oldBytes,
+                currentBytes,
+                typedBytes,
+                contents.getItem(26),
+                contents.getItem(25),
+                contents.getItem(24),
+                false);
+        require(
+                Arrays.equals(oldBytes, contents.getItem(26).serializeAsBytes())
                         && Arrays.equals(typedBytes, contents.getItem(24).serializeAsBytes())
-                        && Arrays.equals(registeredBytes, SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
+                        && Arrays.equals(
+                                registeredBytes,
+                                SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                 "physical chest evidence capture changed stock, typed owner or registered template");
         Files.write(receiptsFile, List.of(owner.toString(), originalReceipt.toString(), referenceReceipt.toString()));
         Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_SEED_PASS");
     }
-
 
     /**
      * Isolated native physical-chest write/restart proof for the existing
@@ -2096,7 +2809,7 @@ final class ItemIdentityProbe {
     private static void verifyPhysicalChestStyleMigration(
             Path directory, boolean restart, byte[] oldBytes, byte[] currentBytes, byte[] registeredBytes)
             throws Exception {
-        var block = Bukkit.getWorlds().getFirst().getBlockAt(8, 180, 3);
+        var block = fixtureWorld().getBlockAt(8, 180, 3);
         Path evidence = directory.resolve("physical-chest-style-migration");
         Path migratedFile = evidence.resolve("migrated.bin");
         Path negativeFile = evidence.resolve("typed-negative.bin");
@@ -2115,7 +2828,10 @@ final class ItemIdentityProbe {
         typed.setAmount(9);
         typed.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, 75123L));
         byte[] typedBytes = typed.serializeAsBytes();
-        require(Arrays.equals(registeredBytes, SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
+        require(
+                Arrays.equals(
+                        registeredBytes,
+                        SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                 "physical chest migration registry changed");
 
         if (restart) {
@@ -2124,11 +2840,14 @@ final class ItemIdentityProbe {
             java.util.UUID owner = java.util.UUID.fromString(tokens[0]);
             java.util.UUID receipt = java.util.UUID.fromString(tokens[1]);
             ItemStack migrated = slots.getItem(0);
-            require(migrated != null && migrated.getAmount() == 63
+            require(
+                    migrated != null
+                            && migrated.getAmount() == 63
                             && Arrays.equals(Files.readAllBytes(migratedFile), migrated.serializeAsBytes())
                             && migrated.isSimilar(current),
                     "saved physical chest style migration lost repaired identity or amount");
-            require(slots.getItem(1) != null
+            require(
+                    slots.getItem(1) != null
                             && Arrays.equals(currentBytes, slots.getItem(1).serializeAsBytes())
                             && slots.getItem(2) != null
                             && Arrays.equals(typedBytes, slots.getItem(2).serializeAsBytes())
@@ -2136,15 +2855,16 @@ final class ItemIdentityProbe {
                             && slots.getItem(3) == null,
                     "physical chest migration changed fresh stock, typed-PDC stock or a spare slot");
             ItemStack backedUp = readDoctorBackup(evidence, owner, receipt);
-            require(Arrays.equals(oldBytes, backedUp.serializeAsBytes())
-                            && matchesDoctorBackup(backedUp, migrated, current,
-                                    ItemStack.deserializeBytes(registeredBytes)),
+            require(
+                    Arrays.equals(oldBytes, backedUp.serializeAsBytes())
+                            && matchesDoctorBackup(
+                                    backedUp, migrated, current, ItemStack.deserializeBytes(registeredBytes)),
                     "physical chest migration original bytes or postrestart rollback proof failed");
             // The same physical stock must not be offered for another update
             // after a clean server restart. Any typed owner-PDC negative control
             // remains ineligible even though it differs from the template.
-            Class<?> engine = Class.forName(
-                    "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
+            Class<?> engine =
+                    Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
             Method preview = engine.getDeclaredMethod(
                     "preview", org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
             preview.setAccessible(true);
@@ -2153,11 +2873,12 @@ final class ItemIdentityProbe {
             Object noOp = preview.invoke(null, slots, resolver);
             Method eligible = noOp.getClass().getDeclaredMethod("eligible");
             eligible.setAccessible(true);
-            require((int) eligible.invoke(noOp) == 0,
-                    "physical chest migration must be idempotent across restart");
+            require((int) eligible.invoke(noOp) == 0, "physical chest migration must be idempotent across restart");
             var merge = Bukkit.createInventory(null, 9);
-            require(merge.addItem(migrated.clone(), current.clone()).isEmpty()
-                            && merge.getItem(0).getAmount() == 64 && merge.getItem(1) == null,
+            require(
+                    merge.addItem(migrated.clone(), current.clone()).isEmpty()
+                            && merge.getItem(0).getAmount() == 64
+                            && merge.getItem(1) == null,
                     "persisted repaired physical chest 63+1 native merge did not conserve items");
             Bukkit.getLogger().info("SFL_PHYSICAL_CHEST_STYLE_MIGRATION_RESTART_PASS");
             return;
@@ -2168,24 +2889,30 @@ final class ItemIdentityProbe {
         slots.setItem(0, old);
         slots.setItem(1, current);
         slots.setItem(2, typed);
-        require(Arrays.equals(oldBytes, slots.getItem(0).serializeAsBytes())
+        require(
+                Arrays.equals(oldBytes, slots.getItem(0).serializeAsBytes())
                         && Arrays.equals(typedBytes, slots.getItem(2).serializeAsBytes()),
                 "physical migration fixture failed to seed exact native stock");
         java.util.function.Function<ItemStack, ItemStack> resolver =
                 observed -> SlimefunItem.getById("CARBONADO").getItem();
-        Class<?> engine = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
+        Class<?> engine =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorLiveItemUpdate");
         Method preview = engine.getDeclaredMethod(
                 "preview", org.bukkit.inventory.Inventory.class, java.util.function.Function.class);
         preview.setAccessible(true);
         Object plan = preview.invoke(null, slots, resolver);
         Method eligible = plan.getClass().getDeclaredMethod("eligible");
         eligible.setAccessible(true);
-        require((int) eligible.invoke(plan) == 1,
+        require(
+                (int) eligible.invoke(plan) == 1,
                 "physical migration must offer only the historical style stack, never typed PDC");
         Method apply = engine.getDeclaredMethod(
-                "apply", org.bukkit.inventory.Inventory.class, plan.getClass(),
-                java.util.function.Function.class, Path.class, java.util.UUID.class);
+                "apply",
+                org.bukkit.inventory.Inventory.class,
+                plan.getClass(),
+                java.util.function.Function.class,
+                Path.class,
+                java.util.UUID.class);
         apply.setAccessible(true);
         Files.createDirectories(evidence);
         java.util.UUID owner = java.util.UUID.randomUUID();
@@ -2195,13 +2922,19 @@ final class ItemIdentityProbe {
         receiptId.setAccessible(true);
         java.util.UUID receipt = (java.util.UUID) receiptId.invoke(receipts.getFirst());
         ItemStack migrated = slots.getItem(0);
-        require(migrated != null && migrated.getAmount() == 63 && migrated.isSimilar(current)
-                        && Arrays.equals(oldBytes, readDoctorBackup(evidence, owner, receipt).serializeAsBytes())
+        require(
+                migrated != null
+                        && migrated.getAmount() == 63
+                        && migrated.isSimilar(current)
+                        && Arrays.equals(
+                                oldBytes,
+                                readDoctorBackup(evidence, owner, receipt).serializeAsBytes())
                         && Arrays.equals(currentBytes, slots.getItem(1).serializeAsBytes())
                         && Arrays.equals(typedBytes, slots.getItem(2).serializeAsBytes())
                         && slots.getItem(3) == null
-                        && Arrays.equals(registeredBytes, SlimefunItem.getById("CARBONADO")
-                                .getItem().serializeAsBytes()),
+                        && Arrays.equals(
+                                registeredBytes,
+                                SlimefunItem.getById("CARBONADO").getItem().serializeAsBytes()),
                 "native physical chest update changed original backup, amount, typed PDC or other stock");
         Files.write(migratedFile, migrated.serializeAsBytes());
         Files.write(negativeFile, typedBytes);
@@ -2216,11 +2949,16 @@ final class ItemIdentityProbe {
      * QuickShop-Hikari binary/API or persisted shop record is loaded by this test.
      */
     private static void verifySyntheticShopMatcherReplay(
-            byte[] oldBytes, byte[] currentBytes, byte[] typedBytes,
-            ItemStack oldStock, ItemStack currentStock, ItemStack typedStock, boolean restart)
+            byte[] oldBytes,
+            byte[] currentBytes,
+            byte[] typedBytes,
+            ItemStack oldStock,
+            ItemStack currentStock,
+            ItemStack typedStock,
+            boolean restart)
             throws Exception {
-        Class<?> inspector = Class.forName(
-                "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorQuickShopReadOnly");
+        Class<?> inspector =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorQuickShopReadOnly");
         Method compare = inspector.getDeclaredMethod(
                 "compare", ItemStack.class, ItemStack.class, ItemStack.class, java.util.function.Predicate.class);
         compare.setAccessible(true);
@@ -2229,7 +2967,8 @@ final class ItemIdentityProbe {
         java.util.function.Predicate<ItemStack> matcher = old::isSimilar;
 
         Object oldAndOld = compare.invoke(null, old, oldStock, current, matcher);
-        require("STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndOld, "saleDifference"))
+        require(
+                "STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndOld, "saleDifference"))
                         && "STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndOld, "stockDifference"))
                         && flag(oldAndOld, "saleMatchesStock")
                         && !flag(oldAndOld, "matcherAcceptsFresh")
@@ -2237,7 +2976,8 @@ final class ItemIdentityProbe {
                 "native QuickShop model failed historical sale/reference/stock classification");
 
         Object oldAndFresh = compare.invoke(null, old, currentStock, current, matcher);
-        require("STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndFresh, "saleDifference"))
+        require(
+                "STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndFresh, "saleDifference"))
                         && "CURRENT".equals(shopDifference(oldAndFresh, "stockDifference"))
                         && !flag(oldAndFresh, "saleMatchesStock")
                         && !flag(oldAndFresh, "matcherAcceptsFresh")
@@ -2245,7 +2985,8 @@ final class ItemIdentityProbe {
                 "native QuickShop model treated fresh stock as historical shop reference");
 
         Object oldAndOwned = compare.invoke(null, old, typedStock, current, matcher);
-        require("STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndOwned, "saleDifference"))
+        require(
+                "STYLE_ONLY_CANDIDATE".equals(shopDifference(oldAndOwned, "saleDifference"))
                         && "FUNCTIONAL_METADATA".equals(shopDifference(oldAndOwned, "stockDifference"))
                         && !flag(oldAndOwned, "saleMatchesStock")
                         && !flag(oldAndOwned, "matcherAcceptsStock"),
@@ -2262,27 +3003,29 @@ final class ItemIdentityProbe {
         cachedYaml.set("item", old);
         String originalCache = cachedYaml.saveToString();
         Object cacheOldStock = compareCache.invoke(null, originalCache, old, oldStock, current);
-        require("STYLE_ONLY_CANDIDATE".equals(shopDifference(cacheOldStock, "cachedDifference"))
+        require(
+                "STYLE_ONLY_CANDIDATE".equals(shopDifference(cacheOldStock, "cachedDifference"))
                         && flag(cacheOldStock, "cachedMatchesView")
                         && flag(cacheOldStock, "cachedMatchesStock"),
                 "native QuickShop cache parser lost historical matching old chest stock");
         cachedYaml.set("item", current);
         Object cacheFresh = compareCache.invoke(null, cachedYaml.saveToString(), old, currentStock, current);
-        require("CURRENT".equals(shopDifference(cacheFresh, "cachedDifference"))
+        require(
+                "CURRENT".equals(shopDifference(cacheFresh, "cachedDifference"))
                         && !flag(cacheFresh, "cachedMatchesView")
                         && flag(cacheFresh, "cachedMatchesStock"),
                 "native QuickShop cache parser confused modern internal item with event-processed old view");
         cachedYaml.set("item", typedStock);
         Object cacheTyped = compareCache.invoke(null, cachedYaml.saveToString(), old, typedStock, current);
-        require("FUNCTIONAL_METADATA".equals(shopDifference(cacheTyped, "cachedDifference"))
+        require(
+                "FUNCTIONAL_METADATA".equals(shopDifference(cacheTyped, "cachedDifference"))
                         && !flag(cacheTyped, "cachedMatchesView")
                         && flag(cacheTyped, "cachedMatchesStock"),
                 "native QuickShop cache parser discarded typed owner metadata");
 
         ItemStack wrongId = ItemStack.deserializeBytes(oldBytes);
-        wrongId.editMeta(meta -> meta.getPersistentDataContainer().set(
-                new NamespacedKey("slimefun", "slimefun_item"),
-                PersistentDataType.STRING, "CARBON_CHUNK"));
+        wrongId.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, "CARBON_CHUNK"));
         require(wrongId.getType() == old.getType(), "native wrong-ID negative control changed material");
         boolean refusedWrongId = false;
         try {
@@ -2300,14 +3043,14 @@ final class ItemIdentityProbe {
             rejectedWrongCachedId = exception.getCause() instanceof java.io.IOException;
         }
         require(rejectedWrongCachedId, "native QuickShop cache accepted same-material different Slimefun ID");
-        require(Arrays.equals(oldBytes, old.serializeAsBytes())
+        require(
+                Arrays.equals(oldBytes, old.serializeAsBytes())
                         && Arrays.equals(currentBytes, current.serializeAsBytes())
                         && Arrays.equals(oldBytes, oldStock.serializeAsBytes())
                         && Arrays.equals(currentBytes, currentStock.serializeAsBytes())
                         && Arrays.equals(typedBytes, typedStock.serializeAsBytes()),
                 "native QuickShop cache deserialization changed a persisted source item");
-        Bukkit.getLogger().info("SFL_QUICKSHOP_CACHED_ITEM_MODEL_"
-                + (restart ? "RESTART" : "SEED") + "_PASS");
+        Bukkit.getLogger().info("SFL_QUICKSHOP_CACHED_ITEM_MODEL_" + (restart ? "RESTART" : "SEED") + "_PASS");
 
         boolean refusedMatcherMutation = false;
         java.util.function.Predicate<ItemStack> mutating = candidate -> {
@@ -2321,7 +3064,8 @@ final class ItemIdentityProbe {
         }
         require(refusedMatcherMutation, "native QuickShop model trusted a mutating external matcher");
 
-        require(Arrays.equals(oldBytes, old.serializeAsBytes())
+        require(
+                Arrays.equals(oldBytes, old.serializeAsBytes())
                         && Arrays.equals(currentBytes, current.serializeAsBytes())
                         && Arrays.equals(oldBytes, oldStock.serializeAsBytes())
                         && Arrays.equals(currentBytes, currentStock.serializeAsBytes())
@@ -2338,8 +3082,13 @@ final class ItemIdentityProbe {
 
     /** Replays existing synthetic receipts on each JVM; never recaptures or repairs an item. */
     private static void verifyPrivateEvidenceReplay(
-            Path directory, java.util.UUID owner, java.util.UUID originalReceipt,
-            java.util.UUID referenceReceipt, String expectedDifference, boolean restart) throws Exception {
+            Path directory,
+            java.util.UUID owner,
+            java.util.UUID originalReceipt,
+            java.util.UUID referenceReceipt,
+            String expectedDifference,
+            boolean restart)
+            throws Exception {
         SlimefunItem registered = SlimefunItem.getById("CARBONADO");
         require(registered != null, "private evidence replay registered CARBONADO unavailable");
         byte[] registeredBytes = registered.getItem().serializeAsBytes();
@@ -2351,14 +3100,20 @@ final class ItemIdentityProbe {
 
         Class<?> audit = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorHistoricalStackEvidenceAudit");
-        Method inspect = audit.getDeclaredMethod("inspect", Path.class, java.util.UUID.class,
-                java.util.UUID.class, java.util.UUID.class, java.util.function.Function.class);
+        Method inspect = audit.getDeclaredMethod(
+                "inspect",
+                Path.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                java.util.UUID.class,
+                java.util.function.Function.class);
         inspect.setAccessible(true);
         java.util.function.Function<ItemStack, ItemStack> resolver = ignored -> registered.getItem();
         Object assessment = inspect.invoke(null, directory, owner, originalReceipt, referenceReceipt, resolver);
         Method difference = assessment.getClass().getDeclaredMethod("savedDifference");
         difference.setAccessible(true);
-        require(expectedDifference.equals(difference.invoke(assessment).toString())
+        require(
+                expectedDifference.equals(difference.invoke(assessment).toString())
                         && flag(assessment, "savedReferenceStillRegistered")
                         && !flag(assessment, "historicalMatchesCurrent")
                         && flag(assessment, "strictStyleOnlyCandidate")
@@ -2370,14 +3125,16 @@ final class ItemIdentityProbe {
         byte[] driftedBytes = drifted.serializeAsBytes();
         java.util.function.Function<ItemStack, ItemStack> changed = ignored -> drifted;
         Object afterDrift = inspect.invoke(null, directory, owner, originalReceipt, referenceReceipt, changed);
-        require(expectedDifference.equals(difference.invoke(afterDrift).toString())
+        require(
+                expectedDifference.equals(difference.invoke(afterDrift).toString())
                         && !flag(afterDrift, "savedReferenceStillRegistered")
                         && !flag(afterDrift, "historicalMatchesCurrent")
                         && !flag(afterDrift, "strictStyleOnlyCandidate"),
                 "private evidence replay trusted a changed registered template");
         java.util.function.Function<ItemStack, ItemStack> missing = ignored -> null;
         Object afterRemoval = inspect.invoke(null, directory, owner, originalReceipt, referenceReceipt, missing);
-        require(expectedDifference.equals(difference.invoke(afterRemoval).toString())
+        require(
+                expectedDifference.equals(difference.invoke(afterRemoval).toString())
                         && !flag(afterRemoval, "savedReferenceStillRegistered")
                         && !flag(afterRemoval, "historicalMatchesCurrent")
                         && !flag(afterRemoval, "strictStyleOnlyCandidate"),
@@ -2387,12 +3144,14 @@ final class ItemIdentityProbe {
         try {
             inspect.invoke(null, directory, java.util.UUID.randomUUID(), originalReceipt, referenceReceipt, resolver);
         } catch (java.lang.reflect.InvocationTargetException exception) {
-            require(exception.getCause() instanceof java.io.IOException,
+            require(
+                    exception.getCause() instanceof java.io.IOException,
                     "private evidence wrong-owner refusal had an unexpected cause");
             refusedOtherOwner = true;
         }
         require(refusedOtherOwner, "private evidence replay accepted another operator's receipt");
-        require(Arrays.equals(originalBytes, Files.readAllBytes(originalPath))
+        require(
+                Arrays.equals(originalBytes, Files.readAllBytes(originalPath))
                         && Arrays.equals(referenceBytes, Files.readAllBytes(referencePath))
                         && Arrays.equals(registeredBytes, registered.getItem().serializeAsBytes())
                         && Arrays.equals(driftedBytes, drifted.serializeAsBytes()),
@@ -2400,22 +3159,11 @@ final class ItemIdentityProbe {
         try (var files = Files.list(backups)) {
             require(files.count() == 2, "private evidence replay created or removed a receipt");
         }
-        Bukkit.getLogger().info("SFL_PRIVATE_EVIDENCE_REPLAY_" + expectedDifference
-                + (restart ? "_RESTART_PASS" : "_SEED_PASS"));
+        Bukkit.getLogger()
+                .info("SFL_PRIVATE_EVIDENCE_REPLAY_" + expectedDifference + (restart ? "_RESTART_PASS" : "_SEED_PASS"));
     }
 
-    private static void verifyHistoricalPresentation(Path folder, boolean restart) throws Exception {
-        // Exercise both reported AlbionMC IDs using current actual registered
-        // Paper item templates in addition to the purpose-built fixture.
-        // These are synthetic styling controls, NOT historic world originals.
-        for (String id : List.of("RAW_CARBONADO", "CARBON_CHUNK")) {
-            verifyRegisteredCarbonHistory(folder, id, restart);
-        }
-        verifyStaticCarbonadoLore(folder, restart);
-        verifyOldBukkitTextApiMatrix(folder, restart);
-        verifyEvidenceExport(folder, restart);
-        verifyLivePlayerInventoryBatch(folder, restart);
-        verifyNativeChestEvidence(folder, restart);
+    private static void verifyHistoricalFinal(Path folder, boolean restart) throws Exception {
         Path oldFile = folder.resolve("identity-historical-old.bin");
         Path freshFile = folder.resolve("identity-historical-fresh.bin");
         if (restart) {
@@ -2426,41 +3174,49 @@ final class ItemIdentityProbe {
             require(old.getAmount() == 63 && fresh.getAmount() == 1, "historical restart quantities");
             require(!old.isSimilar(fresh), "historical mismatch survived restart");
             Object check = historical(old, fresh);
-            require(flag(check, "plainTextSame") && flag(check, "nonPresentationSame")
-                            && flag(check, "candidate"),
+            require(
+                    flag(check, "plainTextSame") && flag(check, "nonPresentationSame") && flag(check, "candidate"),
                     "historical cosmetic candidate survived persisted item bytes");
             require(capacity(old) == 1, "historical restart free-capacity check");
-            ItemStack repaired = ItemStack.deserializeBytes(
-                    Files.readAllBytes(folder.resolve("identity-historical-repaired.bin")));
-            require(repaired.getAmount() == 63 && repaired.isSimilar(fresh),
+            ItemStack repaired =
+                    ItemStack.deserializeBytes(Files.readAllBytes(folder.resolve("identity-historical-repaired.bin")));
+            require(
+                    repaired.getAmount() == 63 && repaired.isSimilar(fresh),
                     "repaired historical item retained amount and current identity after separate Paper boot");
             var merged = Bukkit.createInventory(null, 9);
             require(merged.addItem(repaired, fresh).isEmpty(), "repaired native restart inventory merge overflow");
-            require(merged.getItem(0).getAmount() == 64 && merged.getItem(1) == null,
+            require(
+                    merged.getItem(0).getAmount() == 64 && merged.getItem(1) == null,
                     "repaired historical stack did not natively merge into exact 64");
             var backupDirectory = folder.resolve("recovery/identity");
             try (var entries = Files.list(backupDirectory)) {
                 var backups = entries.filter(Files::isRegularFile).toList();
-                require(backups.size() == 1 && Arrays.equals(oldBytes, Files.readAllBytes(backups.get(0))),
+                require(
+                        backups.size() == 1 && Arrays.equals(oldBytes, Files.readAllBytes(backups.get(0))),
                         "persisted original historical backup did not survive restart byte-for-byte");
                 String name = backups.getFirst().getFileName().toString();
                 java.util.UUID owner = java.util.UUID.fromString(name.substring(0, 36));
                 java.util.UUID receipt = java.util.UUID.fromString(name.substring(37, 73));
                 ItemStack verified = readDoctorBackup(folder, owner, receipt);
-                require(Arrays.equals(oldBytes, verified.serializeAsBytes()),
+                require(
+                        Arrays.equals(oldBytes, verified.serializeAsBytes()),
                         "native postrestart owner-scoped backup did not restore exact original bytes");
-                require(matchesDoctorBackup(verified, repaired, fresh, fresh),
+                require(
+                        matchesDoctorBackup(verified, repaired, fresh, fresh),
                         "native postrestart backup/held-item verification failed");
                 ItemStack modified = ItemStack.deserializeBytes(repaired.serializeAsBytes());
                 modified.setAmount(62);
-                require(!matchesDoctorBackup(verified, modified, fresh, fresh),
+                require(
+                        !matchesDoctorBackup(verified, modified, fresh, fresh),
                         "postrestart backup verification ignored changed quantity");
                 modified = ItemStack.deserializeBytes(repaired.serializeAsBytes());
                 modified.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.INTEGER, 77));
-                require(!matchesDoctorBackup(verified, modified, fresh, fresh),
+                require(
+                        !matchesDoctorBackup(verified, modified, fresh, fresh),
                         "postrestart backup verification ignored typed PDC mismatch");
             }
-            require(Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
+            require(
+                    Arrays.equals(oldBytes, Files.readAllBytes(oldFile))
                             && Arrays.equals(freshBytes, Files.readAllBytes(freshFile)),
                     "read-only historical restart modified persisted evidence");
             return;
@@ -2475,8 +3231,8 @@ final class ItemIdentityProbe {
         byte[] freshBytes = fresh.serializeAsBytes();
         require(!old.isSimilar(fresh), "historical decoration mismatch must prevent vanilla stacking");
         Object check = historical(old, fresh);
-        require(flag(check, "plainTextSame") && flag(check, "nonPresentationSame")
-                        && flag(check, "candidate"),
+        require(
+                flag(check, "plainTextSame") && flag(check, "nonPresentationSame") && flag(check, "candidate"),
                 "historical display-only candidate has strict non-presentation equality");
         require(capacity(old) == 1, "historical 63/64 has exactly one free space");
         ItemStack full = new ItemStack(old);
@@ -2486,32 +3242,32 @@ final class ItemIdentityProbe {
         ItemStack typed = new ItemStack(old);
         typed.editMeta(meta -> meta.getPersistentDataContainer().set(OWNER, PersistentDataType.INTEGER, 77));
         Object unsafe = historical(typed, fresh);
-        require(flag(unsafe, "plainTextSame") && !flag(unsafe, "nonPresentationSame")
-                        && !flag(unsafe, "candidate"),
+        require(
+                flag(unsafe, "plainTextSame") && !flag(unsafe, "nonPresentationSame") && !flag(unsafe, "candidate"),
                 "typed PDC difference was incorrectly marked cosmetic");
-        require(repairCandidate(typed, fresh, fresh) == null,
-                "repair allowed a historical typed PDC difference");
-        require(repairCandidate(old, fresh, old) == null,
+        require(repairCandidate(typed, fresh, fresh) == null, "repair allowed a historical typed PDC difference");
+        require(
+                repairCandidate(old, fresh, old) == null,
                 "repair accepted a reference which does not match the registered template");
         ItemStack repaired = repairCandidate(old, fresh, fresh);
-        require(repaired != null && repaired.getAmount() == 63 && repaired.isSimilar(fresh),
+        require(
+                repaired != null && repaired.getAmount() == 63 && repaired.isSimilar(fresh),
                 "synthetic historical presentation repair did not preserve strict identity and quantity");
         require(!old.isSimilar(fresh), "repair mutated original historical input");
         Path backup = backupHistorical(folder, oldBytes);
-        require(Arrays.equals(oldBytes, Files.readAllBytes(backup)),
-                "repair backup changed the original bytes");
-        require(ItemStack.deserializeBytes(Files.readAllBytes(backup)).isSimilar(old),
+        require(Arrays.equals(oldBytes, Files.readAllBytes(backup)), "repair backup changed the original bytes");
+        require(
+                ItemStack.deserializeBytes(Files.readAllBytes(backup)).isSimilar(old),
                 "repair backup lost original native metadata");
-        require(Arrays.equals(oldBytes, old.serializeAsBytes())
-                        && Arrays.equals(freshBytes, fresh.serializeAsBytes()),
+        require(
+                Arrays.equals(oldBytes, old.serializeAsBytes()) && Arrays.equals(freshBytes, fresh.serializeAsBytes()),
                 "synthetic repair mutated historical or reference input");
         Files.write(folder.resolve("identity-historical-repaired.bin"), repaired.serializeAsBytes());
         Files.write(oldFile, oldBytes);
         Files.write(freshFile, freshBytes);
     }
 
-    private static ItemStack repairCandidate(ItemStack old, ItemStack fresh, ItemStack template)
-            throws Exception {
+    private static ItemStack repairCandidate(ItemStack old, ItemStack fresh, ItemStack template) throws Exception {
         Class<?> doctor = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorHistoricalStackRepair");
         Method method = doctor.getDeclaredMethod("prepare", ItemStack.class, ItemStack.class, ItemStack.class);
@@ -2523,7 +3279,8 @@ final class ItemIdentityProbe {
             throws Exception {
         Class<?> doctor = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorHistoricalStackRepair");
-        Method method = doctor.getDeclaredMethod("prepareStaticLore", ItemStack.class, ItemStack.class, ItemStack.class);
+        Method method =
+                doctor.getDeclaredMethod("prepareStaticLore", ItemStack.class, ItemStack.class, ItemStack.class);
         method.setAccessible(true);
         return (ItemStack) method.invoke(null, old, fresh, template);
     }
@@ -2540,8 +3297,8 @@ final class ItemIdentityProbe {
             throws Exception {
         Class<?> doctor = Class.forName(
                 "io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorHistoricalStackRepair");
-        Method method = doctor.getDeclaredMethod(
-                "readVerifiedBackup", Path.class, java.util.UUID.class, java.util.UUID.class);
+        Method method =
+                doctor.getDeclaredMethod("readVerifiedBackup", Path.class, java.util.UUID.class, java.util.UUID.class);
         method.setAccessible(true);
         return (ItemStack) method.invoke(null, folder, owner, receipt);
     }
@@ -2557,7 +3314,8 @@ final class ItemIdentityProbe {
     }
 
     private static Object historical(ItemStack old, ItemStack fresh) throws Exception {
-        Class<?> doctor = Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
+        Class<?> doctor =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
         Method method = doctor.getDeclaredMethod("inspectHistoricalPresentation", ItemStack.class, ItemStack.class);
         method.setAccessible(true);
         return method.invoke(null, old, fresh);
@@ -2572,7 +3330,8 @@ final class ItemIdentityProbe {
     }
 
     private static int capacity(ItemStack stack) throws Exception {
-        Class<?> doctor = Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
+        Class<?> doctor =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
         Method method = doctor.getDeclaredMethod("availableCapacity", ItemStack.class);
         method.setAccessible(true);
         return (int) method.invoke(null, stack);
@@ -2595,7 +3354,8 @@ final class ItemIdentityProbe {
     }
 
     private static Object inspect(ItemStack left, ItemStack right) throws Exception {
-        Class<?> doctor = Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
+        Class<?> doctor =
+                Class.forName("io.github.thebusybiscuit.slimefun4.core.commands.subcommands.DoctorIdentityCommand");
         Method method = doctor.getDeclaredMethod("inspect", ItemStack.class, ItemStack.class);
         method.setAccessible(true);
         return method.invoke(null, left, right);

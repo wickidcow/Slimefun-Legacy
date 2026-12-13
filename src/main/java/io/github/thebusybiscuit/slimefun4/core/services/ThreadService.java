@@ -49,8 +49,25 @@ public final class ThreadService {
      */
     @ParametersAreNonnullByDefault
     public void newThread(JavaPlugin plugin, String name, Runnable runnable) {
+        tryNewThread(plugin, name, runnable);
+    }
+
+    /**
+     * Attempts to submit work to the cached pool and reports whether that pool accepted it.
+     *
+     * <p>Acceptance is not completion: accepted work can still fail or be interrupted/cancelled by a later shutdown.
+     * Callers that need a completion outcome must retain their own task receipt. The historical
+     * {@link #newThread(JavaPlugin, String, Runnable)} method keeps its silent-refusal behavior.
+     *
+     * @param plugin the plugin whose name prefixes the worker name
+     * @param name the worker name
+     * @param runnable the work to submit
+     * @return whether the cached executor accepted the work
+     */
+    @ParametersAreNonnullByDefault
+    public boolean tryNewThread(JavaPlugin plugin, String name, Runnable runnable) {
         if (shutdown.get()) {
-            return;
+            return false;
         }
 
         try {
@@ -59,8 +76,10 @@ public final class ThreadService {
                 Thread.currentThread().setName(plugin.getName() + " - " + name);
                 runnable.run();
             });
+            return true;
         } catch (RejectedExecutionException ignored) {
-            // Shutdown won the race after the acceptance check. No new work should start.
+            // Shutdown won the race after the acceptance check. Report that no executor accepted this work.
+            return false;
         }
     }
 

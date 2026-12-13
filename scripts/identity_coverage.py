@@ -12,7 +12,9 @@ PRODUCERS = ("cheat", "crafting", "machine", "cargo", "storage_restart", "unclas
 STATUSES = ("PASS", "FAIL", "UNTESTED", "NOT_APPLICABLE", "BLOCKED")
 CAPTURE_NAMES = ("identity-crafted-wire.bin", "identity-given-wire.bin",
                  "identity-produced-carbon.bin", "identity-produced-compressed-carbon.bin")
-ENDER_PHASES = tuple("player-identity-ender-" + stage for stage in ("seed", "retire", "join", "restart"))
+ENDER_PHASES = tuple("player-identity-ender-" + stage for stage in (
+    "seed", "retire", "join-arrival", "join", "before-backpack", "restart-arrival", "restart",
+))
 
 BACKPACK_PHASES = tuple("player-identity-backpack-" + stage for stage in ("saved", "opened", "restart", "loaded"))
 

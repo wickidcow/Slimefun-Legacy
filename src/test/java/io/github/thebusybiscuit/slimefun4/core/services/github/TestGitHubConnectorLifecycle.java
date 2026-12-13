@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonElement;
@@ -29,7 +30,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -192,6 +195,37 @@ class TestGitHubConnectorLifecycle {
         assertTrue(replacement.getLatestReleaseTag().isEmpty());
         assertArrayEquals(original, Files.readAllBytes(cache));
         assertSilent(server.getConsoleSender());
+    }
+
+    @Test
+    void shutdownReleasesTheWaitingHttpWorkerAndRejectsLateRegistration() throws Exception {
+        var waiting = new CountDownLatch(1);
+        var pending = new CompletableFuture<HttpResponse<String>>() {
+            @Override
+            public HttpResponse<String> get() throws InterruptedException, ExecutionException {
+                waiting.countDown();
+                return super.get();
+            }
+        };
+        byte[] original = seedCache();
+        var connector = new ControlledConnector(github, cache, request -> {
+            throw new AssertionError("Unexpected HTTP request");
+        });
+        var download = workers.submit(() -> connector.awaitResponse(pending));
+        try {
+            assertTrue(waiting.await(5, TimeUnit.SECONDS));
+            github.shutdown();
+            assertTrue(pending.isCancelled());
+            var failure = assertThrows(ExecutionException.class, () -> download.get(5, TimeUnit.SECONDS));
+            assertTrue(failure.getCause() instanceof IOException);
+            var late = new CompletableFuture<HttpResponse<String>>();
+            assertThrows(IOException.class, () -> connector.awaitResponse(late));
+            assertTrue(late.isCancelled());
+            assertArrayEquals(original, Files.readAllBytes(cache));
+            assertTrue(github.getLatestReleaseTag().isEmpty());
+        } finally {
+            pending.cancel(true);
+        }
     }
 
     @Test

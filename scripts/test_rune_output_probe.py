@@ -34,6 +34,8 @@ def receipt(software="Folia", minecraft="26.3", build="30"):
             "core_source": SOURCE, "core_version": "4.1.83", "software": software,
             "minecraft": minecraft, "server_version": f"{minecraft}-{build}-synthetic",
             "folia": software == "Folia", "scope": "native_shared_rune_output_transaction",
+            "chunk_ticket": {"world": "rune-output-probe-world", "x": 0, "z": 0,
+                             "acquired": True, "released_before_result": True},
             "cases": cases, "captures": {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}}, payloads
 
 
@@ -46,6 +48,40 @@ class RuneNativeReceiptRejectionTest(unittest.TestCase):
         for platform in (("Paper", "1.21.11", "132"), ("Folia", "26.3", "30")):
             with self.subTest(platform=platform):
                 self.validate(receipt(*platform)[0], *platform)
+
+    def test_missing_or_malformed_chunk_ticket_is_refused(self):
+        for value in (None, {}, [], "released"):
+            data, _ = receipt()
+            if value is None:
+                del data["chunk_ticket"]
+            else:
+                data["chunk_ticket"] = value
+            with self.assertRaisesRegex(RuntimeError, "chunk ticket"):
+                self.validate(data)
+
+    def test_chunk_ticket_must_be_acquired_and_released_at_the_trial_chunk(self):
+        for key, values in (("world", ["world"]), ("x", [1, False, 0.0]), ("z", [-1, False, 0.0]),
+                            ("acquired", [False, 1, "true"]), ("released_before_result", [False, 1, "true"])):
+            for value in [*values, None]:
+                with self.subTest(key=key, value=value):
+                    data, _ = receipt()
+                    if value is None:
+                        del data["chunk_ticket"][key]
+                    else:
+                        data["chunk_ticket"][key] = value
+                    with self.assertRaisesRegex(RuntimeError, "chunk ticket"):
+                        self.validate(data)
+
+    def test_poi_failure_after_a_successful_ticket_release_still_fails(self):
+        self.validate(receipt()[0])
+        with tempfile.TemporaryDirectory() as temporary:
+            console, native = Path(temporary) / "console.log", Path(temporary) / "latest.log"
+            for destination in (console, native):
+                console.write_text("RUNE_OUTPUT_PROBE PASS\nStopping server\n")
+                native.write_text(console.read_text())
+                destination.write_text(destination.read_text() + "Thread failed main thread check: Accessing poi chunk off-main\n")
+                with self.assertRaisesRegex(RuntimeError, "runtime failure"):
+                    PROBE.output(native, console)
 
     def test_wrong_source_platform_boot_or_scope_is_refused(self):
         for key, value in (("core_source", "b" * 40), ("core_version", "other"), ("token", "stale"),

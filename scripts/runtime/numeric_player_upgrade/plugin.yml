@@ -1,0 +1,11 @@
+name: NumericJoinProbe
+version: '1.0.0'
+api-version: '26.3'
+main: io.github.wickidcow.validation.NumericJoinProbe
+depend: [Slimefun, ViaVersion, ViaBackwards]
+commands:
+  numericjoinprobe:
+    permission: numericjoinprobe.arm
+permissions:
+  numericjoinprobe.arm:
+    default: op

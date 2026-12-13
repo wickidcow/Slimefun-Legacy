@@ -58,6 +58,26 @@ public class CargoNet extends AbstractItemNetwork implements HologramOwner {
                 .orElse(null);
     }
 
+    /**
+     * Discards the immutable item-meta snapshots for one explicitly refreshed
+     * built-in filter menu. Unlike markDirty(), removal prevents an older
+     * asynchronous filter-load callback from publishing a stale snapshot into
+     * the currently cached instance. No topology or saved settings are changed.
+     */
+    public static void invalidateNumericFilterSnapshots(@Nonnull Location node) {
+        if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(node)) {
+            throw new IllegalStateException("Cargo filter refresh requires its owner region");
+        }
+        // Include disconnected networks that may still retain a historical
+        // filter for this node, not only the first presently connected network.
+        for (Network network : Slimefun.getNetworkManager().getNetworkList()) {
+            if (network instanceof CargoNet cargo) {
+                ItemFilter discarded = cargo.filterCache.remove(node);
+                if (discarded != null) discarded.markDirty();
+            }
+        }
+    }
+
     public static @Nonnull CargoNet getNetworkFromLocationOrCreate(@Nonnull Location l) {
         Optional<CargoNet> cargoNetwork = Slimefun.getNetworkManager().getNetworkFromLocation(l, CargoNet.class);
 

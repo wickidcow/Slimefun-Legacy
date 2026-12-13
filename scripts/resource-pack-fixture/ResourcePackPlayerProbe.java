@@ -64,7 +64,10 @@ final class ResourcePackPlayerProbe implements Listener {
             player.setInvulnerable(true);
             player.setAllowFlight(true);
             player.setFlying(true);
-            if (!stage.equals("seed")) verifyStoredOutputs(player);
+            if (!stage.equals("seed")) {
+                // Arrival and post-cleanup validate different snapshots of the same connection.
+                verifyStoredOutputs(player, stage.equals("retire") ? "retire" : stage + "-arrival");
+            }
             if (stage.equals("join") || stage.equals("retire")) {
                 verifySavedPlayer(player, false);
             } else if (stage.equals("restart")) {
@@ -96,7 +99,7 @@ final class ResourcePackPlayerProbe implements Listener {
                         verifyBackpackOutputs(player, id, "restart");
                         verifyLoadedBackpack(player, id);
                     }
-                    verifyStoredOutputs(player);
+                    verifyStoredOutputs(player, stage);
                     if (stage.equals("join")) verifyHistoricalRepairRestart(player);
                     if (stage.equals("join") || stage.equals("restart")) {
                         DoctorBatchPlayerProbe.verify(plugin, player, stage.equals("restart"));
@@ -169,7 +172,7 @@ final class ResourcePackPlayerProbe implements Listener {
                     player.getEnderChest().setItem(0, plugin.expected("old-0"));
                     later(player, 40L, () -> {
                         verifySavedPlayer(player, false);
-                        verifyStoredOutputs(player);
+                        verifyStoredOutputs(player, "seed");
                         plugin.pass(action);
                     });
                 }
@@ -732,10 +735,94 @@ final class ResourcePackPlayerProbe implements Listener {
         }
     }
 
+    /** Exercise the actual guide copy helper on native custom-stack metadata and inventory admission. */
+    private void verifyDetachedGuideDisplay() throws Exception {
+        var texturesConfig = new io.github.thebusybiscuit.slimefun4.libraries.dough.config.Config(
+                plugin.getDataFolder().toPath().resolve("guide-display-model-fixture.yml").toFile(),
+                new org.bukkit.configuration.file.YamlConfiguration());
+        texturesConfig.setValue("GPS_TRANSMITTER", 2200387);
+        texturesConfig.setValue("IE_ADVANCED_NETHER_STAR_REACTOR", 2302008);
+        var textures = new io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService(texturesConfig);
+        var itemData = Slimefun.getItemDataService();
+        var copy = io.github.thebusybiscuit.slimefun4.implementation.guide.SurvivalSlimefunGuide.class
+                .getDeclaredMethod(
+                        "copyWithConfiguredTexture",
+                        ItemStack.class,
+                        io.github.thebusybiscuit.slimefun4.core.services.CustomItemDataService.class,
+                        io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService.class);
+        copy.setAccessible(true);
+        var inventory = Bukkit.createInventory(null, 9);
+        int slot = 0;
+        for (String id : java.util.List.of("GPS_TRANSMITTER", "IE_ADVANCED_NETHER_STAR_REACTOR")) {
+            var source = new io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack(
+                    id, org.bukkit.Material.PLAYER_HEAD, meta -> {
+                        meta.displayName(Component.text("Cached " + id));
+                        meta.lore(java.util.List.of(Component.text("Retained lore")));
+                        var model = meta.getCustomModelDataComponent();
+                        model.setFloats(java.util.List.of(19F, 7F));
+                        model.setStrings(java.util.List.of("external:retained"));
+                        model.setFlags(java.util.List.of(true, false));
+                        model.setColors(java.util.List.of(org.bukkit.Color.RED));
+                        meta.setCustomModelDataComponent(model);
+                    });
+            var before = source.serializeAsBytes();
+            var display = (ItemStack) copy.invoke(null, source, itemData, textures);
+            require(display != source, "Guide reused the source stack");
+            inventory.setItem(slot, display);
+            var admitted = inventory.getItem(slot++);
+            require(admitted != null && admitted.getType() == source.getType()
+                            && admitted.getAmount() == source.getAmount(),
+                    "Native guide display stack could not be admitted");
+            require(id.equals(itemData.getItemData(admitted).orElse(null)),
+                    "Guide lost exact stored identity: " + id);
+            var actualMeta = admitted.getItemMeta();
+            var model = actualMeta.getCustomModelDataComponent();
+            require(model.getFloats().equals(java.util.List.of((float) textures.getModelData(id), 7F))
+                            && model.getStrings().equals(java.util.List.of("external:retained"))
+                            && model.getFlags().equals(java.util.List.of(true, false))
+                            && model.getColors().equals(java.util.List.of(org.bukkit.Color.RED)),
+                    "Guide did not retain external model data: " + id);
+            require(java.util.Objects.equals(actualMeta.displayName(), source.getItemMeta().displayName())
+                            && java.util.Objects.equals(actualMeta.lore(), source.getItemMeta().lore()),
+                    "Guide lost original display metadata: " + id);
+            require(Arrays.equals(before, source.serializeAsBytes()), "Guide mutated source identity: " + id);
+        }
+        // An unidentified item and an identified item with zero mapping must
+        // preserve the full external model through the actual native inventory.
+        texturesConfig.setValue("IE_UNMAPPED", 0);
+        for (String id : new String[] {null, "IE_UNMAPPED"}) {
+            ItemStack source = new ItemStack(org.bukkit.Material.PLAYER_HEAD, 1);
+            var meta = source.getItemMeta();
+            if (id != null) itemData.setItemData(meta, id);
+            var external = meta.getCustomModelDataComponent();
+            external.setFloats(java.util.List.of(9123F, 7F));
+            external.setStrings(java.util.List.of("other:keep"));
+            external.setFlags(java.util.List.of(false, true));
+            external.setColors(java.util.List.of(org.bukkit.Color.BLUE));
+            meta.setCustomModelDataComponent(external);
+            require(source.setItemMeta(meta), "Native external-model fixture rejected metadata");
+            byte[] before = source.serializeAsBytes();
+            var display = (ItemStack) copy.invoke(null, source, itemData, textures);
+            require(display != source, "Guide reused the unmapped source");
+            inventory.setItem(slot, display);
+            var admitted = inventory.getItem(slot++);
+            require(admitted != null && source.equals(admitted), "Unmapped guide display changed metadata");
+            var actual = admitted.getItemMeta().getCustomModelDataComponent();
+            require(actual.getFloats().equals(external.getFloats())
+                            && actual.getStrings().equals(external.getStrings())
+                            && actual.getFlags().equals(external.getFlags())
+                            && actual.getColors().equals(external.getColors()),
+                    "Unmapped guide display changed model lanes");
+            require(Arrays.equals(before, source.serializeAsBytes()), "Guide mutated unmapped source");
+        }
+        plugin.getLogger().info("Native detached guide model round-trip PASS (configured, unmapped, unidentified)");
+    }
+
     /** Inspect the actual opened core survival guide, not a reconstructed recipe inventory. */
     private void verifyPaxelGuide(Player player) throws Exception {
         require(stage.equals("seed"), "Paxel guide outside disposable seed phase");
         owned(player);
+        verifyDetachedGuideDisplay();
         var paxel = SlimefunItem.getById("ADVENTURERS_PAXEL");
         require(paxel != null, "Core Curios Paxel missing for guide");
         var profile = io.github.thebusybiscuit.slimefun4.api.player.PlayerProfile.find(player).orElseThrow();
@@ -984,7 +1071,7 @@ final class ResourcePackPlayerProbe implements Listener {
         }
     }
 
-    private void verifyStoredOutputs(Player player) throws Exception {
+    private void verifyStoredOutputs(Player player, String phase) throws Exception {
         owned(player);
         var folder = plugin.getDataFolder().toPath();
         ItemStack crafted = player.getEnderChest().getItem(10);
@@ -1001,7 +1088,7 @@ final class ResourcePackPlayerProbe implements Listener {
         var stacks = Arrays.stream(merge.getContents()).filter(item -> item != null && !item.getType().isAir()).toList();
         require(stacks.size() == 1 && stacks.getFirst().getAmount() == 16, "Stored outputs lost or duplicated on merge");
         require(Arrays.deepEquals(before, inventoryBytes(player.getEnderChest())), "Storage inspection mutated ender chest");
-        plugin.pass("player-identity-ender-" + stage);
+        plugin.pass("player-identity-ender-" + phase);
     }
 
     private String inventorySummary(org.bukkit.inventory.Inventory inventory) {
@@ -1073,7 +1160,7 @@ final class ResourcePackPlayerProbe implements Listener {
         var profiles = Slimefun.getDatabaseManager().getProfileDataController();
         backpack = profiles.createBackpack(player, "Connected Doctor fixture", 77, 9);
         backpack.getInventory().setItem(0, plugin.expected("old-0"));
-        verifyStoredOutputs(player);
+        verifyStoredOutputs(player, "before-backpack");
         backpack.getInventory().setItem(1, player.getEnderChest().getItem(10).clone());
         backpack.getInventory().setItem(2, player.getEnderChest().getItem(11).clone());
         profiles.saveBackpackInventoryAsync(backpack).get(10, TimeUnit.SECONDS);

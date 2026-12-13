@@ -240,7 +240,10 @@ final class DoctorSupportReport {
             itemDoctor = Slimefun.getItemDoctorService().getLastReport();
         }
         sendLine(sender, "&6[Item Doctor]");
-        if (itemDoctor == null) {
+        var packDoctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+        if (packDoctor.isSweepActive()) {
+            DoctorResourcePackCommand.showProgress(sender, packDoctor);
+        } else if (itemDoctor == null) {
             sendLine(sender, "&7Server-wide item scan: &fnot run");
         } else {
             sendLine(sender, "&7Server-wide item scan: &f" + itemDoctor.getModeName()

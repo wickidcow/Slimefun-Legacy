@@ -23,6 +23,9 @@ on:
       - 'scripts/test_prepare_worldedit_runtime.py'
       - 'scripts/test_worldedit_stack_integration.py'
       - 'scripts/download_candidate_bundle.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/test_release_validation_triggers.py'
       - 'scripts/test_download_candidate_bundle.py'
       - 'scripts/test_workflow_run_trust_boundary.py'
       - 'scripts/test_worldedit_release_version_trigger.py'
@@ -57,6 +60,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      - name: Fail fast on stale release metadata before expensive builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_core_platform_phase1d.py
+          if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then
+            python3 -m unittest scripts.test_release_candidate_metadata -v
+          fi
       - name: Verify trusted workflow-run admission
         run: python3 scripts/test_workflow_run_trust_boundary.py
       - name: Verify WorldEdit setup contracts offline
@@ -115,7 +126,7 @@ jobs:
           chmod +x gradlew
           export SOURCE_COMMIT="$(git rev-parse HEAD)"
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
-          ./gradlew clean shadowJar -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon --no-build-cache --no-configuration-cache
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/full-stack-core.log" -- ./gradlew clean shadowJar -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -s "$JAR"
           python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
@@ -129,6 +140,8 @@ jobs:
           if-no-files-found: error
 
   fetch-bundle:
+    # No 20-minute exact-source bundle wait for a failed release preflight or core build.
+    needs: [resolve-paper-26-3, build-core]
     if: >-
       ${{ github.event_name != 'workflow_run' ||
           (github.event.workflow_run.conclusion == 'success' &&

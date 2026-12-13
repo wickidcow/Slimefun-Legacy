@@ -124,6 +124,44 @@ def covered_by(paths: set[str], required: str) -> bool:
 
 
 class ReleaseValidationTriggerTest(unittest.TestCase):
+    def test_exact_build_retry_paths_and_commands(self):
+        full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
+        wrapper = "scripts/run_gradle_with_repository_retry.py"
+        # Both full-stack and Folia admission wait for their matching addon bundle.
+        for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+            for workflow in (LIVE_MONITOR, full_stack, FOLIA_ADMISSION, BUNDLE):
+                for event in (("pull_request",) if workflow == full_stack else ("pull_request", "push")):
+                    with self.subTest(path=path, workflow=workflow.name, event=event):
+                        self.assertTrue(covered_by(event_paths(workflow.read_text(), event), path))
+        for workflow, label, api in ((LIVE_MONITOR, "monitor", ""),
+                                     (full_stack, "full-stack", ' -PpaperApiVersion="$PAPER_API_VERSION"'),
+                                     (FOLIA_ADMISSION, "folia-admission", ' -PpaperApiVersion="$PAPER_API_VERSION"')):
+            command = (f'python3 {wrapper} --log "$RUNNER_TEMP/{label}-core.log" -- '
+                       f'./gradlew clean shadowJar{api} --no-daemon --no-build-cache --no-configuration-cache')
+            source = workflow.read_text()
+            self.assertEqual(1, source.count(command))
+            self.assertLess(source.index('export SOURCE_COMMIT='), source.index(command))
+            self.assertLess(source.index(command), source.index('python3 scripts/verify_release_artifact.py'))
+
+    def test_expensive_native_and_addon_waits_reject_stale_release_metadata_first(self):
+        full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
+        for path in (BUNDLE, full_stack):
+            with self.subTest(workflow=path.name):
+                source = path.read_text(encoding="utf-8")
+                self.assertEqual(1, source.count("Fail fast on stale release metadata before expensive builds"))
+                self.assertEqual(1, source.count("python3 scripts/verify_core_platform_phase1d.py"))
+                self.assertEqual(1, source.count("python3 -m unittest scripts.test_release_candidate_metadata -v"))
+                self.assertEqual(1, source.count("if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then"))
+                start = source.index("Fail fast on stale release metadata before expensive builds")
+                core_job = "  core:" if path == BUNDLE else "  build-core:"
+                self.assertLess(start, source.index(core_job))
+                self.assertIn("scripts/run_gradle_with_repository_retry.py", source[start:])
+        source = full_stack.read_text(encoding="utf-8")
+        fetch = source.split("  fetch-bundle:", 1)[1].split("  runtime:", 1)[0]
+        self.assertIn("needs: [resolve-paper-26-3, build-core]", fetch)
+        self.assertLess(source.index("Fail fast on stale release metadata before expensive builds"),
+                        source.index("  fetch-bundle:"))
+
     def test_source_locks_trigger_release_validation(self):
         release = event_paths(WORKFLOW.read_text(encoding="utf-8"), "push")
         for item in RELEASE_INPUTS:
@@ -139,6 +177,20 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                     with self.subTest(workflow=workflow.name, event=event, item=item):
                         self.assertTrue(covered_by(paths, item),
                                         f"{workflow.name} {event} does not cover {item}")
+
+    def test_v84_pack_controls_and_manifests_start_exact_source_checks(self):
+        mirror = ROOT / ".github/workflows/mirror-resource-pack-release.yml"
+        for workflow in (WORKFLOW, mirror, BUNDLE, NATIVE, LIVE_MONITOR):
+            source = workflow.read_text(encoding="utf-8")
+            for event in (("push",) if workflow == WORKFLOW else ("push", "pull_request")):
+                paths = event_paths(source, event)
+                for item in ("compatibility/v84-pack-set.json", "compatibility/v84-texture-bundle.json",
+                             "src/main/resources/item-models.yml", "scripts/*_v84_*.py"):
+                    with self.subTest(workflow=workflow.name, event=event, item=item):
+                        self.assertTrue(covered_by(paths, item))
+            if workflow in (mirror, WORKFLOW):
+                for python in ("python3", "python3 -O"):
+                    self.assertIn(f"{python} -m unittest discover -s scripts -p 'test_*_v84_*.py' -v", source)
 
     def test_release_workflow_change_starts_all_acceptance_lanes(self):
         lanes = (
@@ -163,6 +215,14 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 with self.subTest(event=event, item=item):
                     self.assertTrue(covered_by(paths, item),
                                     f"Folia admission {event} does not cover {item}")
+
+    def test_each_folia_admission_trigger_starts_its_matching_bundle(self):
+        for event in ("pull_request", "push"):
+            bundle_paths = event_paths(BUNDLE.read_text(encoding="utf-8"), event)
+            for item in event_paths(FOLIA_ADMISSION.read_text(encoding="utf-8"), event):
+                with self.subTest(event=event, item=item):
+                    self.assertTrue(covered_by(bundle_paths, item),
+                                    f"Folia admission would wait for a missing {event} bundle for {item}")
 
     def test_api_source_build_and_baseline_changes_run_on_final_master(self):
         paths = event_paths(API.read_text(encoding="utf-8"), "push")
@@ -257,6 +317,42 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertEqual(expected, result.stdout)
                 self.assertEqual("", result.stderr)
         self.assertIn('--notes-file "$NOTES_FILE" --title "$TITLE"', source)
+
+    def test_advisory_2612_uses_bounded_dependency_retry_without_changing_api_or_failure_gate(self):
+        source = (ROOT / ".github/workflows/compatibility-ci.yml").read_text()
+        section = source.split("  paper-26-1-2-api:" + chr(10), 1)[1]
+        section = section.split(chr(10) + "  paper-candidate-api:", 1)[0]
+        self.assertEqual(1, section.count("python3 -B scripts/run_gradle_with_repository_retry.py"))
+        self.assertEqual(1, section.count("--log ci-logs/paper-26.1.2/compile.log --"))
+        self.assertEqual(1, section.count("./gradlew clean compileJava -PpaperApiVersion=26.1.2.build.74-stable"))
+        self.assertEqual(1, section.count("--no-daemon --no-configuration-cache"))
+        self.assertNotIn("2>&1 | tee", section)
+        self.assertIn("continue-on-error: true", section)
+        self.assertIn("if: always()", section)
+        self.assertIn("ci-logs/paper-26.1.2/compile.log", section)
+
+    def test_bundle_and_native_builds_use_the_bounded_repository_retry(self):
+        energy = ROOT / ".github/workflows/native-energy-location-capacity.yml"
+        wrapper = "scripts/run_gradle_with_repository_retry.py"
+        pin = " -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}'"
+        for workflow, label, api in ((NATIVE, "retirement", ""), (energy, "energy", ""), (BUNDLE, "bundle", pin)):
+            with self.subTest(workflow=workflow.name):
+                source = workflow.read_text()
+                for trigger in ("pull_request", "push"):
+                    paths = event_paths(source, trigger)
+                    for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+                        self.assertTrue(covered_by(paths, path), (trigger, path))
+                # -B avoids writing Python bytecode in the pristine energy checkout.
+                command = (f'python3 -B {wrapper} --log "$RUNNER_TEMP/{label}-core-retry.log" -- '
+                           f'./gradlew clean shadowJar{api} --no-daemon --no-build-cache --no-configuration-cache')
+                self.assertEqual(1, source.count(command))
+                self.assertLess(source.index("SOURCE_COMMIT="), source.index(command))
+                self.assertLess(source.index(command), source.index("python3 scripts/verify_release_artifact.py"))
+                if workflow == energy:
+                    clean = 'test -z "$(git status --porcelain --untracked-files=all)"'
+                    self.assertIn(clean, source[:source.index(command)])
+                    self.assertIn(clean, source[source.index(command):])
+                    self.assertIn('tee "$ENERGY_BUILD_ROOT/artifact/logs/core-build.log"', source)
 
 
 if __name__ == "__main__":

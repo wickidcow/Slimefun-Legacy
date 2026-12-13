@@ -17,6 +17,9 @@ on:
         default: ''
   pull_request:
     paths:
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/test_beacon_preflight_retry.py'
       - 'src/**'
       - 'gradle/**'
       - 'build.gradle.kts'
@@ -203,7 +206,7 @@ jobs:
           chmod +x gradlew 2>/dev/null || true
           echo "Paper 26.3 API candidate: $PAPER_API_VERSION"
           if [[ '${{ github.repository }}' == 'wickidcow/Slimefun-Legacy' ]]; then
-            ./gradlew clean compileJava -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon
+            python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/preflight-compile.log" -- ./gradlew clean compileJava -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon
           else
             bash -lc "$ADDON_COMPILE_COMMAND"
           fi
@@ -221,6 +224,9 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
+
+      - name: Check native Gradle retry boundaries
+        run: python3 -B -m unittest scripts.test_beacon_preflight_retry
 
       - name: Verify guide/search invariants
         run: python3 scripts/verify_guide_runtime_correctness.py .
@@ -244,7 +250,7 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           echo "Paper 26.3 API candidate: $PAPER_API_VERSION"
-          ./gradlew test -PpaperApiVersion="$PAPER_API_VERSION" \
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/preflight-gameplay.log" -- ./gradlew test -PpaperApiVersion="$PAPER_API_VERSION" \
             --tests io.github.thebusybiscuit.slimefun4.utils.TestMinecraftVersion \
             --tests io.github.thebusybiscuit.slimefun4.implementation.guide.TestGuideSearchIndex \
             --tests io.github.thebusybiscuit.slimefun4.implementation.tasks.TestTickerTaskSnapshotCache \
@@ -383,8 +389,8 @@ jobs:
           PAPER_API_VERSION: ${{ needs.detect-paper-26-3.outputs.api_version }}
         run: |
           chmod +x gradlew scripts/paper_26_3_runtime_smoke.sh
-          ./gradlew spotlessApply --no-daemon
-          ./gradlew clean shadowJar -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/preflight-format.log" -- ./gradlew spotlessApply --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/preflight-build.log" -- ./gradlew clean shadowJar -PpaperApiVersion="$PAPER_API_VERSION" --no-daemon
 
       - name: Locate candidate JAR
         id: candidate

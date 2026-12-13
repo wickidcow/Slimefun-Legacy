@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "release": "4.1.84",
+  "status": "STAGING",
+  "assets": {
+    "java": {
+      "name": "SlimefunLegacyRPv2.zip",
+      "size": 10199671,
+      "sha256": "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21"
+    },
+    "models": {
+      "name": "SlimefunRP-item-models-yml.zip",
+      "size": 21385,
+      "sha256": "fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4"
+    },
+    "geyser": {
+      "name": "SlimefunLegacyRP_Geyser.zip",
+      "size": 1238138,
+      "sha256": "0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9"
+    }
+  },
+  "model_map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
+  "mapping_count": 2596,
+  "geyser_mapping_count": 2607,
+  "slimefun_mcpack": {
+    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.10.mcpack",
+    "sha256": "8ba8ab1025f2257dd238115e7136e6adba8364bce6a9c54ee5f4b60fa65d86cb"
+  },
+  "official_source": null,
+  "review_evidence": {},
+  "geyser_member_review": null,
+  "notes": "STAGING ONLY: Gold Sword references synchronized across YAML header/Java/Bedrock provenance, canonical item IDs unchanged; official source rights and native/client evidence still missing."
+}

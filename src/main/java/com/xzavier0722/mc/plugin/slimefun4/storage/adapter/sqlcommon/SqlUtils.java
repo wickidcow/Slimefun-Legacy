@@ -39,6 +39,8 @@ import io.github.bakedlibs.dough.collections.Pair;
 import java.nio.charset.StandardCharsets;
 import java.sql.Blob;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -196,36 +198,55 @@ public class SqlUtils {
     public static List<RecordSet> execQuery(Connection conn, String sql) throws SQLException {
         try (var stmt = conn.createStatement()) {
             try (var result = stmt.executeQuery(sql)) {
-                List<RecordSet> re = null;
-                ResultSetMetaData metaData = null;
-                int columnCount = 0;
-                while (result.next()) {
-                    if (re == null) {
-                        re = new ArrayList<>();
-                        metaData = result.getMetaData();
-                        columnCount = metaData.getColumnCount();
-                    }
-                    var row = new RecordSet();
-                    for (var i = 1; i <= columnCount; i++) {
-                        var field = SqlUtils.mapField(metaData.getColumnLabel(i));
-                        if (field == FieldKey.INVENTORY_ITEM) {
-                            var value = result.getObject(i);
-                            if (value instanceof byte[] bytes) {
-                                row.put(field, bytes);
-                            } else if (value instanceof Blob blob) {
-                                row.put(field, blob.getBytes(1, Math.toIntExact(blob.length())));
-                            } else if (value != null) {
-                                row.put(field, String.valueOf(value).getBytes(StandardCharsets.US_ASCII));
-                            }
-                        } else {
-                            row.put(field, result.getString(i));
-                        }
-                    }
-                    row.readonly();
-                    re.add(row);
-                }
-                return re == null ? Collections.emptyList() : Collections.unmodifiableList(re);
+                return readRecords(result);
             }
+        }
+    }
+
+    public static List<RecordSet> execQuery(Connection conn, String sql, List<String> parameters) throws SQLException {
+        try (var stmt = conn.prepareStatement(sql)) {
+            bindParameters(stmt, parameters);
+            try (var result = stmt.executeQuery()) {
+                return readRecords(result);
+            }
+        }
+    }
+
+    private static List<RecordSet> readRecords(ResultSet result) throws SQLException {
+        List<RecordSet> re = null;
+        ResultSetMetaData metaData = null;
+        int columnCount = 0;
+        while (result.next()) {
+            if (re == null) {
+                re = new ArrayList<>();
+                metaData = result.getMetaData();
+                columnCount = metaData.getColumnCount();
+            }
+            var row = new RecordSet();
+            for (var i = 1; i <= columnCount; i++) {
+                var field = SqlUtils.mapField(metaData.getColumnLabel(i));
+                if (field == FieldKey.INVENTORY_ITEM) {
+                    var value = result.getObject(i);
+                    if (value instanceof byte[] bytes) {
+                        row.put(field, bytes);
+                    } else if (value instanceof Blob blob) {
+                        row.put(field, blob.getBytes(1, Math.toIntExact(blob.length())));
+                    } else if (value != null) {
+                        row.put(field, String.valueOf(value).getBytes(StandardCharsets.US_ASCII));
+                    }
+                } else {
+                    row.put(field, result.getString(i));
+                }
+            }
+            row.readonly();
+            re.add(row);
+        }
+        return re == null ? Collections.emptyList() : Collections.unmodifiableList(re);
+    }
+
+    private static void bindParameters(PreparedStatement statement, List<String> parameters) throws SQLException {
+        for (int i = 0; i < parameters.size(); i++) {
+            statement.setString(i + 1, parameters.get(i));
         }
     }
 
@@ -235,9 +256,23 @@ public class SqlUtils {
         }
     }
 
+    public static void execSql(Connection conn, String sql, List<String> parameters) throws SQLException {
+        try (var stmt = conn.prepareStatement(sql)) {
+            bindParameters(stmt, parameters);
+            stmt.execute();
+        }
+    }
+
     public static int execUpdate(Connection conn, String sql) throws SQLException {
         try (var stmt = conn.createStatement()) {
             return stmt.executeUpdate(sql);
+        }
+    }
+
+    public static int execUpdate(Connection conn, String sql, List<String> parameters) throws SQLException {
+        try (var stmt = conn.prepareStatement(sql)) {
+            bindParameters(stmt, parameters);
+            return stmt.executeUpdate();
         }
     }
 

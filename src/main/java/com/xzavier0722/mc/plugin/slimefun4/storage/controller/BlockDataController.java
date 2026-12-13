@@ -37,6 +37,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -50,6 +52,7 @@ import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
+import org.jetbrains.annotations.ApiStatus;
 
 /**
  * 方块数据控制器
@@ -87,6 +90,8 @@ public class BlockDataController extends ADataController {
     private final Set<String> uncertainInventoryBaselines;
     /** Retained until a complete retry succeeds; never cleared by an attempted save. */
     private final Set<String> incompleteInventoryLoads = ConcurrentHashMap.newKeySet();
+    /** Exact ordinary load attempts; an obsolete reader must not release a successor's recovery hold. */
+    private final Map<String, Object> incompleteBlockInventoryLoads = new ConcurrentHashMap<>();
     /** Maps known universal positions while their UUID's inventory is incomplete; never loads chunks. */
     private final InventoryRecoveryLocations inventoryRecoveryLocations = new InventoryRecoveryLocations();
     /** Retains a destination UUID when commit acknowledgement or activation needs a retry. */
@@ -189,12 +194,12 @@ public class BlockDataController extends ADataController {
         var chunkKeys = new HashSet<String>();
         var key = new RecordKey(DataScope.CHUNK_DATA);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, world.getName() + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, world.getName() + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         chunkKeys.forEach(cKey -> scheduleExistingLoadedChunk(world, cKey));
@@ -249,7 +254,9 @@ public class BlockDataController extends ADataController {
      */
     public InventoryRecoverySnapshot getInventoryRecoverySnapshot() {
         var snapshot = new InventoryRecoverySnapshot.Collector();
-        incompleteInventoryLoads.forEach(owner -> snapshot.add(
+        Set<String> incompleteOwners = new HashSet<>(incompleteInventoryLoads);
+        incompleteOwners.addAll(incompleteBlockInventoryLoads.keySet());
+        incompleteOwners.forEach(owner -> snapshot.add(
                 owner.indexOf(';') >= 0
                         ? InventoryRecoverySnapshot.Kind.BLOCK_LOAD
                         : InventoryRecoverySnapshot.Kind.UNIVERSAL_LOAD,
@@ -459,9 +466,6 @@ public class BlockDataController extends ADataController {
 
             return;
         }
-        // fix issue # 992 # 1099
-        invSnapshots.remove(removed.getKey());
-
         if (!removed.isDataLoaded()) {
             return;
         }
@@ -593,14 +597,42 @@ public class BlockDataController extends ADataController {
 
     SlimefunBlockData removeChunkBlockData(SlimefunChunkData chunk, Location location) {
         checkDestroy();
+        requireCurrentChunkOwner(chunk);
         requireMutableBlockLocation(location);
         return removeChunkBlockDataAfterPreflight(chunk, location);
+    }
+
+    // Entry admission for retained public chunk handles, not a reservation against
+    // removal beginning after this check. Keep callbacks outside the owner lock.
+    void requireCurrentChunkOwner(SlimefunChunkData chunk) {
+        checkDestroy();
+        if (chunk.isPersistenceRetired() || loadedChunk.get(chunk.getKey()) != chunk) {
+            throw new IllegalStateException("Cannot mutate stale Slimefun chunk data: " + chunk.getKey());
+        }
+    }
+
+    // Admission for an exact ordinary generation, not a reservation against concurrent detachment.
+    // In particular, this must remain lock-free when called by delayed writes under their own locks.
+    boolean isCurrentBlockData(SlimefunBlockData blockData) {
+        if (isShuttingDown() || isDestroyed() || blockData.isInventoryPersistenceRetired()) {
+            return false;
+        }
+        var chunk = loadedChunk.get(LocationUtils.getChunkKey(blockData.getLocation()));
+        return chunk != null
+                && !chunk.isPersistenceRetired()
+                && chunk.getBlockCacheInternal(blockData.getKey()) == blockData;
     }
 
     private SlimefunBlockData removeChunkBlockDataAfterPreflight(SlimefunChunkData chunk, Location location) {
         var removed = chunk.removeBlockDataCacheInternal(LocationUtils.getLocKey(location));
         if (removed == null && chunk.isDataLoaded()) {
             return null;
+        }
+        // Retire this exact inventory generation before the parent delete is queued.
+        // Any already submitted writes precede deletion; a chained save that has
+        // not submitted yet must never write into the replacement generation.
+        if (removed != null) {
+            retireBlockInventoryPersistence(removed);
         }
         // Preserve the existing cache tombstone and record-cascade behavior. Only a
         // private, fully preflighted migration may reach this with its source guard set.
@@ -851,80 +883,156 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private void move(SlimefunBlockData blockData, Location target) {
+    private void move(SlimefunBlockData blockData, Location requestedTarget) {
         checkDestroy();
-        requireMutableBlockLocation(blockData.getLocation());
+        // Callers can retain and mutate either Location, including during menu-close callbacks.
+        var target = requestedTarget.clone();
+        var source = blockData.getLocation().clone();
+        var targetKey = LocationUtils.getLocKey(target);
+        requireMutableBlockLocation(source);
         requireMutableBlockLocation(target);
-        if (LocationUtils.isSameLoc(blockData.getLocation(), target)) {
+        if (LocationUtils.isSameLoc(source, target)) {
             return;
         }
-
-        var hasTicker = false;
-
-        if (blockData.isDataLoaded() && Slimefun.getRegistry().getTickerBlocks().contains(blockData.getSfId())) {
-            Slimefun.getTickerTask().disableTicker(blockData.getLocation());
-            hasTicker = true;
+        if (!blockData.getKey().equals(LocationUtils.getLocKey(source)) || !isCurrentBlockData(blockData)) {
+            throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
+        }
+        // A parent primary-key update cannot replace an existing machine record.
+        // Refuse a known occupied destination before removing either cached owner.
+        if (getBlockDataFromCache(target) != null) {
+            throw new IllegalStateException(
+                    "Cannot move Slimefun block data onto an occupied location: " + LocationUtils.getLocKey(target));
         }
 
-        BlockMenu menu = null;
+        // An inventory stage can still submit writes to its original location after a move.
+        // Refuse known unsettled endpoints before changing tickers, menus or cache ownership.
+        // This admission check is not a cross-owner write barrier.
+        requireSettledMoveInventory(blockData.getKey());
+        requireSettledMoveInventory(targetKey);
+        var scopeKey = new LocationKey(DataScope.NONE, blockData.getKey());
+        // A failed delayed submission must remain retryable at the original
+        // owner. Do not detach the source cache before this preflight.
+        flushMoveSourceDelayedData(scopeKey);
 
-        if (blockData.isDataLoaded() && blockData.getBlockMenu() != null) {
-            menu = blockData.getBlockMenu();
-            menu.lock();
+        boolean loaded = blockData.isDataLoaded();
+        var menu = blockData.getBlockMenu();
+        if (menu != null && (!loaded || menu.locked())) {
+            throw new IllegalStateException("Cannot move a busy Slimefun block menu: " + blockData.getKey());
         }
 
         try {
-            var chunk = blockData.getLocation().getChunk();
-            var chunkData = getChunkDataCache(chunk, false);
-            if (chunkData != null) {
-                chunkData.removeBlockDataCacheInternal(blockData.getKey());
-            }
-
-            var newBlockData = new SlimefunBlockData(target, blockData);
-            var key = new RecordKey(DataScope.BLOCK_RECORD);
-            if (LocationUtils.isSameChunk(blockData.getLocation().getChunk(), target.getChunk())) {
-                if (chunkData == null) {
-                    chunkData = getChunkDataCache(chunk, true);
-                }
-                key.addField(FieldKey.CHUNK);
-            } else {
-                chunkData = getChunkDataCache(target.getChunk(), true);
-            }
-
-            chunkData.addBlockCacheInternal(newBlockData, true);
-
             if (menu != null) {
-                newBlockData.setBlockMenu(new BlockMenu(menu.getPreset(), target, menu.getInventory()));
+                menu.lock();
             }
-
-            key.addField(FieldKey.LOCATION);
-            key.addCondition(FieldKey.LOCATION, blockData.getKey());
-
-            var data = new RecordSet();
-            data.put(FieldKey.LOCATION, newBlockData.getKey());
-            data.put(FieldKey.CHUNK, chunkData.getKey());
-            data.put(FieldKey.SLIMEFUN_ID, blockData.getSfId());
-            var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
-            synchronized (delayedWriteTasks) {
-                var it = delayedWriteTasks.entrySet().iterator();
-                while (it.hasNext()) {
-                    var next = it.next();
-                    if (scopeKey.equals(next.getKey().getParent())) {
-                        next.getValue().runUnsafely();
-                        it.remove();
+            var chunkData = getChunkDataCache(source.getChunk(), false);
+            var targetChunkData = getChunkDataCache(target.getChunk(), true);
+            boolean hasTicker =
+                    loaded && Slimefun.getRegistry().getTickerBlocks().contains(blockData.getSfId());
+            SlimefunBlockData newBlockData;
+            synchronized (blockData) {
+                if (!isCurrentBlockData(blockData)) {
+                    throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
+                }
+                requireMutableBlockLocation(source);
+                requireMutableBlockLocation(target);
+                if (getBlockDataFromCache(target) != null) {
+                    throw new IllegalStateException("Cannot move Slimefun block data onto an occupied location: "
+                            + LocationUtils.getLocKey(target));
+                }
+                // Menu-close callbacks and already admitted setters may have added metadata after preflight.
+                // Drain it before the detached copy and cache transfer, under the setter's existing monitor.
+                // This does not make the asynchronous parent relocation a committed transaction.
+                flushMoveSourceDelayedData(scopeKey);
+                synchronized (blockData.inventoryPersistenceLock()) {
+                    // A loader publishes metadata under this lock. Recheck its hold before taking
+                    // the detached copy, so a cold move cannot copy a partial map with a loaded flag.
+                    requireMutableBlockLocation(source);
+                    requireMutableBlockLocation(target);
+                    if (chunkData == null
+                            || !isCurrentBlockData(blockData)
+                            || !blockData.getKey().equals(LocationUtils.getLocKey(blockData.getLocation()))) {
+                        throw new IllegalStateException("Cannot move stale Slimefun block data: " + blockData.getKey());
+                    }
+                    requireCurrentChunkOwner(chunkData);
+                    if (loaded != blockData.isDataLoaded() || menu != blockData.getBlockMenu()) {
+                        throw new IllegalStateException(
+                                "Source changed while preparing Slimefun block move: " + blockData.getKey());
+                    }
+                    // Closing a menu can stage inventory writes after the initial preflight.
+                    requireSettledMoveInventory(blockData.getKey());
+                    requireSettledMoveInventory(targetKey);
+                    newBlockData = new SlimefunBlockData(target, blockData);
+                    // A fast writer may commit before submit returns. A loader that sees that row
+                    // must not install a second, cold owner between submission and publication.
+                    synchronized (targetChunkData.blockPublicationLock()) {
+                        requireCurrentChunkOwner(targetChunkData);
+                        if (targetChunkData.getBlockCacheInternal(targetKey) != null) {
+                            throw new IllegalStateException(
+                                    "Cannot move Slimefun block data onto an occupied location: " + targetKey);
+                        }
+                        // Submit before detaching the original owner. A synchronous refusal must
+                        // leave its inventory, snapshot and ticker available for retry.
+                        submitOrdinaryMove(scopeKey, blockData, targetKey, targetChunkData.getKey());
+                        retireBlockInventoryPersistence(blockData);
+                        chunkData.removeBlockDataCacheInternal(blockData.getKey());
+                        targetChunkData.addBlockCacheInternal(newBlockData, true);
                     }
                 }
             }
 
-            scheduleWriteTask(scopeKey, key, data, true);
+            // Disabling clears pause and circuit state. Do it only after acceptance, before any
+            // destination preset runs, and keep ticker/menu work outside the storage monitors.
+            if (hasTicker
+                    && loadedChunk.get(chunkData.getKey()) == chunkData
+                    && chunkData.getBlockCacheInternal(blockData.getKey()) == null) {
+                Slimefun.getTickerTask().disableTicker(source);
+            }
+            if (menu != null) {
+                newBlockData.setBlockMenu(new BlockMenu(menu.getPreset(), target.clone(), menu.getInventory()));
+            }
 
-            if (hasTicker) {
+            if (hasTicker && isCurrentBlockData(newBlockData)) {
                 Slimefun.getTickerTask().enableTicker(target);
             }
         } finally {
             if (menu != null) {
                 menu.unlock();
             }
+        }
+    }
+
+    private void submitOrdinaryMove(ScopeKey scopeKey, SlimefunBlockData source, String targetKey, String targetChunk) {
+        var key = new RecordKey(DataScope.BLOCK_RECORD);
+        // A cross-chunk primary-key update must also change the persisted chunk index.
+        key.addField(FieldKey.CHUNK);
+        key.addField(FieldKey.LOCATION);
+        key.addCondition(FieldKey.LOCATION, source.getKey());
+        var data = new RecordSet();
+        data.put(FieldKey.LOCATION, targetKey);
+        data.put(FieldKey.CHUNK, targetChunk);
+        data.put(FieldKey.SLIMEFUN_ID, source.getSfId());
+        scheduleWriteTask(scopeKey, key, data, true);
+    }
+
+    private void flushMoveSourceDelayedData(ScopeKey scopeKey) {
+        synchronized (delayedWriteTasks) {
+            var iterator = delayedWriteTasks.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                if (scopeKey.equals(entry.getKey().getParent())) {
+                    if (!entry.getValue().runNow()) {
+                        throw new IllegalStateException("Cannot move Slimefun block data with failed delayed writes");
+                    }
+                    iterator.remove();
+                }
+            }
+        }
+    }
+
+    private void requireSettledMoveInventory(String location) {
+        var pending = inventorySaveChains.get("block:" + location);
+        if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {
+            throw new IllegalStateException("Cannot move Slimefun block data with unsettled inventory: " + location);
         }
     }
 
@@ -1024,7 +1132,7 @@ public class BlockDataController extends ADataController {
         var key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.LOCATION);
         key.addField(FieldKey.SLIMEFUN_ID);
-        key.addCondition(FieldKey.CHUNK, chunkData.getKey());
+        key.addExactCondition(FieldKey.CHUNK, chunkData.getKey());
 
         getData(key).forEach(block -> {
             var lKey = block.getString(FieldKey.LOCATION);
@@ -1053,12 +1161,12 @@ public class BlockDataController extends ADataController {
         var chunkKeys = new HashSet<String>();
         var key = new RecordKey(DataScope.CHUNK_DATA);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, worldName + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, worldName + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.CHUNK);
-        key.addCondition(FieldKey.CHUNK, world.getName() + ";%");
+        key.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
         getData(key, true).forEach(data -> chunkKeys.add(data.getString(FieldKey.CHUNK)));
 
         if (Slimefun.getSchedulerService().isFolia()) {
@@ -1156,7 +1264,7 @@ public class BlockDataController extends ADataController {
         var key = new RecordKey(DataScope.CHUNK_DATA);
         key.addField(FieldKey.DATA_KEY);
         key.addField(FieldKey.DATA_VALUE);
-        key.addCondition(FieldKey.CHUNK, chunkData.getKey());
+        key.addExactCondition(FieldKey.CHUNK, chunkData.getKey());
 
         lock.lock(key);
         try {
@@ -1175,20 +1283,33 @@ public class BlockDataController extends ADataController {
     }
 
     public void loadBlockData(SlimefunBlockData blockData) {
+        loadCurrentBlockData(blockData);
+    }
+
+    @Nullable private ASlimefunDataContainer loadCurrentBlockData(SlimefunBlockData blockData) {
+        if (!isCurrentBlockData(blockData)) {
+            return null;
+        }
         if (blockData.isDataLoaded()) {
-            return;
+            return blockData;
         }
         var key = new RecordKey(DataScope.BLOCK_DATA);
         key.addCondition(FieldKey.LOCATION, blockData.getKey());
         key.addField(FieldKey.DATA_KEY);
         key.addField(FieldKey.DATA_VALUE);
 
+        Object attempt = new Object();
         lock.lock(key);
         try {
-            if (blockData.isDataLoaded()) {
-                return;
+            synchronized (blockData.inventoryPersistenceLock()) {
+                if (!isCurrentBlockData(blockData)) {
+                    return null;
+                }
+                if (blockData.isDataLoaded()) {
+                    return blockData;
+                }
+                incompleteBlockInventoryLoads.put(blockData.getKey(), attempt);
             }
-            incompleteInventoryLoads.add(blockData.getKey());
             var kvData = getData(key);
             var menuKey = new RecordKey(DataScope.BLOCK_INVENTORY);
             menuKey.addCondition(FieldKey.LOCATION, blockData.getKey());
@@ -1197,75 +1318,183 @@ public class BlockDataController extends ADataController {
             var invData = getData(menuKey);
             // Decode before changing cached values, loaded flags, menus or ticker registration.
             var inv = StoredInventoryReader.read(invData, 54, "block " + blockData.getKey());
+            if (!ownsBlockLoadAttempt(blockData, attempt)) {
+                incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
+                return null;
+            }
             var sfItem = SlimefunItem.getById(blockData.getSfId());
             if (sfItem instanceof UniversalBlock) {
-                migrateUniversalData(blockData.getLocation(), blockData.getSfId(), kvData, invData);
+                var converted = migrateUniversalData(blockData.getLocation(), blockData.getSfId(), kvData, invData);
                 incompleteInventoryLoads.remove(blockData.getKey());
-                return;
+                incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
+                return converted;
             }
 
             var menuPreset = BlockMenuPreset.getPreset(blockData.getSfId());
             if (menuPreset == null && StoredInventoryReader.hasItems(inv)) {
                 throw StoredInventoryReader.refused(blockData.getKey(), "inventory preset is unavailable", null);
             }
-            kvData.forEach(recordSet -> blockData.setCacheInternal(
-                    recordSet.getString(FieldKey.DATA_KEY),
-                    DataUtils.blockDataDebase64(recordSet.getString(FieldKey.DATA_VALUE)),
-                    false));
-            // Historical presets may read their KV state while constructing the menu.
-            // Inventory saves remain blocked until construction and snapshotting complete.
-            blockData.setIsDataLoaded(true);
+            Map<String, String> decodedData = new HashMap<>();
+            kvData.forEach(recordSet -> decodedData.putIfAbsent(
+                    java.util.Objects.requireNonNull(recordSet.getString(FieldKey.DATA_KEY)),
+                    java.util.Objects.requireNonNull(
+                            DataUtils.blockDataDebase64(recordSet.getString(FieldKey.DATA_VALUE)))));
+            synchronized (blockData.inventoryPersistenceLock()) {
+                if (!ownsBlockLoadAttempt(blockData, attempt)) {
+                    incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
+                    return null;
+                }
+                decodedData.forEach((dataKey, value) -> blockData.setCacheInternal(dataKey, value, false));
+                // Historical presets may read their KV state while constructing the menu.
+                // This flag is not proof that deferred preset initialization has completed.
+                blockData.setIsDataLoaded(true);
+            }
             if (menuPreset != null) {
-                blockData.setBlockMenu(new BlockMenu(menuPreset, blockData.getLocation(), inv));
-                var content = blockData.getMenuContents();
-                if (content != null) {
-                    invSnapshots.put(blockData.getKey(), new InvSnapshot(content));
+                // Presets execute addon code, sometimes through a later owner callback. Do not hold
+                // the container monitor across them or claim constructor return as activation readiness.
+                var menu = new BlockMenu(menuPreset, blockData.getLocation(), inv);
+                synchronized (blockData.inventoryPersistenceLock()) {
+                    if (!ownsBlockLoadAttempt(blockData, attempt)) {
+                        incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
+                        return null;
+                    }
+                    blockData.setBlockMenu(menu);
                 }
             }
-            incompleteInventoryLoads.remove(blockData.getKey());
-            if (sfItem != null && sfItem.isTicking()) {
+            var content = blockData.getMenuContents();
+            var snapshot = content == null ? null : new InvSnapshot(content);
+            synchronized (blockData.inventoryPersistenceLock()) {
+                if (!ownsBlockLoadAttempt(blockData, attempt)) {
+                    incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
+                    return null;
+                }
+                if (snapshot != null) {
+                    invSnapshots.put(blockData.getKey(), snapshot);
+                }
+            }
+            if (isCurrentBlockData(blockData) && sfItem != null && sfItem.isTicking()) {
                 Slimefun.getTickerTask().enableTicker(blockData.getLocation());
             }
+            incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
         } catch (Exception | LinkageError failure) {
-            incompleteInventoryLoads.add(blockData.getKey());
-            blockData.setIsDataLoaded(false);
-            var menu = blockData.getBlockMenu();
+            BlockMenu menu;
+            synchronized (blockData.inventoryPersistenceLock()) {
+                if (!ownsBlockLoadAttempt(blockData, attempt)) {
+                    incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
+                    return null;
+                }
+                // Keep this attempt's recovery hold; an obsolete failure must never install a new
+                // location-only hold, remove a successor's snapshot, or lock its live menu.
+                blockData.setIsDataLoaded(false);
+                menu = blockData.getBlockMenu();
+                blockData.setBlockMenu(null);
+                invSnapshots.remove(blockData.getKey());
+            }
             if (menu != null) {
                 menu.lock();
             }
-            blockData.setBlockMenu(null);
-            invSnapshots.remove(blockData.getKey());
             throw StoredInventoryReader.refused("block " + blockData.getKey(), "load did not complete", failure);
         } finally {
             lock.unlock(key);
         }
+
+        // Notify only after the normal successful inventory hydration and after
+        // releasing the loader lock. Doctor may schedule owner-thread work, but
+        // must never change the result of a normal database load.
+        if (isCurrentBlockData(blockData) && blockData.getBlockMenu() != null) {
+            try {
+                Slimefun.getItemDoctorService().getResourcePackDoctor().onBlockInventoryLoaded(blockData);
+            } catch (RuntimeException | LinkageError failure) {
+                logger.log(
+                        Level.WARNING,
+                        "Could not schedule deferred numeric item refresh; inventory load succeeded.",
+                        failure);
+            }
+        }
+        return isCurrentBlockData(blockData) ? blockData : null;
+    }
+
+    private boolean ownsBlockLoadAttempt(SlimefunBlockData blockData, Object attempt) {
+        return isCurrentBlockData(blockData) && incompleteBlockInventoryLoads.get(blockData.getKey()) == attempt;
     }
 
     public void loadDataAsync(ASlimefunDataContainer container, IAsyncReadCallback<ASlimefunDataContainer> callback) {
         scheduleReadTask(() -> {
             if (container instanceof SlimefunBlockData blockData) {
-                loadBlockData(blockData);
+                var loaded = loadCurrentBlockData(blockData);
+                if (loaded instanceof SlimefunUniversalBlockData converted) {
+                    // Successful conversion intentionally retires the ordinary source. Generic callers
+                    // still receive the exact converted owner; never resolve an obsolete request by location.
+                    invokeCurrentBlockCallback(
+                            callback, loaded, () -> isCurrentConversion(converted, blockData.getKey()));
+                } else {
+                    invokeCurrentBlockCallback(callback, loaded, () -> isCurrentBlockData(blockData));
+                }
             } else if (container instanceof SlimefunUniversalData uniData) {
                 loadUniversalData(uniData);
+                invokeCallback(callback, container);
+            } else {
+                invokeCallback(callback, container);
             }
-
-            invokeCallback(callback, container);
         });
     }
 
     public void loadBlockDataAsync(SlimefunBlockData blockData, IAsyncReadCallback<SlimefunBlockData> callback) {
         scheduleReadTask(() -> {
             loadBlockData(blockData);
-            invokeCallback(callback, blockData);
+            invokeCurrentBlockCallback(callback, blockData, () -> isCurrentBlockData(blockData));
         });
     }
 
     public void loadBlockDataAsync(
             List<SlimefunBlockData> blockDataList, IAsyncReadCallback<List<SlimefunBlockData>> callback) {
+        // A caller editing its original list after submission cannot change which owners this
+        // request loads or bypass the generation checks before its result is delivered.
+        var requestedOwners = List.copyOf(blockDataList);
         scheduleReadTask(() -> {
-            blockDataList.forEach(this::loadBlockData);
-            invokeCallback(callback, blockDataList);
+            requestedOwners.forEach(this::loadBlockData);
+            invokeCurrentBlockCallback(
+                    callback,
+                    new ArrayList<>(requestedOwners),
+                    () -> requestedOwners.stream().allMatch(this::isCurrentBlockData));
         });
+    }
+
+    private <T> void invokeCurrentBlockCallback(IAsyncReadCallback<T> callback, T result, BooleanSupplier isCurrent) {
+        // Recheck inside the actual delivery task: callback dispatch itself can be delayed until
+        // after replacement. Preserve the caller's executor choice and its not-found cleanup path.
+        IAsyncReadCallback<T> guarded = callback == null
+                ? null
+                : new IAsyncReadCallback<>() {
+                    @Override
+                    public boolean runOnMainThread() {
+                        return callback.runOnMainThread();
+                    }
+
+                    @Override
+                    public void onResult(T value) {
+                        if (isCurrent.getAsBoolean()) {
+                            callback.onResult(value);
+                        } else {
+                            callback.onResultNotFound();
+                        }
+                    }
+
+                    @Override
+                    public void onResultNotFound() {
+                        callback.onResultNotFound();
+                    }
+                };
+        invokeCallback(guarded, result);
+    }
+
+    private boolean isCurrentConversion(SlimefunUniversalBlockData converted, String sourceLocation) {
+        return !isShuttingDown()
+                && !isDestroyed()
+                && converted.isDataLoaded()
+                && !converted.isPendingRemove()
+                && loadedUniversalData.get(converted.getUUID()) == converted
+                && sourceLocation.equals(converted.getKnownLocationKey());
     }
 
     @ParametersAreNonnullByDefault
@@ -1338,8 +1567,7 @@ public class BlockDataController extends ADataController {
             inventoryRecoveryLocations.clear(uniData.getKey());
             // Publish a fast hint only after all persisted inventory records
             // decode and menus/tickers are fully installed without errors.
-            if (uniData instanceof SlimefunUniversalBlockData block
-                    && block.getLastPresent() != null) {
+            if (uniData instanceof SlimefunUniversalBlockData block && block.getLastPresent() != null) {
                 universalBlockLocationHints.remember(block.getKnownLocationKey(), block.getUUID());
             }
         } catch (Exception | LinkageError failure) {
@@ -1448,7 +1676,7 @@ public class BlockDataController extends ADataController {
     }
 
     private void requireCompleteInventoryLoad(String owner) {
-        if (incompleteInventoryLoads.contains(owner)) {
+        if (incompleteInventoryLoads.contains(owner) || incompleteBlockInventoryLoads.containsKey(owner)) {
             throw StoredInventoryReader.refused(owner, "read not completed", null);
         }
     }
@@ -1459,11 +1687,15 @@ public class BlockDataController extends ADataController {
      * Callers handling player events should cancel before producing drops or changing blocks.
      */
     public boolean isInventoryMutationBlocked(@Nonnull Location location) {
-        if (incompleteInventoryLoads.isEmpty() && inventoryRecoveryLocations.isEmpty()) {
+        if (incompleteInventoryLoads.isEmpty()
+                && incompleteBlockInventoryLoads.isEmpty()
+                && inventoryRecoveryLocations.isEmpty()) {
             return false;
         }
         String key = LocationUtils.getLocKey(location);
-        return incompleteInventoryLoads.contains(key) || inventoryRecoveryLocations.containsLocation(key);
+        return incompleteInventoryLoads.contains(key)
+                || incompleteBlockInventoryLoads.containsKey(key)
+                || inventoryRecoveryLocations.containsLocation(key);
     }
 
     void requireMutableBlockLocation(Location location) {
@@ -1481,6 +1713,7 @@ public class BlockDataController extends ADataController {
     private void requireMutableScope(World world, @Nullable Chunk chunk) {
         String prefix = world.getName() + ";";
         Set<String> protectedLocations = new HashSet<>(incompleteInventoryLoads);
+        protectedLocations.addAll(incompleteBlockInventoryLoads.keySet());
         protectedLocations.addAll(inventoryRecoveryLocations.locationKeys());
         for (String key : protectedLocations) {
             if (key.startsWith(prefix)
@@ -1501,9 +1734,61 @@ public class BlockDataController extends ADataController {
 
     /**
      * Stages an immutable block-inventory state and completes only after its exact
-     * changed-slot write batch has reached the database queue completion boundary.
+     * changed-slot write batch has reached the database queue completion boundary,
+     * or the retired generation was skipped. This legacy Void receipt is not
+     * evidence of an exact persisted inventory.
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        return saveBlockInventoryAsync(blockData, null);
+    }
+
+    /**
+     * Queue a Doctor menu save only for the current block generation. Fail if the owner
+     * retires before the queue finishes, including when the writer skipped this save.
+     * A successful queue completion can include a no-op. It provides neither a fresh
+     * database readback nor an exclusive reservation for a subsequent transfer.
+     */
+    @ApiStatus.Internal
+    public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        return saveBlockInventoryQueueReceiptAsync(blockData).thenAccept(receipt -> {
+            if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
+                throw new IllegalStateException("Inventory owner changed during Doctor save: " + receipt);
+            }
+        });
+    }
+
+    enum BlockInventoryQueueReceipt {
+        SKIPPED_INACTIVE_OWNER,
+        OWNER_LOST_AT_QUEUE_COMPLETION,
+        QUEUE_COMPLETED
+    }
+
+    /**
+     * Internal receipt for an exact current ordinary owner. QUEUE_COMPLETED
+     * includes a no-op and only describes the queue completion boundary, not
+     * an independent database readback or an owner reservation. The owner can
+     * retire immediately afterward. Do not use this as a transfer commit.
+     */
+    CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
+            @Nonnull SlimefunBlockData blockData) {
+        var receipt = new AtomicReference<BlockInventoryQueueReceipt>();
+        return saveBlockInventoryAsync(blockData, receipt)
+                .thenApply(ignored -> java.util.Objects.requireNonNull(receipt.get()));
+    }
+
+    private boolean isInactiveInventoryOwner(SlimefunBlockData blockData, boolean requireCurrentOwner) {
+        return blockData.isInventoryPersistenceRetired() || (requireCurrentOwner && !isCurrentBlockData(blockData));
+    }
+
+    private CompletableFuture<Void> saveBlockInventoryAsync(
+            @Nonnull SlimefunBlockData blockData, @Nullable AtomicReference<BlockInventoryQueueReceipt> receipt) {
+        boolean requireCurrentOwner = receipt != null;
+        if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+            if (receipt != null) {
+                receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
+            }
+            return CompletableFuture.completedFuture(null);
+        }
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
@@ -1515,16 +1800,36 @@ public class BlockDataController extends ADataController {
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
-            return chainInventorySave(
-                    chainKey,
-                    () -> persistInventoryStage(
+            return chainInventorySave(chainKey, () -> {
+                synchronized (blockData.inventoryPersistenceLock()) {
+                    if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+                        if (receipt != null) {
+                            receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
+                        }
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    var persisted = persistInventoryStage(
                             snapshotKey,
                             new LocationKey(DataScope.NONE, blockData.getLocation()),
                             contents,
                             stagedSnapshot,
                             stagedWrites,
                             menu,
-                            changeSequence));
+                            changeSequence,
+                            blockData);
+                    if (receipt == null) {
+                        return persisted;
+                    }
+                    return persisted.thenRun(() -> {
+                        synchronized (blockData.inventoryPersistenceLock()) {
+                            receipt.set(
+                                    isInactiveInventoryOwner(blockData, true)
+                                            ? BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION
+                                            : BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                        }
+                    });
+                }
+            });
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
             // Keep the previous persisted baseline and let a later save retry this state.
@@ -1551,12 +1856,21 @@ public class BlockDataController extends ADataController {
         checkDestroy();
         requireMutableScope(chunk.getWorld(), chunk);
         var cKey = LocationUtils.getChunkKey(chunk);
-        var cache = loadedChunk.remove(cKey);
+        var removalKeys = prepareChunkRemovalKeys(cKey, false);
+        var cache = loadedChunk.get(cKey);
 
-        if (cache != null && cache.isDataLoaded()) {
-            cache.getAllBlockData().forEach(this::clearBlockCacheAndTasks);
+        if (cache != null) {
+            retireChunkPersistence(cache);
+            var owners = cache.getAllBlockData();
+            // A partially loaded chunk can already contain real block owners.
+            // Retire them before dropping the cache, even when chunk loading is incomplete.
+            owners.forEach(this::retireBlockInventoryPersistence);
+            loadedChunk.remove(cKey, cache);
+            if (cache.isDataLoaded()) {
+                owners.forEach(this::clearBlockCacheAndTasks);
+            }
         }
-        deleteChunkAndBlockDataDirectly(cKey);
+        removalKeys.forEach(this::deleteData);
     }
 
     public void removeAllDataInChunkAsync(Chunk chunk, Runnable onFinishedCallback) {
@@ -1569,10 +1883,15 @@ public class BlockDataController extends ADataController {
     public void removeAllDataInWorld(World world) {
         checkDestroy();
         requireMutableScope(world, null);
+        var prefix = world.getName() + ";";
+        var removalKeys = prepareChunkRemovalKeys(prefix, true);
         // 1. remove block cache
         var loadedBlockData = new HashSet<SlimefunBlockData>();
         for (var chunkData : getAllLoadedChunkData(world)) {
-            loadedBlockData.addAll(chunkData.getAllBlockData());
+            retireChunkPersistence(chunkData);
+            var owners = chunkData.getAllBlockData();
+            owners.forEach(this::retireBlockInventoryPersistence);
+            loadedBlockData.addAll(owners);
             chunkData.removeAllCacheInternal();
         }
 
@@ -1580,8 +1899,7 @@ public class BlockDataController extends ADataController {
         loadedBlockData.forEach(this::clearBlockCacheAndTasks);
 
         // 3. remove from database
-        var prefix = world.getName() + ";";
-        deleteChunkAndBlockDataDirectly(prefix + "%");
+        removalKeys.forEach(this::deleteData);
 
         // 4. remove chunk cache
         loadedChunk.entrySet().removeIf(entry -> entry.getKey().startsWith(prefix));
@@ -1630,7 +1948,8 @@ public class BlockDataController extends ADataController {
                             stagedSnapshot,
                             stagedWrites,
                             menu,
-                            changeSequence));
+                            changeSequence,
+                            null));
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
             // Keep the previous persisted baseline and let a later save retry this state.
@@ -1638,22 +1957,35 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private CompletableFuture<Void> chainInventorySave(
+    CompletableFuture<Void> chainInventorySave(
             @Nonnull String chainKey, @Nonnull java.util.function.Supplier<CompletableFuture<Void>> saveAttempt) {
+        var next = new CompletableFuture<Void>();
+        CompletableFuture<Void> previous;
         synchronized (inventorySaveChains) {
-            CompletableFuture<Void> previous = inventorySaveChains.get(chainKey);
-            CompletableFuture<Void> start = previous == null
-                    ? CompletableFuture.completedFuture(null)
-                    : previous.handle((ignored, failure) -> null);
-            CompletableFuture<Void> next = start.thenCompose(ignored -> saveAttempt.get());
-            inventorySaveChains.put(chainKey, next);
-            next.whenComplete((ignored, failure) -> {
-                synchronized (inventorySaveChains) {
-                    inventorySaveChains.remove(chainKey, next);
-                }
-            });
-            return next;
+            // Reserve the successor before running any continuation. A completed
+            // predecessor can invoke thenCompose inline on the submitting thread.
+            previous = inventorySaveChains.put(chainKey, next);
         }
+
+        // Never invoke a stage, per-container lock or writer submission while
+        // holding the global inventory-chain monitor. Unrelated owners must be
+        // able to submit independently.
+        CompletableFuture<Void> start = previous == null
+                ? CompletableFuture.completedFuture(null)
+                : previous.handle((ignored, failure) -> null);
+        start.thenCompose(ignored -> saveAttempt.get()).whenComplete((ignored, failure) -> {
+            synchronized (inventorySaveChains) {
+                inventorySaveChains.remove(chainKey, next);
+            }
+            if (failure == null) {
+                next.complete(null);
+            } else {
+                next.completeExceptionally(failure);
+            }
+        });
+        // An addon completing or cancelling its returned future must not release
+        // another save before the actual database stage is acknowledged.
+        return next.copy();
     }
 
     private CompletableFuture<Void> persistInventoryStage(
@@ -1663,7 +1995,8 @@ public class BlockDataController extends ADataController {
             @Nullable InvSnapshot stagedSnapshot,
             @Nonnull Map<Integer, InventoryWrite> stagedWrites,
             @Nullable DirtyChestMenu menu,
-            long changeSequence) {
+            long changeSequence,
+            @Nullable SlimefunBlockData blockOwner) {
         requireCompleteInventoryLoad(snapshotKey);
         InvSnapshot acknowledged = invSnapshots.get(snapshotKey);
         Set<Integer> changed = uncertainInventoryBaselines.contains(snapshotKey)
@@ -1695,17 +2028,34 @@ public class BlockDataController extends ADataController {
 
         CompletableFuture<Void> batch = CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
         return batch.whenComplete((ignored, failure) -> {
-            if (failure == null) {
-                acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
-                uncertainInventoryBaselines.remove(snapshotKey);
+            if (blockOwner == null) {
+                completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
             } else {
-                // A failed/partially submitted batch has an unknown database
-                // baseline. Force the next retry to rewrite/delete every staged
-                // slot, including the contents == null deletion case.
-                invSnapshots.remove(snapshotKey);
-                uncertainInventoryBaselines.add(snapshotKey);
+                synchronized (blockOwner.inventoryPersistenceLock()) {
+                    if (!blockOwner.isInventoryPersistenceRetired()) {
+                        completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
+                    }
+                }
             }
         });
+    }
+
+    private void completeInventoryStage(
+            @Nonnull String snapshotKey,
+            @Nullable InvSnapshot stagedSnapshot,
+            @Nullable DirtyChestMenu menu,
+            long changeSequence,
+            @Nullable Throwable failure) {
+        if (failure == null) {
+            acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
+            uncertainInventoryBaselines.remove(snapshotKey);
+        } else {
+            // A failed/partially submitted batch has an unknown database
+            // baseline. Force the next retry to rewrite/delete every staged
+            // slot, including the contents == null deletion case.
+            invSnapshots.remove(snapshotKey);
+            uncertainInventoryBaselines.add(snapshotKey);
+        }
     }
 
     private void acknowledgeInventoryStage(
@@ -1796,8 +2146,9 @@ public class BlockDataController extends ADataController {
 
     public void removeFromAllChunkInWorld(World world, String key) {
         var req = new RecordKey(DataScope.CHUNK_DATA);
-        req.addCondition(FieldKey.CHUNK, world.getName() + ";%");
-        req.addCondition(FieldKey.DATA_KEY, key);
+        req.addPrefixCondition(FieldKey.CHUNK, world.getName() + ";");
+        req.addExactCondition(FieldKey.DATA_KEY, key);
+        validateRecordKey(req);
         deleteData(req);
         getAllLoadedChunkData(world).forEach(data -> data.removeData(key));
     }
@@ -1950,17 +2301,37 @@ public class BlockDataController extends ADataController {
     }
 
     void scheduleDelayedBlockDataUpdate(SlimefunBlockData blockData, String key) {
+        if (blockData.isInventoryPersistenceRetired()) {
+            return;
+        }
         requireNoPendingUniversalMigration(blockData.getKey());
         var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);
         reqKey.addCondition(FieldKey.LOCATION, blockData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
+        // Set and delete target the same persisted field. Build the complete key
+        // before indexing the delayed task, and keep it immutable afterwards.
+        reqKey.addField(FieldKey.DATA_VALUE);
+        Runnable update = () -> {
+            synchronized (blockData.inventoryPersistenceLock()) {
+                // A looper snapshot can retain an old task even after removal clears
+                // the delayed-task map. Only the still-live generation may submit it.
+                if (!blockData.isInventoryPersistenceRetired()) {
+                    scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key));
+                }
+            }
+        };
         if (enableDelayedSaving) {
-            scheduleDelayedUpdateTask(
-                    new LinkedKey(scopeKey, reqKey),
-                    () -> scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key)));
+            synchronized (delayedWriteTasks) {
+                // Removal sets the volatile retired flag before clearing this map.
+                // Check again here so an old caller cannot replace a new task.
+                // Do not hold the per-block lock while acquiring the delayed-task monitor.
+                if (!blockData.isInventoryPersistenceRetired()) {
+                    scheduleDelayedUpdateTask(new LinkedKey(scopeKey, reqKey), update);
+                }
+            }
         } else {
-            scheduleBlockDataUpdate(scopeKey, reqKey, blockData.getKey(), key, blockData.getData(key));
+            update.run();
         }
     }
 
@@ -1969,6 +2340,9 @@ public class BlockDataController extends ADataController {
         var reqKey = new RecordKey(DataScope.UNIVERSAL_DATA);
         reqKey.addCondition(FieldKey.UNIVERSAL_UUID, universalData.getKey());
         reqKey.addCondition(FieldKey.DATA_KEY, key);
+        // Set and delete share one persisted field identity. Complete the key before
+        // putting it in the delayed-task index; do not mutate its hash afterwards.
+        reqKey.addField(FieldKey.DATA_VALUE);
 
         if (enableDelayedSaving) {
             scheduleDelayedUpdateTask(
@@ -1991,10 +2365,11 @@ public class BlockDataController extends ADataController {
     private void scheduleBlockDataUpdate(ScopeKey scopeKey, RecordKey reqKey, String lKey, String key, String val) {
         requireNoPendingUniversalMigration(lKey);
         if (val == null) {
-            scheduleDeleteTask(scopeKey, reqKey, false);
+            // Deletion must share the location queue with parent lifecycle mutations
+            // and field writes, not race them in a separate record-key queue.
+            scheduleDeleteTask(scopeKey, reqKey, true);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.LOCATION, lKey);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
@@ -2004,10 +2379,10 @@ public class BlockDataController extends ADataController {
 
     private void scheduleUniversalDataUpdate(ScopeKey scopeKey, RecordKey reqKey, String uuid, String key, String val) {
         if (val == null) {
-            scheduleDeleteTask(scopeKey, reqKey, false);
+            // Use the same UUID queue as the write and universal parent operations.
+            scheduleDeleteTask(scopeKey, reqKey, true);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.UNIVERSAL_UUID, uuid);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
@@ -2016,17 +2391,35 @@ public class BlockDataController extends ADataController {
     }
 
     void scheduleDelayedChunkDataUpdate(SlimefunChunkData chunkData, String key) {
+        if (chunkData.isPersistenceRetired()) {
+            return;
+        }
         var scopeKey = new ChunkKey(DataScope.NONE, chunkData.getKey());
         var reqKey = new RecordKey(DataScope.CHUNK_DATA);
-        reqKey.addCondition(FieldKey.CHUNK, chunkData.getKey());
-        reqKey.addCondition(FieldKey.DATA_KEY, key);
-
+        reqKey.addExactCondition(FieldKey.CHUNK, chunkData.getKey());
+        reqKey.addExactCondition(FieldKey.DATA_KEY, key);
+        // Preserve the existing per-field chunk queue for both set and delete.
+        reqKey.addField(FieldKey.DATA_VALUE);
+        validateRecordKey(reqKey);
+        Runnable update = () -> {
+            synchronized (chunkData.persistenceLock()) {
+                // A captured task must not revive metadata after its chunk owner
+                // has been retired, even if an old loader marks it loaded again.
+                if (!chunkData.isPersistenceRetired()) {
+                    scheduleChunkDataUpdate(scopeKey, reqKey, chunkData.getKey(), key, chunkData.getData(key));
+                }
+            }
+        };
         if (enableDelayedSaving) {
-            scheduleDelayedUpdateTask(
-                    new LinkedKey(scopeKey, reqKey),
-                    () -> scheduleChunkDataUpdate(scopeKey, reqKey, chunkData.getKey(), key, chunkData.getData(key)));
+            synchronized (delayedWriteTasks) {
+                // Recheck before indexing: a stale caller cannot retain or replace
+                // the newly registered owner's task for the same persisted field.
+                if (!chunkData.isPersistenceRetired()) {
+                    scheduleDelayedUpdateTask(new LinkedKey(scopeKey, reqKey), update);
+                }
+            }
         } else {
-            scheduleChunkDataUpdate(scopeKey, reqKey, chunkData.getKey(), key, chunkData.getData(key));
+            update.run();
         }
     }
 
@@ -2049,7 +2442,6 @@ public class BlockDataController extends ADataController {
             scheduleDeleteTask(scopeKey, reqKey, false);
         } else {
             var data = new RecordSet();
-            reqKey.addField(FieldKey.DATA_VALUE);
             data.put(FieldKey.CHUNK, cKey);
             data.put(FieldKey.DATA_KEY, key);
             data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(val));
@@ -2094,14 +2486,36 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private void deleteChunkAndBlockDataDirectly(String cKey) {
-        var req = new RecordKey(DataScope.BLOCK_RECORD);
-        req.addCondition(FieldKey.CHUNK, cKey);
-        deleteData(req);
+    private List<RecordKey> prepareChunkRemovalKeys(String cKey, boolean prefix) {
+        var keys = new ArrayList<RecordKey>();
+        for (var scope : List.of(DataScope.BLOCK_RECORD, DataScope.CHUNK_DATA)) {
+            var key = new RecordKey(scope);
+            if (prefix) {
+                key.addPrefixCondition(FieldKey.CHUNK, cKey);
+            } else {
+                key.addExactCondition(FieldKey.CHUNK, cKey);
+            }
+            // Qualify both selectors before retiring any cache or delayed task.
+            // An older adapter must refuse without discarding unsaved state.
+            validateRecordKey(key);
+            keys.add(key);
+        }
+        return List.copyOf(keys);
+    }
 
-        req = new RecordKey(DataScope.CHUNK_DATA);
-        req.addCondition(FieldKey.CHUNK, cKey);
-        deleteData(req);
+    private void retireBlockInventoryPersistence(SlimefunBlockData blockData) {
+        synchronized (blockData.inventoryPersistenceLock()) {
+            blockData.retireInventoryPersistence();
+            invSnapshots.remove(blockData.getKey());
+            uncertainInventoryBaselines.remove(blockData.getKey());
+        }
+    }
+
+    private void retireChunkPersistence(SlimefunChunkData chunkData) {
+        chunkData.retirePersistence();
+        // Release the owner lock before taking the delayed-task monitor. Shutdown
+        // and delayed callbacks may acquire these locks in the opposite order.
+        removeDelayedDataUpdates(new ChunkKey(DataScope.NONE, chunkData.getKey()));
     }
 
     private void clearBlockCacheAndTasks(SlimefunBlockData blockData) {
@@ -2119,7 +2533,7 @@ public class BlockDataController extends ADataController {
     /**
      * 迁移旧 Slimefun 机器数据至通用数据
      */
-    private void migrateUniversalData(
+    private SlimefunUniversalBlockData migrateUniversalData(
             @Nonnull Location l,
             @Nonnull String sfId,
             @Nonnull List<RecordSet> kvData,
@@ -2198,10 +2612,21 @@ public class BlockDataController extends ADataController {
                 pending.activated = true;
             }
 
+            var activated = loadedUniversalData.get(plan.destination());
+            if (!(activated instanceof SlimefunUniversalBlockData converted)
+                    || !converted.isDataLoaded()
+                    || !source.equals(converted.getKnownLocationKey())) {
+                throw StoredInventoryReader.refused(source, "converted owner is no longer active at its source", null);
+            }
+
             var chunk = getChunkDataCache(l, false);
             if (chunk != null) {
                 var removed = chunk.removeBlockDataCacheInternal(source);
                 if (removed != null) {
+                    // The transaction has already deleted this source record.
+                    // Retained references must not submit or acknowledge writes
+                    // against a later machine occupying the same location.
+                    retireBlockInventoryPersistence(removed);
                     removed.setPendingRemove(true);
                     removed.setIsDataLoaded(false);
                     var menu = removed.getBlockMenu();
@@ -2239,6 +2664,7 @@ public class BlockDataController extends ADataController {
                                 + source,
                         schedulingFailure);
             }
+            return converted;
         } catch (Exception | LinkageError failure) {
             Throwable cause =
                     failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;

@@ -34,7 +34,7 @@ final class DoctorGuideAssistant {
         REPAIR_PRESENTATION,
         SCHEMA_MIGRATION,
         LEGACY_MIGRATION,
-        ITEM_MODEL_SCAN,
+        REVIEW_ITEM_MODELS,
         RUNTIME_HEALTH,
         DEPENDENCY_HEALTH,
         INTEGRATION_HEALTH,
@@ -50,6 +50,13 @@ final class DoctorGuideAssistant {
 
     static @Nonnull Recommendation recommend() {
         var itemDoctor = Slimefun.getItemDoctorService();
+        if (itemDoctor.getResourcePackDoctor().isSweepActive()) {
+            return new Recommendation(
+                    Action.SHOW_STATUS,
+                    "Texture Pass Running",
+                    "Review progress before restarting or enabling live repair.",
+                    1);
+        }
         ItemDoctorReport current = itemDoctor.getCurrentReport();
         if (current != null) {
             return new Recommendation(
@@ -91,12 +98,12 @@ final class DoctorGuideAssistant {
                     activeMappings);
         }
 
-        if (packs.isDeliveryEnabled() && packEnableCandidates > 0) {
+        if (packs.isDeliveryEnabled() && packEnableCandidates > 0
+                && (last == null || !last.isRepairMode() && !last.hasModelCandidatesToReview())) {
             return new Recommendation(
                     Action.UPGRADE_PACK_ITEMS,
-                    "Upgrade Items for Resource Pack",
-                    "Legacy pack delivery is enabled, but " + packEnableCandidates
-                            + " bundled item mapping(s) are still disabled. Review the guarded adoption flow.",
+                    "Review Optional Pack Mappings",
+                    packEnableCandidates + " disabled mappings. Keep planned zeros. Preview official models.",
                     packEnableCandidates);
         }
 
@@ -143,13 +150,13 @@ final class DoctorGuideAssistant {
                     last.getSchemaMigrationCandidates());
         }
 
-        if (last.getItemModelCandidates() > 0) {
+        if (last.hasModelCandidatesToReview()) {
             return new Recommendation(
-                    Action.ITEM_MODEL_SCAN,
-                    "Resource Pack Item Texture Repairs",
-                    last.getItemModelCandidates()
-                            + " stored Slimefun item(s) match the safe stale bundled-model recovery criteria.",
-                    last.getItemModelCandidates());
+                    Action.REVIEW_ITEM_MODELS,
+                    "Review Item Models",
+                    "Candidates " + last.getItemModelCandidates() + ", repairs " + last.getItemModelRepairs()
+                            + ". Check the operation and preview your chosen update.",
+                    1);
         }
 
         long identityCandidates = last.getLegacyMigrationCandidates()

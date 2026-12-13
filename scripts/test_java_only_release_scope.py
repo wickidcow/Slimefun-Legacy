@@ -45,6 +45,18 @@ class JavaOnlyReleaseScope(unittest.TestCase):
         self.assertIn('if [[ "$ASSET_COUNT" -ne 4 ]]; then', self.text)
         self.assertIn('Canonical addon bundle', self.text)
 
+    def test_v84_publisher_selects_five_assets_and_preserves_legacy_path(self):
+        self.assertIn("V84_JAVA_PACK: SlimefunLegacyRPv2.zip", self.text)
+        self.assertIn("V84_MODEL_PACK: SlimefunRP-item-models-yml.zip", self.text)
+        self.assertIn("python3 scripts/stage_v84_pack_set.py --root . --dist dist", self.text)
+        self.assertIn("if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'", self.text)
+        self.assertEqual(3, self.text.count("if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'"))
+        self.assertIn('gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK"', self.text)
+        self.assertIn('if [[ "$ASSET_COUNT" -ne 5 ]]; then', self.text)
+        self.assertIn('cmp expected-assets.txt assets-after.txt', self.text)
+        self.assertEqual(2, self.text.count('for file in "${FILES[@]}"; do'))
+        self.assertIn("New version requires a reviewed resource-pack contract", self.text)
+
     def test_publish_requires_current_source_and_native_evidence(self):
         self.assertIn('steps.runtime_evidence.outcome == \'success\'', self.text)
         self.assertIn('require_complete native-entity-retirement.yml push', self.text)

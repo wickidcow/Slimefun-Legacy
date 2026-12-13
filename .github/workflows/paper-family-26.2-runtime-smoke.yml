@@ -12,6 +12,9 @@ on:
       - 'gradle.properties'
       - 'compatibility/**'
       - 'scripts/paper_family_26_2_runtime_smoke.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/verify_legacy.py'
       - '.github/workflows/paper-family-26.2-runtime-smoke.yml'
   workflow_dispatch:
@@ -59,8 +62,10 @@ jobs:
       - name: Build production Slimefun JAR
         run: |
           chmod +x gradlew scripts/paper_family_26_2_runtime_smoke.sh
-          ./gradlew spotlessApply --no-daemon
-          ./gradlew clean shadowJar --no-daemon
+          set -euo pipefail
+          mkdir -p build-retry-logs
+          python3 scripts/run_gradle_with_repository_retry.py --log build-retry-logs/format.log -- ./gradlew spotlessApply --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log build-retry-logs/build.log -- ./gradlew clean shadowJar --no-daemon
 
       - name: Locate candidate JAR
         id: candidate
@@ -106,6 +111,7 @@ jobs:
         with:
           name: ${{ matrix.software }}-26.2-runtime-smoke
           path: |
+            build-retry-logs/*.log
             build/paper-family-26.2-runtime-smoke/*.console.log
             build/paper-family-26.2-runtime-smoke/runtime-build.txt
             build/paper-family-26.2-runtime-smoke/smoke-result.txt

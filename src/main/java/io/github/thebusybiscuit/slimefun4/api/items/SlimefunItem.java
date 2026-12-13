@@ -255,7 +255,29 @@ public class SlimefunItem implements Placeable {
      * @return The recipe output of this {@link SlimefunItem}
      */
     public @Nonnull ItemStack getRecipeOutput() {
-        return recipeOutput != null ? recipeOutput.clone() : itemStackTemplate.clone();
+        if (recipeOutput == null) {
+            return itemStackTemplate.clone();
+        }
+
+        // IE2 registers the infuser recipe after enabling the variant. Its output has a separate,
+        // generic identity. A SlimefunItemStack clone would reapply that generic texture on every craft.
+        if (id.startsWith("IE_MOB_DATA_CARD_")
+                && state == ItemState.ENABLED
+                && getById(id) == this
+                && "infinityexpansion2:mob_data_infuser".equals(String.valueOf(recipeType.getKey()))) {
+            ItemStack template = getItem();
+            if (template.getType() == recipeOutput.getType()
+                    && !template.getType().isAir()) {
+                var meta = recipeOutput.getItemMeta();
+                if (Slimefun.getItemTextureService().applyMobCardRecipeModel(id, template.getItemMeta(), meta)) {
+                    var result = new ItemStack(recipeOutput.getType(), recipeOutput.getAmount());
+                    if (result.setItemMeta(meta)) {
+                        return result;
+                    }
+                }
+            }
+        }
+        return recipeOutput.clone();
     }
 
     /**

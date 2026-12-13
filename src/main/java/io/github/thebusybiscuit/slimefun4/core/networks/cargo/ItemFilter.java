@@ -15,8 +15,10 @@ import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import javax.annotation.Nonnull;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.inventory.ItemStack;
@@ -32,33 +34,17 @@ import org.bukkit.inventory.ItemStack;
  */
 class ItemFilter implements Predicate<ItemStack> {
 
-    /**
-     * Our {@link List} of items to check against, might be empty.
-     * This has a maximum capacity of 9.
-     */
-    private final List<ItemStackWrapper> items = new ArrayList<>(9);
+    private record Snapshot(List<ItemStackWrapper> items, boolean rejectOnMatch, boolean checkLore) {
+        private Snapshot {
+            items = List.copyOf(items);
+        }
+    }
 
-    /**
-     * Our default value for this {@link ItemFilter}.
-     * A default value of {@literal true} will mean that it returns true if no
-     * match was found. It will deny any items that match.
-     * A default value of {@literal false} means that it will return false if no
-     * match was found. Only items that match will make it past this {@link ItemFilter}.
-     */
-    private boolean rejectOnMatch;
+    private record LoadRequest(ASlimefunDataContainer owner) {}
 
-    /**
-     * Whether we should also compare the lore.
-     */
-    private boolean checkLore;
-
-    /**
-     * If an {@link ItemFilter} is marked as dirty / outdated, then it will be updated
-     * on the next tick.
-     */
-    private volatile boolean dirty = true;
-
-    private volatile boolean isLoading = false;
+    private final CargoFilterPublication<Snapshot> publication = new CargoFilterPublication<>();
+    private final AtomicReference<LoadRequest> loading = new AtomicReference<>();
+    private final AtomicReference<CargoFilterPublication.State<Snapshot>> reportedFailure = new AtomicReference<>();
 
     /**
      * This creates a new {@link ItemFilter} for the given {@link Block}.
@@ -77,94 +63,113 @@ class ItemFilter implements Predicate<ItemStack> {
      * @param b The {@link Block}
      */
     public void update(@Nonnull Block b) {
-        if (!isDirty() || isLoading) {
+        var generation = publication.current();
+        Location location = b.getLocation();
+        if (generation.snapshot() != null || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)) {
             return;
         }
 
-        var blockData = StorageCacheUtils.getDataContainer(b.getLocation());
-        if (blockData.isDataLoaded()) {
-            update(blockData);
+        var data = StorageCacheUtils.getDataContainer(location);
+        if (data == null || data.isPendingRemove()) {
+            return;
+        }
+        if (data.isDataLoaded()) {
+            if (!Slimefun.getDatabaseManager().getBlockDataController().isInventoryMutationBlocked(location)) {
+                update(location, data, generation);
+            }
         } else {
-            isLoading = true;
-            Slimefun.getDatabaseManager().getBlockDataController().loadDataAsync(blockData, new IAsyncReadCallback<>() {
-                @Override
-                public void onResult(ASlimefunDataContainer result) {
-                    update(blockData);
-                    isLoading = false;
-                }
-            });
+            var previous = loading.get();
+            if (previous != null && previous.owner() == data) {
+                return;
+            }
+            var request = new LoadRequest(data);
+            if (!loading.compareAndSet(previous, request)) {
+                return;
+            }
+            try {
+                Slimefun.getDatabaseManager().getBlockDataController().loadDataAsync(data, new IAsyncReadCallback<>() {
+                    @Override
+                    public void onResult(ASlimefunDataContainer result) {
+                        // Database callbacks only signal readiness. Read the menu on a later owner tick.
+                        loading.compareAndSet(request, null);
+                    }
+
+                    @Override
+                    public void onResultNotFound() {
+                        loading.compareAndSet(request, null);
+                    }
+                });
+            } catch (RuntimeException | LinkageError failure) {
+                loading.compareAndSet(request, null);
+                throw failure;
+            }
         }
     }
 
-    private void update(ASlimefunDataContainer data) {
-        if (!isDirty()) {
-            return;
-        }
-
+    private void update(
+            Location location, ASlimefunDataContainer data, CargoFilterPublication.State<Snapshot> generation) {
         SlimefunItem item = SlimefunItem.getById(data.getSfId());
         var menu =
                 data instanceof SlimefunBlockData sbd ? sbd.getBlockMenu() : ((SlimefunUniversalData) data).getMenu();
 
-        if (!(item instanceof CargoNode) || menu == null) {
-            // Don't filter for a non-existing item (safety check)
-            clear(false);
-        } else {
-            try {
-                CargoNode node = (CargoNode) item;
+        // An incomplete or retired owner is not an empty, permissive filter.
+        if (!(item instanceof CargoNode node) || menu == null) {
+            return;
+        }
 
-                if (!node.hasItemFilter()) {
-                    // Node does not have a filter, allow everything
-                    clear(true);
-                } else {
-                    int[] slots = CargoUtils.getFilteringSlots();
-                    int inventorySize = menu.toInventory().getSize();
-
-                    // Inventory slots are zero-based. If the highest filter slot is 39,
-                    // the menu must contain at least 40 slots before slot 39 is accessed.
-                    if (inventorySize <= slots[slots.length - 1]) {
-                        /*
-                         * Related to #2876
-                         * The reason was a missing negation int he filtering statement above.
-                         * However if that ever happens again, we will know the reason and be able
-                         * to send a warning in response to it.
-                         */
+        try {
+            Snapshot prepared;
+            if (!node.hasItemFilter()) {
+                prepared = new Snapshot(List.of(), true, false);
+            } else {
+                int[] slots = CargoUtils.getFilteringSlots();
+                int inventorySize = menu.toInventory().getSize();
+                if (inventorySize <= slots[slots.length - 1]) {
+                    if (shouldReportFailure(generation)) {
                         item.warn("Cargo Node was marked as a 'filtering' node but has an insufficient inventory size"
                                 + " ("
                                 + inventorySize
                                 + ")");
-                        return;
                     }
+                    return;
+                }
 
-                    this.items.clear();
-                    this.checkLore = Objects.equals(data.getData("filter-lore"), "true");
-                    this.rejectOnMatch = !Objects.equals(data.getData("filter-type"), "whitelist");
-
-                    for (int slot : slots) {
-                        ItemStack stack = menu.getItemInSlot(slot);
-
-                        if (stack != null && stack.getType() != Material.AIR) {
-                            this.items.add(ItemStackWrapper.wrap(stack));
-                        }
+                List<ItemStackWrapper> items = new ArrayList<>(slots.length);
+                boolean checkLore = Objects.equals(data.getData("filter-lore"), "true");
+                boolean rejectOnMatch = !Objects.equals(data.getData("filter-type"), "whitelist");
+                for (int slot : slots) {
+                    ItemStack stack = menu.getItemInSlot(slot);
+                    if (stack != null && stack.getType() != Material.AIR) {
+                        items.add(ItemStackWrapper.wrap(stack));
                     }
                 }
-            } catch (Exception | LinkageError x) {
-                item.error("Something went wrong while updating the ItemFilter for this cargo node.", x);
+                prepared = new Snapshot(items, rejectOnMatch, checkLore);
+            }
+
+            // Never publish a partial snapshot or one captured from a replaced menu.
+            if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                    || StorageCacheUtils.getDataContainer(location) != data
+                    || !data.isDataLoaded()
+                    || data.isPendingRemove()
+                    || Slimefun.getDatabaseManager().getBlockDataController().isInventoryMutationBlocked(location)) {
+                return;
+            }
+            var currentMenu = data instanceof SlimefunBlockData sbd
+                    ? sbd.getBlockMenu()
+                    : ((SlimefunUniversalData) data).getMenu();
+            if (menu == currentMenu) {
+                publication.publish(generation, prepared);
+            }
+        } catch (Exception | LinkageError failure) {
+            // Keep the generation dirty: no partial blacklist may allow items through.
+            if (shouldReportFailure(generation)) {
+                item.error("Something went wrong while updating the ItemFilter for this cargo node.", failure);
             }
         }
-
-        this.dirty = false;
     }
 
-    /**
-     * This will clear the {@link ItemFilter} and reject <strong>any</strong>
-     * {@link ItemStack}.
-     *
-     * @param rejectOnMatch Whether the item should be rejected on matches
-     */
-    private void clear(boolean rejectOnMatch) {
-        this.items.clear();
-        this.checkLore = false;
-        this.rejectOnMatch = rejectOnMatch;
+    private boolean shouldReportFailure(CargoFilterPublication.State<Snapshot> generation) {
+        return publication.isCurrent(generation) && reportedFailure.getAndSet(generation) != generation;
     }
 
     /**
@@ -173,22 +178,27 @@ class ItemFilter implements Predicate<ItemStack> {
      * @return Whether the filter is outdated.
      */
     public boolean isDirty() {
-        return this.dirty;
+        return publication.current().snapshot() == null;
     }
 
     /**
      * This marks this {@link ItemFilter} as dirty / outdated.
      */
     public void markDirty() {
-        this.dirty = true;
+        publication.invalidate();
     }
 
     @Override
     public boolean test(@Nonnull ItemStack item) {
-        if (isDirty()) {
-            return false;
-        }
+        var generation = publication.current();
+        Snapshot snapshot = generation.snapshot();
+        return snapshot != null && matches(snapshot, item) && publication.isCurrent(generation);
+    }
 
+    private boolean matches(Snapshot snapshot, ItemStack item) {
+        List<ItemStackWrapper> items = snapshot.items();
+        boolean rejectOnMatch = snapshot.rejectOnMatch();
+        boolean checkLore = snapshot.checkLore();
         Debug.log(TestCase.CARGO_INPUT_TESTING, "ItemFilter#test({})", item);
         /*
          * An empty Filter does not need to be iterated over.

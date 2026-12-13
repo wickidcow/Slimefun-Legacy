@@ -192,9 +192,10 @@ jobs:
           # Keep diagnostics outside build/: Gradle clean removes that directory
           # while tee is writing, leaving no file for upload-artifact.
           mkdir -p ci-logs/paper-26.1.2
-          ./gradlew clean compileJava -PpaperApiVersion=26.1.2.build.74-stable \
-            --no-daemon --no-configuration-cache \
-            2>&1 | tee ci-logs/paper-26.1.2/compile.log
+          python3 -B scripts/run_gradle_with_repository_retry.py \
+            --log ci-logs/paper-26.1.2/compile.log -- \
+            ./gradlew clean compileJava -PpaperApiVersion=26.1.2.build.74-stable \
+            --no-daemon --no-configuration-cache
       - name: Retain warnings and failure diagnostics
         if: always()
         uses: actions/upload-artifact@v7

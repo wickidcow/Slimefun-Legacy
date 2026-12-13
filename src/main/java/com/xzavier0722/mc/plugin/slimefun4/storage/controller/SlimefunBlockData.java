@@ -25,6 +25,23 @@ import org.bukkit.inventory.ItemStack;
 public class SlimefunBlockData extends ASlimefunDataContainer {
     private final Location location;
     private volatile BlockMenu menu;
+    // Per-container ownership, not a location-keyed lock retained after removal.
+    private final Object inventoryPersistenceLock = new Object();
+    private volatile boolean inventoryPersistenceRetired;
+
+    Object inventoryPersistenceLock() {
+        return inventoryPersistenceLock;
+    }
+
+    boolean isInventoryPersistenceRetired() {
+        return inventoryPersistenceRetired;
+    }
+
+    void retireInventoryPersistence() {
+        synchronized (inventoryPersistenceLock) {
+            inventoryPersistenceRetired = true;
+        }
+    }
 
     @ParametersAreNonnullByDefault
     SlimefunBlockData(Location location, String sfId) {
@@ -34,8 +51,16 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
 
     @ParametersAreNonnullByDefault
     SlimefunBlockData(Location location, SlimefunBlockData other) {
-        super(LocationUtils.getLocKey(location), other, other.getSfId());
+        // The caller holds the source monitor through this copy and cache ownership transfer.
+        // A retained source handle must never share the destination's mutable metadata map.
+        super(LocationUtils.getLocKey(location), other, other.getSfId(), true);
         this.location = location;
+    }
+
+    @Override
+    protected boolean canMutateData() {
+        return !inventoryPersistenceRetired
+                && Slimefun.getDatabaseManager().getBlockDataController().isCurrentBlockData(this);
     }
 
     @Nonnull

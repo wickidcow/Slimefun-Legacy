@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import subprocess
 import time
 import zipfile
@@ -59,14 +60,40 @@ def select_run(payload: dict, head: str, event: str = 'pull_request') -> dict | 
     return max(matches, key=lambda row: row['id']) if matches else None
 
 
+def valid_candidate_name(row: dict, matrix: dict) -> bool:
+    name = row['jar']
+    if not isinstance(name, str):
+        return False
+    # The canonical archive uses parentheses only for the WorldEdit support range.
+    # Use the checkout's matrix, not a range supplied by the downloaded manifest.
+    if row['repository'] == 'wickidcow/WorldEditSlimefun':
+        versions = matrix.get('compatibility', {}).get('minecraft_versions', {})
+        match = re.fullmatch(r'SF_SFWorldEdit([0-9]+(?:\.[0-9]+)+)_'
+                             r'\(([0-9]+(?:\.[0-9]+)+)-([0-9]+(?:\.[0-9]+)+)\)\.jar', name)
+        return match is not None and match.groups() == (
+            row.get('version'), versions.get('minimum'), versions.get('primary'))
+    return (not name.casefold().startswith('sf_sfworldedit')
+            and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.+-]*\.jar', name) is not None
+            and not re.fullmatch(r'CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]', name.split('.', 1)[0], re.I))
+
+
 def verify_bundle(path: Path, matrix: dict, source: str) -> dict:
     expected = {row['repository']: row for row in matrix['addons']}
     if not expected or len(expected) != len(matrix['addons']):
         raise ValueError('Empty or duplicate expected addon matrix')
+    for repository, row in expected.items():
+        pinned = row.get('source_commit')
+        if not isinstance(pinned, str) or not re.fullmatch(r'[0-9a-f]{40}', pinned):
+            raise ValueError(f'Missing or invalid addon source pin for {repository}')
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip() is not None:
             raise ValueError('Duplicate entries or corrupt bundle')
+        for member in archive.infolist():
+            kind = stat.S_IFMT(member.external_attr >> 16)
+            if (member.orig_filename != member.filename or member.is_dir()
+                    or member.external_attr & 0x10 or kind not in (0, stat.S_IFREG)):
+                raise ValueError(f'Non-regular or ambiguous candidate member: {member.filename!r}')
         manifest = json.loads(archive.read('SF_ADDON_MANIFEST.json'))
         if manifest.get('core_source_commit') != source:
             raise ValueError('Candidate bundle was built from a different core checkout')
@@ -74,18 +101,24 @@ def verify_bundle(path: Path, matrix: dict, source: str) -> dict:
         if len(rows) != len(expected) or {row['repository'] for row in rows} != set(expected):
             raise ValueError('Candidate bundle does not contain the exact maintained addon set')
         jars = set()
+        portable_names = set()
         for row in rows:
             name = row['jar']
-            if Path(name).name != name or not name.endswith('.jar') or name in jars:
+            if not valid_candidate_name(row, matrix) or name.casefold() in portable_names:
                 raise ValueError('Invalid or duplicate plugin JAR name')
             jars.add(name)
-            pinned = expected[row['repository']].get('source_commit')
-            if pinned and row['commit'] != pinned:
+            portable_names.add(name.casefold())
+            pinned = expected[row['repository']]['source_commit']
+            if row['commit'] != pinned:
                 raise ValueError(f"Wrong addon source for {row['repository']}")
             if hashlib.sha256(archive.read(name)).hexdigest() != row['sha256']:
                 raise ValueError(f'Addon checksum mismatch: {name}')
-        if {name for name in names if name.endswith('.jar')} != jars:
+        if {name for name in names if name.lower().endswith('.jar')} != jars:
             raise ValueError('Unlisted plugin JAR in candidate bundle')
+        # The producer emits a flat archive: pinned JARs and these metadata files only.
+        # Do not accept path aliases, arbitrary files, or Windows-normalized collisions.
+        if set(names) - jars - {'SF_ADDON_MANIFEST.json', 'COMPATIBILITY.txt', 'SHA256SUMS.txt'}:
+            raise ValueError('Unexpected candidate bundle member')
     return manifest
 
 
