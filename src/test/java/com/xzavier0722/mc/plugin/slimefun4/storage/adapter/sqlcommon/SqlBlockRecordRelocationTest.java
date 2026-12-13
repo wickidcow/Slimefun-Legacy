@@ -8,11 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -202,6 +205,64 @@ class SqlBlockRecordRelocationTest {
                 assertFalse(rows.next());
             }
         }
+    }
+
+    @Test
+    void exactStagedIntentRelocatesOnlyOnce() throws Exception {
+        try (var connection = database("")) {
+            var intent = stagedIntent("oldChunk", ITEM);
+            SqlVerifiedBlockRelocation.execute(connection, "block_record", intent);
+            assertChildren(connection, "", "new");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.execute(connection, "block_record", intent));
+            assertChildren(connection, "", "new");
+        }
+    }
+
+    @Test
+    void staleStagedChunkOrInventoryNeverMovesSource() throws Exception {
+        try (var connection = database("")) {
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.execute(
+                            connection, "block_record", stagedIntent("wrongChunk", ITEM)));
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.execute(
+                            connection, "block_record", stagedIntent("oldChunk", new byte[] {42})));
+            assertSourcePreserved(connection);
+        }
+    }
+
+    @Test
+    void changedMetadataAfterStagingIsPreservedAtSource() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            var intent = stagedIntent("oldChunk", ITEM);
+            statement.executeUpdate("UPDATE block_data SET data_val='changed' WHERE loc='old'");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlVerifiedBlockRelocation.execute(connection, "block_record", intent));
+            try (var rows = statement.executeQuery("SELECT loc, data_val FROM block_data")) {
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertEquals("changed", rows.getString(2));
+                assertFalse(rows.next());
+            }
+            try (var rows = statement.executeQuery("SELECT loc, i_item FROM block_inventory")) {
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertArrayEquals(ITEM, rows.getBytes(2));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    private static OrdinaryRelocationIntent stagedIntent(String chunk, byte[] item) {
+        return OrdinaryRelocationIntent.capture(
+                UUID.randomUUID(), "old", "new", chunk, "newChunk", "MACHINE",
+                Map.of("owner", "owner"), Map.of(4, item));
     }
 
     private static void assertSourcePreserved(Connection connection) throws SQLException {

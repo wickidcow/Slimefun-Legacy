@@ -1,5 +1,6 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
@@ -8,6 +9,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /** Verifies the parent and opaque child payloads within one owned relocation transaction. */
 final class SqlVerifiedBlockRelocation {
@@ -16,6 +18,21 @@ final class SqlVerifiedBlockRelocation {
 
     static void execute(Connection connection, String table, String source, String target, String chunk, String id)
             throws SQLException {
+        execute(connection, table, source, target, chunk, id, null);
+    }
+
+    /**
+     * Staged path: the caller must already have exclusive endpoint admission, settled writer scopes
+     * and durable intent. A matching fingerprint is not proof of a live cache generation.
+     */
+    static void execute(Connection connection, String table, OrdinaryRelocationIntent intent) throws SQLException {
+        Objects.requireNonNull(intent, "intent");
+        execute(connection, table, intent.source(), intent.target(), intent.targetChunk(), intent.slimefunId(), intent);
+    }
+
+    private static void execute(
+            Connection connection, String table, String source, String target, String chunk, String id,
+            OrdinaryRelocationIntent intent) throws SQLException {
         if (!table.matches("[A-Za-z0-9_]*block_record") || source.equals(target)) {
             throw new IllegalArgumentException("Invalid block relocation table or endpoints");
         }
@@ -39,6 +56,11 @@ final class SqlVerifiedBlockRelocation {
             connection.setAutoCommit(false);
             var before = snapshot(connection, tables, source);
             require(before.parent != null && id.equals(before.parent.id), "Relocation source identity changed");
+            if (intent != null) {
+                require(
+                        intent.sourceChunk().equals(before.parent.chunk) && intent.matchesChildren(before.data, before.inventory),
+                        "Relocation source no longer matches the staged intent");
+            }
             require(snapshot(connection, tables, target).empty(), "Relocation destination is not empty");
             try (var statement = connection.prepareStatement("UPDATE " + table
                     + " SET loc = ?, chunk = ? WHERE loc = ? AND sf_id = ?")) {
