@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 'fe9b78970de5d0ea33f4094ee4f2b4c2eca29438'
+          ref: '21381f70c444dc517d2d873ba1af43daaf8d7997'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -31,10 +31,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'fe9b78970de5d0ea33f4094ee4f2b4c2eca29438'
-          test "$(git rev-parse HEAD^{tree})" = '475efd85e66581c7f5e61a07879a0f36f534bc30'
+          test "$(git rev-parse HEAD)" = '21381f70c444dc517d2d873ba1af43daaf8d7997'
+          test "$(git rev-parse HEAD^{tree})" = 'a2f34c7a28b46b4eece27673b0e808143facbb8e'
           test "$(git hash-object 'src/main/java/io/github/thebusybiscuit/slimefun4/core/services/stability/ResourcePackDoctorService.java')" = 'c574a25f09d81f66ef5c2d5b3106cd15dff7d1f9'
-          test "$(git hash-object 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestNetworksDrawerCoverage.java')" = 'abb3486456639b6e3c9e2bf6243fc14250597da7'
+          test "$(git hash-object 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/stability/TestNetworksDrawerCoverage.java')" = '401e58d27d23011c915e23a69b019900825be977'
           test -z "$(git status --porcelain)"
           mkdir -p qualification
           git show -s --format=fuller HEAD > qualification/source.txt
