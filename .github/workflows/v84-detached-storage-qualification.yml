@@ -1,4 +1,4 @@
-name: V84 Focused Networks Active Receipt Recovery Qualification
+name: V84 Focused Networks Interrupted Receipt Tail Recovery
 
 on:
   push:
@@ -15,14 +15,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  active-receipt:
+  recovery:
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v6
         with:
           repository: wickidcow/SF_NetworksExp
-          ref: 'dadbe35317db04d1ffbd60dd8cfff3f6e564be94'
+          ref: '28ebaa42fcaa3c0802f1798c85f54c592f7e9d15'
           persist-credentials: false
       - uses: actions/setup-java@v5
         with:
@@ -36,73 +36,66 @@ jobs:
           run-id: 49056501919
           github-token: ${{ github.token }}
           path: qualification/core
-      - name: Verify exact detached source, four changed blobs and frozen v84 JAR
+      - name: Verify exact detached source/tree and retained v84 binary
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 'dadbe35317db04d1ffbd60dd8cfff3f6e564be94'
-          test "$(git rev-parse HEAD^{tree})" = '5018959db70efc53b9865f0bb7fe849c99184e16'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceRecovery.java)" = '8f3b9a2d30e0333509765aee9a8db31108ef5bd8'
-          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinator.java)" = '44f7a39ae107240110ca841b3cfe1295ac46ce72'
+          test "$(git rev-parse HEAD)" = '28ebaa42fcaa3c0802f1798c85f54c592f7e9d15'
+          test "$(git rev-parse HEAD^{tree})" = '1ae7a33438deca5f1f09039da3dc820c74ec086c'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceRecovery.java)" = 'b7b0f63ca39dd5cc83ebf8c07a7c47776ba76f6f'
+          test "$(git hash-object src/main/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinator.java)" = '4d46205958e69af929b27c4bc110d38133297111'
+          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureReceiptRecoveryTest.java)" = 'e7078049cb4093c3c08a074344e5f651c7ab65d3'
           test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerTextureTransactionSqliteTest.java)" = '0bea3eadbd0a62113e1f4d5ec2c5f86ffd90a44c'
-          test "$(git hash-object src/test/java/com/ytdd9527/networksexpansion/utils/databases/DrawerMaintenanceCoordinatorTest.java)" = '981fd4dcc4e494a1181db1caf0d0020909be21bf'
           test "$(sha256sum qualification/core/Slimefun-Legacy-candidate.jar | awk '{print $1}')" = 'f30f6c44f78ff68de6d9c5fee80f40d9bad5e0ce565f7f3d31c0805432b6d115'
           test -z "$(git status --porcelain)"
           mkdir -p qualification/receipt
           git show -s --format=fuller HEAD > qualification/receipt/source.txt
           sha256sum qualification/core/Slimefun-Legacy-candidate.jar > qualification/receipt/core.sha256
           java -version > qualification/receipt/java.txt 2>&1
-      - name: Compile addon and exercise active receipt, recovery and maintenance controls
+      - name: Run exact receipt interruption and maintenance SQLite regressions
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           ./gradlew test -PslimefunCoreJar="$PWD/qualification/core/Slimefun-Legacy-candidate.jar" \
+            --tests '*DrawerTextureReceiptRecoveryTest' \
             --tests '*DrawerTextureTransactionSqliteTest' \
             --tests '*DrawerMaintenanceCoordinatorTest' \
-            --tests '*DrawerMaintenanceDefinitionsTest' \
-            --tests '*DrawerStartupGenerationTest' \
-            --tests '*DrawerAbsentOwnerAdmissionTest' \
-            --tests '*DrawerTextureSnapshotGenerationTest' \
             --console=plain --no-daemon --no-configuration-cache \
             2>&1 | tee qualification/receipt/tests.log
-      - name: Require all 45 exact JUnit cases, six suites and zero skips
+      - name: Require 41 exact tests and no missing/failed/skipped report
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json
-          import xml.etree.ElementTree as ET
+          import json, xml.etree.ElementTree as ET
           from pathlib import Path
-          req = {
+          cases={
+              'DrawerTextureReceiptRecoveryTest':20,
               'DrawerTextureTransactionSqliteTest':14,
               'DrawerMaintenanceCoordinatorTest':7,
-              'DrawerMaintenanceDefinitionsTest':5,
-              'DrawerStartupGenerationTest':5,
-              'DrawerAbsentOwnerAdmissionTest':9,
-              'DrawerTextureSnapshotGenerationTest':5,
           }
-          results={}
-          for name,count in req.items():
-              exact='com.ytdd9527.networksexpansion.utils.databases.'+name
-              files=[]
-              for file in Path('build/test-results/test').glob('TEST-*.xml'):
-                  root=ET.parse(file).getroot()
-                  if root.get('name')==exact: files.append((file,root))
-              if len(files)!=1: raise SystemExit(f'Missing/duplicate suite: {exact} ({len(files)})')
-              file,root=files[0]
-              values={k:int(root.get(k,'0')) for k in ('tests','failures','errors','skipped')}
-              if values != {'tests':count,'failures':0,'errors':0,'skipped':0}:
-                  raise SystemExit(f'Unqualified {name}: {values}')
-              results[name]={'xml':str(file),**values}
-          Path('qualification/receipt/suites.json').write_text(json.dumps(results,indent=2,sort_keys=True)+'\n')
-          print(json.dumps(results,indent=2,sort_keys=True))
+          out={}
+          for suite,required in cases.items():
+              identity='com.ytdd9527.networksexpansion.utils.databases.'+suite
+              found=[]
+              for f in Path('build/test-results/test').glob('TEST-*.xml'):
+                  root=ET.parse(f).getroot()
+                  if root.get('name')==identity: found.append((f,root))
+              if len(found)!=1: raise SystemExit(f'Missing/duplicate {identity}: {len(found)}')
+              f,root=found[0]
+              stats={k:int(root.get(k,'0')) for k in ('tests','failures','errors','skipped')}
+              if stats!={'tests':required,'failures':0,'errors':0,'skipped':0}:
+                  raise SystemExit(f'Unqualified {identity}: {stats}')
+              out[suite]={'file':str(f),**stats}
+          Path('qualification/receipt/suites.json').write_text(json.dumps(out,indent=2,sort_keys=True)+'\n')
+          print(json.dumps(out,indent=2,sort_keys=True))
           PY
-      - name: Retain exact source, logs and JUnit XML, including failures
+      - name: Retain code identity, test results and failure evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: v84-networks-active-receipt-recovery-evidence
+          name: v84-networks-interrupted-receipt-evidence
           retention-days: 14
           path: |
             qualification/receipt/
