@@ -106,6 +106,116 @@ class SqlBlockRecordRelocationTest {
         }
     }
 
+    @Test
+    void missingCascadesRollBackParentMoveAndKeepChildren() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            statement.execute("PRAGMA foreign_keys=OFF");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "MACHINE")));
+            assertSourcePreserved(connection);
+            assertTrue(connection.getAutoCommit());
+        }
+    }
+
+    @Test
+    void corruptDestinationReadbackRollsBackEntireMove() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            statement.execute("CREATE TRIGGER corrupt AFTER UPDATE ON block_record BEGIN "
+                    + "UPDATE block_inventory SET i_item=X'BAD0' WHERE loc=NEW.loc; END");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "MACHINE")));
+            assertSourcePreserved(connection);
+            assertTrue(connection.getAutoCommit());
+        }
+    }
+
+    @Test
+    void orphanDestinationIsNotAbsorbedIntoRelocatedInventory() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            statement.execute("PRAGMA foreign_keys=OFF");
+            statement.executeUpdate("INSERT INTO block_inventory VALUES ('new', 9, X'CAFE')");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "MACHINE")));
+            try (var rows = statement.executeQuery("SELECT loc, i_item FROM block_inventory ORDER BY loc")) {
+                assertTrue(rows.next());
+                assertEquals("new", rows.getString(1));
+                assertArrayEquals(new byte[] {(byte) 0xCA, (byte) 0xFE}, rows.getBytes(2));
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertArrayEquals(ITEM, rows.getBytes(2));
+                assertFalse(rows.next());
+            }
+            try (var rows = statement.executeQuery("SELECT loc FROM block_record")) {
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertFalse(rows.next());
+            }
+            assertTrue(connection.getAutoCommit());
+        }
+    }
+
+    @Test
+    void doesNotCommitCallerOwnedTransaction() throws Exception {
+        try (var connection = database("")) {
+            connection.setAutoCommit(false);
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "MACHINE")));
+            assertFalse(connection.getAutoCommit());
+            connection.rollback();
+            connection.setAutoCommit(true);
+            assertSourcePreserved(connection);
+        }
+    }
+
+    @Test
+    void fractionalInventorySlotIsNotSilentlyTruncated() throws Exception {
+        try (var connection = database("");
+                var statement = connection.createStatement()) {
+            statement.executeUpdate("INSERT INTO block_inventory VALUES ('old', 4.5, X'CAFE')");
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlBlockRecordRelocation.execute(
+                            connection, "block_record", key("old"), record("new", "MACHINE")));
+            try (var rows = statement.executeQuery("SELECT i_slot, i_item FROM block_inventory ORDER BY i_slot")) {
+                assertTrue(rows.next());
+                assertEquals("4", rows.getString(1));
+                assertArrayEquals(ITEM, rows.getBytes(2));
+                assertTrue(rows.next());
+                assertEquals("4.5", rows.getString(1));
+                assertArrayEquals(new byte[] {(byte) 0xCA, (byte) 0xFE}, rows.getBytes(2));
+                assertFalse(rows.next());
+            }
+            try (var rows = statement.executeQuery("SELECT loc FROM block_record")) {
+                assertTrue(rows.next());
+                assertEquals("old", rows.getString(1));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    private static void assertSourcePreserved(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement();
+                var rows = statement.executeQuery("SELECT loc, chunk, sf_id FROM block_record")) {
+            assertTrue(rows.next());
+            assertEquals("old", rows.getString(1));
+            assertEquals("oldChunk", rows.getString(2));
+            assertEquals("MACHINE", rows.getString(3));
+            assertFalse(rows.next());
+        }
+        assertChildren(connection, "", "old");
+    }
+
     private static RecordKey key(String source) {
         var key = new RecordKey(DataScope.BLOCK_RECORD);
         key.addField(FieldKey.LOCATION);
@@ -130,12 +240,12 @@ class SqlBlockRecordRelocationTest {
                     + "block_record (loc TEXT PRIMARY KEY, chunk TEXT NOT NULL, sf_id TEXT NOT NULL)");
             statement.execute("CREATE TABLE " + prefix
                     + "block_data (loc TEXT REFERENCES " + prefix
-                    + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, data_val TEXT)");
+                    + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, data_key TEXT NOT NULL, data_val TEXT NOT NULL, PRIMARY KEY (loc, data_key))");
             statement.execute("CREATE TABLE " + prefix
                     + "block_inventory (loc TEXT REFERENCES " + prefix
                     + "block_record(loc) ON UPDATE CASCADE ON DELETE CASCADE, i_slot INTEGER, i_item BLOB)");
             statement.executeUpdate("INSERT INTO " + prefix + "block_record VALUES ('old','oldChunk','MACHINE')");
-            statement.executeUpdate("INSERT INTO " + prefix + "block_data VALUES ('old','owner')");
+            statement.executeUpdate("INSERT INTO " + prefix + "block_data VALUES ('old','owner','owner')");
             try (var insert =
                     connection.prepareStatement("INSERT INTO " + prefix + "block_inventory VALUES ('old',4,?)")) {
                 insert.setBytes(1, ITEM);
