@@ -19,6 +19,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
@@ -26,6 +27,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.State;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -577,6 +580,136 @@ class ADataControllerExecutionReceiptTest {
         }
     }
 
+    @Test
+    void networkFenceReservesAllEndpointsOrNone() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var plan = networkPlan();
+                var source = plan.fuel().location();
+                var receiver = plan.accounts().getLast().location();
+                var earlier = controller.parentAt(receiver, () -> {
+                    started.countDown();
+                    await(release);
+                });
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertTrue(controller.networkFence(plan).isEmpty());
+                controller.fuelFence(source).orElseThrow().close();
+                release.countDown();
+                assertEquals(State.RETURNED, earlier.outcome().get(5, TimeUnit.SECONDS).state());
+                controller.drain(receiver);
+                var fence = controller.networkFence(plan).orElseThrow();
+                assertTrue(controller.fuelFence(source).isEmpty());
+                for (var account : plan.accounts()) {
+                    assertTrue(controller.fuelFence(account.location()).isEmpty());
+                    assertThrows(IllegalStateException.class, () -> controller.parentAt(account.location(), () -> {}));
+                }
+                assertThrows(IllegalStateException.class, () -> controller.generic(() -> {}));
+                assertThrows(IllegalStateException.class, controller::direct);
+                controller.fuelFence("world;128:64:0").orElseThrow().close();
+                fence.close();
+                controller.fuelFence(receiver).orElseThrow().close();
+                verifyNoMoreInteractions(controller.adapter);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void networkFenceConfirmsOnlyAfterIndependentReadback() throws Exception {
+        var reading = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var plan = networkPlan();
+                when(controller.adapter.commitNetworkSettlement(plan))
+                        .thenReturn(NetworkSettlementBatch.CommitResult.COMMITTED);
+                when(controller.adapter.inspectNetworkSettlement(plan)).thenAnswer(call -> {
+                    reading.countDown();
+                    await(release);
+                    return NetworkSettlementBatch.StoredState.AFTER;
+                });
+                var fence = controller.networkFence(plan).orElseThrow();
+                var receipt = controller.network(plan, fence);
+                assertTrue(reading.await(5, TimeUnit.SECONDS));
+                assertThrows(IllegalStateException.class, fence::close);
+                assertThrows(IllegalStateException.class, () -> controller.network(plan, fence));
+                assertTrue(receipt.confirmation().complete(NetworkSettlementBatch.CommitResult.COMMITTED));
+                assertFalse(receipt.confirmation().isDone());
+                release.countDown();
+                assertEquals(NetworkSettlementBatch.CommitResult.COMMITTED,
+                        receipt.confirmation().get(5, TimeUnit.SECONDS));
+                controller.drain(plan.fuel().location());
+                for (var account : plan.accounts()) {
+                    assertThrows(IllegalStateException.class, () -> controller.parentAt(account.location(), () -> {}));
+                }
+                fence.close();
+                verify(controller.adapter).commitNetworkSettlement(plan);
+                verify(controller.adapter).inspectNetworkSettlement(plan);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void networkFenceRetainsUncertainCustodyAndExactRetry() throws Exception {
+        try (var controller = new TestController(false); var foreign = new TestController(false)) {
+            var plan = networkPlan();
+            var single = controller.fuelFence(plan.fuel().location()).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.network(plan, single));
+            single.close();
+            var relocation = controller.fence(plan.fuel().location(), plan.accounts().getFirst().location()).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.network(plan, relocation));
+            relocation.close();
+            var foreignFence = foreign.networkFence(plan).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.network(plan, foreignFence));
+            foreignFence.close();
+            when(controller.adapter.commitNetworkSettlement(plan)).thenReturn(
+                    NetworkSettlementBatch.CommitResult.COMMITTED,
+                    NetworkSettlementBatch.CommitResult.ALREADY_COMMITTED);
+            when(controller.adapter.inspectNetworkSettlement(plan)).thenReturn(
+                    NetworkSettlementBatch.StoredState.BEFORE, NetworkSettlementBatch.StoredState.AFTER);
+            var fence = controller.networkFence(plan).orElseThrow();
+            assertThrows(IllegalStateException.class, () -> controller.fuel(plan.fuel(), fence));
+            var failed = controller.network(plan, fence);
+            assertThrows(ExecutionException.class, () -> failed.confirmation().get(5, TimeUnit.SECONDS));
+            assertThrows(IllegalStateException.class, fence::close);
+            assertThrows(IllegalStateException.class, () -> controller.network(networkPlan(), fence));
+            assertEquals(State.RETURNED, controller.parentAt("world;128:64:0", () -> {})
+                    .outcome().get(5, TimeUnit.SECONDS).state());
+            var other = mock(IDataSourceAdapter.class);
+            controller.replaceAdapter(other);
+            assertThrows(IllegalStateException.class, () -> controller.network(plan, fence));
+            verifyNoMoreInteractions(other);
+            controller.replaceAdapter(controller.adapter);
+            assertEquals(NetworkSettlementBatch.CommitResult.ALREADY_COMMITTED,
+                    controller.network(plan, fence).confirmation().get(5, TimeUnit.SECONDS));
+            controller.drain(plan.fuel().location());
+            fence.close();
+            assertThrows(IllegalStateException.class, () -> controller.network(plan, fence));
+            verify(controller.adapter, org.mockito.Mockito.times(2)).commitNetworkSettlement(plan);
+            verify(controller.adapter, org.mockito.Mockito.times(2)).inspectNetworkSettlement(plan);
+            verifyNoMoreInteractions(foreign.adapter);
+        }
+    }
+
+    private static NetworkSettlementBatch networkPlan() {
+        var provisioned = fuelPlan();
+        var before = provisioned.after();
+        var after = new HashMap<>(before.data());
+        after.put(FuelCheckpointBatch.REVISION, UUID.randomUUID().toString());
+        var fuel = new FuelCheckpointBatch(provisioned.location(), provisioned.chunk(), provisioned.slimefunId(),
+                before, new FuelCheckpointBatch.State(after, before.inventory()));
+        return new NetworkSettlementBatch(fuel, false, 3L, 0L, List.of(
+                new NetworkSettlementBatch.ChargeChange(
+                        "world;16:64:0", "world;1:0", "CAPACITOR", UUID.randomUUID(), false, "0", "1"),
+                new NetworkSettlementBatch.ChargeChange(
+                        "world;32:64:0", "world;2:0", "CAPACITOR", UUID.randomUUID(), false, "0", "2")));
+    }
+
     private static FuelCheckpointBatch fuelPlan() {
         return FuelCheckpointBatch.provisionIdle("world;0:64:0", "world;0:0", "GENERATOR",
                 Map.of(), Map.of(), 0L, false, UUID.randomUUID(), UUID.randomUUID());
@@ -631,6 +764,14 @@ class ADataControllerExecutionReceiptTest {
 
         private FuelCheckpointWriteReceipt fuel(FuelCheckpointBatch batch, EndpointWriteFence fence) {
             return submitFencedFuelCheckpoint(batch, fence);
+        }
+
+        private Optional<EndpointWriteFence> networkFence(NetworkSettlementBatch batch) {
+            return tryFenceNetworkSettlementWrites(batch);
+        }
+
+        private NetworkSettlementWriteReceipt network(NetworkSettlementBatch batch, EndpointWriteFence fence) {
+            return submitFencedNetworkSettlement(batch, fence);
         }
 
         private BlockRecordWriteReceipt staged(

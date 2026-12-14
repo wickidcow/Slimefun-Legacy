@@ -119,3 +119,19 @@ storage adapters must refuse the method; never synthesize a multiblock
 snapshot using separate per-block reads. Real SQLite adapter, SQLite
 reopen, and MySQL/PostgreSQL direct SQL readback tests require exact
 before/after classification and unchanged row snapshots.
+
+## Controller database admission (next isolated candidate)
+
+A protected controller entry point reserves the source and all charge
+participants in one nonblocking database admission fence. Existing queued,
+retiring or unknown-scope writers and overlapping fences refuse the whole
+reservation. The exact plan is bound to the token; single-fuel and relocation
+tokens cannot be substituted. The uncompacted source queue performs atomic
+commit and independent all-owner AFTER inspection, with the same original
+adapter and immutable plan required for an uncertain settled retry. Defensive
+confirmation futures do not release custody; explicit close is required after
+owner publication. This shares the existing single-fuel receipt handling.
+
+This is database admission only. No live caller, delayed-writer, ticker,
+menu, region or retirement reservation is added. Three controller regressions
+are prepared; full focused compilation, tests and formatting are pending.
