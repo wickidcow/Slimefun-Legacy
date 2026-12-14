@@ -34,6 +34,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install repository-standard descriptor parser
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
       - name: Confirm this is the isolated dev candidate, not the release branch
         shell: bash
         run: |
