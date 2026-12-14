@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -112,6 +113,22 @@ final class NetworkSettlementLoadedOwnerWitness {
 
     /** No lock is acquired; a true result can become stale immediately afterward. */
     boolean isStillCurrent() {
+        // Revalidate every participant's region before reading even the first
+        // local owner's chunk, menu or metadata. Ownership may have changed
+        // since capture. The per-owner check below still repeats this guard.
+        try {
+            var scheduler = Slimefun.getSchedulerService();
+            if (scheduler == null) {
+                return false;
+            }
+            for (var owner : expected) {
+                if (owner.location().getWorld() == null || !scheduler.isOwnedByCurrentRegion(owner.location())) {
+                    return false;
+                }
+            }
+        } catch (IllegalStateException | LinkageError invalidRegion) {
+            return false;
+        }
         for (var owner : expected) {
             if (!isCurrent(owner)) {
                 return false;
@@ -143,19 +160,45 @@ final class NetworkSettlementLoadedOwnerWitness {
                     || !controller.isCurrentBlockData(data)) {
                 return false;
             }
+            if (!hasExactReservedKeys(data.getDataKeys(), expectedOwner.beforeMetadata())) {
+                return false;
+            }
             for (var entry : expectedOwner.beforeMetadata().entrySet()) {
                 if (!entry.getValue().equals(data.getData(entry.getKey()))) {
                     return false;
                 }
             }
-            // A retained handle can be retired during a virtual getData callback.
-            return !data.isPendingRemove()
+            // A virtual getData callback may introduce another reserved key or
+            // retire the retained handle. Recheck the key set before the final
+            // identity checks; this is still an observation, not a live hold.
+            return hasExactReservedKeys(data.getDataKeys(), expectedOwner.beforeMetadata())
+                    && !data.isPendingRemove()
                     && !data.isInventoryPersistenceRetired()
                     && controller.isCurrentBlockData(data)
                     && expectedOwner.menu() == data.getBlockMenu();
         } catch (IllegalStateException | LinkageError invalidOwner) {
             return false;
         }
+    }
+
+    /**
+     * Mirror the role-specific SQL reserved-key checks, including absent
+     * operation/checkpoint fields. Unrelated metadata is not compared.
+     */
+    private static boolean hasExactReservedKeys(Set<String> liveKeys, Map<String, String> beforeMetadata) {
+        boolean chargeOnly = beforeMetadata.containsKey(NetworkSettlementBatch.ACCOUNT_GENERATION);
+        var observed = new HashSet<String>();
+        for (String key : liveKeys) {
+            if (key == null) {
+                return false;
+            }
+            if (FuelCheckpointBatch.isTrackingKey(key)
+                    || FuelCheckpointBatch.KEYS.contains(key.strip().toLowerCase(Locale.ROOT))
+                    || (chargeOnly && NetworkSettlementBatch.isTrackingKey(key))) {
+                observed.add(key);
+            }
+        }
+        return observed.equals(beforeMetadata.keySet());
     }
 
     private static LocatedOwner locatedOwner(

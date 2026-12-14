@@ -231,3 +231,20 @@ rejected attempt and unrelated locations remained available.
 This is not a live reservation: writes beginning after the worker's
 recheck remain a separate risk until full owner/ticker/menu/transfer and
 retirement fencing exists. The new check does not activate settlement.
+
+## Exact live reserved-key evidence (detached follow-up)
+
+The loaded-owner witness now compares the exact reserved-key set as well
+as the expected values, both before and after virtual metadata reads.
+Previously a charge-only receiver with newly cached native-fuel metadata,
+an unknown network tracking field, or a charge alias could pass the live
+observation although the corresponding SQL account reader would refuse.
+An idle fuel before-image also refuses an unexpected operation/checkpoint.
+This mirrors the role-specific SQL readers: fuel owners compare native-fuel
+keys and charge; charge-only owners additionally compare the network
+namespace. Unrelated metadata is not rewritten or compared. The witness
+also preflights all participant regions on every revalidation, before
+inspecting any local participant's menu or metadata, and repeats the
+individual region check. Four focused witness regressions are prepared
+(11 total); full qualification is pending. This still provides no lock,
+physical retirement guard, live energy settlement or cross-region commit.

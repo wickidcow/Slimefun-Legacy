@@ -168,7 +168,7 @@ jobs:
           } <= actual, actual
           print("NETWORK_SETTLEMENT_ADAPTER_PASS", adapter.attrib)
           witness = ET.parse(next(root.glob("TEST-*NetworkSettlementLoadedOwnerWitnessTest.xml"))).getroot()
-          assert int(witness.get("tests")) == 7, witness.attrib
+          assert int(witness.get("tests")) == 11, witness.attrib
           assert all(int(witness.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), witness.attrib
           observed = {case.get("name", "").removesuffix("()") for case in witness.findall("testcase")}
           assert {
@@ -177,6 +177,10 @@ jobs:
               "replacementOrRetirementOrMenuSwapRejectsWithoutWrites",
               "crossRegionOrUnloadedChunkRefusesBeforeWorldAccess",
               "capturePreflightsEveryRegionBeforeReadingAnyMenuOrMetadata",
+              "recheckPreflightsEveryRegionBeforeReadingAnyMenuOrMetadata",
+              "reservedMetadataKeySetsRejectUnexpectedTrackingAndAliases",
+              "idleFuelBeforeImageRejectsUnexpectedOperation",
+              "lateReservedKeyFromMetadataCallbackInvalidatesWitness",
               "base64StoredValuesAreComparedToDecodedLiveMetadata",
               "duplicateMissingAndMisplacedOwnerHandlesFailClosed"
           } <= observed, observed

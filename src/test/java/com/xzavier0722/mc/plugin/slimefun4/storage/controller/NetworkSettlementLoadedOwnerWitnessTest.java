@@ -160,6 +160,83 @@ class NetworkSettlementLoadedOwnerWitnessTest {
     }
 
     @Test
+    void recheckPreflightsEveryRegionBeforeReadingAnyMenuOrMetadata() {
+        var witness = capture(plan(false));
+        when(scheduler.isOwnedByCurrentRegion(receiverLocation)).thenReturn(false);
+        clearInvocations(sourceOwner, receiverOwner, world, controller);
+        assertFalse(witness.isStillCurrent());
+        verify(sourceOwner, never()).getBlockMenu();
+        verify(receiverOwner, never()).getBlockMenu();
+        verify(sourceOwner, never()).getDataKeys();
+        verify(receiverOwner, never()).getDataKeys();
+        verify(sourceOwner, never()).getData(anyString());
+        verify(receiverOwner, never()).getData(anyString());
+        verify(controller, never()).isCurrentBlockData(any(SlimefunBlockData.class));
+        verify(world, never()).isChunkLoaded(anyInt(), anyInt());
+        when(scheduler.isOwnedByCurrentRegion(receiverLocation)).thenReturn(true);
+        assertTrue(witness.isStillCurrent());
+    }
+
+    @Test
+    void reservedMetadataKeySetsRejectUnexpectedTrackingAndAliases() {
+        var plan = plan(false);
+        var witness = capture(plan);
+        sourceData.put("unrelated-addon-key", "opaque");
+        receiverData.put("another-addon-key", "opaque");
+        assertTrue(witness.isStillCurrent());
+        for (String key : List.of("native-fuel-future", " NATIVE-FUEL-REVISION ", " ENERGY-CHARGE ")) {
+            sourceData.put(key, "unexpected");
+            assertFalse(witness.isStillCurrent());
+            assertThrows(IllegalStateException.class, () -> capture(plan));
+            sourceData.remove(key);
+            assertTrue(witness.isStillCurrent());
+        }
+        for (String key : List.of(
+                FuelCheckpointBatch.GENERATION,
+                "native-fuel-future",
+                "energy-settlement-revision",
+                " ENERGY-SETTLEMENT-GENERATION ",
+                " ENERGY-CHARGE ")) {
+            receiverData.put(key, "unexpected");
+            assertFalse(witness.isStillCurrent());
+            assertThrows(IllegalStateException.class, () -> capture(plan));
+            receiverData.remove(key);
+            assertTrue(witness.isStillCurrent());
+        }
+        verify(sourceOwner, never()).setData(anyString(), anyString());
+        verify(receiverOwner, never()).setData(anyString(), anyString());
+    }
+
+    @Test
+    void idleFuelBeforeImageRejectsUnexpectedOperation() {
+        var plan = plan(false, false);
+        var witness = capture(plan);
+        sourceData.put(FuelCheckpointBatch.OPERATION, "unexpected-operation");
+        assertFalse(witness.isStillCurrent());
+        assertThrows(IllegalStateException.class, () -> capture(plan));
+        sourceData.remove(FuelCheckpointBatch.OPERATION);
+        assertTrue(witness.isStillCurrent());
+        sourceData.put(FuelCheckpointBatch.CHECKPOINT, "unexpected-checkpoint");
+        assertFalse(witness.isStillCurrent());
+        assertThrows(IllegalStateException.class, () -> capture(plan));
+        sourceData.remove(FuelCheckpointBatch.CHECKPOINT);
+        assertTrue(witness.isStillCurrent());
+    }
+
+    @Test
+    void lateReservedKeyFromMetadataCallbackInvalidatesWitness() {
+        var plan = plan(false);
+        var witness = capture(plan);
+        when(receiverOwner.getData(FuelCheckpointBatch.CHARGE)).thenAnswer(call -> {
+            receiverData.put("energy-settlement-revision", "unexpected");
+            return receiverData.get(FuelCheckpointBatch.CHARGE);
+        });
+        assertFalse(witness.isStillCurrent());
+        assertEquals("unexpected", receiverData.get("energy-settlement-revision"));
+        verify(receiverOwner, never()).setData(anyString(), anyString());
+    }
+
+    @Test
     void base64StoredValuesAreComparedToDecodedLiveMetadata() {
         var plan = plan(true);
         var witness = capture(plan);
@@ -187,12 +264,18 @@ class NetworkSettlementLoadedOwnerWitnessTest {
     }
 
     private NetworkSettlementBatch plan(boolean encoded) {
+        return plan(encoded, true);
+    }
+
+    private NetworkSettlementBatch plan(boolean encoded, boolean active) {
         sourceData.clear();
         receiverData.clear();
         sourceData.put(FuelCheckpointBatch.GENERATION, SOURCE_GEN.toString());
         sourceData.put(FuelCheckpointBatch.REVISION, "revision-1");
-        sourceData.put(FuelCheckpointBatch.OPERATION, "operation-1");
-        sourceData.put(FuelCheckpointBatch.CHECKPOINT, "checkpoint-1");
+        if (active) {
+            sourceData.put(FuelCheckpointBatch.OPERATION, "operation-1");
+            sourceData.put(FuelCheckpointBatch.CHECKPOINT, "checkpoint-1");
+        }
         sourceData.put(FuelCheckpointBatch.CHARGE, "73");
         receiverData.put(NetworkSettlementBatch.ACCOUNT_GENERATION, RECEIVER_GEN.toString());
         receiverData.put(FuelCheckpointBatch.CHARGE, "0");
@@ -225,6 +308,7 @@ class NetworkSettlementLoadedOwnerWitnessTest {
         when(data.getLocation()).thenReturn(location.clone());
         when(data.getBlockMenu()).thenReturn(menu);
         when(data.isDataLoaded()).thenReturn(true);
+        when(data.getDataKeys()).thenAnswer(call -> live.keySet());
         when(data.getData(anyString())).thenAnswer(call -> live.get(call.getArgument(0, String.class)));
         return data;
     }
