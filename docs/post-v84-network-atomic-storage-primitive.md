@@ -24,7 +24,14 @@ preserve the pre-existing database table layout.
   `energy-settlement-generation`. This separate metadata namespace is
   intentionally **not** the ordinary native fuel-operation tracking key.
   Missing generation tokens fail closed: no implicit provisioning or
-  migration of historical machines.
+  migration of historical machines. Charge-only participants must not carry
+  any native-fuel tracking metadata (including unknown fields and aliases);
+  a second tracked fuel owner requires a multi-checkpoint contract rather
+  than a charge-only update that bypasses its own revision. This restriction
+  also applies to independent readback and exact replay. The plan rejects a
+  repeated generation UUID even when locations differ (including a copied
+  source generation), and requires the source generation to decode to a
+  canonical UUID. This is batch-local admission, not a global database census.
 - Exact before/after raw SQL `energy-charge` values, with strict valid
   nonnegative long decoding (plain or Base64 as specified). A participant
   must have a numeric change; unknown formats and repeated/overlapping

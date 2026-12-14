@@ -171,6 +171,12 @@ final class SqlNetworkSettlementTransaction {
                     if (key == null) {
                         continue;
                     }
+                    // This initial batch owns exactly one fuel checkpoint. A second
+                    // tracked fuel owner cannot be treated as a charge-only account:
+                    // changing its charge would bypass its own revision and handoff.
+                    if (FuelCheckpointBatch.isTrackingKey(key)) {
+                        throw new SQLException("Tracked fuel owner requires its own checkpoint settlement");
+                    }
                     boolean generationAlias =
                             key.strip().toLowerCase(Locale.ROOT).equals(NetworkSettlementBatch.ACCOUNT_GENERATION);
                     boolean chargeAlias = key.strip().toLowerCase(Locale.ROOT).equals(FuelCheckpointBatch.CHARGE);

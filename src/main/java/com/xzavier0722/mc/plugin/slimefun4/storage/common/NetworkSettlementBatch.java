@@ -102,6 +102,8 @@ public final class NetworkSettlementBatch {
         }
         Set<String> locations = new HashSet<>();
         locations.add(fuel.location());
+        Set<UUID> generations = new HashSet<>();
+        generations.add(generation(fuel.before().data().get(FuelCheckpointBatch.GENERATION), sourceChargeBase64));
         List<ChargeChange> copy = new ArrayList<>(accounts.size());
         BigInteger actualDelta = BigInteger.valueOf(charge(
                         fuel.after().data().get(FuelCheckpointBatch.CHARGE), sourceChargeBase64))
@@ -111,6 +113,9 @@ public final class NetworkSettlementBatch {
             Objects.requireNonNull(account, "account");
             if (!locations.add(account.location())) {
                 throw new IllegalArgumentException("Repeated or source-overlapping network owner");
+            }
+            if (!generations.add(account.generationId())) {
+                throw new IllegalArgumentException("Repeated network owner generation");
             }
             copy.add(account);
             actualDelta = actualDelta.add(BigInteger.valueOf(account.afterJoules()))
@@ -138,6 +143,16 @@ public final class NetworkSettlementBatch {
 
     public long unallocated() {
         return unallocated;
+    }
+
+    private static UUID generation(String persisted, boolean base64) {
+        String raw = nonBlank(persisted);
+        String decoded = base64 ? new String(Base64.getDecoder().decode(raw), StandardCharsets.UTF_8) : raw;
+        UUID generation = UUID.fromString(decoded);
+        if (!generation.toString().equals(decoded)) {
+            throw new IllegalArgumentException("Malformed network owner generation");
+        }
+        return generation;
     }
 
     private static long charge(String persisted, boolean base64) {

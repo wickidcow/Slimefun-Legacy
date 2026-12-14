@@ -169,6 +169,37 @@ class SqlNetworkSettlementTransactionTest {
     }
 
     @Test
+    void trackedFuelParticipantRefusesChargeOnlySettlementAndReplay() throws Exception {
+        try (var db = open(directory.resolve("tracked-participant.db"))) {
+            var plan = fixture(db, PREFIX, false);
+            for (String key : List.of(GENERATION, REVISION, OPERATION, CHECKPOINT,
+                    " NATIVE-FUEL-FUTURE ", "native-fuel-unknown")) {
+                SqlMigrationFixtures.execute(db,
+                        "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
+                        SECOND, key, "retained");
+                var tracked = SqlMigrationFixtures.dump(db, PREFIX);
+                assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+                assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+                assertEquals(tracked, SqlMigrationFixtures.dump(db, PREFIX));
+                SqlMigrationFixtures.execute(db,
+                        "DELETE FROM " + PREFIX + "block_data WHERE loc=? AND data_key=?",
+                        SECOND, key);
+            }
+            assertEquals(NetworkSettlementBatch.StoredState.BEFORE,
+                    SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+            assertEquals(SqlNetworkSettlementTransaction.Result.COMMITTED,
+                    SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+            SqlMigrationFixtures.execute(db,
+                    "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
+                    FIRST, GENERATION, "new-fuel-owner");
+            var trackedAfter = SqlMigrationFixtures.dump(db, PREFIX);
+            assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+            assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+            assertEquals(trackedAfter, SqlMigrationFixtures.dump(db, PREFIX));
+        }
+    }
+
+    @Test
     void conservesActualProducedEnergyAndRefusesRepeatedOrMalformedParticipants() throws Exception {
         try (var db = open(directory.resolve("invalid-plan.db"))) {
             var plan = fixture(db, PREFIX, false);
@@ -184,6 +215,25 @@ class SqlNetworkSettlementTransactionTest {
                     () -> new NetworkSettlementBatch(plan.fuel(), false, 37, 0,
                             List.of(new ChargeChange(SOURCE, CHUNK, ID,
                                             FIRST_GEN, false, "0", "37"), plan.accounts().get(1))));
+            // Locations alone are insufficient when copied generation tokens alias two owners.
+            assertThrows(IllegalArgumentException.class,
+                    () -> new NetworkSettlementBatch(plan.fuel(), false, 37, 0,
+                            List.of(plan.accounts().get(0), new ChargeChange(SECOND, CHUNK,
+                                    "SECOND_CONSUMER", FIRST_GEN, false, "0", "37"))));
+            var sourceGeneration = UUID.fromString(plan.fuel().before().data().get(GENERATION));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new NetworkSettlementBatch(plan.fuel(), false, 37, 0,
+                            List.of(plan.accounts().get(0), new ChargeChange(SECOND, CHUNK,
+                                    "SECOND_CONSUMER", sourceGeneration, false, "0", "37"))));
+            var badBefore = new HashMap<>(plan.fuel().before().data());
+            var badAfter = new HashMap<>(plan.fuel().after().data());
+            badBefore.put(GENERATION, "1-1-1-1-1");
+            badAfter.put(GENERATION, "1-1-1-1-1");
+            var malformedSource = new FuelCheckpointBatch(SOURCE, CHUNK, ID,
+                    new FuelCheckpointBatch.State(badBefore, plan.fuel().before().inventory()),
+                    new FuelCheckpointBatch.State(badAfter, plan.fuel().after().inventory()));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new NetworkSettlementBatch(malformedSource, false, 37, 0, plan.accounts()));
             assertThrows(IllegalArgumentException.class,
                     () -> new ChargeChange(FIRST, CHUNK, "OTHER_MACHINE", FIRST_GEN, false, "-1", "37"));
             assertThrows(IllegalArgumentException.class,
@@ -205,6 +255,16 @@ class SqlNetworkSettlementTransactionTest {
                         db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
                         try {
                             var plan = fixture(db, prefix, true);
+                            var original = SqlMigrationFixtures.dump(db, prefix);
+                            var sourceGeneration = UUID.fromString(new String(
+                                    Base64.getDecoder().decode(plan.fuel().before().data().get(GENERATION)),
+                                    StandardCharsets.UTF_8));
+                            assertThrows(IllegalArgumentException.class,
+                                    () -> new NetworkSettlementBatch(plan.fuel(), true, 37, 0,
+                                            List.of(plan.accounts().get(0), new ChargeChange(SECOND, CHUNK,
+                                                    "SECOND_CONSUMER", sourceGeneration, true,
+                                                    stored("0", true), stored("37", true)))));
+                            assertEquals(original, SqlMigrationFixtures.dump(db, prefix));
                             assertEquals(NetworkSettlementBatch.StoredState.BEFORE,
                                     SqlNetworkSettlementTransaction.inspect(db, prefix, plan));
                             assertEquals(SqlNetworkSettlementTransaction.Result.COMMITTED,

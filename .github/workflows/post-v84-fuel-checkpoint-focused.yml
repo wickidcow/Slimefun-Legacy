@@ -98,12 +98,13 @@ jobs:
           }
           assert expected <= names, names
           settlement = ET.parse(next(root.glob("TEST-*SqlNetworkSettlementTransactionTest.xml"))).getroot()
-          assert int(settlement.get("tests")) == 9, settlement.attrib
+          assert int(settlement.get("tests")) == 10, settlement.attrib
           assert all(int(settlement.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), settlement.attrib
           settlement_names = {x.get("name") for x in settlement.findall("testcase")}
           assert {"MYSQL atomic network settlement", "POSTGRES atomic network settlement",
                   "failureAfterFuelAndFirstReceiverWriteRollsBackEveryChangedRow()",
-                  "lostCommitAcknowledgementCannotRecreditOrReplayFuel()"} <= settlement_names, settlement_names
+                  "lostCommitAcknowledgementCannotRecreditOrReplayFuel()",
+                  "trackedFuelParticipantRefusesChargeOnlySettlementAndReplay()"} <= settlement_names, settlement_names
           print("ATOMIC_NETWORK_SETTLEMENT_STORAGE_ONLY_PASS", settlement.attrib)
           pool = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointPoolTest.xml"))).getroot()
           assert int(pool.get("tests")) == 7, pool.attrib
@@ -139,8 +140,8 @@ jobs:
           # With no external database URLs in this root Gradle invocation, the
           # @TestFactory itself is one clean test container. The standalone
           # Java 21 lane above requires its TWO actual MySQL/Postgres dynamic
-          # cases, resulting in 9 total there and 8 here.
-          assert int(network.get("tests")) == 8, network.attrib
+          # cases, resulting in 10 total there and 9 here.
+          assert int(network.get("tests")) == 9, network.attrib
           assert all(int(network.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), network.attrib
           actual = {case.get("name", "") for case in network.findall("testcase")}
           assert "externalDatabaseSettlementUsesExistingSerializableBackendContract()" in actual, actual
@@ -150,7 +151,8 @@ jobs:
                        "changedParticipantGenerationOrParentRefusesBeforeAnyFuelMutation()",
                        "mixedOldAndNewStoredRowsNeverCountAsACompleteLostAckReplay()",
                        "missingOrAliasedGenerationCannotSilentlyProvisionAnExistingConsumer()",
-                       "conservesActualProducedEnergyAndRefusesRepeatedOrMalformedParticipants()"):
+                       "conservesActualProducedEnergyAndRefusesRepeatedOrMalformedParticipants()",
+                       "trackedFuelParticipantRefusesChargeOnlySettlementAndReplay()"):
               assert name in actual, (name, actual)
           print("NETWORK_STORAGE_ROOT_API_PASS", network.attrib)
           adapter = ET.parse(next(root.glob("TEST-*SqlNetworkSettlementAdapterTest.xml"))).getroot()
