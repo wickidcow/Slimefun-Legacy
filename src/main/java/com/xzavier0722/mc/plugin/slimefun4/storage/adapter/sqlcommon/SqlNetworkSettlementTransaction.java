@@ -177,6 +177,15 @@ final class SqlNetworkSettlementTransaction {
                     if (FuelCheckpointBatch.isTrackingKey(key)) {
                         throw new SQLException("Tracked fuel owner requires its own checkpoint settlement");
                     }
+                    // Only the exact first-generation owner key is understood
+                    // by this charge-only transaction. A future network
+                    // namespace field, even if this old binary does not know
+                    // its meaning, could carry extra custody or revision
+                    // state. Never debit or recredit that account blindly.
+                    if (NetworkSettlementBatch.isTrackingKey(key)
+                            && !NetworkSettlementBatch.ACCOUNT_GENERATION.equals(key)) {
+                        throw new SQLException("Unknown or inexact network settlement tracking metadata");
+                    }
                     boolean generationAlias =
                             key.strip().toLowerCase(Locale.ROOT).equals(NetworkSettlementBatch.ACCOUNT_GENERATION);
                     boolean chargeAlias = key.strip().toLowerCase(Locale.ROOT).equals(FuelCheckpointBatch.CHARGE);

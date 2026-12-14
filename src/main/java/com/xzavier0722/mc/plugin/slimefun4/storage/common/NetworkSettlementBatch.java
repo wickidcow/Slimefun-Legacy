@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -23,6 +24,15 @@ import java.util.UUID;
 public final class NetworkSettlementBatch {
     public static final String ACCOUNT_GENERATION = "energy-settlement-generation";
     public static final int MAX_ACCOUNTS = 64;
+
+    /**
+     * Reserved network account namespace. Unknown or inexact fields must
+     * quarantine a charge-only account rather than silently accepting a
+     * future schema under an older per-fuel network transaction.
+     */
+    public static boolean isTrackingKey(String key) {
+        return key != null && key.strip().toLowerCase(Locale.ROOT).startsWith("energy-settlement-");
+    }
 
     /** Exact durable result, not permission to release live energy-network custody. */
     public enum CommitResult {

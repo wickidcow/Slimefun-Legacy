@@ -35,7 +35,12 @@ preserve the pre-existing database table layout.
 - Exact before/after raw SQL `energy-charge` values, with strict valid
   nonnegative long decoding (plain or Base64 as specified). A participant
   must have a numeric change; unknown formats and repeated/overlapping
-  owners are rejected.
+  owners are rejected. A charge-only account with any unknown or inexact
+  `energy-settlement-*` tracking key is quarantined even if its old
+  generation and charge still match: older clients must never ignore
+  a later network revision or custody protocol. This applies before
+  committing and to independent all-after/idempotent readback; unrelated
+  opaque metadata keys are preserved unchanged.
 - The aggregate delta across source and all participants must equal
   **independently observed actual generated energy minus explicitly known
   unused generation**, not a configured generator rate. This is a

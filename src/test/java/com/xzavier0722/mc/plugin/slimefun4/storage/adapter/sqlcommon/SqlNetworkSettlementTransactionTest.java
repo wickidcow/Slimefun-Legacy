@@ -169,6 +169,48 @@ class SqlNetworkSettlementTransactionTest {
     }
 
     @Test
+    void unknownNetworkAccountNamespaceRefusesReadCommitAndReplayWithoutChangingRows() throws Exception {
+        try (var db = open(directory.resolve("future-network-account.db"))) {
+            var plan = fixture(db, PREFIX, false);
+            for (String key : List.of(
+                    "energy-settlement-revision",
+                    "energy-settlement-checkpoint",
+                    "energy-settlement-generation-v2",
+                    " ENERGY-SETTLEMENT-FUTURE ",
+                    " ENERGY-SETTLEMENT-GENERATION ")) {
+                SqlMigrationFixtures.execute(db, "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
+                        SECOND, key, "opaque-future-value");
+                var quarantined = SqlMigrationFixtures.dump(db, PREFIX);
+                assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+                assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+                assertEquals(quarantined, SqlMigrationFixtures.dump(db, PREFIX));
+                SqlMigrationFixtures.execute(db,
+                        "DELETE FROM " + PREFIX + "block_data WHERE loc=? AND data_key=?", SECOND, key);
+            }
+            assertEquals(NetworkSettlementBatch.StoredState.BEFORE,
+                    SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+            assertEquals(SqlNetworkSettlementTransaction.Result.COMMITTED,
+                    SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+            var committed = SqlMigrationFixtures.dump(db, PREFIX);
+            assertEquals(NetworkSettlementBatch.StoredState.AFTER,
+                    SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+            for (String key : List.of("energy-settlement-revision", " ENERGY-SETTLEMENT-FUTURE ")) {
+                SqlMigrationFixtures.execute(db, "INSERT INTO " + PREFIX + "block_data VALUES (?,?,?)",
+                        FIRST, key, "opaque-new-owner");
+                var ambiguous = SqlMigrationFixtures.dump(db, PREFIX);
+                assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+                assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+                assertEquals(ambiguous, SqlMigrationFixtures.dump(db, PREFIX));
+                SqlMigrationFixtures.execute(db,
+                        "DELETE FROM " + PREFIX + "block_data WHERE loc=? AND data_key=?", FIRST, key);
+            }
+            assertEquals(committed, SqlMigrationFixtures.dump(db, PREFIX));
+            assertEquals(SqlNetworkSettlementTransaction.Result.ALREADY_COMMITTED,
+                    SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
+        }
+    }
+
+    @Test
     void trackedFuelParticipantRefusesChargeOnlySettlementAndReplay() throws Exception {
         try (var db = open(directory.resolve("tracked-participant.db"))) {
             var plan = fixture(db, PREFIX, false);
@@ -265,6 +307,19 @@ class SqlNetworkSettlementTransactionTest {
                                                     "SECOND_CONSUMER", sourceGeneration, true,
                                                     stored("0", true), stored("37", true)))));
                             assertEquals(original, SqlMigrationFixtures.dump(db, prefix));
+                            SqlMigrationFixtures.execute(db,
+                                    "INSERT INTO " + prefix + "block_data VALUES (?,?,?)",
+                                    FIRST, "energy-settlement-future-v2", stored("future-owner", true));
+                            var futureOwner = SqlMigrationFixtures.dump(db, prefix);
+                            assertThrows(SQLException.class,
+                                    () -> SqlNetworkSettlementTransaction.inspect(db, prefix, plan));
+                            assertThrows(SQLException.class,
+                                    () -> SqlNetworkSettlementTransaction.execute(db, prefix, plan));
+                            assertEquals(futureOwner, SqlMigrationFixtures.dump(db, prefix));
+                            SqlMigrationFixtures.execute(db,
+                                    "DELETE FROM " + prefix + "block_data WHERE loc=? AND data_key=?",
+                                    FIRST, "energy-settlement-future-v2");
+                            assertEquals(original, SqlMigrationFixtures.dump(db, prefix));
                             assertEquals(NetworkSettlementBatch.StoredState.BEFORE,
                                     SqlNetworkSettlementTransaction.inspect(db, prefix, plan));
                             assertEquals(SqlNetworkSettlementTransaction.Result.COMMITTED,
@@ -279,6 +334,19 @@ class SqlNetworkSettlementTransactionTest {
                             assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
                             assertEquals(SqlNetworkSettlementTransaction.Result.ALREADY_COMMITTED,
                                     SqlNetworkSettlementTransaction.execute(db, prefix, plan));
+                            assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
+                            SqlMigrationFixtures.execute(db,
+                                    "INSERT INTO " + prefix + "block_data VALUES (?,?,?)",
+                                    SECOND, "energy-settlement-future-v2", stored("next-generation", true));
+                            var futureAfter = SqlMigrationFixtures.dump(db, prefix);
+                            assertThrows(SQLException.class,
+                                    () -> SqlNetworkSettlementTransaction.inspect(db, prefix, plan));
+                            assertThrows(SQLException.class,
+                                    () -> SqlNetworkSettlementTransaction.execute(db, prefix, plan));
+                            assertEquals(futureAfter, SqlMigrationFixtures.dump(db, prefix));
+                            SqlMigrationFixtures.execute(db,
+                                    "DELETE FROM " + prefix + "block_data WHERE loc=? AND data_key=?",
+                                    SECOND, "energy-settlement-future-v2");
                             assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
 
                             SqlMigrationFixtures.execute(db,
