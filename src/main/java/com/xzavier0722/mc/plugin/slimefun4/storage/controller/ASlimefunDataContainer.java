@@ -54,31 +54,33 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
                     }
                     return;
                 }
-                // Replay changes only when removal is cancelled. Permanently removed containers
-                // stay weakly owned and never write their captured changes back to storage.
-                pendingRemove = false;
-                Map<String, Optional<String>> map;
-                synchronized (capturedPendingRemoveData) {
-                    map = capturedPendingRemoveData.remove(this);
-                }
-                if (map != null) {
-                    for (var entry : map.entrySet()) {
-                        // A virtual setData override can retire this owner reentrantly during
-                        // replay. The remaining entries must not mutate or submit after that.
-                        if (!canMutateData()) {
-                            return;
-                        }
-                        if (entry.getValue().isPresent()) {
-                            setData(entry.getKey(), entry.getValue().get());
-                        } else {
-                            // removeData already removed the cached value. Calling it again could
-                            // skip the database update, so explicitly submit the retained deletion.
-                            // Clear any value supplied by a load that completed while removal waited.
-                            removeCacheInternal(entry.getKey());
-                            scheduleUpdateData(entry.getKey());
+                withDataMutation(() -> {
+                    // Replay changes only when removal is cancelled. Permanently removed containers
+                    // stay weakly owned and never write their captured changes back to storage.
+                    pendingRemove = false;
+                    Map<String, Optional<String>> map;
+                    synchronized (capturedPendingRemoveData) {
+                        map = capturedPendingRemoveData.remove(this);
+                    }
+                    if (map != null) {
+                        for (var entry : map.entrySet()) {
+                            // A virtual setData override can retire this owner reentrantly during
+                            // replay. The remaining entries must not mutate or submit after that.
+                            if (!canMutateData()) {
+                                return;
+                            }
+                            if (entry.getValue().isPresent()) {
+                                setData(entry.getKey(), entry.getValue().get());
+                            } else {
+                                // removeData already removed the cached value. Calling it again could
+                                // skip the database update, so explicitly submit the retained deletion.
+                                // Clear any value supplied by a load that completed while removal waited.
+                                removeCacheInternal(entry.getKey());
+                                scheduleUpdateData(entry.getKey());
+                            }
                         }
                     }
-                }
+                });
             }
         }
     }
@@ -89,15 +91,17 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
             if (!canMutateData()) {
                 return;
             }
-            checkData();
-            setCacheInternal(key, val, true);
-            if (isPendingRemove()) {
-                // Do not save removed or virtual block data unless removal is later cancelled.
-                setWhilePendingRemove(key, val);
-                return;
-            } else {
-                scheduleUpdateData(key);
-            }
+            withDataMutation(() -> {
+                checkData();
+                setCacheInternal(key, val, true);
+                if (isPendingRemove()) {
+                    // Do not save removed or virtual block data unless removal is later cancelled.
+                    setWhilePendingRemove(key, val);
+                    return;
+                } else {
+                    scheduleUpdateData(key);
+                }
+            });
         }
     }
 
@@ -107,13 +111,15 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
             if (!canMutateData()) {
                 return;
             }
-            if (removeCacheInternal(key) != null || !isDataLoaded()) {
-                if (isPendingRemove()) {
-                    setWhilePendingRemove(key, null);
-                } else {
-                    scheduleUpdateData(key);
+            withDataMutation(() -> {
+                if (removeCacheInternal(key) != null || !isDataLoaded()) {
+                    if (isPendingRemove()) {
+                        setWhilePendingRemove(key, null);
+                    } else {
+                        scheduleUpdateData(key);
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -128,6 +134,15 @@ public abstract class ASlimefunDataContainer extends ADataContainer {
      */
     protected boolean canMutateData() {
         return true;
+    }
+
+    /**
+     * Runs an admitted cache mutation and its write registration under the container monitor.
+     * Ordinary block owners additionally reserve the network pre-queue admission boundary.
+     * Universal and custom containers retain their existing behavior.
+     */
+    protected void withDataMutation(Runnable mutation) {
+        mutation.run();
     }
 
     public ASlimefunDataContainer(String key, String sfId) {

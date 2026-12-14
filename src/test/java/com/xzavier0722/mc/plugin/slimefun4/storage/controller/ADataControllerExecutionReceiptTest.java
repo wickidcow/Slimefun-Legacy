@@ -5,9 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
@@ -26,6 +30,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.State;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.DelayedTask;
+import io.github.thebusybiscuit.slimefun4.core.config.SlimefunDatabaseManager;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -43,6 +49,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -876,6 +884,80 @@ class ADataControllerExecutionReceiptTest {
             pending.complete(null);
         }
         controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
+    @Test
+    void networkFenceRefusesOrdinaryMetadataMutationAndRemovalReplayBeforeCacheChanges() {
+        var controller = spy(new BlockDataController());
+        controller.setDelayedSavingEnable(true);
+        doReturn(true).when(controller).isCurrentBlockData(any(SlimefunBlockData.class));
+        var database = mock(SlimefunDatabaseManager.class);
+        when(database.getBlockDataController()).thenReturn(controller);
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var plan = networkPlan();
+        var owner = new SlimefunBlockData(new Location(world, 0, 64, 0), "GENERATOR");
+        owner.setIsDataLoaded(true);
+        owner.setCacheInternal("energy-charge", "before", true);
+        owner.setCacheInternal("delete", "old", true);
+
+        try (var slimefun = mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getDatabaseManager).thenReturn(database);
+            owner.setPendingRemove(true);
+            owner.setData("energy-charge", "pending");
+            owner.removeData("delete");
+            var before = Map.copyOf(owner.getAllData());
+            assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+
+            var fence = controller.tryFenceNetworkSettlementWrites(plan).orElseThrow();
+            try {
+                assertThrows(IllegalStateException.class, () -> owner.setData("energy-charge", "unexpected"));
+                assertThrows(IllegalStateException.class, () -> owner.removeData("energy-charge"));
+                assertThrows(IllegalStateException.class, () -> owner.scheduleUpdateData("energy-charge"));
+                assertThrows(IllegalStateException.class, () -> owner.setPendingRemove(false));
+                assertEquals(before, owner.getAllData());
+                assertTrue(owner.isPendingRemove());
+                assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+            } finally {
+                fence.close();
+            }
+            // Refusal must leave the original pending replay available after release.
+            owner.setPendingRemove(false);
+            assertFalse(owner.isPendingRemove());
+            assertEquals(before, owner.getAllData());
+            assertEquals(2, controller.getPendingDelayedWriteTaskCount());
+        }
+    }
+
+    @Test
+    void networkFenceRefusesReentrantAdmissionDuringOrdinaryCacheMutation() {
+        var controller = spy(new BlockDataController());
+        controller.setDelayedSavingEnable(true);
+        doReturn(true).when(controller).isCurrentBlockData(any(SlimefunBlockData.class));
+        var database = mock(SlimefunDatabaseManager.class);
+        when(database.getBlockDataController()).thenReturn(controller);
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var plan = networkPlan();
+        var owner = spy(new SlimefunBlockData(new Location(world, 0, 64, 0), "GENERATOR"));
+        owner.setIsDataLoaded(true);
+        var callbacks = new AtomicInteger();
+        doAnswer(call -> {
+            // The metadata has changed but no delayed task has been indexed yet.
+            assertEquals("new", owner.getData("energy-charge"));
+            assertEquals(0, controller.getPendingDelayedWriteTaskCount());
+            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+            callbacks.incrementAndGet();
+            return call.callRealMethod();
+        }).when(owner).scheduleUpdateData("energy-charge");
+
+        try (var slimefun = mockStatic(Slimefun.class)) {
+            slimefun.when(Slimefun::getDatabaseManager).thenReturn(database);
+            owner.setData("energy-charge", "new");
+            assertEquals(1, callbacks.get());
+            assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+        }
     }
 
     private static Object blockControllerField(BlockDataController controller, String name) throws Exception {

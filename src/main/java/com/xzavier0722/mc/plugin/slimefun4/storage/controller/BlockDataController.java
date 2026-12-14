@@ -2437,6 +2437,16 @@ public class BlockDataController extends ADataController {
         if (blockData.isInventoryPersistenceRetired()) {
             return;
         }
+        // Direct legacy scheduleUpdateData callers must share the cache mutation
+        // admission boundary, including delayed-task indexing.
+        withNetworkMetadataPreparation(
+                blockData.getKey(), () -> scheduleDelayedBlockDataUpdateAfterAdmission(blockData, key));
+    }
+
+    private void scheduleDelayedBlockDataUpdateAfterAdmission(SlimefunBlockData blockData, String key) {
+        if (blockData.isInventoryPersistenceRetired()) {
+            return;
+        }
         requireNoPendingUniversalMigration(blockData.getKey());
         var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);

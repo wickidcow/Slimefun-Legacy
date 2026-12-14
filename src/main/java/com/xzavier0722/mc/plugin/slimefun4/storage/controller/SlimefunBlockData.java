@@ -63,6 +63,11 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
                 && Slimefun.getDatabaseManager().getBlockDataController().isCurrentBlockData(this);
     }
 
+    @Override
+    protected void withDataMutation(Runnable mutation) {
+        Slimefun.getDatabaseManager().getBlockDataController().withNetworkMetadataPreparation(getKey(), mutation);
+    }
+
     /** Returns a snapshot; callers must not change the persisted owner through a Location alias. */
     @Nonnull
     public Location getLocation() {

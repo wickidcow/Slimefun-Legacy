@@ -67,9 +67,9 @@ public abstract class ADataController {
     private final Object writeSubmissionLock;
     // Held under writeSubmissionLock: a reserved endpoint is closed to new external scoped/generic writers.
     private final Set<EndpointWriteFence> endpointWriteFences = new HashSet<>();
-    // Exact ordinary inventory snapshot preparations, held until the save chain is registered.
-    // Guarded by writeSubmissionLock; never run inventory capture while holding that monitor.
-    private final Map<String, Integer> networkInventoryPreparations = new HashMap<>();
+    // Exact ordinary inventory and metadata preparations, held through delayed/save-chain registration.
+    // Guarded by writeSubmissionLock; never run owner callbacks while holding that monitor.
+    private final Map<String, Integer> networkWritePreparations = new HashMap<>();
 
     private volatile IDataSourceAdapter<?> dataAdapter;
     /**
@@ -400,29 +400,50 @@ public abstract class ADataController {
      * save before returning. This is not a live owner or menu mutation lock.
      */
     protected final <T> T withNetworkInventoryPreparation(String location, java.util.function.Supplier<T> prepare) {
+        return withNetworkWritePreparation(location, prepare, "inventory");
+    }
+
+    /**
+     * Excludes network settlement admission from before an ordinary metadata cache mutation
+     * through registration of its delayed or queued write. The callback runs outside the
+     * admission monitor. Nested metadata and inventory preparations share the same counter.
+     */
+    protected final void withNetworkMetadataPreparation(String location, Runnable mutation) {
+        Objects.requireNonNull(mutation, "mutation");
+        withNetworkWritePreparation(
+                location,
+                () -> {
+                    mutation.run();
+                    return null;
+                },
+                "metadata");
+    }
+
+    private <T> T withNetworkWritePreparation(
+            String location, java.util.function.Supplier<T> prepare, String ownerType) {
         Objects.requireNonNull(location, "location");
         Objects.requireNonNull(prepare, "prepare");
         synchronized (writeSubmissionLock) {
             checkDestroy();
             for (var fence : endpointWriteFences) {
                 if (fence.networkReservation != null && fence.endpoints.contains(location)) {
-                    throw new IllegalStateException("Network settlement has reserved this inventory owner");
+                    throw new IllegalStateException("Network settlement has reserved this " + ownerType + " owner");
                 }
             }
-            networkInventoryPreparations.merge(location, 1, Math::addExact);
+            networkWritePreparations.merge(location, 1, Math::addExact);
         }
         try {
             return prepare.get();
         } finally {
             synchronized (writeSubmissionLock) {
-                networkInventoryPreparations.compute(location, (key, count) -> count == 1 ? null : count - 1);
+                networkWritePreparations.compute(location, (key, count) -> count == 1 ? null : count - 1);
             }
         }
     }
 
     // Only called under writeSubmissionLock.
-    private boolean hasNetworkInventoryPreparation(Set<String> endpoints) {
-        return endpoints.stream().anyMatch(networkInventoryPreparations::containsKey);
+    private boolean hasNetworkWritePreparation(Set<String> endpoints) {
+        return endpoints.stream().anyMatch(networkWritePreparations::containsKey);
     }
 
     private Optional<EndpointWriteFence> tryFenceWriteEndpoints(EndpointWriteFence fence) {
@@ -430,7 +451,7 @@ public abstract class ADataController {
         synchronized (writeSubmissionLock) {
             checkDestroy();
             if ((fence.networkReservation != null
-                            && (hasNetworkInventoryPreparation(endpoints) || hasPendingNetworkPreQueueWork(endpoints)))
+                            && (hasNetworkWritePreparation(endpoints) || hasPendingNetworkPreQueueWork(endpoints)))
                     || !genericWriteTasks.isEmpty()
                     || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), endpoints)
                     || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), endpoints)) {
@@ -1235,7 +1256,7 @@ public abstract class ADataController {
             }
             requireOwner.run();
             if (fence.networkReservation != null
-                    && (hasNetworkInventoryPreparation(fence.endpoints) || hasPendingNetworkPreQueueWork(fence.endpoints))) {
+                    && (hasNetworkWritePreparation(fence.endpoints) || hasPendingNetworkPreQueueWork(fence.endpoints))) {
                 throw new IllegalStateException("Network settlement has pending pre-queue owner writes");
             }
             if (fence.inFlightStagedWrites != 0
@@ -1272,7 +1293,7 @@ public abstract class ADataController {
                                     // does not fence NEW live tick/menu writes after
                                     // this check; the owning coordinator must do that.
                                     if (fence.networkReservation != null
-                                            && (hasNetworkInventoryPreparation(fence.endpoints)
+                                            && (hasNetworkWritePreparation(fence.endpoints)
                                                     || hasPendingNetworkPreQueueWork(fence.endpoints))) {
                                         throw new IllegalStateException(
                                                 "Network settlement gained pre-queue owner writes before SQL claim");
