@@ -5,10 +5,15 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.core.attributes.MachineProcessHolder;
 import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
+import io.github.thebusybiscuit.slimefun4.implementation.items.electric.generators.CoalGenerator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -305,6 +310,114 @@ class FuelCheckpointHandoffTest {
         assertEquals(2, reads.get());
         assertSame(live, processor.getOperation(location));
         assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, suspension.suspend(live));
+    }
+
+    @Test
+    void fixedRateHandoffRefusesOverriddenGenerationEvenWithMatchingDeclaredRate() {
+        assertTrue(FuelCheckpointHandoff.hasNativeFixedRatePath(CoalGenerator.class));
+        assertTrue(FuelCheckpointHandoff.hasNativeFixedRatePath(InheritedNativeDispatch.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(GuardedDispatch.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(InheritedBonusDispatch.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(OverriddenRate.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(OverriddenLongOutput.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(OverriddenLegacyLongOutput.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(OverriddenLegacyIntOutput.class));
+        assertFalse(FuelCheckpointHandoff.hasNativeFixedRatePath(OverriddenProcessor.class));
+
+        var bonus = mock(InheritedBonusDispatch.class);
+        assertThrows(IllegalArgumentException.class, () -> FuelCheckpointHandoff.forLoadedGenerator(
+                bonus, owner, machine, saved, recipe, held::get));
+        assertNull(processor.getOperation(location));
+        verify(owner, never()).setData(anyString(), anyString());
+    }
+
+    private abstract static class InheritedNativeDispatch extends CoalGenerator {
+        InheritedNativeDispatch(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+    }
+
+    private abstract static class GuardedDispatch extends InheritedNativeDispatch {
+        GuardedDispatch(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        public final int getGeneratedOutput(Location location, ASlimefunDataContainer data) {
+            return generateFromLiveBlock(location, data);
+        }
+
+        protected int generateFromLiveBlock(Location location, ASlimefunDataContainer data) {
+            return super.getGeneratedOutput(location, data);
+        }
+    }
+
+    private abstract static class InheritedBonusDispatch extends GuardedDispatch {
+        InheritedBonusDispatch(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        protected int generateFromLiveBlock(Location location, ASlimefunDataContainer data) {
+            return super.generateFromLiveBlock(location, data) + 256;
+        }
+    }
+
+    private abstract static class OverriddenRate extends InheritedNativeDispatch {
+        OverriddenRate(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        public int getEnergyProduction() {
+            return super.getEnergyProduction();
+        }
+    }
+
+    private abstract static class OverriddenLongOutput extends InheritedNativeDispatch {
+        OverriddenLongOutput(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        public long getGeneratedOutputLong(Location location, ASlimefunDataContainer data) {
+            return (long) getGeneratedOutput(location, data) + 256L;
+        }
+    }
+
+    private abstract static class OverriddenLegacyLongOutput extends InheritedNativeDispatch {
+        OverriddenLegacyLongOutput(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public long getGeneratedOutputLong(Location location, SlimefunBlockData data) {
+            return (long) getGeneratedOutput(location, (ASlimefunDataContainer) data) + 256L;
+        }
+    }
+
+    private abstract static class OverriddenLegacyIntOutput extends InheritedNativeDispatch {
+        OverriddenLegacyIntOutput(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public int getGeneratedOutput(Location location, SlimefunBlockData data) {
+            return getGeneratedOutput(location, (ASlimefunDataContainer) data) + 256;
+        }
+    }
+
+    private abstract static class OverriddenProcessor extends InheritedNativeDispatch {
+        OverriddenProcessor(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        public MachineProcessor<FuelOperation> getMachineProcessor() {
+            return super.getMachineProcessor();
+        }
     }
 
     private State snapshot() {

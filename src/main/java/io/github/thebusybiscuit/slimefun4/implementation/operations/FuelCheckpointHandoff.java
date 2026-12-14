@@ -1,9 +1,11 @@
 package io.github.thebusybiscuit.slimefun4.implementation.operations;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.attributes.EnergyNetProvider;
 import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Arrays;
@@ -62,6 +64,9 @@ public final class FuelCheckpointHandoff {
             FuelOperation recipe,
             BooleanSupplier fenceHeld) {
         Objects.requireNonNull(generator, "generator");
+        if (!hasNativeFixedRatePath(generator.getClass())) {
+            throw new IllegalArgumentException("Generator requires a separately qualified fuel checkpoint contract");
+        }
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(machine, "machine");
         Objects.requireNonNull(fenceHeld, "fenceHeld");
@@ -96,6 +101,29 @@ public final class FuelCheckpointHandoff {
                             && generator.isRegisteredCheckpointRecipe(selected)
                             && location.getBlock().getType() == generator.getItem().getType();
                 });
+    }
+
+    // This is only the initial ordinary fixed-rate subset. A subclass can report
+    // the same configured rate and still override actual generation (e.g. a
+    // weather or crystal bonus). Never infer payment semantics from that rate.
+    static boolean hasNativeFixedRatePath(Class<? extends AGenerator> type) {
+        try {
+            return type.getMethod("getGeneratedOutput", Location.class, ASlimefunDataContainer.class)
+                            .getDeclaringClass() == AGenerator.class
+                    // EnergyNet invokes the LONG bridge, which subclasses can
+                    // override independently of the old int rate. Check both
+                    // overloads to avoid checkpointing an unobserved bonus.
+                    && type.getMethod("getGeneratedOutputLong", Location.class, ASlimefunDataContainer.class)
+                            .getDeclaringClass() == EnergyNetProvider.class
+                    && type.getMethod("getGeneratedOutputLong", Location.class, SlimefunBlockData.class)
+                            .getDeclaringClass() == EnergyNetProvider.class
+                    && type.getMethod("getGeneratedOutput", Location.class, SlimefunBlockData.class)
+                            .getDeclaringClass() == EnergyNetProvider.class
+                    && type.getMethod("getEnergyProduction").getDeclaringClass() == AGenerator.class
+                    && type.getMethod("getMachineProcessor").getDeclaringClass() == AGenerator.class;
+        } catch (NoSuchMethodException | SecurityException unavailable) {
+            return false;
+        }
     }
 
     // Separate the real platform/cache checks from the deterministic handoff
