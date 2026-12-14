@@ -1,0 +1,90 @@
+name: v84 r161 focused addon contract checks (development only)
+
+on:
+  push:
+    branches:
+      - dev/v84-addon-r161-av-canonical-108
+    paths:
+      - '.github/workflows/v84-r161-focused-contracts.yml'
+      - 'compatibility/**'
+      - 'scripts/**'
+      - 'build.gradle.kts'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/services/compatibility/TestMaintainedAddonSupportReporter.java'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r161-focused-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-contracts:
+    name: Fail-closed r161 source, pin and historical contract checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Confirm this is the isolated dev candidate, not the release branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/dev/v84-addon-r161-av-canonical-108
+          git diff --check HEAD^ HEAD
+          test "$(git rev-parse HEAD^)" = 4bf68e8705ccbb3ddf15299ea5b06d2ab45c6716
+      - name: Check exact 45-addon r161 lock and untouched r160 history
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.r158_official_addons import lock_path, validate_local
+          root = Path('.')
+          live = json.loads((root / 'compatibility/sfl-addon-release-matrix.json').read_text())
+          new = json.loads(lock_path(live['bundle_revision']).read_text())
+          old = json.loads((root / 'scripts/fixtures/r160-addon-release-matrix.json').read_text())
+          old_lock = json.loads(lock_path(160).read_text())
+          assert live['bundle_revision'] == new['bundle_revision'] == 161
+          assert old['bundle_revision'] == old_lock['bundle_revision'] == 160
+          assert len(validate_local(live, new, True)) == 45
+          assert len(validate_local(old, old_lock, True)) == 45
+          for key in ('addons', 'releases'):
+              baseline = {x['repository']: x for x in (old['addons'] if key == 'addons' else old_lock['releases'])}
+              candidate = {x['repository']: x for x in (live['addons'] if key == 'addons' else new['releases'])}
+              assert baseline.keys() == candidate.keys()
+              assert {k for k in baseline if baseline[k] != candidate[k]} == {'wickidcow/SF_AlchimiaVitae'}
+          pin = next(x for x in new['releases'] if x['repository'] == 'wickidcow/SF_AlchimiaVitae')
+          assert (pin['tag'], pin['source_commit'], pin['plugin_version'], pin['sha256']) == (
+              'v1.0.8', '4ef4a5e8bc5d3e15dd3eda8e84e3266104f60705', '1.0.8',
+              '8e5ace5f38c007078051064ade7fe2d76be49374cd4c13a5f3793e9e9e76bbb6')
+          print('Exact r161 source/asset pairing and immutable r160 history: PASS')
+          PY
+      - name: Run focused Python suites in normal mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest -v             scripts.test_r158_official_addons             scripts.test_black_market_probe_contracts             scripts.test_native_storage_probe_contracts             scripts.test_release_validation_triggers             scripts.test_verify_published_addon_bundle
+      - name: Run the same Python suites in optimized mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -O -B -m unittest -v             scripts.test_r158_official_addons             scripts.test_black_market_probe_contracts             scripts.test_native_storage_probe_contracts             scripts.test_release_validation_triggers             scripts.test_verify_published_addon_bundle
+      - name: Verify complete static Legacy contract without runtime mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/verify_legacy.py
+      - name: Check source cleanliness
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
