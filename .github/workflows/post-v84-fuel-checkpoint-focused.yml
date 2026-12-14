@@ -61,7 +61,25 @@ jobs:
           LEGACY_MIGRATION_POSTGRES_USER: migration_test
           LEGACY_MIGRATION_POSTGRES_PASSWORD: local_test_only
         run: |
-          gradle -p scripts/fuel-checkpoint-tests test --no-daemon --no-build-cache --rerun-tasks
+          set -euo pipefail
+          # Maven Central sometimes rate-limits dependency metadata (HTTP 429).
+          # Never replay failing tests or a failed SQL assertion. Retry only an
+          # explicitly identified dependency HTTP 429, with bounded backoff.
+          for attempt in 1 2 3; do
+            if gradle -p scripts/fuel-checkpoint-tests test --no-daemon --no-build-cache --rerun-tasks \
+                2>&1 | tee "$RUNNER_TEMP/fuel-dependency-attempt.log"; then
+              break
+            fi
+            if ! grep -Eq 'Received status code 429|HTTP 429|Too Many Requests' \
+                "$RUNNER_TEMP/fuel-dependency-attempt.log" \
+                || grep -Eq 'There were failing tests|[0-9]+ tests completed, [1-9]' \
+                    "$RUNNER_TEMP/fuel-dependency-attempt.log" \
+                || [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Maven Central 429 before test execution; retrying scoped dependency resolution"
+            sleep "$((attempt * 15))"
+          done
       - name: Verify every focused test actually executed
         run: |
           python3 - <<'PYTHON'
