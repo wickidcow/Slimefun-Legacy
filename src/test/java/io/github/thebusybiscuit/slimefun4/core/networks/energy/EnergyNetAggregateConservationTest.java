@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.network.NetworkComponent;
 import io.github.thebusybiscuit.slimefun4.core.attributes.EnergyNetComponent;
@@ -413,6 +414,11 @@ class EnergyNetAggregateConservationTest {
     }
 
     private static void failChargeWrite(Node node, boolean throwsAfterMutation) {
+        // The real ErrorReport immediately queries the component's registered
+        // addon before scheduling its log. Supply an isolated test-only addon
+        // identity; otherwise an UnregisteredItemException masks the actual
+        // charge-write failure and makes the network observation impossible.
+        node.component().installFailureReportAddon(mock(SlimefunAddon.class));
         doAnswer(invocation -> {
             long charge = invocation.getArgument(1, Long.class);
             if (throwsAfterMutation) {
@@ -538,6 +544,10 @@ class EnergyNetAggregateConservationTest {
     abstract static class StoredComponent extends SlimefunItem implements EnergyNetComponent {
         StoredComponent() {
             super(null, null, null, null);
+        }
+
+        void installFailureReportAddon(SlimefunAddon testAddon) {
+            this.addon = testAddon;
         }
 
         @Override
