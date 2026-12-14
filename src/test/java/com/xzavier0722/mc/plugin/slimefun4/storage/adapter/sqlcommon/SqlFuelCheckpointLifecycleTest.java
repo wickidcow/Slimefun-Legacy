@@ -171,11 +171,34 @@ class SqlFuelCheckpointLifecycleTest {
             opaque.put(24, "opaque old output".getBytes(StandardCharsets.UTF_8));
             assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.start(
                     machine, new State(idle.data(), opaque), UUID.randomUUID(), UUID.randomUUID(), 19, recipe));
+            // The database distinguishes a missing row from a present empty BLOB.
+            // A corrupt stored output must not authorize admission or completion.
+            try (var insert = db.prepareStatement("INSERT INTO " + PREFIX + "block_inventory VALUES (?,?,?)")) {
+                insert.setString(1, LOC);
+                insert.setInt(2, 24);
+                insert.setBytes(3, new byte[0]);
+                insert.executeUpdate();
+            }
+            var corrupt = readState(db);
+            assertArrayEquals(new byte[0], corrupt.inventory().get(24));
+            var unchanged = SqlMigrationFixtures.dump(db, PREFIX);
+            assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.start(
+                    machine, corrupt, UUID.randomUUID(), UUID.randomUUID(), 19, recipe));
+            assertEquals(unchanged, SqlMigrationFixtures.dump(db, PREFIX));
+            SqlMigrationFixtures.execute(db, "DELETE FROM " + PREFIX + "block_inventory WHERE loc=? AND i_slot=?",
+                    LOC, 24);
             var active = FuelCheckpointPlanner.start(machine, idle, UUID.randomUUID(), UUID.randomUUID(), 19, recipe).after();
             var observed = FuelCheckpointPlanner.restore(machine, active, recipe);
             observed.addProgress(40);
             var finished = FuelCheckpointPlanner.progress(
                     machine, active, UUID.randomUUID(), recipe, observed, 40, EXPECTED_CHARGE).after();
+            var corruptResult = finished.inventory();
+            corruptResult.put(24, new byte[0]);
+            var corruptFinished = new State(finished.data(), corruptResult);
+            assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.complete(
+                    machine, corruptFinished, UUID.randomUUID(), recipe));
+            assertArrayEquals(new byte[0], corruptFinished.inventory().get(24));
+            assertTrue(FuelCheckpointPlanner.restore(machine, corruptFinished, recipe).isFinished());
             var outputBlocked = finished.inventory();
             for (int slot : machine.outputs()) {
                 outputBlocked.put(slot, blocked.get(slot));

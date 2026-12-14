@@ -138,6 +138,15 @@ class FuelCheckpointHandoffTest {
         liveInventory[20].setAmount(3);
         liveMetadata.put(CHARGE, "74");
         assertEquals(FuelCheckpointHandoff.Result.REJECTED, ticket().apply());
+        liveMetadata.put(CHARGE, "73");
+        var inventory = saved.inventory();
+        inventory.put(24, new byte[0]);
+        saved = new State(saved.data(), inventory);
+        var corrupt = ticket();
+        assertThrows(IllegalArgumentException.class, corrupt::apply);
+        assertEquals(FuelCheckpointHandoff.Result.ALREADY_ATTEMPTED, corrupt.apply());
+        assertArrayEquals(new byte[0], saved.inventory().get(24));
+        assertNull(liveInventory[24]);
         assertNull(processor.getOperation(location));
     }
 

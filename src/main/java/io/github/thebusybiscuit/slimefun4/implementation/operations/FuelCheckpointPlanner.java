@@ -270,7 +270,9 @@ public final class FuelCheckpointPlanner {
 
     @Nullable
     static ItemStack nativeItem(@Nullable byte[] bytes) {
-        if (bytes == null || bytes.length == 0) {
+        // Only an absent SQL row is empty. A present zero-byte BLOB is corrupt
+        // and must not be treated as available output space or a matching empty slot.
+        if (bytes == null) {
             return null;
         }
         if (bytes.length <= NATIVE_HEADER.length || bytes.length > MAX_ITEM_BYTES
