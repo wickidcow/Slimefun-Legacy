@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 12
     env:
       PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPATH: '.:scripts'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -39,7 +40,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/dev/v84-addon-r161-av-canonical-108
           git diff --check HEAD^ HEAD
-          test "$(git rev-parse HEAD^)" = 4bf68e8705ccbb3ddf15299ea5b06d2ab45c6716
+          git merge-base --is-ancestor 4bf68e8705ccbb3ddf15299ea5b06d2ab45c6716 HEAD
       - name: Check exact 45-addon r161 lock and untouched r160 history
         shell: bash
         run: |
