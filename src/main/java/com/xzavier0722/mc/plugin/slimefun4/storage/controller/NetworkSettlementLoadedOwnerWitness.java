@@ -38,6 +38,13 @@ final class NetworkSettlementLoadedOwnerWitness {
             BlockMenu menu,
             Map<String, String> beforeMetadata) {}
 
+    private record LocatedOwner(
+            String locationKey,
+            String slimefunId,
+            Location location,
+            SlimefunBlockData data,
+            Map<String, String> beforeMetadata) {}
+
     private NetworkSettlementLoadedOwnerWitness(BlockDataController controller, List<Owner> expected) {
         this.controller = controller;
         this.expected = List.copyOf(expected);
@@ -59,16 +66,42 @@ final class NetworkSettlementLoadedOwnerWitness {
             throw new IllegalArgumentException("Missing or extra network owner handle");
         }
 
+        // Phase one only copies stable handle/location identities. Do not access
+        // any menu, metadata, world chunk or controller cache until ownership
+        // of ALL participant regions has been established. A remote participant
+        // must fail this synchronous Folia path without inspecting a local menu.
         var seen = new IdentityHashMap<SlimefunBlockData, Boolean>();
-        var captured = new ArrayList<Owner>(keys.size());
+        var located = new ArrayList<LocatedOwner>(keys.size());
         var fuel = plan.fuel();
-        captured.add(owner(fuel.location(), fuel.slimefunId(), loadedOwners, seen,
+        located.add(locatedOwner(fuel.location(), fuel.slimefunId(), loadedOwners, seen,
                 expectedFuelMetadata(fuel, plan.sourceChargeBase64())));
         for (var change : plan.accounts()) {
-            captured.add(owner(change.location(), change.slimefunId(), loadedOwners, seen,
+            located.add(locatedOwner(change.location(), change.slimefunId(), loadedOwners, seen,
                     Map.of(
                             NetworkSettlementBatch.ACCOUNT_GENERATION, change.generationId().toString(),
                             FuelCheckpointBatch.CHARGE, decode(change.beforeCharge(), change.base64Values()))));
+        }
+
+        var scheduler = Slimefun.getSchedulerService();
+        if (scheduler == null) {
+            throw new IllegalStateException("Missing scheduler for region-owned network settlement");
+        }
+        for (var owner : located) {
+            Location location = owner.location();
+            if (location.getWorld() == null || !scheduler.isOwnedByCurrentRegion(location)) {
+                throw new IllegalStateException("Network settlement includes an unowned participant region");
+            }
+        }
+
+        // Phase two may inspect region-owned world names and menu identities.
+        // isStillCurrent repeats scheduler and owner checks after capture.
+        var captured = new ArrayList<Owner>(located.size());
+        for (var owner : located) {
+            if (!owner.locationKey().equals(LocationUtils.getLocKey(owner.location()))) {
+                throw new IllegalArgumentException("Wrong-location network block handle");
+            }
+            captured.add(new Owner(owner.locationKey(), owner.slimefunId(), owner.location(),
+                    owner.data(), owner.data().getBlockMenu(), owner.beforeMetadata()));
         }
         var witness = new NetworkSettlementLoadedOwnerWitness(controller, captured);
         if (!witness.isStillCurrent()) {
@@ -125,7 +158,7 @@ final class NetworkSettlementLoadedOwnerWitness {
         }
     }
 
-    private static Owner owner(
+    private static LocatedOwner locatedOwner(
             String key,
             String sfId,
             Map<String, SlimefunBlockData> loadedOwners,
@@ -135,11 +168,10 @@ final class NetworkSettlementLoadedOwnerWitness {
         if (seen.put(data, Boolean.TRUE) != null) {
             throw new IllegalArgumentException("The same block handle cannot represent two network participants");
         }
+        // SlimefunBlockData.getLocation() clones its stored immutable identity;
+        // do not dereference its world or inspect its menu on a foreign region.
         Location location = Objects.requireNonNull(data.getLocation(), "Missing loaded block location").clone();
-        if (!key.equals(LocationUtils.getLocKey(location))) {
-            throw new IllegalArgumentException("Wrong-location network block handle");
-        }
-        return new Owner(key, sfId, location, data, data.getBlockMenu(), Map.copyOf(expectedMetadata));
+        return new LocatedOwner(key, sfId, location, data, Map.copyOf(expectedMetadata));
     }
 
     private static Map<String, String> expectedFuelMetadata(FuelCheckpointBatch batch, boolean base64) {

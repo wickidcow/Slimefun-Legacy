@@ -175,3 +175,15 @@ menu/operation/transfer lifecycle, check before/after callbacks and durable
 commit, and keep all holds on ambiguous outcomes. No runtime caller,
 automatic provisioning, historical migration or stable addon admission is
 created by this evidence component.
+
+## All-region admission before menu capture
+
+A further synchronous-witness correction preflights `isOwnedByCurrentRegion`
+for **every** participant location using only its stored handle/location
+identity before reading any world name, chunk state, menu or cached metadata.
+If any participant lies in a foreign Folia region, it refuses the entire
+capture before inspecting even the otherwise-local participants' menus.
+A dedicated regression verifies no cross-region menu, metadata, world or
+controller reads occur on a rejected capture. This is still not a
+cross-region reservation or owner-fenced settlement; every later owner
+access must remain on the owning region and under a separate live hold.

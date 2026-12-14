@@ -133,6 +133,33 @@ class NetworkSettlementLoadedOwnerWitnessTest {
     }
 
     @Test
+    void capturePreflightsEveryRegionBeforeReadingAnyMenuOrMetadata() {
+        var plan = plan(false);
+        when(scheduler.isOwnedByCurrentRegion(receiverLocation)).thenReturn(false);
+        clearInvocations(sourceOwner, receiverOwner, world, controller);
+        assertThrows(IllegalStateException.class, () -> capture(plan));
+        verify(sourceOwner, never()).getBlockMenu();
+        verify(receiverOwner, never()).getBlockMenu();
+        verify(sourceOwner, never()).getData(anyString());
+        verify(receiverOwner, never()).getData(anyString());
+        verify(controller, never()).isCurrentBlockData(any(SlimefunBlockData.class));
+        verify(world, never()).getName();
+        verify(world, never()).isChunkLoaded(anyInt(), anyInt());
+
+        when(scheduler.isOwnedByCurrentRegion(receiverLocation)).thenReturn(true);
+        when(scheduler.isOwnedByCurrentRegion(sourceLocation)).thenReturn(false);
+        clearInvocations(sourceOwner, receiverOwner, world, controller);
+        assertThrows(IllegalStateException.class, () -> capture(plan));
+        verify(sourceOwner, never()).getBlockMenu();
+        verify(receiverOwner, never()).getBlockMenu();
+        verify(controller, never()).isCurrentBlockData(any(SlimefunBlockData.class));
+        verify(world, never()).isChunkLoaded(anyInt(), anyInt());
+
+        when(scheduler.isOwnedByCurrentRegion(sourceLocation)).thenReturn(true);
+        assertTrue(capture(plan).isStillCurrent());
+    }
+
+    @Test
     void base64StoredValuesAreComparedToDecodedLiveMetadata() {
         var plan = plan(true);
         var witness = capture(plan);
