@@ -379,11 +379,23 @@ public abstract class ADataController {
         return tryFenceWriteEndpoints(new EndpointWriteFence(batch));
     }
 
+    /**
+     * Additional controller-local writes that have not reached the database queue.
+     * Called under the queue admission monitor: implementations must only inspect
+     * concurrent indexes, never take another lock, drain work or load a block.
+     * Unknown controllers must refuse network admission. A live caller must already
+     * exclude new endpoint mutations, delayed submissions and retirement.
+     */
+    protected boolean hasPendingNetworkPreQueueWork(Set<String> endpoints) {
+        return true;
+    }
+
     private Optional<EndpointWriteFence> tryFenceWriteEndpoints(EndpointWriteFence fence) {
         var endpoints = fence.endpoints;
         synchronized (writeSubmissionLock) {
             checkDestroy();
-            if (!genericWriteTasks.isEmpty()
+            if ((fence.networkReservation != null && hasPendingNetworkPreQueueWork(endpoints))
+                    || !genericWriteTasks.isEmpty()
                     || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), endpoints)
                     || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), endpoints)) {
                 return Optional.empty();
@@ -1186,6 +1198,9 @@ public abstract class ADataController {
                 throw new IllegalStateException("Checkpoint write fence belongs to another or retired controller");
             }
             requireOwner.run();
+            if (fence.networkReservation != null && hasPendingNetworkPreQueueWork(fence.endpoints)) {
+                throw new IllegalStateException("Network settlement has pending pre-queue owner writes");
+            }
             if (fence.inFlightStagedWrites != 0
                     || (fence.submitted && (!fence.checkpointRetryAllowed || fence.checkpointPlan != batch))
                     || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), fence.endpoints)

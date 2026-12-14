@@ -1083,6 +1083,32 @@ public class BlockDataController extends ADataController {
         return true;
     }
 
+    /**
+     * Refuse known pre-queue work for every settlement endpoint. This is an
+     * observation under the database admission monitor, not a live-owner lock:
+     * the coordinator must already exclude new menu, ticker, delayed and lifecycle
+     * mutations. Do not acquire the delayed-task or inventory-chain monitor here.
+     */
+    @Override
+    protected final boolean hasPendingNetworkPreQueueWork(Set<String> endpoints) {
+        for (var key : delayedWriteTasks.keySet()) {
+            if (!(key.getParent() instanceof LocationKey location)
+                    || endpoints.contains(location.getLocationKey())) {
+                return true;
+            }
+        }
+        for (String endpoint : endpoints) {
+            if (inventorySaveChains.containsKey("block:" + endpoint)
+                    || uncertainInventoryBaselines.contains(endpoint)
+                    || incompleteInventoryLoads.contains(endpoint)
+                    || incompleteBlockInventoryLoads.containsKey(endpoint)
+                    || pendingUniversalMigrations.containsKey(endpoint)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void requireSettledMoveInventory(String location) {
         var pending = inventorySaveChains.get("block:" + location);
         if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {

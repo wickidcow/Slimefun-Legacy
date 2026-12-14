@@ -135,3 +135,21 @@ owner publication. This shares the existing single-fuel receipt handling.
 This is database admission only. No live caller, delayed-writer, ticker,
 menu, region or retirement reservation is added. Three controller regressions
 are prepared; full focused compilation, tests and formatting are pending.
+
+## Pre-queue admission (subsequent isolated candidate)
+
+Database admission now additionally refuses already-known delayed custom-data
+work (including unknown scopes), inventory save chains, uncertain inventory
+baselines, incomplete ordinary loads and pending universal migrations for
+any exact source or receiver. It checks these indexes again before submission;
+unknown controller implementations refuse network admission by default.
+Unrelated exact ordinary locations do not block admission. The observations
+use concurrent indexes without acquiring another lock while under the writer
+monitor. They do not drain, delete, acknowledge or run any delayed task.
+
+This is intentionally not linearizable live ownership: the future caller
+must independently prevent new owner/menu/ticker/region/retirement mutations,
+including late pre-queue tasks, while reserving and publishing a settlement.
+No runtime caller or automatic provisioning is added. Two actual-controller
+regressions are staged, requiring 25 focused controller cases. The prior
+23-case controller suite passed on f73c81bc; the new cases need qualification.

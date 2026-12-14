@@ -25,12 +25,14 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.State;
+import com.xzavier0722.mc.plugin.slimefun4.storage.task.DelayedTask;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -696,6 +698,90 @@ class ADataControllerExecutionReceiptTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void networkFenceRefusesDelayedBlockWritesBeforeQueueAdmission() throws Exception {
+        var controller = new BlockDataController();
+        var plan = networkPlan();
+        var delayed = (Map<LinkedKey, DelayedTask>) blockControllerField(controller, "delayedWriteTasks");
+        var unrelated = delayedKey("world;128:64:0");
+        var task = new DelayedTask(1, TimeUnit.DAYS, () -> {
+            throw new AssertionError("Admission must not run a delayed write");
+        });
+        delayed.put(unrelated, task);
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+        for (String endpoint : List.of(plan.fuel().location(), plan.accounts().getFirst().location(),
+                plan.accounts().getLast().location())) {
+            var key = delayedKey(endpoint);
+            delayed.put(key, task);
+            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+            assertEquals(0, controller.getPendingWriteTaskCount());
+            assertSame(task, delayed.remove(key));
+        }
+        var unknown = new LinkedKey(new RecordKey(DataScope.BLOCK_DATA));
+        delayed.put(unknown, task);
+        assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+        delayed.remove(unknown);
+        var fence = controller.tryFenceNetworkSettlementWrites(plan).orElseThrow();
+        var late = delayedKey(plan.accounts().getFirst().location());
+        delayed.put(late, task);
+        var failure = assertThrows(IllegalStateException.class,
+                () -> controller.submitFencedNetworkSettlement(plan, fence));
+        assertTrue(failure.getMessage().contains("pending pre-queue"));
+        fence.close();
+        assertEquals(0, controller.getPendingWriteTaskCount());
+        assertSame(task, delayed.remove(late));
+        assertSame(task, delayed.remove(unrelated));
+        assertFalse(task.isExecuted());
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void networkFenceRefusesUnsettledInventoryBeforeQueueAdmission() throws Exception {
+        var controller = new BlockDataController();
+        var plan = networkPlan();
+        var endpoint = plan.accounts().getLast().location();
+        var inFlight = new CompletableFuture<Void>();
+        var unrelated = new CompletableFuture<Void>();
+        try {
+            controller.chainInventorySave("block:" + endpoint, () -> inFlight);
+            controller.chainInventorySave("block:world;128:64:0", () -> unrelated);
+            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+            assertEquals(0, controller.getPendingWriteTaskCount());
+            inFlight.complete(null);
+            controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+            for (String field : List.of("uncertainInventoryBaselines", "incompleteInventoryLoads")) {
+                var blocked = (Set<String>) blockControllerField(controller, field);
+                blocked.add(endpoint);
+                assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+                assertTrue(blocked.remove(endpoint));
+            }
+            var attempts = (Map<String, Object>) blockControllerField(controller, "incompleteBlockInventoryLoads");
+            attempts.put(endpoint, new Object());
+            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+            attempts.remove(endpoint);
+            controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+            assertEquals(0, controller.getPendingWriteTaskCount());
+        } finally {
+            inFlight.complete(null);
+            unrelated.complete(null);
+        }
+    }
+
+    private static Object blockControllerField(BlockDataController controller, String name) throws Exception {
+        var field = BlockDataController.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(controller);
+    }
+
+    private static LinkedKey delayedKey(String location) {
+        var key = new RecordKey(DataScope.BLOCK_DATA);
+        key.addCondition(FieldKey.LOCATION, location);
+        key.addCondition(FieldKey.DATA_KEY, "energy-charge");
+        return new LinkedKey(new LocationKey(DataScope.NONE, location), key);
+    }
+
     private static NetworkSettlementBatch networkPlan() {
         var provisioned = fuelPlan();
         var before = provisioned.after();
@@ -764,6 +850,12 @@ class ADataControllerExecutionReceiptTest {
 
         private FuelCheckpointWriteReceipt fuel(FuelCheckpointBatch batch, EndpointWriteFence fence) {
             return submitFencedFuelCheckpoint(batch, fence);
+        }
+
+        @Override
+        protected boolean hasPendingNetworkPreQueueWork(Set<String> endpoints) {
+            // This synthetic controller has no delayed or inventory-chain layer.
+            return false;
         }
 
         private Optional<EndpointWriteFence> networkFence(NetworkSettlementBatch batch) {
