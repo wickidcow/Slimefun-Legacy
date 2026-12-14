@@ -79,8 +79,20 @@ public class BlockListener implements Listener {
             e.setCancelled(true);
             return;
         }
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        if (!controller.tryRunNetworkRetirementPreparation(e.getBlock().getLocation(),
+                () -> handleBlockPlaceExisting(e, controller))) {
+            e.setCancelled(true);
+        }
+    }
+
+    private void handleBlockPlaceExisting(BlockPlaceEvent e, BlockDataController controller) {
         Block block = e.getBlock();
         var loc = block.getLocation();
+        if (controller.isInventoryMutationBlocked(loc)) {
+            e.setCancelled(true);
+            return;
+        }
 
         // Fixes #2636 - This will solve the "ghost blocks" issue
         if (e.getBlockReplacedState().getType().isAir()) {
@@ -98,7 +110,7 @@ public class BlockListener implements Listener {
                     }
                 }
 
-                Slimefun.getDatabaseManager().getBlockDataController().removeBlock(loc);
+                controller.removeBlock(loc);
 
                 if (SlimefunItem.getByItem(e.getItemInHand()) != null) {
                     // Due to the delay of #clearBlockInfo, new sf block info will also be cleared. Set
@@ -186,9 +198,16 @@ public class BlockListener implements Listener {
             return;
         }
 
+        var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        if (!controller.tryRunNetworkRetirementPreparation(e.getBlock().getLocation(),
+                () -> handleBlockBreak(e, controller))) {
+            e.setCancelled(true);
+        }
+    }
+
+    private void handleBlockBreak(BlockBreakEvent e, BlockDataController controller) {
         var block = e.getBlock();
         var location = block.getLocation();
-        var controller = Slimefun.getDatabaseManager().getBlockDataController();
         if (controller.isInventoryMutationBlocked(location)) {
             e.setCancelled(true);
             return;
@@ -430,8 +449,14 @@ public class BlockListener implements Listener {
             return;
         }
 
-        var loc = blockAbove.getLocation();
         var controller = Slimefun.getDatabaseManager().getBlockDataController();
+        controller.tryRunNetworkRetirementPreparation(blockAbove.getLocation(),
+                () -> retireSensitiveBlockAbove(player, block, item, blockAbove, type, controller));
+    }
+
+    private void retireSensitiveBlockAbove(
+            Player player, Block block, ItemStack item, Block blockAbove, Material type, BlockDataController controller) {
+        var loc = blockAbove.getLocation();
         if (controller.isInventoryMutationBlocked(loc)) {
             return;
         }

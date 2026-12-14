@@ -960,6 +960,82 @@ class ADataControllerExecutionReceiptTest {
         }
     }
 
+    @Test
+    void networkRetirementRefusesCallbacksAndDirectRemovalBeforeCacheAccess() {
+        var controller = new BlockDataController();
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var source = new Location(world, 0, 64, 0);
+        var receiver = new Location(world, 16, 64, 0);
+        var unrelated = new Location(world, 48, 64, 0);
+        var plan = networkPlan();
+        var callbacks = new AtomicInteger();
+        var fence = controller.tryFenceNetworkSettlementWrites(plan).orElseThrow();
+        try {
+            assertFalse(controller.tryRunNetworkRetirementPreparation(source, callbacks::incrementAndGet));
+            assertFalse(controller.tryRunNetworkRetirementPreparation(receiver, callbacks::incrementAndGet));
+            assertThrows(IllegalStateException.class, () -> controller.removeBlock(source));
+            assertThrows(IllegalStateException.class, () -> controller.removeBlockData(receiver));
+            assertThrows(IllegalStateException.class, () -> controller.removeBlockDirectly(source));
+            assertEquals(0, callbacks.get());
+            assertTrue(controller.tryRunNetworkRetirementPreparation(unrelated, callbacks::incrementAndGet));
+            assertEquals(1, callbacks.get());
+        } finally {
+            fence.close();
+        }
+        assertTrue(controller.tryRunNetworkRetirementPreparation(source, callbacks::incrementAndGet));
+        assertEquals(2, callbacks.get());
+    }
+
+    @Test
+    void networkRetirementKeepsNestedCustodyAndPropagatesCallbackFailure() {
+        var controller = new BlockDataController();
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var source = new Location(world, 0, 64, 0);
+        var plan = networkPlan();
+        var failure = new IllegalStateException("retirement callback failure");
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> controller.tryRunNetworkRetirementPreparation(source, () -> {
+                    assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+                    assertTrue(controller.tryRunNetworkRetirementPreparation(source, () ->
+                            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty())));
+                    assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+                    throw failure;
+                })));
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
+    @Test
+    void networkRetirementDoesNotHoldAdmissionMonitorDuringCallbacks() throws Exception {
+        var controller = new BlockDataController();
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var receiver = new Location(world, 16, 64, 0);
+        var plan = networkPlan();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var retirement = workers.submit(() -> controller.tryRunNetworkRetirementPreparation(receiver, () -> {
+                entered.countDown();
+                await(release);
+            }));
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var refused = workers.submit(() -> {
+                    var possible = controller.tryFenceNetworkSettlementWrites(plan);
+                    possible.ifPresent(ADataController.EndpointWriteFence::close);
+                    return possible.isEmpty();
+                });
+                assertTrue(refused.get(5, TimeUnit.SECONDS));
+            } finally {
+                release.countDown();
+            }
+            assertTrue(retirement.get(5, TimeUnit.SECONDS));
+        }
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
     private static Object blockControllerField(BlockDataController controller, String name) throws Exception {
         var field = BlockDataController.class.getDeclaredField(name);
         field.setAccessible(true);

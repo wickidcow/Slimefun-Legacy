@@ -419,25 +419,59 @@ public abstract class ADataController {
                 "metadata");
     }
 
+    /**
+     * Refuse a physical retirement callback before its first side effect if a
+     * network settlement already owns this location. Retain preparation custody
+     * across the entire callback, not only its eventual database submission.
+     * This is not a mutex between ordinary lifecycle operations.
+     */
+    protected final boolean tryRunNetworkRetirementPreparation(String location, Runnable retire) {
+        Objects.requireNonNull(retire, "retire");
+        if (!tryBeginNetworkWritePreparation(location)) {
+            return false;
+        }
+        try {
+            retire.run();
+            return true;
+        } finally {
+            endNetworkWritePreparation(location);
+        }
+    }
+
+    protected final <T> T withNetworkRetirementPreparation(String location, java.util.function.Supplier<T> retire) {
+        return withNetworkWritePreparation(location, retire, "retirement");
+    }
+
     private <T> T withNetworkWritePreparation(
             String location, java.util.function.Supplier<T> prepare, String ownerType) {
-        Objects.requireNonNull(location, "location");
         Objects.requireNonNull(prepare, "prepare");
-        synchronized (writeSubmissionLock) {
-            checkDestroy();
-            for (var fence : endpointWriteFences) {
-                if (fence.networkReservation != null && fence.endpoints.contains(location)) {
-                    throw new IllegalStateException("Network settlement has reserved this " + ownerType + " owner");
-                }
-            }
-            networkWritePreparations.merge(location, 1, Math::addExact);
+        if (!tryBeginNetworkWritePreparation(location)) {
+            throw new IllegalStateException("Network settlement has reserved this " + ownerType + " owner");
         }
         try {
             return prepare.get();
         } finally {
-            synchronized (writeSubmissionLock) {
-                networkWritePreparations.compute(location, (key, count) -> count == 1 ? null : count - 1);
+            endNetworkWritePreparation(location);
+        }
+    }
+
+    private boolean tryBeginNetworkWritePreparation(String location) {
+        Objects.requireNonNull(location, "location");
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            for (var fence : endpointWriteFences) {
+                if (fence.networkReservation != null && fence.endpoints.contains(location)) {
+                    return false;
+                }
             }
+            networkWritePreparations.merge(location, 1, Math::addExact);
+            return true;
+        }
+    }
+
+    private void endNetworkWritePreparation(String location) {
+        synchronized (writeSubmissionLock) {
+            networkWritePreparations.compute(location, (key, count) -> count == 1 ? null : count - 1);
         }
     }
 

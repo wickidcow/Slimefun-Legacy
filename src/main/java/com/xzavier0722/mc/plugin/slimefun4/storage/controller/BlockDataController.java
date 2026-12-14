@@ -457,6 +457,14 @@ public class BlockDataController extends ADataController {
      * @param l 位置 {@link Location}
      */
     public void removeBlock(Location l) {
+        var location = l.clone();
+        withNetworkRetirementPreparation(LocationUtils.getLocKey(location), () -> {
+            removeBlockAfterRetirementAdmission(location);
+            return null;
+        });
+    }
+
+    private void removeBlockAfterRetirementAdmission(Location l) {
         checkDestroy();
         requireMutableBlockLocation(l);
 
@@ -487,6 +495,14 @@ public class BlockDataController extends ADataController {
      * @param l 位置 {@link Location}
      */
     public void removeBlockData(Location l) {
+        var location = l.clone();
+        withNetworkRetirementPreparation(LocationUtils.getLocKey(location), () -> {
+            removeBlockDataAfterRetirementAdmission(location);
+            return null;
+        });
+    }
+
+    private void removeBlockDataAfterRetirementAdmission(Location l) {
         checkDestroy();
         requireMutableBlockLocation(l);
 
@@ -571,9 +587,13 @@ public class BlockDataController extends ADataController {
     }
 
     void removeBlockDirectly(Location l) {
-        checkDestroy();
-        requireMutableBlockLocation(l);
-        deleteBlockRecordAfterPreflight(l);
+        var location = l.clone();
+        withNetworkRetirementPreparation(LocationUtils.getLocKey(location), () -> {
+            checkDestroy();
+            requireMutableBlockLocation(location);
+            deleteBlockRecordAfterPreflight(location);
+            return null;
+        });
     }
 
     private void deleteBlockRecordAfterPreflight(Location l) {
@@ -597,12 +617,24 @@ public class BlockDataController extends ADataController {
     }
 
     SlimefunBlockData removeChunkBlockData(SlimefunChunkData chunk, Location location) {
-        checkDestroy();
-        requireCurrentChunkOwner(chunk);
-        location = location.clone();
-        chunk.requireLocationOwner(location);
-        requireMutableBlockLocation(location);
-        return removeChunkBlockDataAfterPreflight(chunk, location);
+        var target = location.clone();
+        return withNetworkRetirementPreparation(LocationUtils.getLocKey(target), () -> {
+            checkDestroy();
+            requireCurrentChunkOwner(chunk);
+            chunk.requireLocationOwner(target);
+            requireMutableBlockLocation(target);
+            return removeChunkBlockDataAfterPreflight(chunk, target);
+        });
+    }
+
+    /**
+     * Internal event boundary for pre-side-effect retirement custody. Refusal
+     * means the callback did not run. Callback failures propagate unchanged.
+     * No database admission monitor is held while invoking addon code.
+     */
+    @ApiStatus.Internal
+    public boolean tryRunNetworkRetirementPreparation(@Nonnull Location location, @Nonnull Runnable retirement) {
+        return tryRunNetworkRetirementPreparation(LocationUtils.getLocKey(location), retirement);
     }
 
     // Entry admission for retained public chunk handles, not a reservation against

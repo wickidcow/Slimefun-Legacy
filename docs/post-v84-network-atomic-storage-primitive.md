@@ -248,3 +248,24 @@ inspecting any local participant's menu or metadata, and repeats the
 individual region check. Four focused witness regressions are prepared
 (11 total); full qualification is pending. This still provides no lock,
 physical retirement guard, live energy settlement or cross-region commit.
+
+## Physical retirement preparation (isolated follow-up)
+
+The shared ordinary preparation counter now admits retirement before cache removal
+or event callbacks, and excludes overlapping network settlement until all nested
+retirement calls have returned. Event refusal cancels the center break or ghost
+placement before Slimefun callbacks or drops. The explicit sensitive-block-above
+handler is also guarded before its drop/handler/physical mutation path. Direct
+ordinary cached removal and direct record deletion are covered before their
+existing preflight; existing recovery refusal behavior remains intact. Callback
+exceptions propagate, and nested or failed callbacks release only their own count.
+The admission monitor is never held across addon callbacks.
+
+This is scoped preparation exclusion, not complete physical ownership: vanilla
+application after event return, physics/explosions and other removal/placement,
+bulk chunk/world retirement, relocation, menu/ticker mutation, transfer,
+shutdown and live settlement callers still require coordinated qualification.
+No native retirement or paid-energy conservation is claimed. Three actual
+controller regressions are staged (33 cases), requiring focused compilation and
+JUnit; the isolated JDK21 monitor harness passed 2,800 checks in each assertion
+mode with stand-in fence and controller state. No live settlement is enabled.
