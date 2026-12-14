@@ -185,8 +185,12 @@ class SqlFuelCheckpointLifecycleTest {
             assertThrows(IllegalArgumentException.class, () -> FuelCheckpointPlanner.start(
                     machine, corrupt, UUID.randomUUID(), UUID.randomUUID(), 19, recipe));
             assertEquals(unchanged, SqlMigrationFixtures.dump(db, PREFIX));
-            SqlMigrationFixtures.execute(db, "DELETE FROM " + PREFIX + "block_inventory WHERE loc=? AND i_slot=?",
-                    LOC, 24);
+            try (var delete = db.prepareStatement(
+                    "DELETE FROM " + PREFIX + "block_inventory WHERE loc=? AND i_slot=?")) {
+                delete.setString(1, LOC);
+                delete.setInt(2, 24);
+                assertEquals(1, delete.executeUpdate());
+            }
             var active = FuelCheckpointPlanner.start(machine, idle, UUID.randomUUID(), UUID.randomUUID(), 19, recipe).after();
             var observed = FuelCheckpointPlanner.restore(machine, active, recipe);
             observed.addProgress(40);
