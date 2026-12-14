@@ -201,6 +201,12 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     }
 
     @Override
+    public NetworkSettlementBatch.StoredState inspectNetworkSettlement(NetworkSettlementBatch batch) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return SqlNetworkSettlementStore.inspect(ds, prefix, batch);
+    }
+
+    @Override
     public NetworkSettlementBatch.CommitResult commitNetworkSettlement(NetworkSettlementBatch batch) {
         String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
         return SqlNetworkSettlementStore.commit(ds, prefix, batch);

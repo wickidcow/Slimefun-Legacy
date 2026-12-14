@@ -30,6 +30,12 @@ public final class NetworkSettlementBatch {
         ALREADY_COMMITTED
     }
 
+    /** Independent consistent readback of every expected endpoint. */
+    public enum StoredState {
+        BEFORE,
+        AFTER
+    }
+
     /** A separately provisioned ordinary block with a durable generation UUID. */
     public record ChargeChange(
             String location,

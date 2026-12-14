@@ -44,9 +44,17 @@ class SqlNetworkSettlementTransactionTest {
         Map<String, String> persisted;
         try (var db = open(file)) {
             plan = fixture(db, PREFIX, false);
+            var before = SqlMigrationFixtures.dump(db, PREFIX);
+            assertEquals(NetworkSettlementBatch.StoredState.BEFORE,
+                    SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+            assertEquals(before, SqlMigrationFixtures.dump(db, PREFIX));
             assertEquals(SqlNetworkSettlementTransaction.Result.COMMITTED,
                     SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
             assertTrue(db.getAutoCommit());
+            var settled = SqlMigrationFixtures.dump(db, PREFIX);
+            assertEquals(NetworkSettlementBatch.StoredState.AFTER,
+                    SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
+            assertEquals(settled, SqlMigrationFixtures.dump(db, PREFIX));
             assertEquals("36", value(db, PREFIX, SOURCE, CHARGE));
             assertEquals("37", value(db, PREFIX, FIRST, CHARGE));
             assertEquals("37", value(db, PREFIX, SECOND, CHARGE));
@@ -59,6 +67,8 @@ class SqlNetworkSettlementTransactionTest {
             persisted = SqlMigrationFixtures.dump(db, PREFIX);
         }
         try (var reopened = open(file)) {
+            assertEquals(NetworkSettlementBatch.StoredState.AFTER,
+                    SqlNetworkSettlementTransaction.inspect(reopened, PREFIX, plan));
             assertEquals(SqlNetworkSettlementTransaction.Result.ALREADY_COMMITTED,
                     SqlNetworkSettlementTransaction.execute(reopened, PREFIX, plan));
             assertEquals(persisted, SqlMigrationFixtures.dump(reopened, PREFIX));
@@ -131,6 +141,7 @@ class SqlNetworkSettlementTransactionTest {
                     "UPDATE " + PREFIX + "block_data SET data_val=? WHERE loc=? AND data_key=?",
                     "37", FIRST, CHARGE);
             var partiallyModified = SqlMigrationFixtures.dump(db, PREFIX);
+            assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.inspect(db, PREFIX, plan));
             assertThrows(SQLException.class, () -> SqlNetworkSettlementTransaction.execute(db, PREFIX, plan));
             assertEquals(partiallyModified, SqlMigrationFixtures.dump(db, PREFIX));
             assertEquals("73", value(db, PREFIX, SOURCE, CHARGE));
@@ -194,6 +205,8 @@ class SqlNetworkSettlementTransactionTest {
                         db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
                         try {
                             var plan = fixture(db, prefix, true);
+                            assertEquals(NetworkSettlementBatch.StoredState.BEFORE,
+                                    SqlNetworkSettlementTransaction.inspect(db, prefix, plan));
                             assertEquals(SqlNetworkSettlementTransaction.Result.COMMITTED,
                                     SqlNetworkSettlementTransaction.execute(db, prefix, plan));
                             assertTrue(db.getAutoCommit());
@@ -201,6 +214,9 @@ class SqlNetworkSettlementTransactionTest {
                             assertEquals(stored("37", true), value(db, prefix, FIRST, CHARGE));
                             assertEquals(stored("37", true), value(db, prefix, SECOND, CHARGE));
                             var committed = SqlMigrationFixtures.dump(db, prefix);
+                            assertEquals(NetworkSettlementBatch.StoredState.AFTER,
+                                    SqlNetworkSettlementTransaction.inspect(db, prefix, plan));
+                            assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));
                             assertEquals(SqlNetworkSettlementTransaction.Result.ALREADY_COMMITTED,
                                     SqlNetworkSettlementTransaction.execute(db, prefix, plan));
                             assertEquals(committed, SqlMigrationFixtures.dump(db, prefix));

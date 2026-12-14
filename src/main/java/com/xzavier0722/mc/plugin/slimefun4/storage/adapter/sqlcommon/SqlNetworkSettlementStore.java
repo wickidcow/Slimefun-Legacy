@@ -12,6 +12,13 @@ import java.util.Objects;
 final class SqlNetworkSettlementStore {
     private SqlNetworkSettlementStore() {}
 
+    static NetworkSettlementBatch.StoredState inspect(
+            HikariDataSource pool, String prefix, NetworkSettlementBatch batch) {
+        Objects.requireNonNull(batch, "batch");
+        return SqlFuelCheckpointStore.withLease(
+                pool, connection -> SqlNetworkSettlementTransaction.inspect(connection, prefix, batch));
+    }
+
     static NetworkSettlementBatch.CommitResult commit(
             HikariDataSource pool, String prefix, NetworkSettlementBatch batch) {
         Objects.requireNonNull(batch, "batch");

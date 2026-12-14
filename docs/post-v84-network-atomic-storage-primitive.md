@@ -94,3 +94,21 @@ error, and third-party adapter refusal; the tests must preserve all old
 inventory and unrelated metadata. No live controller or EnergyNet invokes
 this entry point until full owner-fencing, observed generation and
 cross-participant durable readback are implemented and qualified.
+
+## Independent all-owner readback (subsequent storage-only step)
+
+`inspectNetworkSettlement(batch)` is an optional, fail-closed adapter
+capability that borrows a **fresh** serializable database lease and reads
+the complete planned fuel metadata/inventory and every generation-provisioned
+account. It returns BEFORE if *all* exact states are old, AFTER if *all*
+exact states are committed, and refuses changed parents, mixed states,
+missing generations, malformed rows or uncertain database observations.
+It performs **no DML**. A separate successful AFTER read is necessary but
+not sufficient for owner-side publication: the caller must still hold
+every exact live owner and its pending writers, ticks and transfers under
+one durable reservation and independently prove actual paid generation.
+BEFORE cannot authorize a new fuel revision or refund. Unsupported
+storage adapters must refuse the method; never synthesize a multiblock
+snapshot using separate per-block reads. Real SQLite adapter, SQLite
+reopen, and MySQL/PostgreSQL direct SQL readback tests require exact
+before/after classification and unchanged row snapshots.

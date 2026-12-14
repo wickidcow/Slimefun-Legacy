@@ -43,6 +43,48 @@ final class SqlNetworkSettlementTransaction {
         return SqlFuelCheckpointTransaction.inTransaction(connection, () -> compareAndWrite(connection, prefix, batch));
     }
 
+    /**
+     * Independent all-owner readback of the exact immutable plan. No DML,
+     * cache publication, reward delivery or implicit replay is allowed here.
+     * Unchanged BEFORE is not permission for a new revision; mixed states
+     * and retired generations throw without modifying any data.
+     */
+    static NetworkSettlementBatch.StoredState inspect(
+            Connection connection, String prefix, NetworkSettlementBatch batch) throws SQLException {
+        Objects.requireNonNull(batch, "batch");
+        SqlFuelCheckpointTransaction.validateConnection(connection, prefix);
+        return SqlFuelCheckpointTransaction.inTransaction(connection, () -> {
+            var fuel = batch.fuel();
+            String recordTable = prefix + "block_record";
+            String dataTable = prefix + "block_data";
+            SqlFuelCheckpointTransaction.requireParent(
+                    connection, recordTable, fuel.location(), fuel.chunk(), fuel.slimefunId());
+            var source = FuelCheckpointBatch.State.fromStored(
+                    SqlFuelCheckpointTransaction.readData(connection, dataTable, fuel.location()),
+                    SqlFuelCheckpointTransaction.readInventory(
+                            connection, prefix + "block_inventory", fuel.location()));
+            boolean allBefore = fuel.before().matches(source.data(), source.inventory());
+            boolean allAfter = fuel.after().matches(source.data(), source.inventory());
+            for (var account : batch.accounts()) {
+                SqlFuelCheckpointTransaction.requireParent(
+                        connection, recordTable, account.location(), account.chunk(), account.slimefunId());
+                var charge = readAccount(connection, dataTable, account.location());
+                if (!account.storedGeneration().equals(charge.generation())) {
+                    throw new SQLException("Network settlement owner changed or is unprovisioned");
+                }
+                allBefore &= account.beforeCharge().equals(charge.charge());
+                allAfter &= account.afterCharge().equals(charge.charge());
+            }
+            if (allAfter) {
+                return NetworkSettlementBatch.StoredState.AFTER;
+            }
+            if (allBefore) {
+                return NetworkSettlementBatch.StoredState.BEFORE;
+            }
+            throw new SQLException("Mixed or stale network settlement state; no replay authorized");
+        });
+    }
+
     private static Result compareAndWrite(Connection connection, String prefix, NetworkSettlementBatch batch)
             throws SQLException {
         FuelCheckpointBatch fuel = batch.fuel();

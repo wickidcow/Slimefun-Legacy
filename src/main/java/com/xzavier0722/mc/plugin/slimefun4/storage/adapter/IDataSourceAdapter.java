@@ -82,6 +82,17 @@ public interface IDataSourceAdapter<T> {
     }
 
     /**
+     * Independently inspect the complete, consistent settlement snapshot.
+     * BEFORE is not permission to retry a different plan. AFTER does not
+     * replace the caller's game-thread owner/processor/ticker validation.
+     * Unsupported third-party adapters refuse rather than read each block
+     * independently and permit an inconsistent snapshot.
+     */
+    default NetworkSettlementBatch.StoredState inspectNetworkSettlement(NetworkSettlementBatch batch) {
+        throw new UnsupportedOperationException("This storage adapter does not support atomic network readback");
+    }
+
+    /**
      * Read an exact parent's reserved metadata and complete persisted inventory together.
      * This snapshot is not a live-owner fence; it may become stale after return.
      * Old implementations must refuse rather than combine independent reads.

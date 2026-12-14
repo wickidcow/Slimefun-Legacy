@@ -46,7 +46,9 @@ class SqlNetworkSettlementAdapterTest {
         IDataSourceAdapter<SqliteConfig> adapter = new SqliteAdapter();
         adapter.prepare(config);
         try {
+            assertEquals(NetworkSettlementBatch.StoredState.BEFORE, adapter.inspectNetworkSettlement(plan));
             assertEquals(NetworkSettlementBatch.CommitResult.COMMITTED, adapter.commitNetworkSettlement(plan));
+            assertEquals(NetworkSettlementBatch.StoredState.AFTER, adapter.inspectNetworkSettlement(plan));
             try (var db = DriverManager.getConnection(config.jdbcUrl())) {
                 assertEquals("36", value(db, SOURCE, CHARGE));
                 assertEquals("37", value(db, RECEIVER, CHARGE));
@@ -86,7 +88,9 @@ class SqlNetworkSettlementAdapterTest {
         IDataSourceAdapter<SqliteConfig> adapter = new SqliteAdapter();
         adapter.prepare(config);
         try {
+            assertEquals(NetworkSettlementBatch.StoredState.BEFORE, adapter.inspectNetworkSettlement(plan));
             assertThrows(IllegalStateException.class, () -> adapter.commitNetworkSettlement(plan));
+            assertEquals(NetworkSettlementBatch.StoredState.BEFORE, adapter.inspectNetworkSettlement(plan));
             try (var db = DriverManager.getConnection(config.jdbcUrl())) {
                 assertEquals(original, SqlMigrationFixtures.dump(db, ""));
                 try (var statement = db.createStatement()) {
@@ -94,6 +98,7 @@ class SqlNetworkSettlementAdapterTest {
                 }
             }
             assertEquals(NetworkSettlementBatch.CommitResult.COMMITTED, adapter.commitNetworkSettlement(plan));
+            assertEquals(NetworkSettlementBatch.StoredState.AFTER, adapter.inspectNetworkSettlement(plan));
         } finally {
             adapter.shutdown();
         }
@@ -122,6 +127,7 @@ class SqlNetworkSettlementAdapterTest {
             @Override public void patch() {}
         };
         assertThrows(UnsupportedOperationException.class, () -> unsupported.commitNetworkSettlement(plan));
+        assertThrows(UnsupportedOperationException.class, () -> unsupported.inspectNetworkSettlement(plan));
         try (var db = DriverManager.getConnection(config.jdbcUrl())) {
             assertEquals("73", value(db, SOURCE, CHARGE));
             assertEquals("0", value(db, RECEIVER, CHARGE));
