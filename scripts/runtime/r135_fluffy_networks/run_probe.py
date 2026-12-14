@@ -98,6 +98,7 @@ NETWORK_VERSIONS = {
     159: ("SF_Networks1.0.68.jar", "9757e25a9e7f63588c7d94813dd02323bf3054d9"),
     # r160 selects the official test-API successor; retain the r159 Fluffy release.
     160: ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51"),
+    161: ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51"),
 }
 
 
@@ -126,11 +127,11 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
     if type(revision) is not int or revision not in NETWORK_VERSIONS:
-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160; found bundle revision {revision!r}")
+        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161; found bundle revision {revision!r}")
     expected_versions = dict(EXPECTED_VERSIONS)
-    if revision in (153, 154, 155, 156, 157, 158, 159, 160):
+    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
         expected_versions["wickidcow/SF_FluffyMachines"] = (
-            FLUFFY_R159 if revision in (159, 160)
+            FLUFFY_R159 if revision in (159, 160, 161)
             else FLUFFY_R158 if revision == 158
             else FLUFFY_R157 if revision == 157
             else FLUFFY_R156 if revision == 156

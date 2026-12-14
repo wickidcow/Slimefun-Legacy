@@ -1,4 +1,4 @@
-"""Reject source/byte drift and mismatched historical r158/r159/current r160 locks."""
+"""Reject source/byte drift and mismatched historical r158/r159/r160/current r161 locks."""
 from copy import deepcopy
 import hashlib
 import io
@@ -52,7 +52,7 @@ class R158ProvenanceTest(unittest.TestCase):
         successors = {row["repository"] for row in pending_updates_fixture()}
         self.assertEqual({
             "wickidcow/SF_SlimeTinkerIE2": "2.0.8",
-            "wickidcow/SF_AlchimiaVitae": "1.0.7",
+            "wickidcow/SF_AlchimiaVitae": "1.0.8",
             "wickidcow/SF_BetterChests": "1.0.5",
             "wickidcow/SF_RelicsOfCthonia": "2.0.5",
         }, {row["repository"]: row["plugin_version"] for row in rows if row["repository"] in successors})
@@ -95,26 +95,48 @@ class R158ProvenanceTest(unittest.TestCase):
                          hashlib.sha256(lock_path.read_bytes()).hexdigest())
         historical_matrix = json.loads(matrix_path.read_text())
         historical_lock = json.loads(lock_path.read_text())
-        self.assertEqual(160, self.matrix["bundle_revision"])
+        r160_matrix = json.loads((official.ROOT / "scripts/fixtures/r160-addon-release-matrix.json").read_text())
+        r160_lock = json.loads(official.lock_path(160).read_text())
+        self.assertEqual(160, r160_matrix["bundle_revision"])
         successors = {"wickidcow/SF_MagicExpansion", "wickidcow/SF_NetworksExp",
                       "wickidcow/SF_InfinityExpansion2"}
-        for key, before, after in (("addons", historical_matrix, self.matrix),
-                                   ("releases", historical_lock, self.lock)):
+        for key, before, after in (("addons", historical_matrix, r160_matrix),
+                                   ("releases", historical_lock, r160_lock)):
             original = {row["repository"]: row for row in before[key]}
             current = {row["repository"]: row for row in after[key]}
             self.assertEqual(original.keys(), current.keys())
             self.assertEqual(successors, {repo for repo in original if original[repo] != current[repo]})
         self.assertEqual({"wickidcow/SF_MagicExpansion": "1.1.23", "wickidcow/SF_NetworksExp": "1.0.70",
                           "wickidcow/SF_InfinityExpansion2": "2.0.24"},
-                         {row["repository"]: row["plugin_version"] for row in self.lock["releases"]
+                         {row["repository"]: row["plugin_version"] for row in r160_lock["releases"]
                           if row["repository"] in successors})
-        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r160-official-addon-releases.json"))',
+
+    def test_r161_updates_only_alchimia_vitae_from_historical_r160(self):
+        old_path = official.ROOT / "scripts/fixtures/r160-addon-release-matrix.json"
+        historical_matrix = json.loads(old_path.read_text())
+        historical_lock = json.loads(official.lock_path(160).read_text())
+        self.assertEqual(161, self.matrix["bundle_revision"])
+        self.assertEqual(160, historical_matrix["bundle_revision"])
+        self.assertEqual(45, len(official.validate_local(historical_matrix, historical_lock, True)))
+        self.assertEqual(45, len(official.validate_local(self.matrix, self.lock, True)))
+        for key, before, after in (("addons", historical_matrix, self.matrix),
+                                   ("releases", historical_lock, self.lock)):
+            original = {row["repository"]: row for row in before[key]}
+            current = {row["repository"]: row for row in after[key]}
+            self.assertEqual(original.keys(), current.keys())
+            self.assertEqual({"wickidcow/SF_AlchimiaVitae"},
+                             {repo for repo in original if original[repo] != current[repo]})
+        row = next(row for row in self.lock["releases"] if row["repository"] == "wickidcow/SF_AlchimiaVitae")
+        self.assertEqual(("v1.0.8", "4ef4a5e8bc5d3e15dd3eda8e84e3266104f60705", 480726322,
+                          876010211, 84970, "8e5ace5f38c007078051064ade7fe2d76be49374cd4c13a5f3793e9e9e76bbb6"),
+                         tuple(row[key] for key in ("tag", "source_commit", "release_id", "asset_id", "bytes", "sha256")))
+        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r161-official-addon-releases.json"))',
                       (official.ROOT / "build.gradle.kts").read_text())
 
     def test_historical_and_current_lock_selection_rejects_cross_revision_and_unknown_inputs(self):
         matrices = {revision: json.loads((official.ROOT / f"scripts/fixtures/r{revision}-addon-release-matrix.json")
-                                         .read_text()) for revision in (158, 159)}
-        matrices[160] = self.matrix
+                                         .read_text()) for revision in (158, 159, 160)}
+        matrices[161] = self.matrix
         for revision, matrix in matrices.items():
             self.assertEqual(f"r{revision}-official-addon-releases.json", official.lock_path(revision).name)
             for lock_revision in matrices:
@@ -125,7 +147,7 @@ class R158ProvenanceTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "matching"):
                             official.validate_local(matrix, lock)
-        for revision in (157, 161, 159.0, "159", 160.0, "160", True, None):
+        for revision in (157, 162, 159.0, "159", 160.0, "160", 161.0, "161", True, None):
             with self.subTest(revision=revision):
                 with self.assertRaisesRegex(ValueError, "reviewed"):
                     official.lock_path(revision)
@@ -379,7 +401,7 @@ class R158StagingTest(unittest.TestCase):
         manifest = self.manifest()
         manifest["compatibility"] = self.matrix["compatibility"]
         bundle = self.root / "invalid-revision.zip"
-        for revision in (161, 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
+        for revision in (162, 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
             with self.subTest(revision=revision):
                 manifest["bundle_revision"] = revision
                 with zipfile.ZipFile(bundle, "w") as archive:

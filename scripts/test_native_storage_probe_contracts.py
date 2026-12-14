@@ -119,9 +119,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
     def populate(self, revision):
         self.manifest["bundle_revision"] = revision
         expected = dict(probe.EXPECTED_VERSIONS)
-        if revision in (153, 154, 155, 156, 157, 158, 159, 160):
+        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
             expected["wickidcow/SF_FluffyMachines"] = (
-                probe.FLUFFY_R159 if revision in (159, 160)
+                probe.FLUFFY_R159 if revision in (159, 160, 161)
                 else probe.FLUFFY_R158 if revision == 158
                 else probe.FLUFFY_R157 if revision == 157
                 else probe.FLUFFY_R156 if revision == 156
@@ -141,7 +141,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
             ("SF_Networks1.0.68.jar", "9757e25a9e7f63588c7d94813dd02323bf3054d9")
             if revision in (158, 159) else
             ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
-            if revision == 160 else
+            if revision in (160, 161) else
             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
             if revision == 157 else
             ("SF_Networks1.0.65.jar", "8853a85c99acdb22c8d05d93f010272889922c9d")
@@ -335,14 +335,14 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.reject("addon source mismatch")
 
     def test_unknown_revision_is_rejected_instead_of_skipped(self):
-        self.manifest["bundle_revision"] = 161
-        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
+        self.manifest["bundle_revision"] = 162
+        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
 
     def test_non_integer_revisions_are_rejected(self):
-        for value in (141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", True, None):
+        for value in (161.0, "161", 141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", True, None):
             with self.subTest(value=value):
                 self.manifest["bundle_revision"] = value
-                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
+                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
 
     def test_r141_requires_networks_1_0_59_and_its_exact_source(self):
         self.populate(141)
@@ -1089,6 +1089,18 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.compile.reset_mock()
         self.manifest["addons"][1]["commit"] = probe.NETWORK_VERSIONS[160][1]
         self.reject("addon source mismatch")
+
+    def test_r161_preserves_the_r160_networks_fluffy_native_pair(self):
+        self.populate(161)
+        evidence = self.prepare()
+        self.assertEqual(161, evidence["bundle_revision"])
+        for repo in ("wickidcow/SF_NetworksExp", "wickidcow/SF_FluffyMachines"):
+            self.assertIn(repo, evidence["tested_addons"])
+        self.assertEqual(probe.NETWORK_VERSIONS[160], probe.NETWORK_VERSIONS[161])
+        self.assertEqual("SF_Networks1.0.70.jar",
+                         evidence["tested_addons"]["wickidcow/SF_NetworksExp"]["jar"])
+        self.assertEqual("a9f4ccbafc450018d2193f90f3ae1a9dc975d9c1",
+                         evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["commit"])
 
     def test_invalid_fluffy_jar_version_is_refused_before_server_launch(self):
         evidence = self.prepare()
