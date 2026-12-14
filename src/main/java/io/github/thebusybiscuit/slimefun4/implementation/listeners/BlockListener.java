@@ -199,10 +199,25 @@ public class BlockListener implements Listener {
         }
 
         var controller = Slimefun.getDatabaseManager().getBlockDataController();
-        if (!controller.tryRunNetworkRetirementPreparation(e.getBlock().getLocation(),
-                () -> handleBlockBreak(e, controller))) {
+        if (!tryPreparePlayerBreak(e, controller)) {
             e.setCancelled(true);
         }
+    }
+
+    private boolean tryPreparePlayerBreak(BlockBreakEvent e, BlockDataController controller) {
+        Block block = e.getBlock();
+        Location location = block.getLocation();
+        Runnable retirement = () -> handleBlockBreak(e, controller);
+        // Refusing only the later explicit sensitive-block callback is too late:
+        // vanilla can still break the support and its dependent through physics.
+        // Hold the currently observed dependent before any center callbacks/drops.
+        if (block.getY() + 1 < block.getWorld().getMaxHeight()) {
+            Block above = block.getRelative(BlockFace.UP);
+            if (SlimefunTag.SENSITIVE_MATERIALS.isTagged(above.getType())) {
+                return controller.tryRunNetworkRetirementPreparation(location, above.getLocation(), retirement);
+            }
+        }
+        return controller.tryRunNetworkRetirementPreparation(location, retirement);
     }
 
     private void handleBlockBreak(BlockBreakEvent e, BlockDataController controller) {

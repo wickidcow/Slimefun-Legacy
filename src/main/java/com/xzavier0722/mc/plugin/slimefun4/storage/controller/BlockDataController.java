@@ -637,6 +637,17 @@ public class BlockDataController extends ADataController {
         return tryRunNetworkRetirementPreparation(LocationUtils.getLocKey(location), retirement);
     }
 
+    /**
+     * Internal paired preparation for a player breaking the support of an already
+     * observed sensitive block. Both locations must admit before callbacks run.
+     */
+    @ApiStatus.Internal
+    public boolean tryRunNetworkRetirementPreparation(
+            @Nonnull Location location, @Nonnull Location dependent, @Nonnull Runnable retirement) {
+        return tryRunNetworkRetirementPreparation(
+                LocationUtils.getLocKey(location), LocationUtils.getLocKey(dependent), retirement);
+    }
+
     // Entry admission for retained public chunk handles, not a reservation against
     // removal beginning after this check. Keep callbacks outside the owner lock.
     void requireCurrentChunkOwner(SlimefunChunkData chunk) {

@@ -438,6 +438,27 @@ public abstract class ADataController {
         }
     }
 
+    /**
+     * Reserve the support and its dependent before any callback can retire either
+     * owner. A refusal on the dependent releases the support preparation without
+     * running the callback. Ordinary lifecycle preparations are not mutual locks.
+     */
+    protected final boolean tryRunNetworkRetirementPreparation(String location, String dependent, Runnable retire) {
+        Objects.requireNonNull(dependent, "dependent");
+        Objects.requireNonNull(retire, "retire");
+        if (dependent.equals(location)) {
+            return tryRunNetworkRetirementPreparation(location, retire);
+        }
+        if (!tryBeginNetworkWritePreparation(location)) {
+            return false;
+        }
+        try {
+            return tryRunNetworkRetirementPreparation(dependent, retire);
+        } finally {
+            endNetworkWritePreparation(location);
+        }
+    }
+
     protected final <T> T withNetworkRetirementPreparation(String location, java.util.function.Supplier<T> retire) {
         return withNetworkWritePreparation(location, retire, "retirement");
     }

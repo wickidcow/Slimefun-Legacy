@@ -1036,6 +1036,65 @@ class ADataControllerExecutionReceiptTest {
         controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
     }
 
+    @Test
+    void networkRetirementRefusesHeldDependentBeforeSupportCallbackAndReleasesPreparation() {
+        var controller = new BlockDataController();
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var support = new Location(world, 16, 63, 0);
+        var dependent = new Location(world, 16, 64, 0);
+        var dependentPlan = networkPlan();
+        var supportPlan = networkPlanWithLowerReceiver(dependentPlan);
+        var callbacks = new AtomicInteger();
+        var fence = controller.tryFenceNetworkSettlementWrites(dependentPlan).orElseThrow();
+        try {
+            assertFalse(controller.tryRunNetworkRetirementPreparation(support, dependent, callbacks::incrementAndGet));
+            assertEquals(0, callbacks.get());
+        } finally {
+            fence.close();
+        }
+        // The failed second admission must not leak the first preparation.
+        controller.tryFenceNetworkSettlementWrites(supportPlan).orElseThrow().close();
+        assertTrue(controller.tryRunNetworkRetirementPreparation(support, dependent, callbacks::incrementAndGet));
+        assertEquals(1, callbacks.get());
+    }
+
+    @Test
+    void networkRetirementRetainsBothPreparationsThroughNestedCallbacksAndFailure() {
+        var controller = new BlockDataController();
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var support = new Location(world, 16, 63, 0);
+        var dependent = new Location(world, 16, 64, 0);
+        var dependentPlan = networkPlan();
+        var supportPlan = networkPlanWithLowerReceiver(dependentPlan);
+        var failure = new IllegalStateException("paired callback failed");
+        assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> controller.tryRunNetworkRetirementPreparation(support, dependent, () -> {
+                    assertTrue(controller.tryFenceNetworkSettlementWrites(supportPlan).isEmpty());
+                    assertTrue(controller.tryFenceNetworkSettlementWrites(dependentPlan).isEmpty());
+                    assertTrue(controller.tryRunNetworkRetirementPreparation(dependent, () ->
+                            assertTrue(controller.tryFenceNetworkSettlementWrites(dependentPlan).isEmpty())));
+                    assertTrue(controller.tryFenceNetworkSettlementWrites(dependentPlan).isEmpty());
+                    throw failure;
+                })));
+        controller.tryFenceNetworkSettlementWrites(supportPlan).orElseThrow().close();
+        controller.tryFenceNetworkSettlementWrites(dependentPlan).orElseThrow().close();
+        assertTrue(controller.tryRunNetworkRetirementPreparation(support, support, () ->
+                assertTrue(controller.tryFenceNetworkSettlementWrites(supportPlan).isEmpty())));
+        controller.tryFenceNetworkSettlementWrites(supportPlan).orElseThrow().close();
+    }
+
+    private static NetworkSettlementBatch networkPlanWithLowerReceiver(NetworkSettlementBatch original) {
+        var account = original.accounts().get(0);
+        var lower = new NetworkSettlementBatch.ChargeChange(
+                "world;16:63:0", account.chunk(), account.slimefunId(), account.generationId(),
+                account.base64Values(), account.beforeCharge(), account.afterCharge());
+        return new NetworkSettlementBatch(
+                original.fuel(), original.sourceChargeBase64(), original.actuallyProduced(), original.unallocated(),
+                List.of(lower, original.accounts().get(1)));
+    }
+
     private static Object blockControllerField(BlockDataController controller, String name) throws Exception {
         var field = BlockDataController.class.getDeclaredField(name);
         field.setAccessible(true);

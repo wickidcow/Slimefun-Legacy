@@ -269,3 +269,26 @@ No native retirement or paid-energy conservation is claimed. Three actual
 controller regressions are staged (33 cases), requiring focused compilation and
 JUnit; the isolated JDK21 monitor harness passed 2,800 checks in each assertion
 mode with stand-in fence and controller state. No live settlement is enabled.
+
+## Paired support/dependent preparation (isolated follow-up)
+
+A player break now checks the existing sensitive-materials tag for the block
+directly above before entering the center retirement callback. When present,
+both the support and its observed dependent must admit preparation. If the
+dependent is already reserved for a settlement, the original break is canceled
+before center callbacks, drops or direct retirement. Nested preparation of the
+dependent by the existing explicit retirement handler retains the outer hold.
+The support preparation is released on second-endpoint refusal or exception.
+The callbacks still execute outside the admission monitor.
+
+Two focused controller tests cover second-endpoint refusal, released admission,
+nested custody of both endpoints, exceptional cleanup and same-location
+deduplication (35 controller cases). A standalone JDK21 stand-in harness
+exercised the same nested preparation method (20,000 checks in each assertion
+mode); this is not the actual controller or event runtime. The actual JUnit,
+full formatting and Bukkit event behavior remain to be qualified. The change
+is limited to the previously observed directly-above tagged block and the
+explicit player-break callback: callback-driven type changes, later event
+priorities and vanilla application after event return, indirect physics,
+explosions and other bulk paths still require live ownership qualification.
+No live settlement caller is enabled.
