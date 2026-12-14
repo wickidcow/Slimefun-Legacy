@@ -41,6 +41,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -699,6 +700,46 @@ class ADataControllerExecutionReceiptTest {
     }
 
     @Test
+    void queuedNetworkWorkerRejectsLatePreQueueWorkBeforeInvokingSqlAdapter() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var plan = networkPlan();
+                when(controller.adapter.commitNetworkSettlement(plan))
+                        .thenReturn(NetworkSettlementBatch.CommitResult.COMMITTED);
+                when(controller.adapter.inspectNetworkSettlement(plan))
+                        .thenReturn(NetworkSettlementBatch.StoredState.AFTER);
+                // Keep the one worker occupied at an unrelated location.
+                var unrelated = controller.parentAt("world;128:64:0", () -> {
+                    entered.countDown();
+                    await(release);
+                });
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var fence = controller.networkFence(plan).orElseThrow();
+                var queued = controller.network(plan, fence);
+                controller.pendingNetworkPreQueue.set(true);
+                release.countDown();
+                assertEquals(State.RETURNED, unrelated.outcome().get(5, TimeUnit.SECONDS).state());
+                assertEquals(State.FAILED, queued.execution().outcome().get(5, TimeUnit.SECONDS).state());
+                assertThrows(ExecutionException.class, () -> queued.confirmation().get(5, TimeUnit.SECONDS));
+                verifyNoMoreInteractions(controller.adapter);
+                assertThrows(IllegalStateException.class, fence::close);
+                // Only the original plan/fence/adapter is permitted to retry.
+                controller.pendingNetworkPreQueue.set(false);
+                assertEquals(NetworkSettlementBatch.CommitResult.COMMITTED,
+                        controller.network(plan, fence).confirmation().get(5, TimeUnit.SECONDS));
+                controller.drain(plan.fuel().location());
+                fence.close();
+                verify(controller.adapter).commitNetworkSettlement(plan);
+                verify(controller.adapter).inspectNetworkSettlement(plan);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void networkFenceRefusesDelayedBlockWritesBeforeQueueAdmission() throws Exception {
         var controller = new BlockDataController();
@@ -814,6 +855,7 @@ class ADataControllerExecutionReceiptTest {
 
     private static final class TestController extends ADataController implements AutoCloseable {
         private final IDataSourceAdapter<?> adapter = mock(IDataSourceAdapter.class);
+        private final AtomicBoolean pendingNetworkPreQueue = new AtomicBoolean();
         private final LocationKey scope = new LocationKey(DataScope.NONE, "world;0:64:0");
 
         private TestController(boolean serial) throws ReflectiveOperationException {
@@ -854,8 +896,9 @@ class ADataControllerExecutionReceiptTest {
 
         @Override
         protected boolean hasPendingNetworkPreQueueWork(Set<String> endpoints) {
-            // This synthetic controller has no delayed or inventory-chain layer.
-            return false;
+            // Lock-free, deterministic stand-in for the real controller's
+            // concurrent delayed metadata and inventory-chain indexes.
+            return pendingNetworkPreQueue.get();
         }
 
         private Optional<EndpointWriteFence> networkFence(NetworkSettlementBatch batch) {

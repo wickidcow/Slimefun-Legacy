@@ -187,3 +187,17 @@ A dedicated regression verifies no cross-region menu, metadata, world or
 controller reads occur on a rejected capture. This is still not a
 cross-region reservation or owner-fenced settlement; every later owner
 access must remain on the owning region and under a separate live hold.
+
+## Late pre-queue work recheck at the claimed SQL worker
+
+A network settlement worker repeats the known delayed/inventory work
+inspection **after queue claim and before its first adapter call**. A task
+that appeared between admission and worker execution fails the queued
+transaction without a charge or fuel write, retaining the same immutable
+fence for an independently quiesced exact retry. A deterministic blocked
+writer JUnit regression verifies that no adapter method ran in the
+rejected attempt and unrelated locations remained available.
+
+This is not a live reservation: writes beginning after the worker's
+recheck remain a separate risk until full owner/ticker/menu/transfer and
+retirement fencing exists. The new check does not activate settlement.

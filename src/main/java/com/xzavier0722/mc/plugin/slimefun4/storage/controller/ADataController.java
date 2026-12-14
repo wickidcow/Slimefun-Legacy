@@ -1230,6 +1230,15 @@ public abstract class ADataController {
                                     if (dataAdapter != adapter || fence.checkpointPlan != batch) {
                                         throw new IllegalStateException("Checkpoint storage custody changed");
                                     }
+                                    // Recheck known delayed/inventory work at the actual
+                                    // SQL execution boundary, not just submission. This
+                                    // does not fence NEW live tick/menu writes after
+                                    // this check; the owning coordinator must do that.
+                                    if (fence.networkReservation != null
+                                            && hasPendingNetworkPreQueueWork(fence.endpoints)) {
+                                        throw new IllegalStateException(
+                                                "Network settlement gained pre-queue owner writes before SQL claim");
+                                    }
                                 }
                                 var committed = Objects.requireNonNull(commitAndVerify.apply(adapter));
                                 if (dataAdapter != adapter) {
