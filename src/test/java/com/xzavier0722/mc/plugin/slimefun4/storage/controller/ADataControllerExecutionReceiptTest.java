@@ -810,6 +810,74 @@ class ADataControllerExecutionReceiptTest {
         }
     }
 
+    @Test
+    void networkFenceExcludesInventorySnapshotCaptureBeforeQueueAdmission() throws Exception {
+        var controller = new BlockDataController();
+        var plan = networkPlan();
+        var owner = mock(SlimefunBlockData.class);
+        when(owner.getKey()).thenReturn(plan.accounts().getLast().location());
+        var captured = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var captureFailure = new IllegalStateException("controlled snapshot failure");
+        when(owner.getMenuContents()).thenAnswer(call -> {
+            captured.countDown();
+            await(release);
+            throw captureFailure;
+        });
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var save = CompletableFuture.supplyAsync(() -> controller.saveBlockInventoryAsync(owner), executor)
+                    .thenCompose(stage -> stage);
+            try {
+                await(captured);
+                assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+            } finally {
+                release.countDown();
+            }
+            assertSame(captureFailure,
+                    assertThrows(ExecutionException.class, () -> save.get(5, TimeUnit.SECONDS)).getCause());
+
+            var fence = controller.tryFenceNetworkSettlementWrites(plan).orElseThrow();
+            try {
+                var refused = controller.saveBlockInventoryAsync(owner);
+                var failure = assertThrows(ExecutionException.class, () -> refused.get(5, TimeUnit.SECONDS));
+                assertTrue(failure.getCause().getMessage().contains("reserved this inventory owner"));
+                // A denied save must not read or acknowledge a second snapshot.
+                verify(owner).getMenuContents();
+            } finally {
+                fence.close();
+            }
+        }
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
+    @Test
+    void networkFenceKeepsPreparationCustodyUntilInventoryChainRegistration() {
+        var controller = new BlockDataController();
+        var plan = networkPlan();
+        var endpoint = plan.fuel().location();
+        var pending = new CompletableFuture<Void>();
+        try {
+            controller.withNetworkInventoryPreparation("world;128:64:0", () -> {
+                controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+                return null;
+            });
+            controller.withNetworkInventoryPreparation(endpoint, () -> {
+                controller.withNetworkInventoryPreparation(endpoint, () -> {
+                    assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+                    return null;
+                });
+                assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+                return controller.chainInventorySave("block:" + endpoint, () -> pending);
+            });
+            // The preparation has returned, but the exact save chain still owns the endpoint.
+            assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty());
+        } finally {
+            pending.complete(null);
+        }
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
     private static Object blockControllerField(BlockDataController controller, String name) throws Exception {
         var field = BlockDataController.class.getDeclaredField(name);
         field.setAccessible(true);

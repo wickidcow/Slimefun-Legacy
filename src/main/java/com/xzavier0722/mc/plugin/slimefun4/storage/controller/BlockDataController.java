@@ -1921,45 +1921,47 @@ public class BlockDataController extends ADataController {
             return CompletableFuture.completedFuture(null);
         }
         try {
-            requireCompleteInventoryLoad(blockData.getKey());
-            BlockMenu menu = blockData.getBlockMenu();
-            long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
-            ItemStack[] contents = copyInventoryContents(blockData.getMenuContents());
-            String snapshotKey = blockData.getKey();
-            String chainKey = "block:" + snapshotKey;
-            InvSnapshot stagedSnapshot = contents == null ? null : new InvSnapshot(contents);
-            Map<Integer, InventoryWrite> stagedWrites =
-                    stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
+            return withNetworkInventoryPreparation(blockData.getKey(), () -> {
+                requireCompleteInventoryLoad(blockData.getKey());
+                BlockMenu menu = blockData.getBlockMenu();
+                long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
+                ItemStack[] contents = copyInventoryContents(blockData.getMenuContents());
+                String snapshotKey = blockData.getKey();
+                String chainKey = "block:" + snapshotKey;
+                InvSnapshot stagedSnapshot = contents == null ? null : new InvSnapshot(contents);
+                Map<Integer, InventoryWrite> stagedWrites =
+                        stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
-            return chainInventorySave(chainKey, () -> {
-                synchronized (blockData.inventoryPersistenceLock()) {
-                    if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
-                        if (receipt != null) {
-                            receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
+                return chainInventorySave(chainKey, () -> {
+                    synchronized (blockData.inventoryPersistenceLock()) {
+                        if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+                            if (receipt != null) {
+                                receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
+                            }
+                            return CompletableFuture.completedFuture(null);
                         }
-                        return CompletableFuture.completedFuture(null);
-                    }
-                    var persisted = persistInventoryStage(
-                            snapshotKey,
-                            new LocationKey(DataScope.NONE, blockData.getLocation()),
-                            contents,
-                            stagedSnapshot,
-                            stagedWrites,
-                            menu,
-                            changeSequence,
-                            blockData);
-                    if (receipt == null) {
-                        return persisted;
-                    }
-                    return persisted.thenRun(() -> {
-                        synchronized (blockData.inventoryPersistenceLock()) {
-                            receipt.set(
-                                    isInactiveInventoryOwner(blockData, true)
-                                            ? BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION
-                                            : BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                        var persisted = persistInventoryStage(
+                                snapshotKey,
+                                new LocationKey(DataScope.NONE, blockData.getLocation()),
+                                contents,
+                                stagedSnapshot,
+                                stagedWrites,
+                                menu,
+                                changeSequence,
+                                blockData);
+                        if (receipt == null) {
+                            return persisted;
                         }
-                    });
-                }
+                        return persisted.thenRun(() -> {
+                            synchronized (blockData.inventoryPersistenceLock()) {
+                                receipt.set(
+                                        isInactiveInventoryOwner(blockData, true)
+                                                ? BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION
+                                                : BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                            }
+                        });
+                    }
+                });
             });
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.

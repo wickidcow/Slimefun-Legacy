@@ -159,6 +159,31 @@ No runtime caller or automatic provisioning is added. Two actual-controller
 regressions are staged, requiring 25 focused controller cases. The prior
 23-case controller suite passed on f73c81bc; the new cases need qualification.
 
+## Ordinary inventory preparation custody (reconciled detached follow-up)
+
+The ordinary inventory save now registers its exact location before reading the
+menu or its dirty sequence. Registration and network fence admission share
+the existing database admission monitor. The snapshot/serialization callback
+runs outside that monitor, so the lock ordering of the existing owner and
+inventory-chain paths is unchanged. An active network fence refuses a new
+intersecting snapshot with a failed future, before it can read or acknowledge
+inventory state. Concurrent preparations for the same location remain
+registered until the last preparation returns. Successful preparation hands
+off to the existing inventory chain before releasing its registration;
+exceptional preparation releases only its own registration without saving or
+acknowledging the snapshot. Unrelated exact locations remain independent.
+
+Two additional actual-controller regressions bring the combined candidate to
+28 controller test cases. The already-qualified late SQL-worker recheck is
+retained and also checks preparation custody. The seven loaded-owner witness
+cases and unknown network namespace SQL quarantine remain intact.
+Isolated monitor verification is not full controller or native qualification.
+This changes neither ordinary relocation/fuel-only fences nor the existing
+shutdown queue accounting. It does not fence live menu mutation, delayed
+metadata creation, owner retirement/replacement, region ticks or addon energy
+publication. Those remain required before any live network settlement caller
+is admitted, including failure/retry and shutdown conservation.
+
 ## Loaded owner evidence (read-only, not a live settlement reservation)
 
 A package-private `NetworkSettlementLoadedOwnerWitness` now captures a
