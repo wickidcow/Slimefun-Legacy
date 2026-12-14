@@ -1,0 +1,59 @@
+name: Post-v84 actual EnergyNet setter-failure negative witness
+
+on:
+  push:
+    branches: ['diag/post-v84-network-setter-receipts']
+    paths:
+      - '.github/workflows/post-v84-network-setter-witness.yml'
+      - 'src/test/java/io/github/thebusybiscuit/slimefun4/core/networks/energy/EnergyNetAggregateConservationTest.java'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  negative-witness:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/diag/post-v84-network-setter-receipts'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Run only actual EnergyNet aggregate and fault-injection regressions
+        run: |
+          set -euo pipefail
+          ./gradlew test --tests '*EnergyNetAggregateConservationTest' --no-daemon --no-build-cache
+      - name: Require four actual negative fault outcomes and no test failures
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import pathlib
+          import subprocess
+          import xml.etree.ElementTree as ET
+          path = pathlib.Path('build/test-results/test/TEST-io.github.thebusybiscuit.slimefun4.core.networks.energy.EnergyNetAggregateConservationTest.xml')
+          assert path.is_file(), 'Missing native EnergyNet JUnit receipt'
+          root = ET.parse(path).getroot()
+          assert all(int(root.get(k, '0')) == 0 for k in ('errors', 'failures', 'skipped')), root.attrib
+          cases = [x.get('name', '') for x in root.findall('testcase')]
+          for prefix in ('receiverSetterFailureHasAmbiguousPaidEnergyOutcome',
+                         'sourceSetterFailureHasAmbiguousPaidEnergyOutcome'):
+              matches = [x for x in cases if x.startswith(prefix + '(')]
+              assert len(matches) == 2, (prefix, matches)
+          assert len(cases) >= 18, len(cases)
+          print('UNSAFE_SETTLEMENT_NEGATIVE_WITNESS_CONFIRMED',
+                subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                'cases=', len(cases))
+          PYTHON
+      - name: Retain negative witness JUnit only; do not upload any distribution
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: post-v84-network-setter-negative-evidence
+          path: build/test-results/test/TEST-*EnergyNetAggregateConservationTest.xml
+          if-no-files-found: warn
+          retention-days: 14

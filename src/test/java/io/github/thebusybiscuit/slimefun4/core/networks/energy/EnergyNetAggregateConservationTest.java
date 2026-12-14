@@ -3,7 +3,9 @@ package io.github.thebusybiscuit.slimefun4.core.networks.energy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -362,6 +364,63 @@ class EnergyNetAggregateConservationTest {
         assertEquals(0, provider.data.writes);
         assertEquals(BIG_MAX, result.unstored, "only excess new generation remains unstored");
         assertEquals(BIG_MAX.multiply(BigInteger.TWO), totalStored().add(result.unstored));
+    }
+
+    /**
+     * Actual EnergyNet NEGATIVE witness: source debit precedes acknowledgement
+     * of receiver setCharge. Identical thrown exceptions yield lost or
+     * successfully credited energy; neither allows an automatic replay.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void receiverSetterFailureHasAmbiguousPaidEnergyOutcome(boolean throwsAfterMutation) throws Throwable {
+        Node source = source(SourceKind.CAPACITOR, 128L, "73");
+        Node receiver = consumer(37L, "0");
+        failChargeWrite(receiver, throwsAfterMutation);
+
+        Transaction result = transact();
+
+        assertEquals(73L, result.supply());
+        assertEquals(37L, result.demand());
+        assertEquals(36L, source.charge());
+        assertEquals(throwsAfterMutation ? 37L : 0L, receiver.charge());
+        assertEquals(throwsAfterMutation ? BigInteger.valueOf(73L) : BigInteger.valueOf(36L),
+                totalStored().add(result.unstored()));
+        assertAllMetadata();
+    }
+
+    /**
+     * Mirror NEGATIVE witness: a source setter can throw before or after
+     * mutation, with a receiver already credited. The same exception cannot
+     * distinguish duplicated energy from a completely settled transfer.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sourceSetterFailureHasAmbiguousPaidEnergyOutcome(boolean throwsAfterMutation) throws Throwable {
+        Node source = source(SourceKind.CAPACITOR, 128L, "73");
+        Node receiver = consumer(37L, "0");
+        failChargeWrite(source, throwsAfterMutation);
+
+        Transaction result = transact();
+
+        assertEquals(73L, result.supply());
+        assertEquals(37L, result.demand());
+        assertEquals(37L, receiver.charge());
+        assertEquals(throwsAfterMutation ? 36L : 73L, source.charge());
+        assertEquals(throwsAfterMutation ? BigInteger.valueOf(73L) : BigInteger.valueOf(110L),
+                totalStored().add(result.unstored()));
+        assertAllMetadata();
+    }
+
+    private static void failChargeWrite(Node node, boolean throwsAfterMutation) {
+        doAnswer(invocation -> {
+            long charge = invocation.getArgument(1, Long.class);
+            if (throwsAfterMutation) {
+                node.data().setData("energy-charge", Long.toString(charge));
+            }
+            throw new IllegalStateException("test-only network setter failure");
+        }).when(node.component()).setCharge(
+                any(Location.class), anyLong(), any(ASlimefunDataContainer.class));
     }
 
     private Transaction transact() throws Throwable {
