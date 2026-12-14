@@ -3,6 +3,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 import static com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch.ChargeChange;
 import java.lang.reflect.InvocationTargetException;
