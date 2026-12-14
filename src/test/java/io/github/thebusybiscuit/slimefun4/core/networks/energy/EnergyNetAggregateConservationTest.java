@@ -372,7 +372,7 @@ class EnergyNetAggregateConservationTest {
      * of receiver setCharge. Identical thrown exceptions yield lost or
      * successfully credited energy; neither allows an automatic replay.
      */
-    @ParameterizedTest
+    @ParameterizedTest(name = "receiver-setter-{index}-{0}")
     @ValueSource(booleans = {false, true})
     void receiverSetterFailureHasAmbiguousPaidEnergyOutcome(boolean throwsAfterMutation) throws Throwable {
         Node source = source(SourceKind.CAPACITOR, 128L, "73");
@@ -395,7 +395,7 @@ class EnergyNetAggregateConservationTest {
      * mutation, with a receiver already credited. The same exception cannot
      * distinguish duplicated energy from a completely settled transfer.
      */
-    @ParameterizedTest
+    @ParameterizedTest(name = "source-setter-{index}-{0}")
     @ValueSource(booleans = {false, true})
     void sourceSetterFailureHasAmbiguousPaidEnergyOutcome(boolean throwsAfterMutation) throws Throwable {
         Node source = source(SourceKind.CAPACITOR, 128L, "73");

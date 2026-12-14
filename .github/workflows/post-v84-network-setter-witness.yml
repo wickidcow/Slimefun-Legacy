@@ -40,10 +40,12 @@ jobs:
           root = ET.parse(path).getroot()
           assert all(int(root.get(k, '0')) == 0 for k in ('errors', 'failures', 'skipped')), root.attrib
           cases = [x.get('name', '') for x in root.findall('testcase')]
-          for prefix in ('receiverSetterFailureHasAmbiguousPaidEnergyOutcome',
-                         'sourceSetterFailureHasAmbiguousPaidEnergyOutcome'):
-              matches = [x for x in cases if x.startswith(prefix + '(')]
-              assert len(matches) == 2, (prefix, matches)
+          expected = {
+              'receiver-setter-1-false', 'receiver-setter-2-true',
+              'source-setter-1-false', 'source-setter-2-true'
+          }
+          assert expected <= set(cases), (expected - set(cases), cases)
+          assert all(cases.count(name) == 1 for name in expected), cases
           assert len(cases) >= 18, len(cases)
           print('UNSAFE_SETTLEMENT_NEGATIVE_WITNESS_CONFIRMED',
                 subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
