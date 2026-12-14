@@ -18,6 +18,9 @@ concurrency:
 jobs:
   source-contracts:
     runs-on: ubuntu-latest
+    # Avoid writing Python bytecode into tracked-source directories during read-only verification.
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
