@@ -63,7 +63,7 @@ final class SqlFuelCheckpointTransaction {
         });
     }
 
-    private static boolean validateConnection(Connection connection, String prefix) throws SQLException {
+    static boolean validateConnection(Connection connection, String prefix) throws SQLException {
         if (prefix == null || !prefix.matches("[A-Za-z0-9_]*")) {
             throw new IllegalArgumentException("Unsafe fuel checkpoint table prefix");
         }
@@ -85,11 +85,11 @@ final class SqlFuelCheckpointTransaction {
     }
 
     @FunctionalInterface
-    private interface Transaction<T> {
+    interface Transaction<T> {
         T run() throws SQLException;
     }
 
-    private static <T> T inTransaction(Connection connection, Transaction<T> transaction) throws SQLException {
+    static <T> T inTransaction(Connection connection, Transaction<T> transaction) throws SQLException {
         boolean beginAttempted = false;
         boolean resolved = false;
         Throwable failure = null;
@@ -132,7 +132,7 @@ final class SqlFuelCheckpointTransaction {
         }
     }
 
-    private static Result compareAndWrite(Connection connection, String prefix, FuelCheckpointBatch batch)
+    static Result compareAndWrite(Connection connection, String prefix, FuelCheckpointBatch batch)
             throws SQLException {
         String loc = batch.location();
         String records = prefix + "block_record";
@@ -202,7 +202,7 @@ final class SqlFuelCheckpointTransaction {
         return Result.COMMITTED;
     }
 
-    private static void requireParent(
+    static void requireParent(
             Connection connection, String table, String location, String chunk, String slimefunId)
             throws SQLException {
         try (var statement = connection.prepareStatement("SELECT loc,sf_id,chunk FROM " + table + " WHERE loc=?")) {
@@ -219,7 +219,7 @@ final class SqlFuelCheckpointTransaction {
         }
     }
 
-    private static Map<String, String> readData(Connection connection, String table, String location)
+    static Map<String, String> readData(Connection connection, String table, String location)
             throws SQLException {
         Map<String, String> data = new HashMap<>();
         try (var statement = connection.prepareStatement("SELECT loc,data_key,data_val FROM " + table + " WHERE loc=?")) {
@@ -249,7 +249,7 @@ final class SqlFuelCheckpointTransaction {
         return data;
     }
 
-    private static Map<Integer, byte[]> readInventory(Connection connection, String table, String location)
+    static Map<Integer, byte[]> readInventory(Connection connection, String table, String location)
             throws SQLException {
         Map<Integer, byte[]> inventory = new HashMap<>();
         try (var statement = connection.prepareStatement("SELECT loc,i_slot,i_item FROM " + table + " WHERE loc=?")) {

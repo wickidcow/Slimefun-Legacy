@@ -1,0 +1,79 @@
+# Post-v84 network settlement — first atomic multi-endpoint storage primitive
+
+**Not enabled on live servers.** The prior [actual native EnergyNet negative
+witness](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/49212286132)
+demonstrated that the same exception can mean lost, conserved, or duplicated
+energy after a source/receiver charge write. Merely persisting generator
+progress or retrying a charge setter is unsafe.
+
+This isolated branch adds a new **storage-only** step toward the required
+solution: `NetworkSettlementBatch` and `SqlNetworkSettlementTransaction`.
+They can atomically compare-and-write one already-provisioned fuel checkpoint
+along with a bounded set of independently provisioned consumer, capacitor,
+and generator-buffer charge transitions in **one serializable SQL transaction**.
+They reuse the existing SQLite/PostgreSQL/transactional MySQL backend and
+preserve the pre-existing database table layout.
+
+## Strict admission contract
+
+- One exact `FuelCheckpointBatch` source with its durable block generation,
+  original expected revision, new revision, all reserved metadata, and full
+  opaque inventory row expectations.
+- 1–64 distinct charged participants (excluding the source), each with exact
+  parent location/chunk/Slimefun ID and previously stored unique UUID in
+  `energy-settlement-generation`. This separate metadata namespace is
+  intentionally **not** the ordinary native fuel-operation tracking key.
+  Missing generation tokens fail closed: no implicit provisioning or
+  migration of historical machines.
+- Exact before/after raw SQL `energy-charge` values, with strict valid
+  nonnegative long decoding (plain or Base64 as specified). A participant
+  must have a numeric change; unknown formats and repeated/overlapping
+  owners are rejected.
+- The aggregate delta across source and all participants must equal
+  **independently observed actual generated energy minus explicitly known
+  unused generation**, not a configured generator rate. This is a
+  numerical invariant, not independent proof of the observation.
+- Before the **first** update, read exact parent/metadata/inventory states
+  for **all** owners. Either **all** are at the expected before state
+  (new commit), or **all** already match the exact after state
+  (idempotent lost-ack retry). Mixed states, changed parent/generation,
+  inexact metadata aliases, absent charge or stale revisions refuse with no
+  partial replay. Every write and final readback happens within one
+  existing serializable JDBC transaction.
+- The transaction updates only the original fuel checkpoint reserved keys
+  and changed inventory rows plus other participants' `energy-charge`
+  values. Unchanged opaque inventory, unrelated metadata, Java item IDs,
+  GUI layouts and existing fuel recipes remain intact. MySQL uses the
+  same verified InnoDB table requirement and TEXT bounds.
+- An exception or uncertain commit acknowledgement does **not** grant
+  permission to refund energy, create a different revision or resume fuel.
+  The owning coordinator must retain the *identical immutable plan* and
+  all participants' actual ownership until independent recovery.
+
+## Explicitly still missing
+
+This is not yet an active network-settlement implementation. There is
+**no live caller**, generation provisioning for normal consumers, scheduler
+or menu owner fence, native server restart recovery, per-tick durability
+decision, independent actual-output proof, support for multiple fuel
+sources in a single batch, reactor state or Folia cross-region commit.
+An ordinary EnergyNet invocation still uses its previous behavior.
+
+The existing v84 draft #747, official addon ZIP, user inventories and
+published Legacy/UltimateGenerators releases **must not be modified**
+to deploy this incomplete API. The native fixed-rate handoff remains
+closed for UltimateGenerators' guarded, crystal or weather-dependent
+providers. The full release gate still requires a bounded, measured
+owner-reservation coordinator, network-authoritative charge deltas,
+unambiguous commit/readback, two-JVM fault-injected restart and exact
+cross-platform native qualification without TPS regression.
+
+## Test acceptance
+
+A focused workflow tests actual SQLite (reopen/retry, rollback after
+fuel and first participant write, lost acknowledgement, stale generation,
+changed parent, mixed states, absent/aliased owner keys, invalid plans),
+and the same SQL transaction contract on disposable MySQL 8.4/PostgreSQL
+16. A second compilation/test under the actual Legacy build toolchain
+guards API/classpath compatibility. These are **storage-only** tests,
+not Paper native gameplay; any failed test keeps the feature unqualified.

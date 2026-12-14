@@ -16,8 +16,10 @@ sourceSets {
             setSrcDirs(listOf("../../src/main/java"))
             include(
                 "com/xzavier0722/mc/plugin/slimefun4/storage/common/FuelCheckpointBatch.java",
+                "com/xzavier0722/mc/plugin/slimefun4/storage/common/NetworkSettlementBatch.java",
                 "com/xzavier0722/mc/plugin/slimefun4/storage/common/BlockStorageMigration.java",
                 "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlFuelCheckpointTransaction.java",
+                "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlNetworkSettlementTransaction.java",
                 "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlFuelCheckpointStore.java"
             )
         }
@@ -28,6 +30,7 @@ sourceSets {
             include(
                 "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlMigrationFixtures.java",
                 "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlFuelCheckpointTransactionTest.java",
+                "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlNetworkSettlementTransactionTest.java",
                 "com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlFuelCheckpointPoolTest.java"
             )
         }

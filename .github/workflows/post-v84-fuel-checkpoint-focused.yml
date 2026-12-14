@@ -79,6 +79,14 @@ jobs:
               "POSTGRES fuel generation provisioning",
           }
           assert expected <= names, names
+          settlement = ET.parse(next(root.glob("TEST-*SqlNetworkSettlementTransactionTest.xml"))).getroot()
+          assert int(settlement.get("tests")) == 9, settlement.attrib
+          assert all(int(settlement.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), settlement.attrib
+          settlement_names = {x.get("name") for x in settlement.findall("testcase")}
+          assert {"MYSQL atomic network settlement", "POSTGRES atomic network settlement",
+                  "failureAfterFuelAndFirstReceiverWriteRollsBackEveryChangedRow()",
+                  "lostCommitAcknowledgementCannotRecreditOrReplayFuel()"} <= settlement_names, settlement_names
+          print("ATOMIC_NETWORK_SETTLEMENT_STORAGE_ONLY_PASS", settlement.attrib)
           pool = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointPoolTest.xml"))).getroot()
           assert int(pool.get("tests")) == 7, pool.attrib
           assert all(int(pool.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), pool.attrib
@@ -102,13 +110,17 @@ jobs:
       - name: Compile actual adapter API and test native item checkpoint transitions
         run: |
           chmod +x gradlew
-          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --no-daemon --no-build-cache
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --no-daemon --no-build-cache
       - name: Require actual adapter and unsupported-adapter test evidence
         run: |
           python3 - <<'PYTHON'
           import pathlib
           import xml.etree.ElementTree as ET
           root = pathlib.Path("build/test-results/test")
+          network = ET.parse(next(root.glob("TEST-*SqlNetworkSettlementTransactionTest.xml"))).getroot()
+          assert int(network.get("tests")) == 7, network.attrib
+          assert all(int(network.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), network.attrib
+          print("NETWORK_STORAGE_ROOT_API_PASS", network.attrib)
           suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointAdapterTest.xml"))).getroot()
           assert int(suite.get("tests")) == 2, suite.attrib
           assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
@@ -136,6 +148,7 @@ jobs:
           path: |
             scripts/fuel-checkpoint-tests/build/test-results/test/
             build/test-results/test/TEST-*SqlFuelCheckpointAdapterTest.xml
+            build/test-results/test/TEST-*SqlNetworkSettlementTransactionTest.xml
             build/test-results/test/TEST-*SqlFuelCheckpointLifecycleTest.xml
             build/test-results/test/TEST-*FuelOperationCheckpointTest.xml
             build/test-results/test/TEST-*FuelCheckpointHandoffTest.xml
