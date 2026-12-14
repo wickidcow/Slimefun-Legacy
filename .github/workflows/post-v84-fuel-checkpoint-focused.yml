@@ -136,8 +136,22 @@ jobs:
           import xml.etree.ElementTree as ET
           root = pathlib.Path("build/test-results/test")
           network = ET.parse(next(root.glob("TEST-*SqlNetworkSettlementTransactionTest.xml"))).getroot()
-          assert int(network.get("tests")) == 7, network.attrib
+          # With no external database URLs in this root Gradle invocation, the
+          # @TestFactory itself is one clean test container. The standalone
+          # Java 21 lane above requires its TWO actual MySQL/Postgres dynamic
+          # cases, resulting in 9 total there and 8 here.
+          assert int(network.get("tests")) == 8, network.attrib
           assert all(int(network.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), network.attrib
+          actual = {case.get("name", "") for case in network.findall("testcase")}
+          assert "externalDatabaseSettlementUsesExistingSerializableBackendContract()" in actual, actual
+          for name in ("completeSettlementAndExactReopenRetryPreserveAllUnrelatedRows()",
+                       "failureAfterFuelAndFirstReceiverWriteRollsBackEveryChangedRow()",
+                       "lostCommitAcknowledgementCannotRecreditOrReplayFuel()",
+                       "changedParticipantGenerationOrParentRefusesBeforeAnyFuelMutation()",
+                       "mixedOldAndNewStoredRowsNeverCountAsACompleteLostAckReplay()",
+                       "missingOrAliasedGenerationCannotSilentlyProvisionAnExistingConsumer()",
+                       "conservesActualProducedEnergyAndRefusesRepeatedOrMalformedParticipants()"):
+              assert name in actual, (name, actual)
           print("NETWORK_STORAGE_ROOT_API_PASS", network.attrib)
           suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointAdapterTest.xml"))).getroot()
           assert int(suite.get("tests")) == 2, suite.attrib
