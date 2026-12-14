@@ -37,6 +37,10 @@ public class FuelOperation implements MachineOperation {
     @Override
     public void addProgress(int num) {
         Validate.isTrue(num > 0, "Progress must be positive.");
+        // An overflowing counter can wrap a paid/finished burn into an
+        // unfinished operation and invalidate its restart checkpoint. Retain
+        // existing overrun semantics, but never allow signed integer wrap.
+        Validate.isTrue(num <= Integer.MAX_VALUE - currentTicks, "Fuel progress cannot overflow.");
         currentTicks += num;
     }
 

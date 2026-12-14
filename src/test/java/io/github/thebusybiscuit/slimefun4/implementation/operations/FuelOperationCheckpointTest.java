@@ -86,6 +86,38 @@ class FuelOperationCheckpointTest {
     }
 
     @Test
+    void overlargeProgressCannotTurnAnAlreadyPaidBurnIntoAnUnfinishedOperation() {
+        var nearLimit = new FuelOperation(new ItemStack(Material.COAL), null, Integer.MAX_VALUE);
+        nearLimit.addProgress(Integer.MAX_VALUE - 1);
+        nearLimit.addProgress(1);
+        assertTrue(nearLimit.isFinished());
+        assertEquals(Integer.MAX_VALUE, nearLimit.getProgress());
+        assertEquals(0, nearLimit.getRemainingTicks());
+        assertThrows(IllegalArgumentException.class, () -> nearLimit.addProgress(1));
+        assertThrows(IllegalArgumentException.class, () -> nearLimit.addProgress(Integer.MAX_VALUE));
+        assertEquals(Integer.MAX_VALUE, nearLimit.getProgress());
+        assertTrue(nearLimit.isFinished());
+        var restored = FuelOperationCheckpoint.restoreRated(
+                OWNER, 73L, FuelOperationCheckpoint.captureRated(OWNER, 73L, nearLimit, 640), 640);
+        assertEquals(Integer.MAX_VALUE, restored.getProgress());
+        assertTrue(restored.isFinished());
+
+        var unfinished = new FuelOperation(new ItemStack(Material.COAL), null, Integer.MAX_VALUE);
+        unfinished.addProgress(Integer.MAX_VALUE - 4);
+        assertThrows(IllegalArgumentException.class, () -> unfinished.addProgress(5));
+        assertEquals(Integer.MAX_VALUE - 4, unfinished.getProgress());
+        assertFalse(unfinished.isFinished());
+
+        // Do not change the historical overrun contract as a side effect of the
+        // overflow guard; the checkpoint encoder still rejects overrun states.
+        var oldOverrun = new FuelOperation(new ItemStack(Material.COAL), null, 8);
+        oldOverrun.addProgress(9);
+        assertEquals(9, oldOverrun.getProgress());
+        assertThrows(IllegalArgumentException.class,
+                () -> FuelOperationCheckpoint.capture(OWNER, 0L, oldOverrun));
+    }
+
+    @Test
     void refusesOtherBlockGenerationsOperationsMachinesAndCharge() {
         String encoded = checkpoint();
         for (var wrong : new FuelOperationCheckpoint.Owner[] {
