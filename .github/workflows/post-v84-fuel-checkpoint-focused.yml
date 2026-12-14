@@ -129,7 +129,7 @@ jobs:
       - name: Compile actual adapter API and test native item checkpoint transitions
         run: |
           chmod +x gradlew
-          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --no-daemon --no-build-cache
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --tests '*NetworkSettlementLoadedOwnerWitnessTest' --no-daemon --no-build-cache
       - name: Require actual adapter and unsupported-adapter test evidence
         run: |
           python3 - <<'PYTHON'
@@ -165,6 +165,19 @@ jobs:
               "thirdPartyAdaptersCannotFallbackToUnfencedIndividualChargeWrites()"
           } <= actual, actual
           print("NETWORK_SETTLEMENT_ADAPTER_PASS", adapter.attrib)
+          witness = ET.parse(next(root.glob("TEST-*NetworkSettlementLoadedOwnerWitnessTest.xml"))).getroot()
+          assert int(witness.get("tests")) == 6, witness.attrib
+          assert all(int(witness.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), witness.attrib
+          observed = {case.get("name", "").removesuffix("()") for case in witness.findall("testcase")}
+          assert {
+              "exactOwnerWitnessAcceptsOnlyMatchingCachedOwners",
+              "staleSourceOrReceiverMetadataImmediatelyRejects",
+              "replacementOrRetirementOrMenuSwapRejectsWithoutWrites",
+              "crossRegionOrUnloadedChunkRefusesBeforeWorldAccess",
+              "base64StoredValuesAreComparedToDecodedLiveMetadata",
+              "duplicateMissingAndMisplacedOwnerHandlesFailClosed"
+          } <= observed, observed
+          print("NETWORK_LOADED_OWNER_READ_ONLY_WITNESS_PASS", witness.attrib)
           suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointAdapterTest.xml"))).getroot()
           assert int(suite.get("tests")) == 2, suite.attrib
           assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
@@ -201,4 +214,5 @@ jobs:
             build/test-results/test/TEST-*MachineProcessorCheckpointDetachTest.xml
             build/test-results/test/TEST-*InventoryReadFailureTest.xml
             build/test-results/test/TEST-*ADataControllerExecutionReceiptTest.xml
+            build/test-results/test/TEST-*NetworkSettlementLoadedOwnerWitnessTest.xml
           if-no-files-found: warn

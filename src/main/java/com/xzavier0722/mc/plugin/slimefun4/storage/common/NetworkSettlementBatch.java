@@ -77,6 +77,7 @@ public final class NetworkSettlementBatch {
 
     private final FuelCheckpointBatch fuel;
     private final List<ChargeChange> accounts;
+    private final boolean sourceChargeBase64;
     private final long actuallyProduced;
     private final long unallocated;
 
@@ -125,12 +126,17 @@ public final class NetworkSettlementBatch {
             throw new IllegalArgumentException("Staged charges do not conserve actual produced network energy");
         }
         this.accounts = List.copyOf(copy);
+        this.sourceChargeBase64 = sourceChargeBase64;
         this.actuallyProduced = actuallyProduced;
         this.unallocated = unallocated;
     }
 
     public FuelCheckpointBatch fuel() {
         return fuel;
+    }
+
+    public boolean sourceChargeBase64() {
+        return sourceChargeBase64;
     }
 
     public List<ChargeChange> accounts() {

@@ -153,3 +153,25 @@ including late pre-queue tasks, while reserving and publishing a settlement.
 No runtime caller or automatic provisioning is added. Two actual-controller
 regressions are staged, requiring 25 focused controller cases. The prior
 23-case controller suite passed on f73c81bc; the new cases need qualification.
+
+## Loaded owner evidence (read-only, not a live settlement reservation)
+
+A package-private `NetworkSettlementLoadedOwnerWitness` now captures a
+complete set of caller-supplied, loaded `SlimefunBlockData` identities for the
+fuel block and every charged account. It refuses extra/missing keys, reused
+block handles, or changed coordinates; rechecks the exact current cache
+generation, Slimefun ID, native fuel revision/operation/checkpoint/charge and
+account generation/charge, loaded chunk, removal/inventory retirement, menu
+identity and owning scheduler region without loading chunks or writing data.
+The source and account raw SQL values are decoded using their explicit
+preexisting Base64 flag; never infer a new generation UUID.
+
+The snapshot is a **read-only observation**. It is deliberately not a
+linearizable lock and cannot stop a GUI, ticker, callback, physical block
+removal or cargo transfer immediately afterward. Cross-region Folia
+participants refuse rather than accessing a foreign region. A future live
+coordinator must reserve each owner under the actual region scheduling and
+menu/operation/transfer lifecycle, check before/after callbacks and durable
+commit, and keep all holds on ambiguous outcomes. No runtime caller,
+automatic provisioning, historical migration or stable addon admission is
+created by this evidence component.
