@@ -77,6 +77,16 @@ def validate_local(matrix: dict, lock: dict, require_complete: bool = False) -> 
                 or not isinstance(update["reason"], str) or not update["reason"].strip()):
             raise ValueError("Invalid or duplicate pending addon update")
         seen_pending.add(update["repository"])
+    # R161 cannot treat a source/byte-perfect, but behaviorally unqualified,
+    # published AlchimiaVitae 1.0.8 as a release-ready successor. Clearing
+    # both pending lists is not sufficient to waive this existing safety hold.
+    av = next((row for row in rows if row.get("repository") == "wickidcow/SF_AlchimiaVitae"), None)
+    if av is None:
+        raise ValueError("Reviewed addon roster is missing AlchimiaVitae")
+    if revision == 161 and av.get("plugin_version") == "1.0.8" and not any(
+            row["repository"] == "wickidcow/SF_AlchimiaVitae" and row["target_version"] == "1.0.9"
+            for row in pending):
+        raise ValueError("Unqualified AlchimiaVitae 1.0.8 must remain pending for native-verified 1.0.9")
     if require_complete and pending:
         raise ValueError("Release candidate is incomplete: " + ", ".join(sorted(seen_pending)))
     for row in rows:

@@ -301,5 +301,11 @@
     "wickidcow/SF_ExtraTools",
     "wickidcow/SF_WorldTaste"
   ],
-  "pending_addon_updates": []
+  "pending_addon_updates": [
+    {
+      "repository": "wickidcow/SF_AlchimiaVitae",
+      "target_version": "1.0.9",
+      "reason": "Published v1.0.8 infusion has unqualified held-tool mutation/stacking and delayed-output crash/restart conservation. Isolated detached-source successor 9f07938 passed compile; exact native Paper/Folia item conservation, recovery and a distinct official release remain required."
+    }
+  ]
 }

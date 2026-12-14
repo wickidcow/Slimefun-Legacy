@@ -41,14 +41,18 @@ class R158ProvenanceTest(unittest.TestCase):
         self.matrix = json.loads(official.MATRIX.read_text())
         self.lock = json.loads(official.LOCK.read_text())
 
-    def test_all45_official_sources_advance_and_complete_without_historical_mutation(self):
-        rows = official.validate_local(self.matrix, self.lock, require_complete=True)
+    def test_all45_official_sources_are_pinned_but_r161_is_release_blocked(self):
+        rows = official.validate_local(self.matrix, self.lock)
+        with self.assertRaisesRegex(ValueError, "incomplete.*SF_AlchimiaVitae"):
+            official.validate_local(self.matrix, self.lock, require_complete=True)
         historical = json.loads((official.ROOT / "scripts/fixtures/r157-addon-release-matrix.json").read_text())
         before = {row["repository"]: row["source_commit"] for row in historical["addons"]}
         self.assertEqual(45, sum(row["source_commit"] != before[row["repository"]] for row in rows))
         self.assertEqual(157, historical["bundle_revision"])
-        self.assertEqual([], self.matrix["pending_addon_updates"])
-        self.assertEqual([], self.lock["pending_addon_updates"])
+        self.assertEqual(self.matrix["pending_addon_updates"], self.lock["pending_addon_updates"])
+        self.assertEqual([{"repository": "wickidcow/SF_AlchimiaVitae", "target_version": "1.0.9"}],
+                         [{k: row[k] for k in ("repository", "target_version")}
+                          for row in self.matrix["pending_addon_updates"]])
         successors = {row["repository"] for row in pending_updates_fixture()}
         self.assertEqual({
             "wickidcow/SF_SlimeTinkerIE2": "2.0.8",
@@ -59,6 +63,20 @@ class R158ProvenanceTest(unittest.TestCase):
         source = (official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json").read_bytes()
         self.assertEqual("4406954468379fe8f1f3ae2d2806b09475694fe0",
                          hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest())
+
+    def test_r161_cannot_waive_unqualified_av_by_clearing_both_pending_lists(self):
+        matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+        matrix["pending_addon_updates"] = []
+        lock["pending_addon_updates"] = []
+        with self.assertRaisesRegex(ValueError, "Unqualified AlchimiaVitae 1.0.8"):
+            official.validate_local(matrix, lock)
+        # A cosmetic version text change or a relabelled target is not permission
+        # to bypass the independently required source, release and native gates.
+        matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
+        matrix["pending_addon_updates"][0]["target_version"] = "1.0.8"
+        lock["pending_addon_updates"][0]["target_version"] = "1.0.8"
+        with self.assertRaisesRegex(ValueError, "Unqualified AlchimiaVitae 1.0.8"):
+            official.validate_local(matrix, lock)
 
     def test_r159_advances_only_fluffy_and_preserves_exact_v83_history(self):
         matrix_path = official.ROOT / "scripts/fixtures/r158-addon-release-matrix.json"
@@ -118,7 +136,9 @@ class R158ProvenanceTest(unittest.TestCase):
         self.assertEqual(161, self.matrix["bundle_revision"])
         self.assertEqual(160, historical_matrix["bundle_revision"])
         self.assertEqual(45, len(official.validate_local(historical_matrix, historical_lock, True)))
-        self.assertEqual(45, len(official.validate_local(self.matrix, self.lock, True)))
+        self.assertEqual(45, len(official.validate_local(self.matrix, self.lock)))
+        with self.assertRaisesRegex(ValueError, "incomplete.*SF_AlchimiaVitae"):
+            official.validate_local(self.matrix, self.lock, True)
         for key, before, after in (("addons", historical_matrix, self.matrix),
                                    ("releases", historical_lock, self.lock)):
             original = {row["repository"]: row for row in before[key]}
@@ -143,7 +163,10 @@ class R158ProvenanceTest(unittest.TestCase):
                 lock = json.loads(official.lock_path(lock_revision).read_text())
                 with self.subTest(revision=revision, lock_revision=lock_revision):
                     if revision == lock_revision:
-                        self.assertEqual(45, len(official.validate_local(matrix, lock, True)))
+                        self.assertEqual(45, len(official.validate_local(matrix, lock, revision != 161)))
+                        if revision == 161:
+                            with self.assertRaisesRegex(ValueError, "incomplete.*SF_AlchimiaVitae"):
+                                official.validate_local(matrix, lock, True)
                     else:
                         with self.assertRaisesRegex(ValueError, "matching"):
                             official.validate_local(matrix, lock)
@@ -316,7 +339,11 @@ class R158StagingTest(unittest.TestCase):
             self.assertEqual(self.raw[pin["repository"]], (self.jars / pin["jar"]).read_bytes())
             self.assertEqual(official.receipt(pin), rec["published_artifact"])
             self.assertNotEqual(rec["sha256"], rec["source_build_sha256"])
-        official.verify_records(self.manifest(), self.lock, lambda name: (self.jars / name).read_bytes(), True)
+        manifest = self.manifest()
+        self.assertFalse(manifest["eligible_for_release"])
+        official.verify_records(manifest, self.lock, lambda name: (self.jars / name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "incomplete.*SF_AlchimiaVitae"):
+            official.verify_records(manifest, self.lock, lambda name: (self.jars / name).read_bytes(), True)
 
     def test_bad_last_official_binary_does_not_replace_any_source(self):
         before = self.snapshot()

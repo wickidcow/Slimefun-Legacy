@@ -1,0 +1,85 @@
+name: v84 r161 unqualified AV release hold (isolated development)
+on:
+  push:
+    branches:
+      - dev/v84-addon-r161-av-canonical-108
+    paths:
+      - '.github/workflows/v84-r161-held-av-contracts.yml'
+      - 'scripts/r158_official_addons.py'
+      - 'scripts/test_r158_official_addons.py'
+      - 'scripts/runtime/**'
+      - 'compatibility/sfl-addon-release-matrix.json'
+      - 'compatibility/r161-official-addon-releases.json'
+permissions:
+  contents: read
+concurrency:
+  group: r161-held-av-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: '.:scripts'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Confirm isolated branch and exact historical ancestry
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/dev/v84-addon-r161-av-canonical-108
+          git merge-base --is-ancestor 8c6a447ea8b6a25b6a410ef9b1fdb99c9eb7829e HEAD
+          git diff --check 8c6a447ea8b6a25b6a410ef9b1fdb99c9eb7829e HEAD
+      - name: Check hold, revoked-hold negative and immutable r160 acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import copy
+          import json
+          from scripts import r158_official_addons as official
+          matrix = json.loads(official.MATRIX.read_text())
+          lock = json.loads(official.LOCK.read_text())
+          historical_matrix = json.loads((official.ROOT / 'scripts/fixtures/r160-addon-release-matrix.json').read_text())
+          historical_lock = json.loads(official.lock_path(160).read_text())
+          assert len(official.validate_local(historical_matrix, historical_lock, True)) == 45
+          assert len(official.validate_local(matrix, lock)) == 45
+          assert matrix['bundle_revision'] == lock['bundle_revision'] == 161
+          assert lock['pending_addon_updates'] == matrix['pending_addon_updates']
+          assert len(matrix['pending_addon_updates']) == 1
+          assert (matrix['pending_addon_updates'][0]['repository'], matrix['pending_addon_updates'][0]['target_version']) == (
+              'wickidcow/SF_AlchimiaVitae', '1.0.9')
+          for changed_matrix, changed_lock, expected_fragment in (
+                  (matrix, lock, 'incomplete'),
+                  ({**copy.deepcopy(matrix), 'pending_addon_updates': []},
+                   {**copy.deepcopy(lock), 'pending_addon_updates': []}, 'Unqualified AlchimiaVitae 1.0.8')):
+              try:
+                  official.validate_local(changed_matrix, changed_lock, True)
+              except ValueError as exc:
+                  assert expected_fragment in str(exc), str(exc)
+              else:
+                  raise AssertionError('Unqualified r161 was admitted as complete')
+          print('45 exact pins retained; r161 AV safety hold enforced; historical r160 remains complete')
+          PY
+      - name: Run focused contract tests normally
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest -v             scripts.test_r158_official_addons             scripts.test_black_market_probe_contracts             scripts.test_native_storage_probe_contracts             scripts.test_release_validation_triggers             scripts.test_verify_published_addon_bundle
+      - name: Run focused contract tests with optimized Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -O -B -m unittest -v             scripts.test_r158_official_addons             scripts.test_black_market_probe_contracts             scripts.test_native_storage_probe_contracts             scripts.test_release_validation_triggers             scripts.test_verify_published_addon_bundle
+      - name: Confirm no workspace mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
