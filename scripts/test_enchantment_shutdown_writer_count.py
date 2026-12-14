@@ -37,13 +37,14 @@ class EnchantmentShutdownWriterCountTest(unittest.TestCase):
 
     def test_every_write_class_is_mandatory(self):
         for fragment in (
-            "scheduledWriteTasks.size() + ",
-            "+ abortingWriteTasks.size() ",
-            "+ genericWriteTasks.size() ",
-            "+ endpointWriteFences.size()",
+            "scheduledWriteTasks.size()",
+            "abortingWriteTasks.size()",
+            "genericWriteTasks.size()",
+            "endpointWriteFences.size()",
         ):
             with self.subTest(missing=fragment):
-                self.reject(fragment, "")
+                # Zero one executable term without relying on formatting or breaking Java syntax.
+                self.reject(fragment, "0")
 
     def test_write_count_must_stay_under_the_real_admission_monitor(self):
         self.reject("synchronized (writeSubmissionLock)", "synchronized (new Object())")
