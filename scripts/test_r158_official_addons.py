@@ -30,7 +30,8 @@ def fake_jar(row, marker, major=65):
 
 def pending_updates_fixture():
     """Keep unfinished-release regressions explicit after the real lock completes."""
-    return [{"repository": repository, "target_version": "99.0.0",
+    return [{"repository": repository,
+             "target_version": "1.0.9" if repository == "wickidcow/SF_AlchimiaVitae" else "99.0.0",
              "reason": "Synthetic future publication remains incomplete."}
             for repository in ("wickidcow/SF_SlimeTinkerIE2", "wickidcow/SF_AlchimiaVitae",
                                "wickidcow/SF_BetterChests", "wickidcow/SF_RelicsOfCthonia")]
@@ -198,8 +199,12 @@ class R158ProvenanceTest(unittest.TestCase):
         for pending in pending_updates_fixture():
             with self.subTest(repository=pending["repository"]):
                 matrix, lock = deepcopy(self.matrix), deepcopy(self.lock)
-                matrix["pending_addon_updates"] = [pending]
-                lock["pending_addon_updates"] = [deepcopy(pending)]
+                # The real r161 AV admission hold must remain present even
+                # when this regression singles out a different unfinished addon.
+                active = [pending] if pending["repository"] == "wickidcow/SF_AlchimiaVitae" else [
+                    deepcopy(self.matrix["pending_addon_updates"][0]), pending]
+                matrix["pending_addon_updates"] = deepcopy(active)
+                lock["pending_addon_updates"] = deepcopy(active)
                 official.validate_local(matrix, lock)
                 with self.assertRaisesRegex(ValueError, "incomplete") as error:
                     official.validate_local(matrix, lock, require_complete=True)
@@ -393,7 +398,8 @@ class R158StagingTest(unittest.TestCase):
                 archive.write(jar, jar.name)
         with patch.object(official, "LOCK", lock):
             self.assertEqual(45, validate_bundle(bundle)["addon_count"])
-            self.assertEqual(45, validate_bundle(bundle, require_complete=True)["addon_count"])
+            with self.assertRaisesRegex(ValueError, "incomplete.*SF_AlchimiaVitae"):
+                validate_bundle(bundle, require_complete=True)
         manifest["bundle_revision"] = 155
         with zipfile.ZipFile(bundle, "w") as archive:
             archive.writestr("SF_ADDON_MANIFEST.json", json.dumps(manifest))
@@ -412,6 +418,11 @@ class R158StagingTest(unittest.TestCase):
         manifest["bundle_revision"] = 158
         with self.assertRaisesRegex(ValueError, "matching"):
             official.verify_records(manifest, self.lock, read)
+        # Match the historical r158 hold (empty) so the next negative
+        # control actually exercises mismatched source/byte provenance,
+        # rather than stopping early on r161's correctly nonempty AV hold.
+        manifest["pending_addon_updates"] = historical_lock["pending_addon_updates"]
+        manifest["eligible_for_release"] = True
         manifest["compatibility"] = self.matrix["compatibility"]
         bundle = self.root / "relabeled-current.zip"
         with zipfile.ZipFile(bundle, "w") as archive:
@@ -450,7 +461,7 @@ class R158StagingTest(unittest.TestCase):
             ([], pending, True, True, "explicit and consistent"),
             (pending, [], False, True, "explicit and consistent"),
             (pending, pending, True, False, "release-ineligible"),
-            ([], [], False, True, "release-ineligible"),
+            ([], [], False, True, "Unqualified AlchimiaVitae 1.0.8"),
         )
         for manifest_pending, lock_pending, eligible, require_complete, error in scenarios:
             with self.subTest(manifest_pending=len(manifest_pending), lock_pending=len(lock_pending),
