@@ -24,6 +24,12 @@ public final class NetworkSettlementBatch {
     public static final String ACCOUNT_GENERATION = "energy-settlement-generation";
     public static final int MAX_ACCOUNTS = 64;
 
+    /** Exact durable result, not permission to release live energy-network custody. */
+    public enum CommitResult {
+        COMMITTED,
+        ALREADY_COMMITTED
+    }
+
     /** A separately provisioned ordinary block with a durable generation UUID. */
     public record ChargeChange(
             String location,

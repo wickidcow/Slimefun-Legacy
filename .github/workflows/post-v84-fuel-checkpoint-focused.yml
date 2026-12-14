@@ -128,7 +128,7 @@ jobs:
       - name: Compile actual adapter API and test native item checkpoint transitions
         run: |
           chmod +x gradlew
-          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --no-daemon --no-build-cache
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --no-daemon --no-build-cache
       - name: Require actual adapter and unsupported-adapter test evidence
         run: |
           python3 - <<'PYTHON'
@@ -153,6 +153,16 @@ jobs:
                        "conservesActualProducedEnergyAndRefusesRepeatedOrMalformedParticipants()"):
               assert name in actual, (name, actual)
           print("NETWORK_STORAGE_ROOT_API_PASS", network.attrib)
+          adapter = ET.parse(next(root.glob("TEST-*SqlNetworkSettlementAdapterTest.xml"))).getroot()
+          assert int(adapter.get("tests")) == 3, adapter.attrib
+          assert all(int(adapter.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), adapter.attrib
+          actual = {case.get("name", "") for case in adapter.findall("testcase")}
+          assert {
+              "actualSqliteAdapterCommitsAllOwnersAndReplaysOnlyTheExactPlan()",
+              "failedSqliteAdapterSettlementDoesNotPartiallyCommitAndCanRetryExactPlan()",
+              "thirdPartyAdaptersCannotFallbackToUnfencedIndividualChargeWrites()"
+          } <= actual, actual
+          print("NETWORK_SETTLEMENT_ADAPTER_PASS", adapter.attrib)
           suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointAdapterTest.xml"))).getroot()
           assert int(suite.get("tests")) == 2, suite.attrib
           assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
@@ -181,6 +191,7 @@ jobs:
             scripts/fuel-checkpoint-tests/build/test-results/test/
             build/test-results/test/TEST-*SqlFuelCheckpointAdapterTest.xml
             build/test-results/test/TEST-*SqlNetworkSettlementTransactionTest.xml
+            build/test-results/test/TEST-*SqlNetworkSettlementAdapterTest.xml
             build/test-results/test/TEST-*SqlFuelCheckpointLifecycleTest.xml
             build/test-results/test/TEST-*FuelOperationCheckpointTest.xml
             build/test-results/test/TEST-*FuelCheckpointHandoffTest.xml

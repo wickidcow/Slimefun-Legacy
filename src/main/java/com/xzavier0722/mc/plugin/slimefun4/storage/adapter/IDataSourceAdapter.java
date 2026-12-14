@@ -4,6 +4,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import java.util.List;
@@ -68,6 +69,16 @@ public interface IDataSourceAdapter<T> {
      */
     default FuelCheckpointBatch.CommitResult commitFuelCheckpoint(FuelCheckpointBatch batch) {
         throw new UnsupportedOperationException("This storage adapter does not support atomic fuel checkpoints");
+    }
+
+    /**
+     * Optional atomic multi-owner fuel/energy commit. This is a SQL-only backend
+     * capability: the caller must already own every generator, account, menu,
+     * ticker, and pending write across the full transaction and final readback.
+     * Existing adapters must fail closed instead of writing charges individually.
+     */
+    default NetworkSettlementBatch.CommitResult commitNetworkSettlement(NetworkSettlementBatch batch) {
+        throw new UnsupportedOperationException("This storage adapter does not support atomic network settlement");
     }
 
     /**

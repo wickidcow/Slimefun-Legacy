@@ -30,11 +30,11 @@ final class SqlFuelCheckpointStore {
     }
 
     @FunctionalInterface
-    private interface LeaseOperation<T> {
+    interface LeaseOperation<T> {
         T run(Connection connection) throws SQLException;
     }
 
-    private static <T> T withLease(HikariDataSource pool, LeaseOperation<T> operation) {
+    static <T> T withLease(HikariDataSource pool, LeaseOperation<T> operation) {
         Objects.requireNonNull(pool, "pool");
         try (Connection connection = pool.getConnection()) {
             try {

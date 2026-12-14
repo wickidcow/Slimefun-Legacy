@@ -15,6 +15,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
@@ -197,6 +198,12 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     public FuelCheckpointBatch.CommitResult commitFuelCheckpoint(FuelCheckpointBatch batch) {
         String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
         return SqlFuelCheckpointStore.commit(ds, prefix, batch);
+    }
+
+    @Override
+    public NetworkSettlementBatch.CommitResult commitNetworkSettlement(NetworkSettlementBatch batch) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return SqlNetworkSettlementStore.commit(ds, prefix, batch);
     }
 
     @Override

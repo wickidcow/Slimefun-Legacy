@@ -77,3 +77,20 @@ and the same SQL transaction contract on disposable MySQL 8.4/PostgreSQL
 16. A second compilation/test under the actual Legacy build toolchain
 guards API/classpath compatibility. These are **storage-only** tests,
 not Paper native gameplay; any failed test keeps the feature unqualified.
+
+## Storage adapter integration (next isolated candidate)
+
+The SQL primitive can now be exposed through an **optional**
+`IDataSourceAdapter.commitNetworkSettlement` capability. The base interface
+must refuse by default (not emulate charges with separate writes). The actual
+`SqlCommonAdapter` route uses the same validated Hikari lease as fuel
+checkpoints: one writable connection, exact prior isolation restoration,
+lease eviction on ambiguous write/commit/reset, and no implicit retries.
+`SqlNetworkSettlementStore` maps the transaction's exact COMMITTED vs
+ALREADY_COMMITTED outcomes without claiming game-thread authorization.
+A focused root integration test must verify SQLite adapter success/exact
+replay, whole-batch rollback and recovery after an injected account setter
+error, and third-party adapter refusal; the tests must preserve all old
+inventory and unrelated metadata. No live controller or EnergyNet invokes
+this entry point until full owner-fencing, observed generation and
+cross-participant durable readback are implemented and qualified.
