@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import city.norain.slimefun4.api.menu.UniversalMenuPreset;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteConfig;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -17,6 +19,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointPlanner;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -32,6 +36,7 @@ import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -215,6 +220,206 @@ class InventoryReadFailureTest {
     }
 
     @Test
+    void fuelHeldRecoveryStagesPartialAndBlockedBurnsWithoutPublishing() throws Exception {
+        for (boolean lava : new boolean[] {false, true}) {
+            for (boolean finished : new boolean[] {false, true}) {
+                try (var h = new Harness(Kind.BLOCK)) {
+                    var sample = seedHeldFuel(h, lava, finished);
+                    try (var request = h.blocks.readHeldFuel(h.block)) {
+                        assertTrue(h.blocks.tryFenceFuelCheckpointWrites(h.block.getKey()).isEmpty());
+                        assertTrue(h.blocks.isInventoryMutationBlocked(h.block.getLocation()));
+                        assertTrue(h.save().isCompletedExceptionally());
+                        var delivered = new AtomicInteger();
+                        request.stage(sample.machine(), sample.recipe(), (stored, operation, contents, current) -> {
+                            assertTrue(current.getAsBoolean());
+                            assertTrue(sample.saved().matches(stored.data(), stored.inventory()));
+                            assertNotNull(operation);
+                            assertEquals(finished ? 0 : (lava ? 54 : 27), operation.getRemainingTicks());
+                            assertEquals(finished, operation.isFinished());
+                            assertEquals(sample.recipe().getResult(), operation.getResult());
+                            assertNull(contents[19]);
+                            assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), contents[20]);
+                            if (finished) {
+                                assertEquals(new ItemStack(Material.STONE, 64), contents[24]);
+                                assertEquals(new ItemStack(Material.STONE, 64), contents[25]);
+                            } else {
+                                assertNull(contents[24]);
+                            }
+                            h.assertUnpublished();
+                            delivered.incrementAndGet();
+                        });
+                        assertEquals(1, delivered.get());
+                        var after = h.adapter.readFuelCheckpoint(
+                                h.block.getKey(), h.block.getOwnerChunkKey(), h.block.getSfId());
+                        assertTrue(sample.saved().matches(after.data(), after.inventory()));
+                        assertThrows(IllegalStateException.class, () -> request.stage(
+                                sample.machine(), sample.recipe(), (a, b, c, d) -> fail("replayed callback")));
+                    }
+                    assertHeld(h, sample);
+                }
+            }
+        }
+    }
+
+    @Test
+    void fuelHeldRecoveryCancellationAndRetryKeepTheOriginalHold() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, false);
+            var cancelled = h.blocks.readHeldFuel(h.block);
+            assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+            cancelled.close();
+            assertThrows(IllegalStateException.class, () -> cancelled.stage(
+                    sample.machine(), sample.recipe(), (a, b, c, d) -> fail("cancelled")));
+            assertHeld(h, sample);
+            var retry = h.blocks.readHeldFuel(h.block);
+            var failure = new IllegalStateException("cancelled owner task");
+            assertSame(failure, assertThrows(IllegalStateException.class,
+                    () -> retry.stage(sample.machine(), sample.recipe(), (a, b, c, d) -> {
+                        throw failure;
+                    })));
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelHeldRecoveryRejectsStaleLoadAndSameLocationReplacement() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, true);
+            var old = h.blocks.readHeldFuel(h.block);
+            assertThrows(IllegalStateException.class, h::load);
+            assertThrows(IllegalStateException.class, () -> old.stage(
+                    sample.machine(), sample.recipe(), (a, b, c, d) -> fail("superseded attempt")));
+            assertHeld(h, sample);
+            var stale = h.blocks.readHeldFuel(h.block);
+            var replacement = new SlimefunBlockData(location(), h.block.getSfId());
+            h.blocks.getAllLoadedChunkData().iterator().next().addBlockCacheInternal(replacement, true);
+            assertSame(replacement, h.blocks.getBlockDataFromCache(location()));
+            assertThrows(IllegalStateException.class, () -> stale.stage(
+                    sample.machine(), sample.recipe(), (a, b, c, d) -> fail("replaced owner")));
+            assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(replacement));
+            assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+            assertFalse(replacement.isDataLoaded());
+            assertNull(replacement.getBlockMenu());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelHeldRecoveryRefusesLateInventoryWorkAndChangedDatabase() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, true);
+            var pending = new CompletableFuture<Void>();
+            try {
+                h.blocks.chainInventorySave("block:" + h.block.getKey(), () -> pending);
+                assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+            } finally {
+                pending.complete(null);
+            }
+            assertHeld(h, sample);
+            try (var update = h.store.connection.prepareStatement(
+                    "UPDATE block_data SET data_val=? WHERE data_key=?")) {
+                update.setString(1, UUID.randomUUID().toString());
+                update.setString(2, FuelCheckpointBatch.REVISION);
+                assertEquals(1, update.executeUpdate());
+            }
+            assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelHeldRecoveryRejectsWrongRecipeAndOpaqueInventoryBeforeCallback() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, false);
+            var wrong = new FuelOperation(new ItemStack(Material.COAL), null, 40);
+            var request = h.blocks.readHeldFuel(h.block);
+            assertThrows(IllegalArgumentException.class, () -> request.stage(
+                    sample.machine(), wrong, (a, b, c, d) -> fail("different recipe")));
+            try (var update = h.store.connection.createStatement()) {
+                assertEquals(1, update.executeUpdate("UPDATE block_inventory SET i_item=X'010203' WHERE i_slot=20"));
+            }
+            var unreadable = h.blocks.readHeldFuel(h.block);
+            assertThrows(IllegalArgumentException.class, () -> unreadable.stage(
+                    sample.machine(), sample.recipe(), (a, b, c, d) -> fail("opaque inventory")));
+            assertHeld(h, sample);
+        }
+    }
+
+    private record HeldSample(
+            FuelCheckpointPlanner.Machine machine, FuelOperation recipe, FuelCheckpointBatch.State saved) {}
+
+    private HeldSample seedHeldFuel(Harness h, boolean lava, boolean finished) throws Exception {
+        var loc = h.block.getLocation();
+        loc.getWorld().loadChunk(loc.getBlockX() >> 4, loc.getBlockZ() >> 4);
+        var machine = new FuelCheckpointPlanner.Machine(
+                loc.getWorld().getName(), loc.getWorld().getUID(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ(),
+                h.id(), UUID.randomUUID(), lava, lava ? 10 : 18, List.of(19, 20), List.of(24, 25));
+        var recipe = new FuelOperation(new ItemStack(lava ? Material.LAVA_BUCKET : Material.DRAGON_BREATH),
+                new ItemStack(lava ? Material.BUCKET : Material.GLASS_BOTTLE), lava ? 80 : 40);
+        var idle = FuelCheckpointBatch.provisionIdle(h.block.getKey(), h.block.getOwnerChunkKey(), h.id(),
+                Map.of(FuelCheckpointBatch.CHARGE, lava ? "NzM=" : "73"),
+                Map.of(19, ItemStackDataCodec.serialize(recipe.getIngredient()),
+                        20, ItemStackDataCodec.serialize(new ItemStack(Material.AMETHYST_SHARD, 3))),
+                73L, lava, machine.generationId(), UUID.randomUUID()).after();
+        var active = FuelCheckpointPlanner.start(machine, idle, UUID.randomUUID(), UUID.randomUUID(), 19, recipe)
+                .after();
+        var operation = FuelCheckpointPlanner.restore(machine, active, recipe);
+        int paid = finished ? recipe.getTotalTicks() : (lava ? 26 : 13);
+        operation.addProgress(paid);
+        var progress = FuelCheckpointPlanner.progress(machine, active, UUID.randomUUID(), recipe, operation, paid, 73L)
+                .after();
+        var inventory = progress.inventory();
+        if (finished) {
+            for (int slot : machine.outputs()) {
+                inventory.put(slot, ItemStackDataCodec.serialize(new ItemStack(Material.STONE, 64)));
+            }
+        }
+        var saved = new FuelCheckpointBatch.State(progress.data(), inventory);
+        saved.data().forEach(h.store::putMetadata);
+        h.store.putMetadata("addon:unrelated", "preserve");
+        for (var entry : saved.inventory().entrySet()) {
+            h.store.put(entry.getKey().toString(), entry.getValue());
+        }
+        // Reopen real SQLite rows through the production adapter. The ordinary
+        // loader fixture still records any attempt to read slots or submit writes.
+        try (var statement = h.store.connection.createStatement()) {
+            statement.execute("CREATE TABLE block_record(loc TEXT PRIMARY KEY, chunk TEXT, sf_id TEXT)");
+            try (var insert = h.store.connection.prepareStatement("INSERT INTO block_record VALUES (?,?,?)")) {
+                insert.setString(1, h.block.getKey());
+                insert.setString(2, h.block.getOwnerChunkKey());
+                insert.setString(3, h.id());
+                insert.executeUpdate();
+            }
+            statement.execute("CREATE TABLE block_data AS SELECT loc,data_key,data_val"
+                    + " FROM block_record,saved_metadata");
+            statement.execute("CREATE TABLE block_inventory AS SELECT loc,CAST(slot AS INTEGER) AS i_slot,"
+                    + " item AS i_item FROM block_record,saved_inventory");
+        }
+        h.store.reopen();
+        h.adapter = new SqliteAdapter();
+        h.adapter.prepare(new SqliteConfig(h.store.jdbc.substring("jdbc:sqlite:".length()), 1));
+        var field = ADataController.class.getDeclaredField("dataAdapter");
+        field.setAccessible(true);
+        field.set(h.blocks, h.adapter);
+        assertThrows(IllegalStateException.class, h::load);
+        var sample = new HeldSample(machine, recipe, saved);
+        assertHeld(h, sample);
+        return sample;
+    }
+
+    private static void assertHeld(Harness h, HeldSample sample) {
+        h.assertUnpublished();
+        assertTrue(h.blocks.isInventoryMutationBlocked(h.block.getLocation()));
+        assertTrue(h.blocks.tryFenceFuelCheckpointWrites(h.block.getKey()).isEmpty());
+        assertThrows(IllegalStateException.class, () -> h.blocks.readFuelRestore(
+                h.block.getKey(), h.block.getOwnerChunkKey(), h.id(), sample.saved().data()));
+        assertEquals(0, h.blocks.getPendingWriteTaskCount());
+        assertEquals(0, h.blocks.inventoryReads.get());
+        assertEquals(0, h.writes.get());
+        assertEquals("preserve", h.store.rawMetadata().get("addon:unrelated"));
+    }
+
+    @Test
     void fuelTrackedRecordsRemainUnpublishedAndImmutableAcrossLoadRetry() throws Exception {
         // Cover a fully shaped active/idle record, partial tracking, and an
         // unknown or inexact reserved namespace. Values need not be decoded
@@ -334,6 +539,7 @@ class InventoryReadFailureTest {
         final SlimefunUniversalData universal;
         final UUID backpackId = UUID.randomUUID();
         PlayerBackpack backpack;
+        SqliteAdapter adapter;
 
         Harness(Kind kind) throws Exception {
             this.kind = kind;
@@ -410,6 +616,7 @@ class InventoryReadFailureTest {
             var field = ProfileDataController.class.getDeclaredField("backpackCache");
             field.setAccessible(true);
             ((BackpackCache) field.get(profiles)).clean();
+            if (adapter != null) adapter.shutdown();
             store.close();
         }
     }

@@ -572,13 +572,23 @@ public abstract class ADataController {
     }
 
     private Optional<EndpointWriteFence> tryFenceWriteEndpoints(EndpointWriteFence fence) {
+        return tryFenceWriteEndpoints(fence, null);
+    }
+
+    // Recovery can share only its own unpublished load attempt. No checkpoint
+    // writer, network batch or ordinary read can supply that exception.
+    boolean hasPendingRestoreWork(Set<String> endpoints, Object recoveryHold) {
+        return recoveryHold != null || hasPendingNetworkPreQueueWork(endpoints);
+    }
+
+    private Optional<EndpointWriteFence> tryFenceWriteEndpoints(EndpointWriteFence fence, Object recoveryHold) {
         var endpoints = fence.endpoints;
         synchronized (writeSubmissionLock) {
             checkDestroy();
             if ((fence.isCheckpoint()
                             && (hasNetworkWritePreparation(endpoints)
                                     || hasIntersectingBulkRetirement(endpoints)
-                                    || hasPendingNetworkPreQueueWork(endpoints)))
+                                    || hasPendingRestoreWork(endpoints, recoveryHold)))
                     || !genericWriteTasks.isEmpty()
                     || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), endpoints)
                     || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), endpoints)) {
@@ -1298,11 +1308,21 @@ public abstract class ADataController {
      */
     final FuelRestoreTicket readFuelRestore(
             String location, String chunk, String slimefunId, Map<String, String> expectedMetadata) {
-        if (Objects.requireNonNull(chunk).isBlank() || Objects.requireNonNull(slimefunId).isBlank()) {
+        return readFuelRestore(location, chunk, slimefunId, expectedMetadata, null);
+    }
+
+    final FuelRestoreTicket readFuelRestore(
+            String location,
+            String chunk,
+            String slimefunId,
+            Map<String, String> expectedMetadata,
+            Object recoveryHold) {
+        if (dataType != DataType.BLOCK_STORAGE || Objects.requireNonNull(location).isBlank()
+                || Objects.requireNonNull(chunk).isBlank() || Objects.requireNonNull(slimefunId).isBlank()) {
             throw new IllegalArgumentException("Missing fuel restore identity");
         }
         var expected = Map.copyOf(expectedMetadata);
-        var fence = tryFenceFuelCheckpointWrites(location)
+        var fence = tryFenceWriteEndpoints(new EndpointWriteFence(location, null), recoveryHold)
                 .orElseThrow(() -> new IllegalStateException("Fuel restore owner is busy"));
         try {
             var adapter = Objects.requireNonNull(dataAdapter, "storage adapter");
@@ -1310,7 +1330,7 @@ public abstract class ADataController {
             if (snapshot == null || !snapshot.isProvisioned() || !expected.equals(snapshot.data())) {
                 throw new IllegalStateException("Fuel restore metadata changed or is untracked");
             }
-            var ticket = new FuelRestoreTicket(fence, adapter, chunk, slimefunId, snapshot);
+            var ticket = new FuelRestoreTicket(fence, adapter, chunk, slimefunId, snapshot, recoveryHold);
             synchronized (writeSubmissionLock) {
                 if (!ticket.current()) {
                     throw new IllegalStateException("Fuel restore lost custody during SQL read");
@@ -1329,6 +1349,7 @@ public abstract class ADataController {
         private final String chunk;
         private final String slimefunId;
         private final FuelCheckpointBatch.State snapshot;
+        private final Object recoveryHold;
         private Thread consumer;
 
         private FuelRestoreTicket(
@@ -1336,7 +1357,9 @@ public abstract class ADataController {
                 IDataSourceAdapter<?> adapter,
                 String chunk,
                 String slimefunId,
-                FuelCheckpointBatch.State snapshot) {
+                FuelCheckpointBatch.State snapshot,
+                Object recoveryHold) {
+            this.recoveryHold = recoveryHold;
             this.fence = fence;
             this.adapter = adapter;
             this.chunk = chunk;
@@ -1350,7 +1373,7 @@ public abstract class ADataController {
                     && endpointWriteFences.contains(fence)
                     && !hasNetworkWritePreparation(fence.endpoints)
                     && !hasIntersectingBulkRetirement(fence.endpoints)
-                    && !hasPendingNetworkPreQueueWork(fence.endpoints);
+                    && !hasPendingRestoreWork(fence.endpoints, recoveryHold);
         }
 
         private boolean held() {

@@ -130,3 +130,27 @@ This path requires an already qualified, loaded owner. No automatic hydration
 of tracked rows, menu publication, energy settlement or ticker resumption is
 enabled. The ordinary recovery hold remains in place. The coordinator must prevent
 a second independent read from replaying a previously consumed operation.
+
+## Staging an inventory that ordinary loading has refused
+
+A tracked ordinary load stays offline. For a complete reserved record the failed
+attempt retains a weak reference to its owner and the expected raw fuel fields.
+Incomplete or ambiguous records stay in ordinary recovery. Only the matching
+read request can share the exact hold. The controller still blocks checkpoint
+writes, network settlements, saves and removals. An ordinary retry replaces
+the attempt and invalidates any older pending request.
+
+On a database worker, readHeldFuel verifies the exact owner before and after the
+consistent adapter read. The caller must close an abandoned request. On the
+owning region, HeldFuelRestore.stage checks the current chunk, machine identity,
+generation, registered recipe supplied by the caller and checkpoint progress.
+It decodes the entire detached inventory before invoking the staging callback.
+The callback gets a short-lived check for current ownership. It must never use
+a staging result as permission to publish, pay energy or deliver an output.
+
+The focused fixture reopens a SQLite database and uses the production adapter
+with synthetic Dragon Breath and Lava recipes. These tests cover detached
+partial progress and finished results with blocked output. They do not boot
+a server. The ordinary owner stays unloaded, without a menu or ticker, even
+on success. Durable single admission, controlled menu initialization and live
+energy settlement are still required before activating recovery.

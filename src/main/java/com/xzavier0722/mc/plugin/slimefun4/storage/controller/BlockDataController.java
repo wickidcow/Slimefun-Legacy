@@ -29,6 +29,7 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointHandoff;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointPlanner;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1138,6 +1139,14 @@ public class BlockDataController extends ADataController {
      */
     @Override
     protected final boolean hasPendingNetworkPreQueueWork(Set<String> endpoints) {
+        return hasPendingRestoreWork(endpoints, null);
+    }
+
+    @Override
+    final boolean hasPendingRestoreWork(Set<String> endpoints, Object recoveryHold) {
+        if (recoveryHold != null && (!(recoveryHold instanceof FuelLoadHold) || endpoints.size() != 1)) {
+            return true;
+        }
         for (var key : delayedWriteTasks.keySet()) {
             if (!(key.getParent() instanceof LocationKey location)
                     || endpoints.contains(location.getLocationKey())) {
@@ -1148,7 +1157,7 @@ public class BlockDataController extends ADataController {
             if (inventorySaveChains.containsKey("block:" + endpoint)
                     || uncertainInventoryBaselines.contains(endpoint)
                     || incompleteInventoryLoads.contains(endpoint)
-                    || incompleteBlockInventoryLoads.containsKey(endpoint)
+                    || incompleteBlockInventoryLoads.get(endpoint) != recoveryHold
                     || pendingUniversalMigrations.containsKey(endpoint)) {
                 return true;
             }
@@ -1466,6 +1475,7 @@ public class BlockDataController extends ADataController {
         key.addField(FieldKey.DATA_VALUE);
 
         Object attempt = new Object();
+        FuelLoadHold recovery = null;
         lock.lock(key);
         try {
             synchronized (blockData.inventoryPersistenceLock()) {
@@ -1479,7 +1489,11 @@ public class BlockDataController extends ADataController {
             }
             var kvData = getData(key);
             // Keep tracked fuel owners unavailable until their exact lifecycle is restored.
-            requireOrdinaryFuelLoad(kvData, blockData.getKey());
+            if (hasTrackedFuel(kvData)) {
+                recovery = new FuelLoadHold(blockData, kvData);
+                throw StoredInventoryReader.refused(
+                        blockData.getKey(), "native fuel lifecycle requires owner-qualified restoration", null);
+            }
             var menuKey = new RecordKey(DataScope.BLOCK_INVENTORY);
             menuKey.addCondition(FieldKey.LOCATION, blockData.getKey());
             menuKey.addField(FieldKey.INVENTORY_SLOT);
@@ -1558,6 +1572,9 @@ public class BlockDataController extends ADataController {
                 menu = blockData.getBlockMenu();
                 blockData.setBlockMenu(null);
                 invSnapshots.remove(blockData.getKey());
+                if (recovery != null) {
+                    incompleteBlockInventoryLoads.replace(blockData.getKey(), attempt, recovery);
+                }
             }
             if (menu != null) {
                 menu.lock();
@@ -1608,12 +1625,126 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private static void requireOrdinaryFuelLoad(List<RecordSet> metadata, String owner) {
+    // The marker replaces only the failed load attempt. Keep neither the live
+    // world nor the inventory alive through the controller's recovery index.
+    private static final class FuelLoadHold {
+        private final WeakReference<SlimefunBlockData> owner;
+        private final Map<String, String> reserved;
+
+        private FuelLoadHold(SlimefunBlockData block, List<RecordSet> rows) {
+            owner = new WeakReference<>(block);
+            Map<String, String> values = new HashMap<>();
+            for (RecordSet row : rows) {
+                String key = row.getString(FieldKey.DATA_KEY);
+                if (FuelCheckpointBatch.isTrackingKey(key) || FuelCheckpointBatch.CHARGE.equals(key)) {
+                    if (!FuelCheckpointBatch.KEYS.contains(key)
+                            || values.put(key, java.util.Objects.requireNonNull(row.getString(FieldKey.DATA_VALUE)))
+                                    != null) {
+                        throw StoredInventoryReader.refused(block.getKey(), "ambiguous fuel metadata", null);
+                    }
+                }
+            }
+            // Reject partial records before granting even a recovery read.
+            reserved = new FuelCheckpointBatch.State(values, Map.of()).data();
+        }
+    }
+
+    private boolean ownsFuelLoad(SlimefunBlockData owner, FuelLoadHold hold) {
+        return hold.owner.get() == owner && ownsBlockLoadAttempt(owner, hold)
+                && !inventoryRecoveryLocations.containsLocation(owner.getKey())
+                && !owner.isPendingRemove() && !owner.isDataLoaded() && owner.getBlockMenu() == null;
+    }
+
+    /**
+     * Worker side only. Never clear an incomplete inventory hold to read a checkpoint.
+     * Closing an abandoned request releases SQL custody but preserves the recovery hold.
+     */
+    final HeldFuelRestore readHeldFuel(SlimefunBlockData owner) {
+        if (!(incompleteBlockInventoryLoads.get(owner.getKey()) instanceof FuelLoadHold hold)
+                || !ownsFuelLoad(owner, hold)) {
+            throw new IllegalStateException("No current tracked fuel load for this owner");
+        }
+        var ticket = readFuelRestore(
+                owner.getKey(), owner.getOwnerChunkKey(), owner.getSfId(), hold.reserved, hold);
+        try {
+            if (!ownsFuelLoad(owner, hold)) {
+                throw new IllegalStateException("Fuel owner changed while reading storage");
+            }
+            return new HeldFuelRestore(owner, hold, ticket);
+        } catch (RuntimeException | Error failure) {
+            ticket.close();
+            throw failure;
+        }
+    }
+
+    @FunctionalInterface
+    interface FuelHydration {
+        void stage(FuelCheckpointBatch.State snapshot, @Nullable FuelOperation operation, ItemStack[] items,
+                BooleanSupplier current);
+    }
+
+    final class HeldFuelRestore implements AutoCloseable {
+        private final SlimefunBlockData owner;
+        private final FuelLoadHold hold;
+        private final FuelRestoreTicket ticket;
+
+        private HeldFuelRestore(SlimefunBlockData owner, FuelLoadHold hold, FuelRestoreTicket ticket) {
+            this.owner = owner;
+            this.hold = hold;
+            this.ticket = ticket;
+        }
+
+        // The caller supplies independently registered machine and recipe data.
+        // Only detached items and progress reach this callback. The block remains
+        // unpublished and protected even after a successful decode.
+        void stage(FuelCheckpointPlanner.Machine machine, FuelOperation recipe, FuelHydration hydration) {
+            try (ticket) {
+                ticket.consume(BlockDataController.this, owner.getKey(), owner.getOwnerChunkKey(), owner.getSfId(),
+                        (snapshot, held) -> {
+                            Location location = owner.getLocation();
+                            BooleanSupplier current = () -> held.getAsBoolean()
+                                    && location.getWorld() != null
+                                    && Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                                    && location.getWorld().isChunkLoaded(
+                                            location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                                    && ownsFuelLoad(owner, hold);
+                            if (!current.getAsBoolean() || !machine.slimefunId().equals(owner.getSfId())
+                                    || !machine.worldId().equals(location.getWorld().getUID())
+                                    || !machine.worldName().equals(location.getWorld().getName())
+                                    || machine.x() != location.getBlockX() || machine.y() != location.getBlockY()
+                                    || machine.z() != location.getBlockZ()) {
+                                throw new IllegalStateException("Stale fuel restore or wrong region");
+                            }
+                            var operation = FuelCheckpointPlanner.restore(machine, snapshot, recipe);
+                            var items = FuelCheckpointPlanner.restoreInventory(snapshot);
+                            if (!current.getAsBoolean()) {
+                                throw new IllegalStateException("Fuel owner changed during inventory decode");
+                            }
+                            hydration.stage(snapshot, operation, items, current);
+                            return null;
+                        });
+            }
+        }
+
+        @Override
+        public void close() {
+            ticket.close();
+        }
+    }
+
+    private static boolean hasTrackedFuel(List<RecordSet> metadata) {
         for (RecordSet row : metadata) {
             if (FuelCheckpointBatch.isTrackingKey(row.getString(FieldKey.DATA_KEY))) {
-                throw StoredInventoryReader.refused(
-                        owner, "native fuel lifecycle requires owner-qualified restoration", null);
+                return true;
             }
+        }
+        return false;
+    }
+
+    private static void requireOrdinaryFuelLoad(List<RecordSet> metadata, String owner) {
+        if (hasTrackedFuel(metadata)) {
+            throw StoredInventoryReader.refused(
+                    owner, "native fuel lifecycle requires owner-qualified restoration", null);
         }
     }
 

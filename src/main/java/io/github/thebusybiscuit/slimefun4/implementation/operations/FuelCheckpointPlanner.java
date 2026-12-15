@@ -268,6 +268,21 @@ public final class FuelCheckpointPlanner {
         }
     }
 
+    /** Decode a detached inventory before exposing any slot to a restoring owner. */
+    public static ItemStack[] restoreInventory(State snapshot) {
+        if (!snapshot.isProvisioned()) {
+            throw invalid("untracked fuel inventory");
+        }
+        ItemStack[] contents = new ItemStack[54];
+        snapshot.inventory().forEach((slot, bytes) -> {
+            if (slot < 0 || slot >= contents.length) {
+                throw invalid("fuel inventory slot out of bounds");
+            }
+            contents[slot] = nativeItem(bytes);
+        });
+        return contents;
+    }
+
     @Nullable
     static ItemStack nativeItem(@Nullable byte[] bytes) {
         // Only an absent SQL row is empty. A present zero-byte BLOB is corrupt
