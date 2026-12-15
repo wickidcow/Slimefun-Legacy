@@ -14,3 +14,9 @@ Use this one-time operation on a restored test server first. It requires the Sli
 Visits online players and ender chests, loaded eligible inventories, drops and frames, saved backpacks and eligible unloaded Slimefun inventory rows. Ordinary bundles and shulkers are traversed up to four levels. Offline player files and unloaded vanilla containers need a later pass when available. Do not force-load the world. QuickShop, private addon stores, unresolved owners and cold caches remain protected. Shop templates and stock require a coordinated shop migration.
 
 Only items with an exact registered Slimefun identity are eligible. Every projected stack must match the fresh item and recipe metadata, with quantity preserved. Only simple name, lore and approved numeric model data can change. Unknown model overrides, other component differences, damage, enchantment differences, charge, private data and ambiguous identities stay protected. This does not change recipes, pack files, language settings, stack size limits or merge slots. A plugin producing different items will need a separate fix.
+
+## Reading the report (test 2)
+
+The menu placeholder count covers only the three reserved Slimefun input, output and background IDs. They are never converted. Other unavailable IDs remain protected. The top ten protected reasons combine live and saved counts for the same ID and reason. Saved stack updates count items within storage, so one saved row can contain multiple updates. Deferrals count encounters and can overlap with other storage statistics.
+
+After a repair, run `/sf doctor update scan` for a fresh comparison. Use `/sf doctor rp status` separately for saved resource-pack checkpoints. A stale pack sync does not undo a completed item update. Retain the journal and check representative items against newly generated ones. Do not reapply the previous confirmation.

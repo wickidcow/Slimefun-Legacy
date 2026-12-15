@@ -1148,7 +1148,13 @@ public final class ResourcePackDoctorService {
 
     public synchronized void serverUpdate(String[] args, Consumer<String> send) {
         if (args.length == 3 && args[2].equalsIgnoreCase("status")) {
-            statusLines().forEach(send);
+            var pass = activePass.get();
+            (pass == null ? lastPass : pass.running(System.nanoTime())).forEach(send);
+            send.accept(
+                    "Private drawer stock is excluded. For pack checkpoints and live repair use /sf doctor rp status.");
+            if (!checkpointRead) send.accept(CHECKPOINT_UNAVAILABLE);
+            if (hasPendingDrawerRecovery())
+                send.accept("Networks drawer recovery pending. Preserve the backup and receipts.");
             if (pendingUpdate != null) send.accept("Pending update review " + pendingUpdate.review());
             return;
         }
@@ -1206,9 +1212,10 @@ public final class ResourcePackDoctorService {
                 + (live.getItemModelReadinessDeferrals() + saved.getItemModelReadinessDeferrals()) + " | deferred rows "
                 + result.deferredRows() + " | cold cached rows " + result.coldCachedRows() + " | storage busy "
                 + result.storageBusy());
-        java.util.stream.Stream.concat(
-                        live.getItemModelConflictCounts().entrySet().stream(),
-                        saved.getItemModelConflictCounts().entrySet().stream())
+        send.accept("Menu placeholders skipped " + (live.menuPlaceholders() + saved.menuPlaceholders())
+                + " | live/backpack updates " + live.getItemModelRepairs() + " | saved stack updates "
+                + saved.getItemModelRepairs() + " | rows saved " + result.rewrittenRows());
+        ServerItemUpdate.protectedCounts(live, saved).entrySet().stream()
                 .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
                 .limit(10)
                 .forEach(entry -> send.accept("Protected " + entry.getKey() + " x " + entry.getValue()));

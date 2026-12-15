@@ -42,6 +42,7 @@ public final class ItemDoctorReport {
     private final AtomicLong schemaValidatedCandidates = new AtomicLong();
     private final AtomicLong itemModelCandidates = new AtomicLong();
     private final AtomicLong itemModelRepairs = new AtomicLong();
+    private final AtomicLong menuPlaceholders = new AtomicLong();
     private final AtomicLong itemModelConflicts = new AtomicLong();
     private final AtomicLong exactModelMatches = new AtomicLong();
     private final AtomicLong preservedNumericConflicts = new AtomicLong();
@@ -165,6 +166,14 @@ public final class ItemDoctorReport {
 
     void itemModelRepaired() {
         itemModelRepairs.incrementAndGet();
+    }
+
+    void menuPlaceholderSkipped() {
+        menuPlaceholders.incrementAndGet();
+    }
+
+    long menuPlaceholders() {
+        return menuPlaceholders.get();
     }
 
     void itemModelConflictFound(@Nonnull String itemId) {
@@ -336,7 +345,9 @@ public final class ItemDoctorReport {
 
     /** An inventory was not safely available; no mutation was attempted. */
     long itemModelReadinessDeferred(String reason) {
-        itemModelReadinessDeferralCounts.computeIfAbsent(reason, ignored -> new AtomicLong()).incrementAndGet();
+        itemModelReadinessDeferralCounts
+                .computeIfAbsent(reason, ignored -> new AtomicLong())
+                .incrementAndGet();
         return itemModelReadinessDeferrals.incrementAndGet();
     }
 
@@ -584,14 +595,16 @@ public final class ItemDoctorReport {
         this.scannedStacks.addAndGet(staged.getScannedStacks());
         this.slimefunStacks.addAndGet(staged.getSlimefunStacks());
         this.itemModelCandidates.addAndGet(staged.getItemModelCandidates());
+        this.menuPlaceholders.addAndGet(staged.menuPlaceholders());
         this.itemModelConflicts.addAndGet(staged.getItemModelConflicts());
         this.exactModelMatches.addAndGet(staged.exactModelMatches());
         this.preservedNumericConflicts.addAndGet(staged.preservedNumericConflicts());
         this.itemModelManagedOwnerDeferrals.addAndGet(staged.getItemModelManagedOwnerDeferrals());
         this.itemModelUnresolvedOwnerDeferrals.addAndGet(staged.getItemModelUnresolvedOwnerDeferrals());
         this.itemModelReadinessDeferrals.addAndGet(staged.getItemModelReadinessDeferrals());
-        staged.getItemModelReadinessDeferralCounts().forEach((reason, count) ->
-                this.itemModelReadinessDeferralCounts.computeIfAbsent(reason, ignored -> new AtomicLong())
+        staged.getItemModelReadinessDeferralCounts()
+                .forEach((reason, count) -> this.itemModelReadinessDeferralCounts
+                        .computeIfAbsent(reason, ignored -> new AtomicLong())
                         .addAndGet(count));
         this.failures.addAndGet(staged.getFailures());
         staged.getItemModelCandidateCounts()

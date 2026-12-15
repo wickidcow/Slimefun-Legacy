@@ -128,7 +128,13 @@ final class ResourcePackPassProgress {
                 + (saved == null ? 0 : saved.getItemModelUnresolvedOwnerDeferrals());
         long readiness =
                 loaded.getItemModelReadinessDeferrals() + (saved == null ? 0 : saved.getItemModelReadinessDeferrals());
-        lines.add("Preserved conflicts " + conflicts + " | failures " + failures);
+        if (label.startsWith("update ")) {
+            lines.add("Protected items " + conflicts + " | menu placeholders skipped "
+                    + (loaded.menuPlaceholders() + (saved == null ? 0 : saved.menuPlaceholders())) + " | failures "
+                    + failures);
+        } else {
+            lines.add("Preserved conflicts " + conflicts + " | failures " + failures);
+        }
         if (managed != 0 || unresolved != 0 || readiness != 0) {
             lines.add("Deferrals (encounters) | unready " + readiness + " | managed " + managed + " | unresolved "
                     + unresolved);

@@ -90,8 +90,26 @@ final class ServerItemUpdate {
         return true;
     }
 
+    // Only reserved ChestMenuUtils identities. Unknown addon items stay visible in the conflict report.
+    static boolean menuPlaceholder(String id) {
+        return switch (id) {
+            case "_UI_OUTPUT_SLOT", "_UI_INPUT_SLOT", "_UI_BACKGROUND" -> true;
+            default -> false;
+        };
+    }
+
+    static java.util.Map<String, Long> protectedCounts(ItemDoctorReport live, ItemDoctorReport saved) {
+        var counts = new TreeMap<>(live.getItemModelConflictCounts());
+        saved.getItemModelConflictCounts().forEach((reason, n) -> counts.merge(reason, n, Long::sum));
+        return counts;
+    }
+
     boolean inspect(ItemStack item, String id, ItemDoctorReport report, NumericPackRefreshPlan plan, boolean repair) {
         if (!id.matches("[A-Z0-9_]{1,120}") || !id.equals(id(item))) return conflict(report, "invalid identity");
+        if (menuPlaceholder(id)) {
+            report.menuPlaceholderSkipped();
+            return false;
+        }
         SlimefunItem registered = SlimefunItem.getById(id);
         if (registered == null || registered.isDisabled() || !id.equals(registered.getId()))
             return conflict(report, id + " (unavailable)");

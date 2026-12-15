@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,5 +51,31 @@ class TestServerItemUpdate {
         assertTrue(plan.authorize(token));
         assertFalse(plan.observe(STYLE, "YESSTEEL_INGOT model"));
         assertTrue(plan.observe(TEXT, "NO STEEL_INGOT old -> new"));
+    }
+
+    @Test
+    void exactMenuIdsOnly() {
+        assertTrue(ServerItemUpdate.menuPlaceholder("_UI_BACKGROUND"));
+        assertTrue(ServerItemUpdate.menuPlaceholder("_UI_OUTPUT_SLOT"));
+        assertTrue(ServerItemUpdate.menuPlaceholder("_UI_INPUT_SLOT"));
+        assertFalse(ServerItemUpdate.menuPlaceholder("_UI_OUTPUT_SLOT_2"));
+        assertFalse(ServerItemUpdate.menuPlaceholder("IE__UI_EXPERIENCE"));
+        assertFalse(ServerItemUpdate.menuPlaceholder("IE_MOB_DATA_CARD"));
+    }
+
+    @Test
+    void separateMenuObservationsAndCombineLoadedAndSavedReasons() {
+        var live = new ItemDoctorReport(true);
+        var staged = new ItemDoctorReport(true);
+        var saved = new ItemDoctorReport(true);
+        for (int i = 0; i < 11309; i++) staged.menuPlaceholderSkipped();
+        String reason = "IE_MOB_DATA_CARD (identity or private)";
+        for (int i = 0; i < 147; i++) staged.itemModelConflictFound(reason);
+        for (int i = 0; i < 66; i++) saved.itemModelConflictFound(reason);
+        live.mergeItemModels(staged, false);
+        assertEquals(11309, live.menuPlaceholders());
+        assertEquals(147, live.getItemModelConflicts());
+        assertEquals(java.util.Map.of(reason, 213L), ServerItemUpdate.protectedCounts(live, saved));
+        assertEquals(0, live.getItemModelRepairs());
     }
 }
