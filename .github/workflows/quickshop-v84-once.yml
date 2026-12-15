@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   publish:
-    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.event.before == 'dcacd740f567c69e20f505dd75565db60dfed029'
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.event.before == 'baea1ae699a61badd8ec0a8b47294fce8699af74'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -20,8 +20,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: wickidcow/Slimefun-Legacy
           TAG: v4.1.84_QuickShopUpdate
-          JAR: ShopRepair-0.2.0-rc1.jar
-          DIGEST: e9fa84906b7c0caa77941142b5743a686008a8d29169fc1ab10edd12535e714e
+          JAR: QuickShop_Hikari_Repair-0.2.0-rc2.jar
+          DIGEST: babb40bb31d61a72f9c6c4c3503332160d253a75af22407b5d9ac6dedbcba152
         shell: bash
         working-directory: tools/shoprepair
         run: |
@@ -30,9 +30,9 @@ jobs:
           unzip -t "$JAR"
           endpoint="repos/$GH_REPO/releases/483786560"
           gh api "$endpoint" > "$RUNNER_TEMP/before.json"
-          jq -e --arg tag "$TAG" '.tag_name==$tag and .prerelease and (.draft|not) and (.immutable|not) and .updated_at=="2026-12-15T20:45:32Z" and (.assets|length)==1 and .assets[0].id==887065612' "$RUNNER_TEMP/before.json"
+          jq -e --arg tag "$TAG" '.tag_name==$tag and .prerelease and (.draft|not) and (.immutable|not) and .updated_at=="2026-12-15T20:55:12Z" and (.assets|length)==1 and .assets[0].id==887098821' "$RUNNER_TEMP/before.json"
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "3f159459f5eddd55fe3a2a6141d59585950b8530"
           gh release upload "$TAG" "$JAR" --repo "$GH_REPO"
-          gh api "$endpoint/assets" | jq -e --arg name "$JAR" --arg digest "sha256:$DIGEST" 'any(.[]; .name==$name and .state=="uploaded" and .digest==$digest and .size==21626)'
+          gh api "$endpoint/assets" | jq -e --arg name "$JAR" --arg digest "sha256:$DIGEST" 'any(.[]; .name==$name and .state=="uploaded" and .digest==$digest and .size==26604)'
           gh api "$endpoint" | jq -e --slurpfile old "$RUNNER_TEMP/before.json" '.body==$old[0].body and .name==$old[0].name and .prerelease and .tag_name==$old[0].tag_name'
-          gh api --method PATCH "$endpoint" -f name='ShopRepair 0.2.0-rc1 · One-time QuickShop-Hikari repair for Slimefun Legacy v4.1.84' -F body=@RELEASE.md -F prerelease=true -f make_latest=false --jq '[.html_url, .name, .prerelease]'
+          gh api --method PATCH "$endpoint" -f name='ShopRepair 0.2.0-rc2 · One-command QuickShop-Hikari repair for Slimefun Legacy v4.1.84' -F body=@RELEASE.md -F prerelease=true -f make_latest=false --jq '[.html_url, .name, .prerelease]'
