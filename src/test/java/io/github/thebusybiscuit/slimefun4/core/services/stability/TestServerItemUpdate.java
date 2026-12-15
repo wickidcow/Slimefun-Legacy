@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -77,5 +78,36 @@ class TestServerItemUpdate {
         assertEquals(147, live.getItemModelConflicts());
         assertEquals(java.util.Map.of(reason, 213L), ServerItemUpdate.protectedCounts(live, saved));
         assertEquals(0, live.getItemModelRepairs());
+    }
+
+    @Test
+    void automaticUsesOnlyKnownTextAndExactBufferChanges() throws IOException {
+        var policy = ServerItemUpdate.automatic(dir);
+        var old = List.of("\"金粉\"", "=", "=");
+        var fresh = List.of("\"Gold Dust\"", "=", "=");
+        assertTrue(policy.eligible("GOLD_DUST", old, fresh));
+        assertTrue(policy.eligible("GOLD_DUST", fresh, fresh));
+        assertFalse(policy.eligible("GOLD_DUST", List.of("\"My dust\"", "=", "="), fresh));
+        assertFalse(policy.eligible("GOLD_DUST", old, List.of("\"Changed\"", "=", "=")));
+        assertFalse(policy.eligible("IRON_DUST", old, fresh));
+        var chinese = List.of("=", "=", "\"⇨ ⚡ 384 J 可存储\"");
+        var english = List.of("=", "=", "\"⇨ ⚡ 384 J Buffer\"");
+        assertTrue(policy.eligible("AUTO_ARMOR_FORGE", chinese, english));
+        assertFalse(policy.eligible("GOLD_DUST", chinese, english));
+        assertFalse(policy.eligible("AUTO_ARMOR_FORGE", chinese, List.of("=", "=", "\"⇨ ⚡ 385 J Buffer\"")));
+        assertFalse(policy.eligible("AUTO_ARMOR_FORGE", english, chinese));
+        assertFalse(Files.exists(policy.review()));
+    }
+
+    @Test
+    void automaticPreservesMenuControlsAndPlayerState() throws IOException {
+        var policy = ServerItemUpdate.automatic(dir);
+        for (String id : List.of("URANIUM", "NUCLEAR_REACTOR", "REACTOR_COLLANT_CELL", "BRONZE_INGOT")) {
+            assertFalse(policy.eligible(id, List.of("control", "=", "menu"), List.of("item", "=", "=")));
+        }
+        for (String id : List.of("TOME_OF_KNOWLEDGE_SHARING", "DYNATECH_ANGEL_GEM")) {
+            assertFalse(policy.eligible(id, List.of("state"), List.of("state")));
+            assertFalse(policy.eligible(id, List.of("bound"), List.of("empty")));
+        }
     }
 }

@@ -178,7 +178,7 @@ class SlimefunTabCompleter implements TabCompleter {
                 }
                 return null;
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("update")) {
-                return createReturnList(List.of("scan", "confirm", "status"), args[2]);
+                return createReturnList(List.of("auto", "scan", "confirm", "status"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("upgrade")) {
                 return createReturnList(List.of("status", "scan", "plan", "providers"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("storage")) {

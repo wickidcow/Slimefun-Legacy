@@ -30,7 +30,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
-/** One preview, then one guarded pass. Never grant authority from the editable text alone. */
+/** A reviewed preview or an independent one-shot repair. Automatic runs never read an editable file. */
 final class ServerItemUpdate {
     private static final NamespacedKey KEY = new NamespacedKey("slimefun", "slimefun_item");
     private final TreeMap<String, String> variants = new TreeMap<>();
@@ -40,8 +40,67 @@ final class ServerItemUpdate {
     private int size;
     private Set<String> approved;
 
+    private final Set<String> automaticRules;
+
     ServerItemUpdate(Path directory) {
+        this(directory, null);
+    }
+
+    private ServerItemUpdate(Path directory, Set<String> automaticRules) {
+        this.automaticRules = automaticRules;
         review = directory.resolve("update-" + token + ".txt");
+    }
+
+    static ServerItemUpdate automatic(Path directory) throws IOException {
+        try (var source = ServerItemUpdate.class.getResourceAsStream("/doctor-legacy-presentation.txt")) {
+            if (source == null) throw new IOException("Missing bundled historical presentation rules");
+            var lines = new String(source.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                    .lines()
+                    .toList();
+            if (lines.isEmpty()) throw new IOException("Empty historical presentation rules");
+            return new ServerItemUpdate(directory, Set.copyOf(lines));
+        }
+    }
+
+    // No general language detection or arbitrary lore replacement. Only the packaged
+    // historical text pair, or the same FluffyMachines capacity with an English suffix.
+    boolean eligible(String id, List<String> before, List<String> after) {
+        if (automaticRules == null || id.equals("TOME_OF_KNOWLEDGE_SHARING") || id.equals("DYNATECH_ANGEL_GEM"))
+            return false;
+        if (before.equals(after)) return true;
+        if (automaticRules.contains(id + " " + before + " -> " + after)) return true;
+        return switch (id) {
+            case "AUTO_CRAFTING_TABLE",
+                    "AUTO_ANCIENT_ALTAR",
+                    "AUTO_TABLE_SAW",
+                    "WATER_SPRINKLER",
+                    "CRANK_GENERATOR",
+                    "BACKPACK_UNLOADER",
+                    "BACKPACK_LOADER",
+                    "AUTO_ENHANCED_CRAFTING_TABLE",
+                    "AUTO_MAGIC_WORKBENCH",
+                    "AUTO_ARMOR_FORGE",
+                    "ADVANCED_AUTO_DISENCHANTER",
+                    "ELECTRIC_DUST_FABRICATOR",
+                    "ELECTRIC_DUST_RECYCLER",
+                    "SMART_FACTORY" -> bufferOnly(before, after);
+            default -> false;
+        };
+    }
+
+    private static boolean bufferOnly(List<String> before, List<String> after) {
+        if (before.size() != after.size()) return false;
+        boolean seen = false;
+        for (int i = 0; i < before.size(); i++) {
+            String old = before.get(i);
+            if (old.equals(after.get(i))) continue;
+            if (i < 2
+                    || seen
+                    || !old.matches("\"⇨ ⚡ [0-9,.]+ J 可存储\"")
+                    || !old.replace("可存储", "Buffer").equals(after.get(i))) return false;
+            seen = true;
+        }
+        return seen;
     }
 
     synchronized boolean observe(String key, String description) {
@@ -156,11 +215,12 @@ final class ServerItemUpdate {
         String description =
                 (before.equals(after) ? "YES" : "NO ") + id + (model ? " model " : " ") + before + " -> " + after;
         if (description.length() > 8192) return conflict(report, id + " (long description)");
-        String key = fingerprint(old, fresh);
-        if (!observe(key, description)) return conflict(report, id + " (unapproved)");
+        if (automaticRules != null) {
+            if (!eligible(id, before, after)) return conflict(report, id + " (unrecognized wording or dynamic state)");
+        } else if (!observe(fingerprint(old, fresh), description)) return conflict(report, id + " (unapproved)");
         report.itemModelCandidateFound(id);
         if (!repair) return false;
-        if (approved == null || !item.setItemMeta(check.getItemMeta())) {
+        if ((automaticRules == null && approved == null) || !item.setItemMeta(check.getItemMeta())) {
             report.failure();
             return false;
         }
@@ -211,10 +271,12 @@ final class ServerItemUpdate {
                 && previous.flags().equals(target.flags());
     }
 
-    private static List<String> plain(ItemStack stack, ItemStack other) {
+    private List<String> plain(ItemStack stack, ItemStack other) {
+        // Reviewed lore pairs include the canonical name. Resolve it even when name style already matches.
+        boolean namedLore = automaticRules != null && !Objects.equals(stack.getData(LORE), other.getData(LORE));
         var rows = new ArrayList<String>();
         rows.add(
-                Objects.equals(stack.getData(CUSTOM_NAME), other.getData(CUSTOM_NAME))
+                !namedLore && Objects.equals(stack.getData(CUSTOM_NAME), other.getData(CUSTOM_NAME))
                         ? "="
                         : stack.hasData(CUSTOM_NAME) ? text(stack.getData(CUSTOM_NAME)) : "-");
         rows.add(

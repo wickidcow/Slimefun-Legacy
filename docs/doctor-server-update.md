@@ -2,6 +2,20 @@
 
 Use this one-time operation on a restored test server first. It requires the Slimefun Doctor permission. Keep the existing addon versions, language and model configuration loaded for both passes. Do not enable database-only maintenance just for this command.
 
+## Automatic one-time repair
+
+On a restored server copy, replace the old Slimefun core and FluffyMachines jars with the paired test builds while stopped. Keep only one jar per plugin. Retain your existing data and configuration. Allow registration to finish and keep an enabled numeric model map. Back up worlds, databases and plugins together. Pause trading and automation during maintenance. Use the console command
+
+```text
+sf doctor update auto
+```
+
+This immediately starts one guarded write pass. It needs no prior scan, review TXT or confirmation code. It ignores existing review files, retires the pending preview and never enables ongoing repair. Check `sf doctor update status` to monitor it. Let it finish before stopping the server. Re-running it later is optional.
+
+The automatic pass accepts formatting changes with the same wording, known numeric model corrections, bundled exact historical text pairs and matching FluffyMachines buffer translations. The registered grant and recipe must agree. Unknown wording, owner-bound tomes, Flight Gems, extra plugin state, unknown models and mismatched recipes stay protected. Changed player names are skipped unless indistinguishable from recognized historical presentation. Menu controls with custom instructions are not converted to stock. Keep the before-image journal printed at startup. Writes are individually guarded and the whole pass is not atomic. Offline and deferred owners need a later visit when available. Never use a hand-edited approval to force machine controls or owner-bound items.
+
+## Optional manual review
+
 1. Stop the server normally and back up worlds, player files, plugins and databases together. Test the restore. Install only one Slimefun core jar on the copy.
 2. Start the copy with trading, player access and automation paused. Check registration and `/sf doctor rp status`. Resolve pending recovery first and disable live pack repair with `/sf doctor rp off` if active.
 3. Run `/sf doctor update scan`. Use `/sf doctor update status` while it runs. The scan leaves inventory contents unchanged. The private UTF-8 review file under `plugins/Slimefun/doctor-updates/` can contain player text. Keep it private.

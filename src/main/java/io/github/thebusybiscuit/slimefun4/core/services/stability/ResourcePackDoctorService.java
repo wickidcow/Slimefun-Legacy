@@ -1158,9 +1158,10 @@ public final class ResourcePackDoctorService {
             if (pendingUpdate != null) send.accept("Pending update review " + pendingUpdate.review());
             return;
         }
-        boolean repair = args.length == 4 && args[2].equalsIgnoreCase("confirm");
+        boolean automatic = args.length == 3 && args[2].equalsIgnoreCase("auto");
+        boolean repair = automatic || (args.length == 4 && args[2].equalsIgnoreCase("confirm"));
         if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
-            send.accept("Use /sf doctor update scan, status or confirm <code>.");
+            send.accept("Use /sf doctor update auto for one repair, scan for a preview, status or confirm <code>.");
             return;
         }
         if (isLegacyModelChangeBlocked()
@@ -1172,8 +1173,10 @@ public final class ResourcePackDoctorService {
         Path directory = plugin.getDataFolder().toPath();
         try {
             var plan = numericPlan("sync");
-            var update = repair ? pendingUpdate : new ServerItemUpdate(directory.resolve("doctor-updates"));
-            if (repair && (update == null || !update.authorize(args[3]))) {
+            var update = automatic
+                    ? ServerItemUpdate.automatic(directory)
+                    : repair ? pendingUpdate : new ServerItemUpdate(directory.resolve("doctor-updates"));
+            if (repair && !automatic && (update == null || !update.authorize(args[3]))) {
                 send.accept(
                         "No matching approved preview. Check the code and review file or run /sf doctor update scan.");
                 return;
@@ -1219,7 +1222,10 @@ public final class ResourcePackDoctorService {
                 .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
                 .limit(10)
                 .forEach(entry -> send.accept("Protected " + entry.getKey() + " x " + entry.getValue()));
-        if (repair || failures != 0 || result.storageBusy()) {
+        if (repair && failures == 0 && !result.storageBusy()) {
+            send.accept(
+                    "One-time update finished. Protected and deferred storage was skipped. No live repair enabled by this pass.");
+        } else if (failures != 0 || result.storageBusy()) {
             send.accept("Run /sf doctor update scan again to verify coverage after resolving any errors.");
         } else if (candidates > 0) {
             try {
