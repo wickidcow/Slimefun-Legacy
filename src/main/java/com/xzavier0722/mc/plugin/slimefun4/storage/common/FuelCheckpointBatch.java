@@ -22,7 +22,15 @@ public final class FuelCheckpointBatch {
     public static final String OPERATION = "native-fuel-operation";
     public static final String CHECKPOINT = "native-fuel-checkpoint";
     public static final String CHARGE = "energy-charge";
-    public static final Set<String> KEYS = Set.of(GENERATION, REVISION, OPERATION, CHECKPOINT, CHARGE);
+    public static final String RESTORE_CLAIM = "native-fuel-restore-claim";
+    public static final Set<String> KEYS = Set.of(GENERATION, REVISION, OPERATION, CHECKPOINT, CHARGE, RESTORE_CLAIM);
+
+    private enum Transition {
+        PROVISION,
+        ORDINARY,
+        CLAIM,
+        SETTLE
+    }
 
     /**
      * The reserved native-fuel namespace is not ordinary addon metadata. Unknown
@@ -46,7 +54,7 @@ public final class FuelCheckpointBatch {
     private final State after;
 
     public FuelCheckpointBatch(String location, String chunk, String slimefunId, State before, State after) {
-        this(location, chunk, slimefunId, before, after, false);
+        this(location, chunk, slimefunId, before, after, Transition.ORDINARY);
     }
 
     /**
@@ -89,7 +97,42 @@ public final class FuelCheckpointBatch {
         afterData.put(GENERATION, encode(generation.toString(), base64Values));
         afterData.put(REVISION, encode(revision.toString(), base64Values));
         var after = new State(afterData, before.inventory);
-        return new FuelCheckpointBatch(location, chunk, slimefunId, before, after, true);
+        return new FuelCheckpointBatch(location, chunk, slimefunId, before, after, Transition.PROVISION);
+    }
+
+    /**
+     * Reserve an independently validated active operation. The marker contains
+     * the previous raw revision. Each contender proposes its own new revision.
+     * Only a fresh commit followed by exact readback may win admission.
+     */
+    public static FuelCheckpointBatch claimRestore(
+            String location, String chunk, String slimefunId, State active, boolean base64Values) {
+        if (!active.isProvisioned() || active.isRestoreClaimed() || !active.data.containsKey(OPERATION)) {
+            throw new IllegalArgumentException("Restore requires an unclaimed active burn");
+        }
+        var data = new HashMap<>(active.data);
+        data.put(RESTORE_CLAIM, active.data.get(REVISION));
+        String revision = encode(UUID.randomUUID().toString(), base64Values);
+        if (revision.equals(data.get(GENERATION)) || revision.equals(data.get(OPERATION))) {
+            throw new IllegalArgumentException("Restore revision collides with fuel identity");
+        }
+        data.put(REVISION, revision);
+        return new FuelCheckpointBatch(location, chunk, slimefunId, active,
+                new State(data, active.inventory), Transition.CLAIM);
+    }
+
+    /**
+     * Bind the next independently qualified progress or completion transaction to
+     * this claim. Never clear a marker separately from the next durable boundary.
+     * An obsolete claimant's expected SQL state cannot match a different winner.
+     */
+    public FuelCheckpointBatch settleRestore(FuelCheckpointBatch next) {
+        if (!after.isRestoreClaimed() || next.before.isRestoreClaimed() || next.after.isRestoreClaimed()
+                || !location.equals(next.location) || !chunk.equals(next.chunk) || !slimefunId.equals(next.slimefunId)
+                || !before.matches(next.before.data, next.before.inventory)) {
+            throw new IllegalArgumentException("Fuel settlement does not match the original restore claim");
+        }
+        return new FuelCheckpointBatch(location, chunk, slimefunId, after, next.after, Transition.SETTLE);
     }
 
     private static long decodeCharge(String rawCharge, boolean base64Values) {
@@ -109,13 +152,17 @@ public final class FuelCheckpointBatch {
     }
 
     private FuelCheckpointBatch(
-            String location, String chunk, String slimefunId, State before, State after, boolean provisioning) {
+            String location, String chunk, String slimefunId, State before, State after, Transition transition) {
         this.location = nonBlank(location);
         this.chunk = nonBlank(chunk);
         this.slimefunId = nonBlank(slimefunId);
         this.before = Objects.requireNonNull(before);
         this.after = Objects.requireNonNull(after);
-        if (provisioning) {
+        if (before.isRestoreClaimed() != (transition == Transition.SETTLE)
+                || after.isRestoreClaimed() != (transition == Transition.CLAIM)) {
+            throw new IllegalArgumentException("Restore markers require an explicit claim or settlement");
+        }
+        if (transition == Transition.PROVISION) {
             if (before.provisioned || !after.provisioned || after.data.containsKey(OPERATION)
                     || !after.matches(after.data, before.inventory)
                     || (before.data.containsKey(CHARGE)
@@ -192,6 +239,10 @@ public final class FuelCheckpointBatch {
             return provisioned;
         }
 
+        public boolean isRestoreClaimed() {
+            return data.containsKey(RESTORE_CLAIM);
+        }
+
         private State(Map<String, String> data, Map<Integer, byte[]> inventory, boolean provisioned) {
             this.data = Map.copyOf(data);
             this.provisioned = provisioned;
@@ -203,6 +254,13 @@ public final class FuelCheckpointBatch {
                 }
             } else if (!Set.of(CHARGE).containsAll(this.data.keySet())) {
                 throw new IllegalArgumentException("Cannot provision partially or already tracked fuel state");
+            }
+            if (isRestoreClaimed()) {
+                String previous = this.data.get(RESTORE_CLAIM);
+                if (!this.data.containsKey(OPERATION) || previous.equals(this.data.get(REVISION))
+                        || previous.equals(this.data.get(GENERATION)) || previous.equals(this.data.get(OPERATION))) {
+                    throw new IllegalArgumentException("Invalid fuel restore claim");
+                }
             }
             this.data.values().forEach(FuelCheckpointBatch::nonBlank);
             this.inventory = copyInventory(inventory);

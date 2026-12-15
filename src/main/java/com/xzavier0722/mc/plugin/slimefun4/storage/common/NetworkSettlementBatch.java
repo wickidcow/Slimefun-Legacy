@@ -104,6 +104,9 @@ public final class NetworkSettlementBatch {
             List<ChargeChange> accounts) {
         this.fuel = Objects.requireNonNull(fuel, "fuel");
         Objects.requireNonNull(accounts, "accounts");
+        if (fuel.after().isRestoreClaimed()) {
+            throw new IllegalArgumentException("Acquiring a restore claim cannot settle energy");
+        }
         if (!fuel.before().isProvisioned() || !fuel.after().isProvisioned()) {
             throw new IllegalArgumentException("Network settlement requires an already-provisioned fuel owner");
         }

@@ -627,6 +627,7 @@ public abstract class ADataController {
         private Object checkpointPlan;
         private IDataSourceAdapter<?> checkpointAdapter;
         private boolean checkpointRetryAllowed;
+        private FuelCheckpointWriteReceipt restoreReceipt;
 
         private EndpointWriteFence(String source, String target) {
             this.source = source;
@@ -1327,7 +1328,8 @@ public abstract class ADataController {
         try {
             var adapter = Objects.requireNonNull(dataAdapter, "storage adapter");
             var snapshot = adapter.readFuelCheckpoint(location, chunk, slimefunId);
-            if (snapshot == null || !snapshot.isProvisioned() || !expected.equals(snapshot.data())) {
+            if (snapshot == null || !snapshot.isProvisioned() || snapshot.isRestoreClaimed()
+                    || !expected.equals(snapshot.data())) {
                 throw new IllegalStateException("Fuel restore metadata changed or is untracked");
             }
             var ticket = new FuelRestoreTicket(fence, adapter, chunk, slimefunId, snapshot, recoveryHold);
@@ -1463,7 +1465,38 @@ public abstract class ADataController {
                     }
                     return committed;
                 });
-        return new FuelCheckpointWriteReceipt(receipt.execution(), receipt.confirmed());
+        var result = new FuelCheckpointWriteReceipt(receipt.execution(), receipt.confirmed());
+        if (batch.after().isRestoreClaimed()) {
+            synchronized (writeSubmissionLock) {
+                fence.restoreReceipt = result;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Consume storage admission once under the original fence. An idempotent
+     * retry can establish what is stored, but cannot prove a prior callback
+     * never ran. Keep those owners offline for explicit reconciliation.
+     * Caller must separately hold the live owner through publication.
+     */
+    final boolean tryConsumeRestoreClaim(
+            FuelCheckpointBatch claim, EndpointWriteFence fence, FuelCheckpointWriteReceipt receipt) {
+        Objects.requireNonNull(receipt, "receipt");
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            if (!endpointWriteFences.contains(fence) || fence.closed || fence.restoreReceipt != receipt
+                    || fence.checkpointPlan != claim || fence.checkpointAdapter != dataAdapter
+                    || fence.uncertain || fence.inFlightStagedWrites != 0
+                    || !claim.after().isRestoreClaimed() || receipt.confirmed.isCompletedExceptionally()
+                    || receipt.confirmed.getNow(null) != FuelCheckpointBatch.CommitResult.COMMITTED
+                    || hasNetworkWritePreparation(fence.endpoints) || hasIntersectingBulkRetirement(fence.endpoints)
+                    || hasPendingNetworkPreQueueWork(fence.endpoints)) {
+                return false;
+            }
+            fence.restoreReceipt = null;
+            return true;
+        }
     }
 
     /** The same database custody contract, across every participant in an immutable network plan. */

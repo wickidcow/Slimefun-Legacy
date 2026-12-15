@@ -154,3 +154,28 @@ partial progress and finished results with blocked output. They do not boot
 a server. The ordinary owner stays unloaded, without a menu or ticker, even
 on success. Durable single admission, controlled menu initialization and live
 energy settlement are still required before activating recovery.
+
+## Durable admission for one saved burn
+
+The isolated claim transaction reserves an active operation with a new revision.
+It stores the prior revision in native-fuel-restore-claim and leaves the raw
+inventory, charge, operation identity and checkpoint intact. The planner checks
+the current recipe and native inventory before proposing this change. An idle
+generator has no operation to claim.
+
+Only the original controller fence and a freshly committed, independently
+verified receipt can supply one storage admission. A second contender sees a
+different revision. An exact retry can report ALREADY_COMMITTED but cannot
+authorize a callback. A marker found after a restart keeps the owner offline
+for reconciliation. Never delete the marker by hand or infer unpaid ticks from
+a missing acknowledgement.
+
+The original winner can bind its next qualified progress or completion plan
+to the exact claimed state. Settlement clears the marker together with that
+transaction. Ordinary writes cannot forge or remove a marker through the
+checkpoint constructor. Acquiring a claim cannot itself transfer energy.
+
+These storage operations remain isolated from automatic hydration. A live
+coordinator still needs to move directly from the unpublished load reservation
+to the write fence, confirm the owner's menu and processor, and reconcile
+abandoned claims. This change introduces no live writes or background ticks.

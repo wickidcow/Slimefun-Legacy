@@ -144,6 +144,16 @@ public final class FuelCheckpointPlanner {
         return restored;
     }
 
+    /** Prepare the storage claim only after matching the full native operation and inventory. */
+    public static FuelCheckpointBatch claimRestore(Machine machine, State state, FuelOperation recipe) {
+        if (restore(machine, state, recipe) == null) {
+            throw invalid("cannot claim idle fuel");
+        }
+        restoreInventory(state);
+        return FuelCheckpointBatch.claimRestore(
+                machine.location(), machine.chunk(), machine.slimefunId(), state, machine.base64Values());
+    }
+
     /**
      * Stage an already-paid progress boundary. The caller supplies an
      * independently observed number of paid ticks and actual committed charge;
@@ -210,6 +220,9 @@ public final class FuelCheckpointPlanner {
     private static Metadata metadata(Machine machine, State before) {
         Objects.requireNonNull(machine);
         Objects.requireNonNull(before);
+        if (before.isRestoreClaimed()) {
+            throw invalid("claimed fuel requires reconciliation with the original restore transaction");
+        }
         var data = before.data();
         if (!machine.generationId().equals(uuid(machine.decode(data.get(GENERATION))))) {
             throw invalid("checkpoint generation mismatch");

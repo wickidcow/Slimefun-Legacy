@@ -449,6 +449,69 @@ class ADataControllerExecutionReceiptTest {
     }
 
     @Test
+    void restoreReceiptAdmitsExactlyOneCallbackOnTheWinningFence() throws Exception {
+        try (var controller = new TestController(false); var callbacks = Executors.newFixedThreadPool(2)) {
+            var plan = restoreClaim();
+            when(controller.adapter.commitFuelCheckpoint(plan)).thenReturn(FuelCheckpointBatch.CommitResult.COMMITTED);
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenReturn(plan.after());
+            var fence = controller.fuelFence(plan.location()).orElseThrow();
+            var receipt = controller.fuel(plan, fence);
+            assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED,
+                    receipt.confirmation().get(5, TimeUnit.SECONDS));
+            assertFalse(controller.tryConsumeRestoreClaim(restoreClaim(), fence, receipt));
+            var start = new CountDownLatch(1);
+            java.util.concurrent.Callable<Boolean> claim = () -> {
+                await(start);
+                return controller.tryConsumeRestoreClaim(plan, fence, receipt);
+            };
+            var first = callbacks.submit(claim);
+            var second = callbacks.submit(claim);
+            start.countDown();
+            assertTrue(first.get(5, TimeUnit.SECONDS) ^ second.get(5, TimeUnit.SECONDS));
+            assertFalse(controller.tryConsumeRestoreClaim(plan, fence, receipt));
+            controller.drain(plan.location());
+            fence.close();
+            assertFalse(controller.tryConsumeRestoreClaim(plan, fence, receipt));
+        }
+    }
+
+    @Test
+    void restoreReceiptRefusesLostAcknowledgementReplayAndSpoofedConfirmation() throws Exception {
+        try (var controller = new TestController(false)) {
+            var plan = restoreClaim();
+            when(controller.adapter.commitFuelCheckpoint(plan)).thenReturn(
+                    FuelCheckpointBatch.CommitResult.COMMITTED, FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED);
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenReturn(plan.before(), plan.after());
+            var fence = controller.fuelFence(plan.location()).orElseThrow();
+            var lost = controller.fuel(plan, fence);
+            assertThrows(ExecutionException.class, () -> lost.confirmation().get(5, TimeUnit.SECONDS));
+            assertFalse(controller.tryConsumeRestoreClaim(plan, fence, lost));
+            assertThrows(IllegalStateException.class, fence::close);
+            assertEquals(State.RETURNED, controller.parentAt("world;128:64:0", () -> {})
+                    .outcome().get(5, TimeUnit.SECONDS).state());
+            var retry = controller.fuel(plan, fence);
+            assertEquals(FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED,
+                    retry.confirmation().get(5, TimeUnit.SECONDS));
+            retry.confirmation().obtrudeValue(FuelCheckpointBatch.CommitResult.COMMITTED);
+            assertFalse(controller.tryConsumeRestoreClaim(plan, fence, lost));
+            assertFalse(controller.tryConsumeRestoreClaim(plan, fence, retry));
+            controller.drain(plan.location());
+            fence.close();
+        }
+    }
+
+    private static FuelCheckpointBatch restoreClaim() {
+        var idle = fuelPlan();
+        var data = new HashMap<>(idle.after().data());
+        data.put(FuelCheckpointBatch.OPERATION, UUID.randomUUID().toString());
+        data.put(FuelCheckpointBatch.CHECKPOINT, "opaque-controller-fixture");
+        return FuelCheckpointBatch.claimRestore(idle.location(), idle.chunk(), idle.slimefunId(),
+                new FuelCheckpointBatch.State(data, Map.of()), false);
+    }
+
+    @Test
     void fuelRestoreHoldsOwnerThroughReadAndSingleCallback() throws Exception {
         var plan = fuelPlan();
         try (var controller = new TestController(false)) {

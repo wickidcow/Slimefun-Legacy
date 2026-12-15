@@ -247,6 +247,120 @@ class SqlFuelCheckpointLifecycleTest {
         }
     }
 
+    @Test
+    void restoreClaimSurvivesReopenAndRejectsAnotherWinnerAndLateSettlement() throws Exception {
+        for (boolean encoded : new boolean[] {false, true}) {
+            var machine = machine(encoded);
+            var path = directory.resolve("restore-claim-" + encoded + ".db");
+            FuelCheckpointBatch winner;
+            FuelCheckpointBatch loser;
+            State paid;
+            try (var db = open(path)) {
+                paid = seedClaimCandidate(db, machine, 13);
+                winner = FuelCheckpointPlanner.claimRestore(machine, paid, recipe());
+                loser = FuelCheckpointPlanner.claimRestore(machine, paid, recipe());
+                assertNotEquals(winner.after().data().get(REVISION), loser.after().data().get(REVISION));
+                assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
+                        SqlFuelCheckpointTransaction.execute(db, PREFIX, winner));
+            }
+            try (var db = open(path)) {
+                var held = readState(db);
+                assertTrue(held.isRestoreClaimed());
+                assertEquals(paid.data().get(REVISION), held.data().get(RESTORE_CLAIM));
+                assertEquals(paid.data().get(CHECKPOINT), held.data().get(CHECKPOINT));
+                assertEquals(paid.data().get(CHARGE), held.data().get(CHARGE));
+                assertTrue(held.matches(winner.after().data(), paid.inventory()));
+                assertThrows(IllegalArgumentException.class,
+                        () -> FuelCheckpointPlanner.claimRestore(machine, held, recipe()));
+                assertThrows(IllegalArgumentException.class,
+                        () -> FuelCheckpointPlanner.restore(machine, held, recipe()));
+                assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, loser));
+                assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                        SqlFuelCheckpointTransaction.execute(db, PREFIX, winner));
+
+                var observed = FuelCheckpointPlanner.restore(machine, paid, recipe());
+                assertEquals(27, observed.getRemainingTicks());
+                observed.addProgress(1);
+                var progress = FuelCheckpointPlanner.progress(
+                        machine, paid, UUID.randomUUID(), recipe(), observed, 1, EXPECTED_CHARGE);
+                assertThrows(IllegalArgumentException.class,
+                        () -> new FuelCheckpointBatch(LOC, CHUNK, ID, held, progress.after()));
+                assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, progress));
+                assertThrows(SQLException.class,
+                        () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, loser.settleRestore(progress)));
+                var next = winner.settleRestore(progress);
+                assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
+                        SqlFuelCheckpointTransaction.execute(db, PREFIX, next));
+                assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                        SqlFuelCheckpointTransaction.execute(db, PREFIX, next));
+                assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, winner));
+            }
+            try (var db = open(path)) {
+                var settled = readState(db);
+                assertFalse(settled.isRestoreClaimed());
+                assertEquals(14, FuelCheckpointPlanner.restore(machine, settled, recipe()).getProgress());
+                assertEquals(paid.data().get(CHARGE), settled.data().get(CHARGE));
+                assertTrue(settled.matches(settled.data(), paid.inventory()));
+            }
+        }
+    }
+
+    @Test
+    void finishedRestoreSettlementClearsClaimWithExactlyOneBottle() throws Exception {
+        var machine = machine(false);
+        var path = directory.resolve("restore-complete.db");
+        FuelCheckpointBatch settlement;
+        try (var db = open(path)) {
+            var paid = seedClaimCandidate(db, machine, 40);
+            var claim = FuelCheckpointPlanner.claimRestore(machine, paid, recipe());
+            var complete = FuelCheckpointPlanner.complete(machine, paid, UUID.randomUUID(), recipe());
+            assertThrows(IllegalArgumentException.class,
+                    () -> FuelCheckpointPlanner.claimRestore(machine, complete.after(), recipe()));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new FuelCheckpointBatch(LOC, CHUNK, ID, paid, claim.after()));
+            var other = new FuelCheckpointBatch("other;10:64:-20", "other;0:-2", ID, paid, complete.after());
+            assertThrows(IllegalArgumentException.class, () -> claim.settleRestore(other));
+            settlement = claim.settleRestore(complete);
+            assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
+                    SqlFuelCheckpointTransaction.execute(db, PREFIX, claim));
+            assertThrows(SQLException.class, () -> SqlFuelCheckpointTransaction.execute(db, PREFIX, complete));
+            assertFalse(readState(db).inventory().containsKey(24));
+            assertEquals(SqlFuelCheckpointTransaction.Result.COMMITTED,
+                    SqlFuelCheckpointTransaction.execute(db, PREFIX, settlement));
+        }
+        try (var db = open(path)) {
+            assertEquals(SqlFuelCheckpointTransaction.Result.ALREADY_COMMITTED,
+                    SqlFuelCheckpointTransaction.execute(db, PREFIX, settlement));
+            var finished = readState(db);
+            assertFalse(finished.isRestoreClaimed());
+            assertNull(FuelCheckpointPlanner.restore(machine, finished, recipe()));
+            assertEquals(new ItemStack(Material.GLASS_BOTTLE), decode(finished, 24));
+            assertEquals(new ItemStack(Material.DRAGON_BREATH), decode(finished, 19));
+            assertFalse(finished.inventory().containsKey(25));
+        }
+    }
+
+    private static State seedClaimCandidate(Connection db, FuelCheckpointPlanner.Machine machine, int ticks)
+            throws Exception {
+        provision(db, machine);
+        // The shared synthetic migration fixture includes intentionally undecodable rows.
+        // This isolated native owner starts with only its native ingredient stack.
+        try (var clear = db.prepareStatement("DELETE FROM " + PREFIX + "block_inventory WHERE loc=? AND i_slot<>19")) {
+            clear.setString(1, LOC);
+            clear.executeUpdate();
+        }
+        var start = FuelCheckpointPlanner.start(
+                machine, readState(db), UUID.randomUUID(), UUID.randomUUID(), 19, recipe());
+        SqlFuelCheckpointTransaction.execute(db, PREFIX, start);
+        var active = readState(db);
+        var observed = FuelCheckpointPlanner.restore(machine, active, recipe());
+        observed.addProgress(ticks);
+        var progress = FuelCheckpointPlanner.progress(
+                machine, active, UUID.randomUUID(), recipe(), observed, ticks, EXPECTED_CHARGE);
+        SqlFuelCheckpointTransaction.execute(db, PREFIX, progress);
+        return readState(db);
+    }
+
     private static FuelCheckpointPlanner.Machine machine(boolean encoded) {
         return new FuelCheckpointPlanner.Machine(
                 "old_'world", new UUID(1, 2), 10, 64, -20, ID, UUID.randomUUID(), encoded, 640,
