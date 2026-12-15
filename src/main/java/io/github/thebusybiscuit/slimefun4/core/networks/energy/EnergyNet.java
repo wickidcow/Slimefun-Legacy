@@ -375,6 +375,9 @@ public class EnergyNet extends Network implements HologramOwner {
     }
 
     private void storeRemainingEnergy(EnergyNetBalance remainingEnergy) {
+        SlimefunBlockData receiver = null;
+        long before = 0;
+        long after = 0;
         for (int i = 0; i < capacitorStorageSnapshot.size; i++) {
             Location loc = capacitorStorageSnapshot.locations[i];
 
@@ -410,6 +413,14 @@ public class EnergyNet extends Network implements HologramOwner {
             long resultingCharge = previousRawCharge - previousCharge + stored;
             if (stored != previousCharge) {
                 setSafeCharge(component, loc, data, resultingCharge, Math.max(capacity, previousRawCharge));
+                if (component == cached && data instanceof SlimefunBlockData target && stored > previousCharge
+                        && previousRawCharge == previousCharge && generatorStorageSnapshot.size == 1
+                        && capacitorStorageSnapshot.size == 1 && generators.size() == 1
+                        && capacitors.size() == 1 && consumers.isEmpty()) {
+                    receiver = target;
+                    before = previousCharge;
+                    after = resultingCharge;
+                }
             }
             VanillaPowerStateBridge.sync(loc, resultingCharge > 0);
         }
@@ -450,7 +461,8 @@ public class EnergyNet extends Network implements HologramOwner {
                 setSafeCharge(component, loc, data, resultingCharge, Math.max(capacity, previousRawCharge));
             }
             if (component == cached && data instanceof SlimefunBlockData block) {
-                block.confirmFuelDistribution();
+                block.confirmFuelDistribution(previousRawCharge == 0 && resultingCharge == 0 ? receiver : null,
+                        before, after);
             }
         }
     }

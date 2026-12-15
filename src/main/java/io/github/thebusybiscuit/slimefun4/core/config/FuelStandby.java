@@ -34,7 +34,11 @@ final class FuelStandby {
     private static final int BATCH = 256;
 
     private record Proof(UUID origin, int offset) {}
-    private record Claim(Proof proof, CompletableFuture<UUID> receipt) {}
+    private record Claim(Proof proof, String hash, boolean publish, CompletableFuture<UUID> receipt) {}
+
+    // Only a successfully revoked slot from this epoch can be reused. No index growth on ticks.
+    private UUID epoch;
+    private final Map<String, Proof> spent = new LinkedHashMap<>();
 
     private final Path path;
     private final Map<String, Proof> unused = new LinkedHashMap<>();
@@ -68,6 +72,7 @@ final class FuelStandby {
         if (buffer.getInt() != MAGIC) throw new IOException("Unknown fuel standby format");
         var epoch = new UUID(buffer.getLong(), buffer.getLong());
         if (!previous.equals(epoch)) return state;
+        state.epoch = epoch;
         while (buffer.hasRemaining()) {
             int offset = buffer.position();
             byte[] key = new byte[32];
@@ -85,10 +90,14 @@ final class FuelStandby {
 
     // Include the epoch and row position. A torn or copied row grants no authority.
     private static byte[] digest(byte[] bytes, int offset) {
+        return digest(bytes, offset, bytes, offset);
+    }
+
+    private static byte[] digest(byte[] header, int offset, byte[] record, int start) {
         var md = sha256();
-        md.update(bytes, 0, HEADER);
+        md.update(header, 0, HEADER);
         md.update(ByteBuffer.allocate(4).putInt(offset).array());
-        md.update(bytes, offset, 48);
+        md.update(record, start, 48);
         return md.digest();
     }
 
@@ -117,14 +126,25 @@ final class FuelStandby {
         var proof = unused.remove(hash);
         // Legacy and same-session eviction snapshots still require the current lineage.
         if (proof == null) return CompletableFuture.completedFuture(current);
+        return enqueue(proof, hash, false);
+    }
+
+    synchronized CompletableFuture<UUID> renew(String previous, String updated, UUID current) {
+        if (closed || failed) throw new IllegalStateException("Fuel standby unavailable");
+        if (!current.equals(epoch) || previous.equals(updated)) return CompletableFuture.completedFuture(null);
+        String hash = key(updated);
+        if (claiming.containsKey(hash) || unused.containsKey(hash) || spent.containsKey(hash)) {
+            throw new IllegalStateException("Repeated fuel checkpoint");
+        }
+        var proof = spent.remove(key(previous));
+        if (proof == null) return CompletableFuture.completedFuture(null);
+        return enqueue(new Proof(current, proof.offset()), hash, true);
+    }
+
+    private CompletableFuture<UUID> enqueue(Proof proof, String hash, boolean publish) {
         var receipt = new CompletableFuture<UUID>();
         claiming.put(hash, receipt);
-        receipt.whenComplete((ignored, failure) -> {
-            synchronized (this) {
-                claiming.remove(hash);
-            }
-        });
-        pending.addLast(new Claim(proof, receipt));
+        pending.addLast(new Claim(proof, hash, publish, receipt));
         if (!running) {
             running = true;
             writer.execute(this::drain);
@@ -144,9 +164,22 @@ final class FuelStandby {
             }
             try (var out = FileChannel.open(path, StandardOpenOption.WRITE)) {
                 for (var claim : batch) {
-                    out.position(claim.proof().offset() + 48L);
-                    ByteBuffer zero = ByteBuffer.allocate(32);
-                    while (zero.hasRemaining()) out.write(zero);
+                    int offset = claim.proof().offset();
+                    if (out.size() < offset + ROW) throw new IOException("Missing standby slot");
+                    ByteBuffer change;
+                    if (claim.publish()) {
+                        byte[] header = ByteBuffer.allocate(HEADER).putInt(MAGIC)
+                                .putLong(epoch.getMostSignificantBits()).putLong(epoch.getLeastSignificantBits()).array();
+                        change = ByteBuffer.allocate(ROW);
+                        change.put(HexFormat.of().parseHex(claim.hash()));
+                        change.putLong(epoch.getMostSignificantBits()).putLong(epoch.getLeastSignificantBits());
+                        change.put(digest(header, offset, change.array(), 0)).flip();
+                        out.position(offset);
+                    } else {
+                        change = ByteBuffer.allocate(32);
+                        out.position(offset + 48L);
+                    }
+                    while (change.hasRemaining()) out.write(change);
                 }
                 out.force(true);
             } catch (IOException | RuntimeException failure) {
@@ -157,6 +190,12 @@ final class FuelStandby {
                 }
                 batch.forEach(c -> c.receipt().completeExceptionally(failure));
                 return;
+            }
+            synchronized (this) {
+                for (var entry : batch) {
+                    (entry.publish() ? unused : spent).put(entry.hash(), entry.proof());
+                    claiming.remove(entry.hash());
+                }
             }
             batch.forEach(c -> c.receipt().complete(c.proof().origin()));
         }

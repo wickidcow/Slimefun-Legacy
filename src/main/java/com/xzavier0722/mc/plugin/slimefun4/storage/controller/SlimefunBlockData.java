@@ -52,8 +52,22 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
     }
 
     public final void confirmFuelDistribution() {
+        confirmFuelDistribution(null, 0, 0);
+    }
+
+    public final void confirmFuelDistribution(@Nullable SlimefunBlockData receiver, long before, long after) {
         var tracker = liveFuel;
-        if (tracker != null) tracker.distributed();
+        if (tracker != null) tracker.distributed(receiver, before, after);
+    }
+
+    public static final class QuietBurn {
+        public final String previous;
+        public final String updated;
+
+        QuietBurn(String previous, String updated) {
+            this.previous = previous;
+            this.updated = updated;
+        }
     }
 
     // A persisted or active operation is exclusively advanced by the network.

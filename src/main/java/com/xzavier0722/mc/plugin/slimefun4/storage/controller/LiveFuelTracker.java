@@ -9,6 +9,7 @@ import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperatio
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperationCheckpoint;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator;
@@ -37,7 +38,13 @@ final class LiveFuelTracker {
     private volatile FuelOperation ignition;
     private int progress;
     private boolean initialized;
-    private java.util.concurrent.CompletableFuture<UUID> claim;
+    private CompletableFuture<UUID> claim;
+    private CompletableFuture<UUID> publication;
+    private String anchor;
+    private SlimefunBlockData receiver;
+    private long received;
+    private boolean watching;
+    private boolean paid;
     private String requestedPayload;
     private boolean held;
     private boolean inFlight;
@@ -79,11 +86,13 @@ final class LiveFuelTracker {
                 if (!resume()) return -1;
                 initialized = true;
             }
+            if (publication != null && !revokeQuietCheckpoint()) return -1;
             if (processor.getOperation(position) != operation
                     || (operation != null && progress != operation.getProgress())) {
                 throw new IllegalStateException("Native processor ownership changed");
             }
             inFlight = true;
+            paid = false;
             long output;
             dispatching = true;
             try {
@@ -106,6 +115,7 @@ final class LiveFuelTracker {
                     if (generation == null) generation = UUID.randomUUID();
                     burn = UUID.randomUUID();
                 }
+                stopWatching();
                 operation = after;
                 ignition = null;
                 progress = 0;
@@ -116,6 +126,7 @@ final class LiveFuelTracker {
                         || after != null && next == progress + 1 && next <= after.getTotalTicks() && output == rate)) {
                     throw new IllegalStateException("Unexpected fuel or energy delta");
                 }
+                paid = next != progress;
                 progress = next;
             }
             return output;
@@ -137,8 +148,94 @@ final class LiveFuelTracker {
         if (retired != null) processor.discardRetiredOperation(position, retired);
     }
 
-    synchronized void distributed() {
-        if (!held) inFlight = false;
+    synchronized void distributed(SlimefunBlockData target, long before, long after) {
+        if (held || !inFlight) return;
+        inFlight = false;
+        if (anchor == null || !paid) return;
+        if (target == null || target == block || before < 0 || after <= before || after - before != rate
+                || operation.isFinished() || (receiver != null && (receiver != target || received != before))
+                || !Long.toString(after).equals(target.getData("energy-charge"))) {
+            stopWatching();
+            return;
+        }
+        receiver = target;
+        received = after;
+        if (!watching) observeQuietPeriod(progress);
+    }
+
+    private void stopWatching() {
+        receiver = null;
+        anchor = null;
+    }
+
+    // One delayed callback per eligible burn. A moving operation only rearms the
+    // observation. Never encode items or submit a storage write on each payment.
+    private void observeQuietPeriod(int observed) {
+        watching = true;
+        long delay = Math.max(12L, 2L * Slimefun.getTickerTask().getTickRate());
+        try {
+            Slimefun.runSyncAt(location, () -> checkpointIfQuiet(observed), delay);
+        } catch (RuntimeException failure) {
+            stopWatching();
+            Logger.getLogger("Slimefun").log(Level.WARNING, "Could not observe quiet fuel at " + block.getKey(), failure);
+        }
+    }
+
+    private synchronized void checkpointIfQuiet(int observed) {
+        watching = false;
+        if (saved || held || preparedForEviction || inFlight || receiver == null || publication != null
+                || block.isInventoryPersistenceRetired() || operation == null || operation.isFinished()) return;
+        if (observed != progress) {
+            observeQuietPeriod(progress);
+            return;
+        }
+        try {
+            var destination = receiver;
+            var scheduler = Slimefun.getSchedulerService();
+            String balance = Long.toString(received);
+            if (!scheduler.isOwnedByCurrentRegion(location) || !scheduler.isOwnedByCurrentRegion(destination.getLocation())
+                    || !destination.canMutateData() || destination.isPendingRemove() || !destination.isDataLoaded()
+                    || !balance.equals(destination.getData("energy-charge"))
+                    || !block.canMutateData() || !block.isDataLoaded() || block.isPendingRemove()
+                    || menu.locked() || menu != block.getBlockMenu() || charge() != 0
+                    || !anchor.equals(block.getData(PAYLOAD)) || !generation.toString().equals(block.getData(OWNER))
+                    || !burn.toString().equals(block.getData(BURN)) || rate != generator.getEnergyProduction()
+                    || operation != processor.getOperation(position) || progress != operation.getProgress()) {
+                stopWatching();
+                return;
+            }
+            validateRecipe(operation);
+            var database = Slimefun.getDatabaseManager();
+            var controller = database.getBlockDataController();
+            String updated = FuelOperationCheckpoint.captureRated(identity(database.getFuelLineage()), 0L, operation, rate);
+            var receipt = new SlimefunBlockData.QuietBurn(anchor, updated);
+            block.writeLiveFuel(PAYLOAD, updated);
+            anchor = updated;
+            publication = CompletableFuture.allOf(
+                    controller.flushQuietFuelField(destination, "energy-charge", balance),
+                    controller.flushQuietFuelField(block, PAYLOAD, updated))
+                    .thenCompose(ignored -> database.renewFuelStandby(receipt));
+        } catch (RuntimeException | LinkageError failure) {
+            held = true;
+            Logger.getLogger("Slimefun").log(Level.WARNING, "Holding quiet fuel at " + block.getKey(), failure);
+        }
+    }
+
+    // Keep the provider out of EnergyNet until the worker has retired any proof.
+    private boolean revokeQuietCheckpoint() {
+        if (!publication.isDone()) return false;
+        UUID origin = publication.join();
+        if (!anchor.equals(block.getData(PAYLOAD))) throw new IllegalStateException("Changed quiet checkpoint");
+        if (origin != null) {
+            if (claim == null) claim = Slimefun.getDatabaseManager().claimFuelStandby(anchor);
+            if (!claim.isDone()) return false;
+            if (!origin.equals(claim.join())) throw new IllegalStateException("Wrong quiet checkpoint lineage");
+            claim = null;
+        } else {
+            stopWatching();
+        }
+        publication = null;
+        return true;
     }
 
     private boolean resume() {
@@ -173,6 +270,9 @@ final class LiveFuelTracker {
         }
         operation = restored;
         progress = restored.getProgress();
+        if (!restored.isFinished() && charge() == 0L && origin.equals(Slimefun.getDatabaseManager().getFuelLineage())) {
+            anchor = encoded;
+        }
         changed = true;
         claim = null;
         requestedPayload = null;
@@ -223,7 +323,8 @@ final class LiveFuelTracker {
     // Only read the published snapshot under the controller's final I/O fence.
     // Never enter the tick monitor while holding the delayed-write lock.
     boolean readyForEviction() {
-        return preparedForEviction && claim == null && !saved && !held && !block.isPendingRemove()
+        return preparedForEviction && (publication == null
+                || publication.isDone() && !publication.isCompletedExceptionally()) && claim == null && !saved && !held && !block.isPendingRemove()
                 && block.isDataLoaded() && menu == block.getBlockMenu()
                 && java.util.Objects.equals(preparedCharge, block.getData("energy-charge"))
                 && processor.getOperation(position) == operation

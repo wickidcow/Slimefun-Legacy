@@ -100,4 +100,53 @@ class FuelStandbyTest {
         assertEquals(first, restarted.claim("row-1199", next).join());
         restarted.finish(false, next);
     }
+
+    @Test
+    void renewedSlotSurvivesInterruptionAndOnlyAuthorizesTheNewPayload() throws Exception {
+        var file = seed();
+        long size = Files.size(file);
+        var server = FuelStandby.open(file, first);
+        assertNull(server.renew("burn", "forged", first).join());
+        assertEquals(first, server.claim("burn", first).join());
+        assertNull(server.renew("burn", "burn", first).join());
+        assertEquals(first, server.renew("burn", "advanced", first).join());
+        assertNull(server.renew("burn", "retry", first).join());
+        server.finish(false, first);
+        assertEquals(size, Files.size(file));
+        var restart = FuelStandby.open(file, first);
+        assertEquals(next, restart.claim("burn", next).join());
+        assertEquals(first, restart.claim("advanced", next).join());
+        assertEquals(first, restart.claim("pending", next).join());
+        assertNull(restart.renew("advanced", "wrong epoch", next).join());
+        restart.finish(false, next);
+    }
+
+    @Test
+    void advancingAgainRequiresRevocationBeforeAnotherPayment() throws Exception {
+        var file = seed();
+        var server = FuelStandby.open(file, first);
+        server.claim("burn", first).join();
+        for (int i = 0; i < 3; i++) {
+            String before = i == 0 ? "burn" : "paid" + i;
+            String after = "paid" + (i + 1);
+            assertEquals(first, server.renew(before, after, first).join());
+            assertEquals(first, server.claim(after, first).join());
+        }
+        server.finish(false, first);
+        var restart = FuelStandby.open(file, first);
+        for (int i = 1; i <= 3; i++) assertEquals(next, restart.claim("paid" + i, next).join());
+        assertEquals(first, restart.claim("pending", next).join());
+        restart.finish(false, next);
+    }
+
+    @Test
+    void lostSlotDuringRenewalDoesNotAuthorizeFurtherWork() throws Exception {
+        var file = seed();
+        var server = FuelStandby.open(file, first);
+        server.claim("burn", first).join();
+        Files.write(file, new byte[20]);
+        assertThrows(CompletionException.class, () -> server.renew("burn", "advanced", first).join());
+        assertThrows(IllegalStateException.class, () -> server.claim("advanced", first));
+        assertThrows(java.io.IOException.class, () -> server.finish(true, first));
+    }
 }

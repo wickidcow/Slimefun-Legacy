@@ -16,7 +16,13 @@ A successful full storage drain publishes .fuel-standby using an atomic rename. 
 
 A single background worker invalidates matching proofs in batches and forces those changes before the native processor can resume on its owning thread. There is no per-tick file write. If the process stops before activation, an untouched proof can authorize its exact saved operation after lineage rotation. Once claimed, that old checkpoint cannot authorize interrupted-session payment. A crash between claiming and the first payment can strand the operation. Back up and restore the complete data directory together. Never transplant the index or recreate a clean marker to force recovery.
 
-This is limited recovery for untouched burns. It does not provide transactional crash recovery, cross-server moves, downgrade safety, or a guarantee for custom providers, direct provider calls, or reactors. An unclean shutdown can strand fuel. Test on a copy of the complete server before deployment. The work remains isolated from the v84 release.
+### Quiet intervals in a resumed burn
+
+A partial operation restored from a clean checkpoint can earn a new one-use proof. Each observed payment must go to the same single ordinary capacitor, with no other generators, consumers or generator buffer and an exact charge increase. After two ticker intervals without progress (at least 12 server ticks), a delayed owner callback rechecks the live operation and receiver. If progress changed during the interval it observes again. No timer advances a generator.
+
+The controller flushes the observed charge and rated checkpoint through the usual location queues. Only after both queues acknowledge their writes may the worker replace the spent slot with the new fingerprint and force it to disk. The processor cannot advance again until that proof has been invalidated. Recovery uses the stored charge as is. It never adds a historical delta. A partial write or missing proof cannot authorize a restart across an interruption.
+
+Recovery remains limited to unused proofs and these settled intervals. It does not provide transactional crash recovery, cross-server moves, downgrade safety, or a guarantee for custom providers, direct provider calls, or reactors. An unclean shutdown can strand fuel. Test on a copy of the complete server before deployment. The work remains isolated from the v84 release.
 
 ## Version 1 payload
 

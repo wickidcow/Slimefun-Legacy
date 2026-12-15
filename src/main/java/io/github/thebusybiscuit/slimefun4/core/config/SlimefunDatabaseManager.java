@@ -44,6 +44,11 @@ public class SlimefunDatabaseManager {
         return fuelStandby.claim(encoded, fuelLineage);
     }
 
+    public java.util.concurrent.CompletableFuture<java.util.UUID> renewFuelStandby(
+            com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData.QuietBurn receipt) {
+        return fuelStandby.renew(receipt.previous, receipt.updated, fuelLineage);
+    }
+
     public void stageFuelStandby(String encoded) {
         if (!drainingFuel) throw new IllegalStateException("Standby requires shutdown drain");
         fuelStandby.stage(encoded, fuelLineage);

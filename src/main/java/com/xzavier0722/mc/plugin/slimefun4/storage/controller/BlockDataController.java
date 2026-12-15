@@ -3175,6 +3175,38 @@ public class BlockDataController extends ADataController {
         }
     }
 
+    // Submit the exact current field through the ordinary location queue. Delayed
+    // saves still read the live value, so a later change supersedes this flush.
+    CompletableFuture<Void> flushQuietFuelField(SlimefunBlockData owner, String key, String expected) {
+        if (!key.equals("energy-charge") && !key.equals(LiveFuelTracker.PAYLOAD)) {
+            throw new IllegalArgumentException("Unexpected fuel field");
+        }
+        var result = new CompletableFuture<Void>();
+        withNetworkMetadataPreparation(owner.getKey(), () -> {
+            synchronized (owner.inventoryPersistenceLock()) {
+                requireNoPendingUniversalMigration(owner.getKey());
+                if (!owner.canMutateData() || owner.isPendingRemove() || !owner.isDataLoaded()
+                        || !expected.equals(owner.getData(key)) || !fuelWritesSettled(owner.getKey())) {
+                    throw new IllegalStateException("Unsettled native fuel owner");
+                }
+                var scope = new LocationKey(DataScope.NONE, owner.getLocation());
+                var record = new RecordKey(DataScope.BLOCK_DATA);
+                record.addCondition(FieldKey.LOCATION, owner.getKey());
+                record.addCondition(FieldKey.DATA_KEY, key);
+                record.addField(FieldKey.DATA_VALUE);
+                var data = new RecordSet();
+                data.put(FieldKey.LOCATION, owner.getKey());
+                data.put(FieldKey.DATA_KEY, key);
+                data.put(FieldKey.DATA_VALUE, DataUtils.blockDataBase64(expected));
+                scheduleWriteTaskWithCompletion(scope, record, data, true).whenComplete((ignored, error) -> {
+                    if (error == null) result.complete(null);
+                    else result.completeExceptionally(error);
+                });
+            }
+        });
+        return result;
+    }
+
     void scheduleDelayedBlockDataUpdate(SlimefunBlockData blockData, String key) {
         if (blockData.isInventoryPersistenceRetired()) {
             return;
