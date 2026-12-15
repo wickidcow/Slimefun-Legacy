@@ -25,6 +25,6 @@ python3 -m unittest scripts.test_verify_v84_pack_set scripts.test_verify_v84_com
 python3 -O -m unittest scripts.test_verify_v84_pack_set scripts.test_verify_v84_companion_metadata scripts.test_verify_v84_texture_bundle
 ```
 
-## Publication boundary
+## Public download verification
 
-The reviewed sizes, hashes and decisions are in [the pack manifest](../../compatibility/v84-pack-set.json). Staging cannot supply stable release or asset IDs. After the official publisher finishes, recheck the public tag, commit, latest release, all four asset IDs and downloaded bytes, including the hosted Java alias. Keep the alias on the pack repository only. The core release must independently verify its final source and all five files, including the exact JAR and addon archive tested together.
+[Publisher run 49576032950](https://github.com/wickidcow/SFL_RP_Official/actions/runs/49576032950) released [v4.0.4](https://github.com/wickidcow/SFL_RP_Official/releases/tag/v4.0.4) from the same reviewed commit. Release 483447474 was the stable latest release before and after downloading all four public files. The hosted alias and Java v2 were byte-identical. The three archives matched staging byte for byte. The [manifest](../../compatibility/v84-pack-set.json) records all four asset IDs, the source commit and the reviewed hashes. Repeat the five-file checks against the final core and addon archive before publishing Slimefun Legacy.

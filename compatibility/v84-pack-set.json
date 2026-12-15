@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "release": "4.1.84",
-  "status": "STAGING",
+  "status": "VERIFIED",
   "assets": {
     "java": {
       "name": "SlimefunLegacyRPv2.zip",
@@ -26,7 +26,18 @@
     "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack",
     "sha256": "98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f"
   },
-  "official_source": null,
+  "official_source": {
+    "repository": "wickidcow/SFL_RP_Official",
+    "release_tag": "v4.0.4",
+    "release_id": 483447474,
+    "source_commit": "fbd36540992e7ea725c8c9c2b6f5b67793e0a419",
+    "asset_ids": {
+      "java": 885765811,
+      "models": 885765812,
+      "geyser": 885765815,
+      "hosted_alias": 885765808
+    }
+  },
   "review_evidence": {
     "bedrock_client": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-bedrock-visual-deferral.md",
     "distribution_rights": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md",
@@ -265,5 +276,5 @@
       }
     }
   },
-  "notes": "The final companion pair passed official staging run 49566723858. Await the stable four-asset release and recheck every public download before activation. Geyser loaded 2,734 mappings and 90 skulls with no clients. The owner deferred Bedrock visual testing for these exact files. Java visual acceptance was owner-reported without a client version or received digest."
+  "notes": "Official v4.0.4 and its hosted Java alias matched the four downloads, final staging run 49566723858 and the reviewed model map. The standalone Geyser boot used no clients. The owner deferred connected Bedrock visuals for this exact 1.0.11 runtime. Java acceptance was owner-reported without a receiving digest or exact client version. Verify the final core and addon archive together."
 }
