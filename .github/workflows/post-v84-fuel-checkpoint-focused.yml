@@ -130,7 +130,7 @@ jobs:
       - name: Compile actual adapter API and test native item checkpoint transitions
         run: |
           chmod +x gradlew
-          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --tests '*NetworkSettlementLoadedOwnerWitnessTest' --tests '*EnergyNetComponentLocationTest' --tests '*EnergyNetLocationStorageTest' --tests '*EnergyNetAggregateConservationTest' --no-daemon --no-build-cache
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*SqlClaimedFuelProductionTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --tests '*NetworkSettlementLoadedOwnerWitnessTest' --tests '*EnergyNetComponentLocationTest' --tests '*EnergyNetLocationStorageTest' --tests '*EnergyNetAggregateConservationTest' --no-daemon --no-build-cache
       - name: Require actual adapter and unsupported-adapter test evidence
         run: |
           python3 - <<'PYTHON'
@@ -194,11 +194,15 @@ jobs:
           assert int(suite.get("tests")) == 2, suite.attrib
           assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
           print("FUEL_ADAPTER_API_PASS", suite.attrib)
-          for name, count in (("SqlFuelCheckpointLifecycleTest", 6), ("FuelOperationCheckpointTest", 7), ("FuelCheckpointHandoffTest", 14), ("FuelCheckpointRecipeIdentityTest", 3), ("MachineProcessorCheckpointDetachTest", 3), ("InventoryReadFailureTest", 29), ("ADataControllerExecutionReceiptTest", 47)):
+          for name, count in (("SqlFuelCheckpointLifecycleTest", 6), ("SqlClaimedFuelProductionTest", 4), ("FuelOperationCheckpointTest", 7), ("FuelCheckpointHandoffTest", 14), ("FuelCheckpointRecipeIdentityTest", 3), ("MachineProcessorCheckpointDetachTest", 3), ("InventoryReadFailureTest", 29), ("ADataControllerExecutionReceiptTest", 47)):
               result = ET.parse(next(root.glob("TEST-*" + name + ".xml"))).getroot()
               assert int(result.get("tests")) == count, result.attrib
               assert all(int(result.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), result.attrib
               required = {
+                  "SqlClaimedFuelProductionTest": {"exactRemainingTicksPayOnceAndPreserveTheBufferAfterReopen",
+                          "refusesBalancedButUnearnedOrMisdirectedCredits",
+                          "anotherClaimForTheSameFuelCannotPayOrConsumeTheWinnersRevision",
+                          "failedSecondDepositRestoresTheClaimAndRetryPaysOnlyNewProgress"},
                   "SqlFuelCheckpointLifecycleTest": {"restoreClaimSurvivesReopenAndRejectsAnotherWinnerAndLateSettlement",
                           "finishedRestoreSettlementClearsClaimWithExactlyOneBottle"},
                   "ADataControllerExecutionReceiptTest": {"restoreReceiptAdmitsExactlyOneCallbackOnTheWinningFence",
@@ -249,6 +253,7 @@ jobs:
             build/test-results/test/TEST-*SqlNetworkSettlementTransactionTest.xml
             build/test-results/test/TEST-*SqlNetworkSettlementAdapterTest.xml
             build/test-results/test/TEST-*SqlFuelCheckpointLifecycleTest.xml
+            build/test-results/test/TEST-*SqlClaimedFuelProductionTest.xml
             build/test-results/test/TEST-*FuelOperationCheckpointTest.xml
             build/test-results/test/TEST-*FuelCheckpointHandoffTest.xml
             build/test-results/test/TEST-*FuelCheckpointRecipeIdentityTest.xml

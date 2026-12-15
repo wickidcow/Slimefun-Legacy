@@ -289,3 +289,29 @@ Four explicitly enrolled fixtures each retained 73 J, their exact slots and
 fuel progress through suspension and two further boots on each server.
 Network tickers were paused. Ordinary enrollment and live energy settlement
 remain separate release requirements.
+
+The [follow-up on core da80d187](https://github.com/wickidcow/SF_UltimateGen/actions/runs/49447031931)
+ran 4,096 energy and menu lookups, attempted 24 charge mutations and retried
+four old revisions per server. The held owners stayed private, the four old
+revisions were rejected and all three Paper lanes retained their exact stored
+balances, slot bytes and progress. The first checkpoint was still test-seeded.
+
+## Fixed-rate receiver deposits after a restore claim
+
+FuelCheckpointPlanner.settleClaimedProduction prepares a single transaction
+for a recovered ordinary generator and prequalified receivers in its world.
+The caller supplies the observed operation, an independent count of paid ticks,
+measured output and exact receiver credits. The planner checks the saved rate,
+recipe and progress and requires all observed joules to fit the receivers.
+The source keeps its existing buffer. A successful transaction records the
+new progress, clears the claim and credits the receivers together, leaving
+any finished byproduct pending until a separate completion can fit it.
+
+The SQLite tests use detached operations, actual item serialization and two
+charge accounts. They cover a partial interval, full remaining production,
+refused deposits, transaction rollback, reopen, replay and one final item.
+These tests do not exercise live EnergyNet payments. Before using a plan,
+the network coordinator must retain all owner reservations through readback,
+guard capacity and registration, and reconcile an uncertain result using the
+same immutable plan. Do not reissue a payment with a new revision or derive
+live energy from the number of elapsed ticks alone.

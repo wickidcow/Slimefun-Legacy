@@ -3,8 +3,10 @@ package io.github.thebusybiscuit.slimefun4.implementation.operations;
 import static com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch.*;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
@@ -175,6 +177,61 @@ public final class FuelCheckpointPlanner {
             throw invalid("paid fuel progress does not match the checkpoint");
         }
         return next(machine, before, revision, old.operation(), committedCharge, observed, before.inventory());
+    }
+
+    /**
+     * A prequalified ordinary receiver in the same world and storage encoding.
+     * Keep the exact original SQL value for the transaction's comparison.
+     * The owner must independently establish live capacity and generation.
+     */
+    public record ReceiverCredit(
+            int x, int y, int z, String slimefunId, UUID generationId, String storedCharge, long capacity, long joules) {
+        private NetworkSettlementBatch.ChargeChange plan(Machine source) {
+            String raw = source.decode(storedCharge);
+            if (!raw.matches("[0-9]+") || capacity <= 0 || joules <= 0) {
+                throw invalid("expected a positive, bounded receiver credit");
+            }
+            long before = Long.parseLong(raw);
+            if (before > capacity || joules > capacity - before) {
+                throw invalid("insufficient receiver capacity");
+            }
+            String world = source.worldName() + ";";
+            return new NetworkSettlementBatch.ChargeChange(
+                    world + x + ":" + y + ":" + z, world + (x >> 4) + ":" + (z >> 4), slimefunId,
+                    generationId, source.base64Values(), storedCharge, source.encode(Long.toString(before + joules)));
+        }
+    }
+
+    /**
+     * Bind an observed interval of fixed-rate production to its original restore
+     * claim and to exact receiver deposits. The source buffer and all inventory
+     * bytes stay unchanged. A finished operation still owes its separate result.
+     *
+     * <p>This is a detached plan, never permission to tick, pay or publish. The
+     * controller must own all participants and independently observe generation,
+     * progress and available capacity. Partial allocation, withdrawals, variable
+     * rates and a second fuel source are outside this path.
+     */
+    public static NetworkSettlementBatch settleClaimedProduction(
+            Machine machine, FuelCheckpointBatch claim, UUID revision, FuelOperation recipe,
+            FuelOperation observed, int paidTicks, long generatedJoules, List<ReceiverCredit> credits) {
+        if (!claim.after().isRestoreClaimed() || paidTicks <= 0
+                || generatedJoules != (long) paidTicks * machine.energyPerTick()
+                || credits.isEmpty() || credits.size() > NetworkSettlementBatch.MAX_ACCOUNTS) {
+            throw invalid("expected exact claimed fixed-rate production");
+        }
+        uuid(machine.decode(claim.after().data().get(REVISION)));
+        var accounts = new ArrayList<NetworkSettlementBatch.ChargeChange>(credits.size());
+        for (var credit : credits) {
+            accounts.add(credit.plan(machine));
+        }
+        // progress validates the original rated checkpoint, recipe, independently
+        // counted ticks, observed operation and fresh revision before settlement.
+        State saved = claim.before();
+        restoreInventory(saved);
+        var advanced = progress(machine, saved, revision, recipe, observed, paidTicks, metadata(machine, saved).charge());
+        return new NetworkSettlementBatch(
+                claim.settleRestore(advanced), machine.base64Values(), generatedJoules, 0L, accounts);
     }
 
     /**
