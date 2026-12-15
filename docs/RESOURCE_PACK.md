@@ -277,6 +277,23 @@ charge, identity, quantities and unrelated model-component lanes. This does not 
 ItemsAdder installation, historical production-world data, or the Folia/Purpur/minimum-version runtime matrix.
 
 
+## Networks drawer maintenance
+
+**With Networks installed, use a matching maintenance build for numeric repairs.** Read the
+[Networks 1.0.71 candidate instructions](https://github.com/wickidcow/SF_NetworksExp/blob/95cd17f501789accbb220de0167e5bdf90c6aeeb/docs/releases/1.0.71.md#before-updating-drawer-models)
+before confirming sync or refresh. A preview cannot verify private drawer stock.
+
+1. Stop the whole server. Back up worlds, plugins, databases, sidecar files and model settings together.
+   Test the restore on a separate copy first.
+2. Set `database.doctor-maintenance-only` to `true` in Networks. Start without players. Never reload plugins in place.
+3. With the intended mappings loaded, review `sf doctor rp sync scan` at the console. For a new sync,
+   run `sf doctor rp sync confirm`. For an interrupted pass, keep the original backup and settings,
+   leave the pending marker intact and use `sf doctor rp resume` instead.
+4. Check `sf doctor rp status` and the final verified template count in the Networks log. If either
+   confirmation is missing, keep players out and preserve all backups and receipts.
+5. After both checks pass, stop normally, set `database.doctor-maintenance-only` back to `false`
+   and restart. Check placed and portable drawer balances before admitting players. Keep `doctor-drawer-backups`.
+
 ## Sync existing inventories with item-models.yml (v84 development)
 
 Use this when new items already look right and saved stacks still show older models.
@@ -339,6 +356,8 @@ checkpoint. A database row can contain several nested stacks, so count saved row
 model repairs separately. Deferrals count encounters and may include repeated visits.
 
 ### Temporary live repair
+
+**With Networks installed, skip live repair.** Drawer maintenance ends after one verified pass.
 
 When players or chunks return after the upgrade, `/sf doctor rp live confirm` enables eligible join,
 open, pickup, chunk, frame and supported storage callbacks for this server session. Wait for the first

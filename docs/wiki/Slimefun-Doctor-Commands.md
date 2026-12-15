@@ -78,6 +78,10 @@ If new items already look right, preview **sync** to use your loaded `item-model
 preview **refresh**. Skip both for artwork-only changes. The [Recovery Center](Doctor-and-Diagnostics.md#update-stored-textures)
 offers the same previews and separate confirmations.
 
+**Networks installed?** Follow the [drawer maintenance steps](https://github.com/wickidcow/SF_NetworksExp/blob/95cd17f501789accbb220de0167e5bdf90c6aeeb/docs/releases/1.0.71.md#before-updating-drawer-models)
+with `database.doctor-maintenance-only` set to `true` and players offline. Check Doctor status and
+the final verified template count in the Networks log. Skip live repair after the pass.
+
 Finish pending setup and active passes before using older mapping commands. Turn off live repair first.
 The older `item-models enable-pack` commands do not prepare a live repair session.
 
