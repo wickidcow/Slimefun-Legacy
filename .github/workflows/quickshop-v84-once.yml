@@ -1,0 +1,38 @@
+name: Publish the standalone v84 QuickShop repair
+on:
+  push:
+    branches: ['release/quickshop-v84-standalone-rc1']
+    paths: ['.github/workflows/quickshop-v84-once.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.event.before == 'dcacd740f567c69e20f505dd75565db60dfed029'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/shoprepair
+      - name: Check the tested JAR and publish to the existing pre-release only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: wickidcow/Slimefun-Legacy
+          TAG: v4.1.84_QuickShopUpdate
+          JAR: ShopRepair-0.2.0-rc1.jar
+          DIGEST: e9fa84906b7c0caa77941142b5743a686008a8d29169fc1ab10edd12535e714e
+        shell: bash
+        working-directory: tools/shoprepair
+        run: |
+          set -euo pipefail
+          echo "$DIGEST  $JAR" | sha256sum --check
+          unzip -t "$JAR"
+          endpoint="repos/$GH_REPO/releases/483786560"
+          gh api "$endpoint" > "$RUNNER_TEMP/before.json"
+          jq -e --arg tag "$TAG" '.tag_name==$tag and .prerelease and (.draft|not) and (.immutable|not) and .updated_at=="2026-12-15T20:45:32Z" and (.assets|length)==1 and .assets[0].id==887065612' "$RUNNER_TEMP/before.json"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "3f159459f5eddd55fe3a2a6141d59585950b8530"
+          gh release upload "$TAG" "$JAR" --repo "$GH_REPO"
+          gh api "$endpoint/assets" | jq -e --arg name "$JAR" --arg digest "sha256:$DIGEST" 'any(.[]; .name==$name and .state=="uploaded" and .digest==$digest and .size==21626)'
+          gh api "$endpoint" | jq -e --slurpfile old "$RUNNER_TEMP/before.json" '.body==$old[0].body and .name==$old[0].name and .prerelease and .tag_name==$old[0].tag_name'
+          gh api --method PATCH "$endpoint" -f name='ShopRepair 0.2.0-rc1 · One-time QuickShop-Hikari repair for Slimefun Legacy v4.1.84' -F body=@RELEASE.md -F prerelease=true -f make_latest=false --jq '[.html_url, .name, .prerelease]'
