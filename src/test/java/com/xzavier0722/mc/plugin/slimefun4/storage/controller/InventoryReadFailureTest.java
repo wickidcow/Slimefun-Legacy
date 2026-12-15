@@ -25,6 +25,7 @@ import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.core.attributes.MachineProcessHolder;
 import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.items.electric.generators.CoalGenerator;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointPlanner;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
 import java.lang.reflect.InvocationTargetException;
@@ -231,6 +232,192 @@ class InventoryReadFailureTest {
         assertEquals(1, callbacks.get());
         assertThrows(IllegalStateException.class, () -> queued.removeFirst().run());
         assertEquals(1, callbacks.get());
+    }
+
+    @Test
+    void fuelNativeMenuStagesPartialAndFinishedBurnsWithoutPublishing() throws Exception {
+        for (boolean lava : new boolean[] {false, true}) {
+            for (boolean finished : new boolean[] {false, true}) {
+                try (var h = new Harness(Kind.BLOCK)) {
+                    var sample = seedHeldFuel(h, lava, finished, lava);
+                    var preset = new FuelPreset(sample.machine());
+                    var generator = registerFuel(h, sample, preset);
+                    var callbackGuard = new AtomicReference<BooleanSupplier>();
+                    try (var request = h.blocks.readHeldFuel(h.block)) {
+                        var result = request.claimNative(sample.machine(), sample.recipe(), () -> true, generator);
+                        assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED, result.get(5, TimeUnit.SECONDS));
+                        drainFuelWriter(h);
+                        var committed = readFuel(h);
+                        assertTrue(committed.isRestoreClaimed());
+                        assertFalse(request.admit((a, b, c, d) -> fail("native claim used raw callback")));
+                        assertTrue(request.admitNative((claim, operation, menu, current) -> {
+                            assertTrue(current.getAsBoolean());
+                            callbackGuard.set(current);
+                            assertSame(preset, menu.getPreset());
+                            assertTrue(menu.locked());
+                            assertFalse(menu.hasViewer());
+                            assertEquals(lava ? 54 : 45, menu.toInventory().getSize());
+                            assertEquals(h.block.getLocation(), menu.getLocation());
+                            assertNotNull(menu.getMenuClickHandler(24));
+                            assertEquals(Material.BLACK_STAINED_GLASS_PANE, menu.getItemInSlot(22).getType());
+                            assertNull(menu.getItemInSlot(19));
+                            assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), menu.getItemInSlot(20));
+                            if (lava) assertEquals(new ItemStack(Material.DIAMOND, 2), menu.getItemInSlot(48));
+                            for (int slot : sample.machine().outputs()) {
+                                assertEquals(finished ? new ItemStack(Material.STONE, 64) : null, menu.getItemInSlot(slot));
+                            }
+                            assertEquals(finished ? 0 : (lava ? 54 : 27), operation.getRemainingTicks());
+                            assertEquals(sample.recipe().getResult(), operation.getResult());
+                            assertTrue(claim.after().matches(committed.data(), committed.inventory()));
+                            assertNull(generator.getMachineProcessor().getOperation(location()));
+                            h.assertUnpublished();
+                        }));
+                        assertFalse(callbackGuard.get().getAsBoolean());
+                        assertFalse(request.admitNative((a, b, c, d) -> fail("repeated preparation")));
+                    }
+                    var stored = readFuel(h);
+                    assertTrue(stored.matches(stored.data(), sample.saved().inventory()));
+                    assertHeld(h, sample);
+                }
+            }
+        }
+    }
+
+    @Test
+    void fuelNativeMenuRejectsHiddenRowsBeforeClaim() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, false);
+            var preset = new FuelPreset(sample.machine());
+            var generator = registerFuel(h, sample, preset);
+            try (var insert = h.store.connection.prepareStatement(
+                    "INSERT INTO block_inventory(loc,i_slot,i_item) VALUES (?,22,?)")) {
+                insert.setString(1, h.block.getKey());
+                insert.setBytes(2, ItemStackDataCodec.serialize(new ItemStack(Material.DIAMOND, 2)));
+                insert.executeUpdate();
+            }
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                assertThrows(IllegalStateException.class, () -> request.claimNative(
+                        sample.machine(), sample.recipe(), () -> true, generator));
+            }
+            var stored = readFuel(h);
+            assertFalse(stored.isRestoreClaimed());
+            assertTrue(stored.inventory().containsKey(22));
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelNativeMenuRefusesCustomInitializationAndChangedLayout() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, true, true);
+            var presets = List.of(new FuelPreset(sample.machine()) {
+                @Override
+                public void newInstance(BlockMenu menu, Location location) {
+                    fail("deferred instance initializer ran");
+                }
+            }, new FuelPreset(sample.machine()) {
+                @Override
+                public void newInstance(BlockMenu menu, Block block) {
+                    fail("custom block initializer ran");
+                }
+            }, new FuelPreset(sample.machine()) {
+                @Override
+                public int[] getSlotsAccessedByItemTransport(ItemTransportFlow flow) {
+                    return new int[] {19, 20};
+                }
+            });
+            for (var preset : presets) {
+                Slimefun.getRegistry().getMenuPresets().put(h.id(), preset);
+                var generator = registerFuel(h, sample, preset);
+                try (var request = h.blocks.readHeldFuel(h.block)) {
+                    assertThrows(IllegalStateException.class, () -> request.claimNative(
+                            sample.machine(), sample.recipe(), () -> true, generator));
+                }
+                assertFalse(readFuel(h).isRestoreClaimed());
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelNativeMenuRechecksRegistrationAfterClaim() throws Exception {
+        for (String change : List.of("menu", "generator", "material", "recipe", "processor", "rate")) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, false);
+                var preset = new FuelPreset(sample.machine());
+                var generator = registerFuel(h, sample, preset);
+                try (var request = h.blocks.readHeldFuel(h.block)) {
+                    var result = request.claimNative(sample.machine(), sample.recipe(), () -> true, generator);
+                    assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED, result.get(5, TimeUnit.SECONDS));
+                    drainFuelWriter(h);
+                    switch (change) {
+                        case "menu" -> new FuelPreset(sample.machine());
+                        case "generator" -> Slimefun.getRegistry().getSlimefunItemIds().remove(h.id());
+                        case "material" -> location().getBlock().setType(Material.AIR);
+                        case "recipe" -> when(generator.isRegisteredCheckpointRecipe(any())).thenReturn(false);
+                        case "processor" -> assertTrue(generator.getMachineProcessor()
+                                .startOperation(location(), sample.recipe()));
+                        case "rate" -> when(generator.getEnergyProduction()).thenReturn(19);
+                        default -> fail("unknown change");
+                    }
+                    assertFalse(request.admitNative((a, b, c, d) -> fail("stale " + change)));
+                    if (change.equals("processor")) {
+                        assertSame(sample.recipe(), generator.getMachineProcessor().getOperation(location()));
+                    }
+                }
+                assertTrue(readFuel(h).isRestoreClaimed());
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    private CoalGenerator registerFuel(Harness h, HeldSample sample, BlockMenuPreset preset) {
+        // Mock only registration. Use the real processor, menu, database and owner lifecycle.
+        var generator = mock(CoalGenerator.class);
+        var processor = new MachineProcessor<FuelOperation>(generator);
+        var machine = sample.machine();
+        when(generator.getId()).thenReturn(h.id());
+        when(generator.getItem()).thenReturn(new ItemStack(Material.DISPENSER));
+        when(generator.getMachineProcessor()).thenReturn(processor);
+        when(generator.ownsNativeFuelPreset(preset)).thenReturn(true);
+        when(generator.isRegisteredCheckpointRecipe(any())).thenReturn(true);
+        when(generator.getInputSlots()).thenReturn(machine.inputs().stream().mapToInt(Integer::intValue).toArray());
+        when(generator.getOutputSlots()).thenReturn(machine.outputs().stream().mapToInt(Integer::intValue).toArray());
+        when(generator.getEnergyProduction()).thenReturn(machine.energyPerTick());
+        Slimefun.getRegistry().getSlimefunItemIds().put(h.id(), generator);
+        location().getBlock().setType(Material.DISPENSER);
+        return generator;
+    }
+
+    private static class FuelPreset extends BlockMenuPreset {
+        private final FuelCheckpointPlanner.Machine machine;
+
+        FuelPreset(FuelCheckpointPlanner.Machine machine) {
+            super(machine.slimefunId(), "Test native fuel");
+            this.machine = machine;
+            int size = machine.inputs().size() == 2 ? 45 : 54;
+            setSize(size);
+            for (int slot = 0; slot < size; slot++) {
+                if (!machine.inputs().contains(slot) && !machine.outputs().contains(slot)) {
+                    addItem(slot, new ItemStack(Material.BLACK_STAINED_GLASS_PANE));
+                }
+            }
+            addMenuClickHandler(24, (player, index, item, action) -> false);
+        }
+
+        @Override
+        public void init() {}
+
+        @Override
+        public boolean canOpen(Block block, Player player) {
+            return true;
+        }
+
+        @Override
+        public int[] getSlotsAccessedByItemTransport(ItemTransportFlow flow) {
+            var slots = flow == ItemTransportFlow.INSERT ? machine.inputs() : machine.outputs();
+            return slots.stream().mapToInt(Integer::intValue).toArray();
+        }
     }
 
     @Test
@@ -590,11 +777,17 @@ class InventoryReadFailureTest {
             FuelCheckpointPlanner.Machine machine, FuelOperation recipe, FuelCheckpointBatch.State saved) {}
 
     private HeldSample seedHeldFuel(Harness h, boolean lava, boolean finished) throws Exception {
+        return seedHeldFuel(h, lava, finished, false);
+    }
+
+    private HeldSample seedHeldFuel(Harness h, boolean lava, boolean finished, boolean expanded) throws Exception {
         var loc = h.block.getLocation();
         loc.getWorld().loadChunk(loc.getBlockX() >> 4, loc.getBlockZ() >> 4);
         var machine = new FuelCheckpointPlanner.Machine(
                 loc.getWorld().getName(), loc.getWorld().getUID(), loc.getBlockX(), loc.getBlockY(), loc.getBlockZ(),
-                h.id(), UUID.randomUUID(), lava, lava ? 10 : 18, List.of(19, 20), List.of(24, 25));
+                h.id(), UUID.randomUUID(), lava, lava ? 10 : 18,
+                expanded ? List.of(19, 20, 45, 46, 47, 48) : List.of(19, 20),
+                expanded ? List.of(24, 25, 50, 51, 52, 53) : List.of(24, 25));
         var recipe = new FuelOperation(new ItemStack(lava ? Material.LAVA_BUCKET : Material.DRAGON_BREATH),
                 new ItemStack(lava ? Material.BUCKET : Material.GLASS_BOTTLE), lava ? 80 : 40);
         var idle = FuelCheckpointBatch.provisionIdle(h.block.getKey(), h.block.getOwnerChunkKey(), h.id(),
@@ -610,6 +803,9 @@ class InventoryReadFailureTest {
         var progress = FuelCheckpointPlanner.progress(machine, active, UUID.randomUUID(), recipe, operation, paid, 73L)
                 .after();
         var inventory = progress.inventory();
+        if (expanded) {
+            inventory.put(48, ItemStackDataCodec.serialize(new ItemStack(Material.DIAMOND, 2)));
+        }
         if (finished) {
             for (int slot : machine.outputs()) {
                 inventory.put(slot, ItemStackDataCodec.serialize(new ItemStack(Material.STONE, 64)));

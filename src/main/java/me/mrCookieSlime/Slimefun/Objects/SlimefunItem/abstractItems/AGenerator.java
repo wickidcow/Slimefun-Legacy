@@ -46,6 +46,7 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
     private static final int[] border_in = {9, 10, 11, 12, 18, 21, 27, 28, 29, 30};
     private static final int[] border_out = {14, 15, 16, 17, 23, 26, 32, 33, 34, 35};
 
+    private final BlockMenuPreset fuelMenuPreset;
     private final MachineProcessor<FuelOperation> processor = new MachineProcessor<>(this);
 
     private int energyProducedPerTick = -1;
@@ -57,7 +58,7 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
 
         processor.setProgressBar(getProgressBar());
 
-        new BlockMenuPreset(item.getItemId(), getInventoryTitle()) {
+        fuelMenuPreset = new BlockMenuPreset(item.getItemId(), getInventoryTitle()) {
 
             @Override
             public void init() {
@@ -83,6 +84,11 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
 
         addItemHandler(onBlockBreak());
         registerDefaultFuelTypes();
+    }
+
+    /** Only the exact native preset created for this registration may hydrate a saved burn. */
+    public final boolean ownsNativeFuelPreset(@Nullable BlockMenuPreset preset) {
+        return preset != null && preset == fuelMenuPreset;
     }
 
     @Override

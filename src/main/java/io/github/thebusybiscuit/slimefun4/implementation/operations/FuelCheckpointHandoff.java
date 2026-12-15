@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import org.bukkit.Location;
 import org.bukkit.inventory.ItemStack;
 
@@ -101,6 +102,34 @@ public final class FuelCheckpointHandoff {
                             && generator.isRegisteredCheckpointRecipe(selected)
                             && location.getBlock().getType() == generator.getItem().getType();
                 });
+    }
+
+    /**
+     * Bind the current ordinary generator, processor, empty machine position
+     * and native menu for an unpublished owner. The controller must separately
+     * check the owner, chunk and region before calling this predicate.
+     */
+    public static BooleanSupplier heldRegistration(
+            AGenerator generator, BlockMenuPreset preset, Location position,
+            FuelCheckpointPlanner.Machine machine, FuelOperation selected) {
+        if (!hasNativeFixedRatePath(generator.getClass()) || !generator.ownsNativeFuelPreset(preset)) {
+            throw new IllegalArgumentException("Fuel registration requires a stock fixed-rate generator and menu");
+        }
+        var processor = Objects.requireNonNull(generator.getMachineProcessor());
+        var location = position.clone();
+        return () -> SlimefunItem.getById(machine.slimefunId()) == generator
+                && machine.slimefunId().equals(generator.getId()) && !generator.isDisabled()
+                && BlockMenuPreset.getPreset(machine.slimefunId()) == preset
+                && generator.ownsNativeFuelPreset(preset)
+                && generator.getEnergyProduction() == machine.energyPerTick()
+                && Arrays.stream(generator.getInputSlots()).boxed().toList().equals(machine.inputs())
+                && Arrays.stream(generator.getOutputSlots()).boxed().toList().equals(machine.outputs())
+                && generator.isRegisteredCheckpointRecipe(selected)
+                && generator.getMachineProcessor() == processor && processor.getOperation(location) == null
+                && location.getBlockY() >= location.getWorld().getMinHeight()
+                && location.getBlockY() < location.getWorld().getMaxHeight()
+                && location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                && location.getBlock().getType() == generator.getItem().getType();
     }
 
     // This is only the initial ordinary fixed-rate subset. A subclass can report

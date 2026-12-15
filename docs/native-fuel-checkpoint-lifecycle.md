@@ -219,3 +219,28 @@ an existing operation when only idle capacity is insufficient.
 The fixed-rate handoff still rejects classes overriding energy generation or
 its long bridges, processor access or the nominal rate. The presence of the
 predicate does not grant storage ownership or enable live restoration.
+
+## Preparing a claimed generator menu
+
+A held owner can now use claimNative with the current generator, an independently
+selected recipe and the live owner reservation. The preflight checks the
+original preset, slot layout, every occupied row and the fixed production path.
+It refuses custom instance callbacks, occupied processors and stale or replaced
+registrations. The SQL worker still handles only storage data.
+
+Only the matching admitNative callback can receive this claim. On the owner
+region it verifies the generator again, restores the complete saved inventory
+into a detached locked menu and checks the physical contents. The stock
+generator preset has no per-instance work. Its layout and click handlers are
+copied synchronously without queueing a callback against an unloaded owner.
+Ordinary menu construction retains its existing initialization path.
+
+The callback cannot publish the owner through this interface. The caller must
+keep the machine quiescent. A stale admission leaves the durable marker for
+reconciliation. Publication, processor installation and durable energy
+settlement still need coordination before ordinary gameplay can resume a burn.
+
+The isolated SQLite fixture uses a mock generator registration, real menu and
+machine processor, 45-slot and 54-slot layouts, and both partial and blocked
+finished burns. The separate Paper guard diagnostic on the preceding core
+revision tested dispatch and ordinary gameplay only.

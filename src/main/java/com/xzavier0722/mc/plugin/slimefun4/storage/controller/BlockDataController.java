@@ -1701,6 +1701,11 @@ public class BlockDataController extends ADataController {
         void prepare(FuelCheckpointBatch claim, FuelOperation operation, ItemStack[] items, BooleanSupplier current);
     }
 
+    @FunctionalInterface
+    interface PreparedFuelHydration {
+        void prepare(FuelCheckpointBatch claim, FuelOperation operation, BlockMenu menu, BooleanSupplier current);
+    }
+
     final class HeldFuelRestore implements AutoCloseable {
         private final SlimefunBlockData owner;
         private final FuelLoadHold hold;
@@ -1708,6 +1713,8 @@ public class BlockDataController extends ADataController {
         private FuelCheckpointPlanner.Machine plannedMachine;
         private FuelOperation plannedRecipe;
         private BooleanSupplier liveReservation;
+        private BlockMenuPreset plannedPreset;
+        private BooleanSupplier plannedRegistration = () -> true;
 
         private HeldFuelRestore(SlimefunBlockData owner, FuelLoadHold hold, FuelRestoreTicket ticket) {
             this.owner = owner;
@@ -1754,6 +1761,19 @@ public class BlockDataController extends ADataController {
          */
         CompletableFuture<FuelCheckpointBatch.CommitResult> claim(
                 FuelCheckpointPlanner.Machine machine, FuelOperation recipe, BooleanSupplier reservation) {
+            return planClaim(machine, recipe, reservation, null);
+        }
+
+        /** Preflight the live native registration and all stored slots before SQL. */
+        CompletableFuture<FuelCheckpointBatch.CommitResult> claimNative(
+                FuelCheckpointPlanner.Machine machine, FuelOperation recipe,
+                BooleanSupplier reservation, AGenerator generator) {
+            return planClaim(machine, recipe, reservation, java.util.Objects.requireNonNull(generator));
+        }
+
+        private CompletableFuture<FuelCheckpointBatch.CommitResult> planClaim(
+                FuelCheckpointPlanner.Machine machine, FuelOperation recipe,
+                BooleanSupplier reservation, @Nullable AGenerator generator) {
             return ticket.submitClaim(hold, (snapshot, held) -> {
                 if (!ownsRegion(machine, held) || !reservation.getAsBoolean()
                         || recipe == null || recipe.getClass() != FuelOperation.class || recipe.getProgress() != 0) {
@@ -1761,7 +1781,18 @@ public class BlockDataController extends ADataController {
                 }
                 var selected = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
                 var proposed = FuelCheckpointPlanner.claimRestore(machine, snapshot, selected);
-                if (!reservation.getAsBoolean() || !ownsRegion(machine, held)) {
+                if (generator != null) {
+                    if (!ownsRegion(machine, held)) {
+                        throw new IllegalStateException("Owner changed while validating fuel data");
+                    }
+                    var preset = BlockMenuPreset.getPreset(machine.slimefunId());
+                    BlockMenu.checkFuelLayout(preset, machine.inputs(), machine.outputs(), snapshot.inventory().keySet());
+                    plannedRegistration = FuelCheckpointHandoff.heldRegistration(
+                            generator, preset, owner.getLocation(), machine, selected);
+                    plannedPreset = preset;
+                }
+                if (!reservation.getAsBoolean() || !ownsRegion(machine, held)
+                        || !plannedRegistration.getAsBoolean() || !ownsRegion(machine, held)) {
                     throw new IllegalStateException("Fuel owner changed before claim submission");
                 }
                 plannedRecipe = selected;
@@ -1777,9 +1808,20 @@ public class BlockDataController extends ADataController {
          * Return false on lost ownership, stale receipts or duplicate delivery.
          */
         boolean admit(ClaimedFuelHydration hydration) {
+            return plannedPreset == null && deliver(hydration, null);
+        }
+
+        /** Keep the new menu private and locked. No ticker, cache publication or energy payment. */
+        boolean admitNative(PreparedFuelHydration hydration) {
+            return plannedPreset != null && deliver(null, java.util.Objects.requireNonNull(hydration));
+        }
+
+        private boolean deliver(
+                @Nullable ClaimedFuelHydration inspection, @Nullable PreparedFuelHydration nativeHydration) {
             return ticket.consumeClaim((claim, held) -> {
                 BooleanSupplier current = () -> ownsRegion(plannedMachine, held)
-                        && liveReservation.getAsBoolean() && ownsRegion(plannedMachine, held);
+                        && liveReservation.getAsBoolean() && ownsRegion(plannedMachine, held)
+                        && plannedRegistration.getAsBoolean() && ownsRegion(plannedMachine, held);
                 if (!current.getAsBoolean()) {
                     return false;
                 }
@@ -1790,7 +1832,16 @@ public class BlockDataController extends ADataController {
                 if (operation == null || !current.getAsBoolean()) {
                     return false;
                 }
-                hydration.prepare(claim, operation, items, current);
+                if (nativeHydration == null) {
+                    java.util.Objects.requireNonNull(inspection).prepare(claim, operation, items, current);
+                } else {
+                    BlockMenu prepared = BlockMenu.prepareFuelRestore(plannedPreset, owner.getLocation(),
+                            plannedMachine.inputs(), plannedMachine.outputs(), items);
+                    if (!current.getAsBoolean()) {
+                        return false;
+                    }
+                    nativeHydration.prepare(claim, operation, prepared, current);
+                }
                 return true;
             });
         }

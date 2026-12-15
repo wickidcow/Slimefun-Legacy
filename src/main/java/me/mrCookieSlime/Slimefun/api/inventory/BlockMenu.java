@@ -5,7 +5,13 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.annotations.SlimefunAPI;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.logging.Level;
+import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -66,6 +72,68 @@ public class BlockMenu extends DirtyChestMenu {
 
         preset.clone(this);
         this.getContents();
+    }
+
+    /**
+     * Check the exact native menu footprint before committing a restore claim.
+     * Refuse stale registrations, custom initializers and any row that would
+     * become a UI slot or disappear when applying the preset.
+     */
+    public static void checkFuelLayout(
+            BlockMenuPreset preset, List<Integer> inputs, List<Integer> outputs, Set<Integer> storedSlots) {
+        if (preset == null || BlockMenuPreset.getPreset(preset.getID()) != preset || !preset.hasPlainFuelLayout()
+                || !Arrays.stream(preset.getSlotsAccessedByItemTransport(ItemTransportFlow.INSERT))
+                        .boxed().toList().equals(inputs)
+                || !Arrays.stream(preset.getSlotsAccessedByItemTransport(ItemTransportFlow.WITHDRAW))
+                        .boxed().toList().equals(outputs)) {
+            throw new IllegalStateException("Unexpected native fuel menu registration or transport layout");
+        }
+        var slots = new HashSet<>(inputs);
+        slots.addAll(outputs);
+        if (slots.size() != inputs.size() + outputs.size() || !slots.equals(preset.getInventorySlots())
+                || !slots.containsAll(storedSlots)) {
+            throw new IllegalStateException("Native fuel inventory is incompatible with its registered slots");
+        }
+    }
+
+    /**
+     * Detached owner-thread staging only. The menu remains locked and is never
+     * installed on a block here. Only a separately fenced coordinator may use it.
+     */
+    public static BlockMenu prepareFuelRestore(
+            BlockMenuPreset preset, Location location, List<Integer> inputs, List<Integer> outputs, ItemStack[] items) {
+        if (items.length != 54 || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)) {
+            throw new IllegalStateException("Expected complete fuel inventory on its owning region");
+        }
+        Set<Integer> storedSlots = new HashSet<>();
+        for (int slot = 0; slot < items.length; slot++) {
+            if (items[slot] != null) {
+                storedSlots.add(slot);
+            }
+        }
+        checkFuelLayout(preset, inputs, outputs, storedSlots);
+        var menu = new BlockMenu(preset, location, storedSlots, items);
+        var inventory = menu.toInventory();
+        if (!menu.locked() || menu.hasViewer() || inventory.getSize() != preset.getSize()) {
+            throw new IllegalStateException("Unstable fuel menu after preparation");
+        }
+        for (int slot : preset.getInventorySlots()) {
+            if (!Objects.equals(items[slot], inventory.getItem(slot))) {
+                throw new IllegalStateException("Prepared fuel contents changed");
+            }
+        }
+        return menu;
+    }
+
+    private BlockMenu(BlockMenuPreset preset, Location location, Set<Integer> occupied, ItemStack[] items) {
+        super(preset);
+        this.location = location.clone();
+        preset.copyPlainFuelLayout(this);
+        for (int slot : occupied) {
+            addItem(slot, items[slot].clone());
+        }
+        getContents();
+        lock();
     }
 
     public BlockMenu(BlockMenuPreset preset, Location l, Inventory inv) {

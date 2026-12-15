@@ -242,7 +242,7 @@ public abstract class BlockMenuPreset extends ChestMenu {
         return emptySlots;
     }
 
-    protected void clone(@Nonnull DirtyChestMenu menu) {
+    private void copyLayout(DirtyChestMenu menu) {
         menu.setPlayerInventoryClickable(true);
 
         if (isSizeAutomaticallyInferred()) {
@@ -254,12 +254,39 @@ public abstract class BlockMenuPreset extends ChestMenu {
         }
 
         installPresetHandlers(menu);
+    }
 
+    protected void clone(@Nonnull DirtyChestMenu menu) {
+        copyLayout(menu);
         // Per-block handlers must win over the preset's decorative click
         // handlers, including when a stored menu is hydrated and reloaded.
         if (menu instanceof BlockMenu blockMenu) {
             newInstance(blockMenu, blockMenu.getLocation());
         }
+    }
+
+    /**
+     * Only the ordinary generator layout has no instance work to await. A
+     * custom initializer could defer or mutate state, even if the constructor
+     * already returned. Do not schedule it against an unpublished owner.
+     */
+    final boolean hasPlainFuelLayout() {
+        try {
+            return getClass().getMethod("newInstance", BlockMenu.class, Location.class)
+                            .getDeclaringClass() == BlockMenuPreset.class
+                    && getClass().getMethod("newInstance", BlockMenu.class, Block.class)
+                            .getDeclaringClass() == BlockMenuPreset.class;
+        } catch (ReflectiveOperationException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    final void copyPlainFuelLayout(BlockMenu menu) {
+        if (!hasPlainFuelLayout()) {
+            throw new IllegalStateException("Deferred or custom fuel menu initialization");
+        }
+        locked = true;
+        copyLayout(menu);
     }
 
     /**
