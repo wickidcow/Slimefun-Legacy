@@ -110,3 +110,23 @@ Unrelated locations remain eligible when the affected scope is known.
 These checks protect the database handoff. A live coordinator must still own the
 generator, exclude ticks and transfers, settle energy and publish restored state
 before the machine resumes. No active save or automatic restore is enabled here.
+
+## Controlled restore from a consistent database snapshot
+
+A worker can call readFuelRestore with the expected raw reserved metadata from
+an independently identified owner. The single-location reservation covers the
+adapter read, scheduling gap and one owner-thread callback. Missing, untracked
+or changed state cannot produce a usable ticket. If scheduling fails or the
+owner task is cancelled, the coordinator must close the ticket.
+
+BlockDataController.restoreLoadedFuel consumes the ticket for the same controller,
+location, chunk and item. It requires a separate live reservation and a current
+cache owner before delegating to FuelCheckpointHandoff. The callback runs outside
+the submission lock. The reservation guard is valid only on its consuming thread.
+Returning or throwing releases the database reservation. A rejected or interrupted
+restore must keep the machine offline.
+
+This path requires an already qualified, loaded owner. No automatic hydration
+of tracked rows, menu publication, energy settlement or ticker resumption is
+enabled. The ordinary recovery hold remains in place. The coordinator must prevent
+a second independent read from replaying a previously consumed operation.

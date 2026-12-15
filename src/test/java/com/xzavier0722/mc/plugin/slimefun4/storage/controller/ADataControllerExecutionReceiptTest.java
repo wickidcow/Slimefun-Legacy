@@ -32,6 +32,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt.
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.DelayedTask;
 import io.github.thebusybiscuit.slimefun4.core.config.SlimefunDatabaseManager;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointHandoff;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -445,6 +446,129 @@ class ADataControllerExecutionReceiptTest {
                 "MACHINE",
                 Map.of("owner", "owner"),
                 Map.of(4, new byte[] {1, 2, 3}));
+    }
+
+    @Test
+    void fuelRestoreHoldsOwnerThroughReadAndSingleCallback() throws Exception {
+        var plan = fuelPlan();
+        try (var controller = new TestController(false)) {
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenAnswer(call -> {
+                        assertTrue(controller.fuelFence(plan.location()).isEmpty());
+                        return plan.after();
+                    });
+            var ticket = controller.restoreTicket(plan);
+            assertFalse(controller.tryRunNetworkRetirementPreparation(plan.location(), () -> {}));
+            controller.fuelFence("world;128:64:0").orElseThrow().close();
+            var result = ticket.consume(controller, plan.location(), plan.chunk(), plan.slimefunId(), (state, held) -> {
+                assertSame(plan.after(), state);
+                assertTrue(held.getAsBoolean());
+                assertFalse(CompletableFuture.supplyAsync(held::getAsBoolean).orTimeout(5, TimeUnit.SECONDS).join());
+                assertThrows(IllegalStateException.class, ticket::close);
+                assertThrows(IllegalStateException.class, () -> ticket.consume(
+                        controller, plan.location(), plan.chunk(), plan.slimefunId(), (s, h) -> s));
+                assertTrue(held.getAsBoolean());
+                return held;
+            });
+            assertFalse(result.getAsBoolean());
+            assertEquals(0, controller.getPendingWriteTaskCount());
+            assertThrows(IllegalStateException.class, () -> ticket.consume(
+                    controller, plan.location(), plan.chunk(), plan.slimefunId(), (s, h) -> s));
+            verify(controller.adapter).readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId());
+            verifyNoMoreInteractions(controller.adapter);
+        }
+    }
+
+    @Test
+    void fuelRestoreRejectsMissingUntrackedChangedAndFailedReads() throws Exception {
+        var plan = fuelPlan();
+        try (var controller = new TestController(false)) {
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenReturn(null)
+                    .thenReturn(plan.before())
+                    .thenReturn(fuelPlan().after())
+                    .thenThrow(new IllegalStateException("offline"))
+                    .thenAnswer(call -> {
+                        controller.pendingNetworkPreQueue.set(true);
+                        return plan.after();
+                    });
+            for (int i = 0; i < 5; i++) {
+                assertThrows(IllegalStateException.class, () -> controller.restoreTicket(plan));
+                assertEquals(0, controller.getPendingWriteTaskCount());
+            }
+            assertTrue(controller.pendingNetworkPreQueue.get());
+        }
+    }
+
+    @Test
+    void fuelRestoreInvalidatesForeignReplacedAndAbandonedOwners() throws Exception {
+        var plan = fuelPlan();
+        try (var controller = new TestController(false); var other = new TestController(false)) {
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenReturn(plan.after());
+            var attempts = new AtomicInteger();
+            for (int i = 0; i < 6; i++) {
+                var ticket = controller.restoreTicket(plan);
+                var target = i == 0 ? other : controller;
+                var location = i == 1 ? "world;1:64:0" : plan.location();
+                var chunk = i == 2 ? "world;1:0" : plan.chunk();
+                var item = i == 3 ? "OTHER" : plan.slimefunId();
+                if (i == 4) {
+                    ticket.close();
+                }
+                if (i == 5) {
+                    controller.replaceAdapter(other.adapter);
+                }
+                assertThrows(IllegalStateException.class, () -> ticket.consume(
+                        target, location, chunk, item, (state, held) -> attempts.incrementAndGet()));
+                assertEquals(0, controller.getPendingWriteTaskCount());
+            }
+            assertEquals(0, attempts.get());
+        }
+    }
+
+    @Test
+    void fuelRestoreRechecksLateWorkAndReleasesAfterCallbackFailure() throws Exception {
+        var plan = fuelPlan();
+        try (var controller = new TestController(false)) {
+            when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                    .thenReturn(plan.after());
+            var ticket = controller.restoreTicket(plan);
+            controller.pendingNetworkPreQueue.set(true);
+            assertThrows(IllegalStateException.class, () -> ticket.consume(
+                    controller, plan.location(), plan.chunk(), plan.slimefunId(), (state, held) -> state));
+            controller.pendingNetworkPreQueue.set(false);
+            var next = controller.restoreTicket(plan);
+            var failure = new IllegalArgumentException("controlled callback failure");
+            assertSame(failure, assertThrows(IllegalArgumentException.class, () -> next.consume(
+                    controller, plan.location(), plan.chunk(), plan.slimefunId(), (state, held) -> {
+                        controller.pendingNetworkPreQueue.set(true);
+                        assertFalse(held.getAsBoolean());
+                        throw failure;
+                    })));
+            assertEquals(0, controller.getPendingWriteTaskCount());
+        }
+    }
+
+    @Test
+    void fuelRestoreBridgeRejectsLostLiveReservationBeforeProcessorAccess() throws Exception {
+        var plan = fuelPlan();
+        var controller = new BlockDataController();
+        var adapter = mock(IDataSourceAdapter.class);
+        var field = ADataController.class.getDeclaredField("dataAdapter");
+        field.setAccessible(true);
+        field.set(controller, adapter);
+        when(adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId())).thenReturn(plan.after());
+        var owner = mock(SlimefunBlockData.class);
+        when(owner.getKey()).thenReturn(plan.location());
+        when(owner.getOwnerChunkKey()).thenReturn(plan.chunk());
+        when(owner.getSfId()).thenReturn(plan.slimefunId());
+        var ticket = controller.readFuelRestore(plan.location(), plan.chunk(), plan.slimefunId(), plan.after().data());
+        assertEquals(FuelCheckpointHandoff.Result.REJECTED,
+                controller.restoreLoadedFuel(ticket, null, owner, null, null, () -> false));
+        assertEquals(0, controller.getPendingWriteTaskCount());
+        assertThrows(IllegalStateException.class,
+                () -> controller.restoreLoadedFuel(ticket, null, owner, null, null, () -> true));
     }
 
     @Test
@@ -1350,6 +1474,10 @@ class ADataControllerExecutionReceiptTest {
 
         private Optional<EndpointWriteFence> fence(String source, String target) {
             return tryFenceOrdinaryWriteEndpoints(source, target);
+        }
+
+        private FuelRestoreTicket restoreTicket(FuelCheckpointBatch plan) {
+            return readFuelRestore(plan.location(), plan.chunk(), plan.slimefunId(), plan.after().data());
         }
 
         private Optional<EndpointWriteFence> fuelFence(String location) {

@@ -39,6 +39,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Level;
@@ -1287,6 +1289,111 @@ public abstract class ADataController {
             }
         });
         return receipt;
+    }
+
+    /**
+     * Read on an existing database worker only. Acquire custody before SQL and transfer it
+     * to a single owner-thread callback. The caller must already hold the live machine
+     * offline and close the ticket if owner scheduling fails or is cancelled.
+     */
+    final FuelRestoreTicket readFuelRestore(
+            String location, String chunk, String slimefunId, Map<String, String> expectedMetadata) {
+        if (Objects.requireNonNull(chunk).isBlank() || Objects.requireNonNull(slimefunId).isBlank()) {
+            throw new IllegalArgumentException("Missing fuel restore identity");
+        }
+        var expected = Map.copyOf(expectedMetadata);
+        var fence = tryFenceFuelCheckpointWrites(location)
+                .orElseThrow(() -> new IllegalStateException("Fuel restore owner is busy"));
+        try {
+            var adapter = Objects.requireNonNull(dataAdapter, "storage adapter");
+            var snapshot = adapter.readFuelCheckpoint(location, chunk, slimefunId);
+            if (snapshot == null || !snapshot.isProvisioned() || !expected.equals(snapshot.data())) {
+                throw new IllegalStateException("Fuel restore metadata changed or is untracked");
+            }
+            var ticket = new FuelRestoreTicket(fence, adapter, chunk, slimefunId, snapshot);
+            synchronized (writeSubmissionLock) {
+                if (!ticket.current()) {
+                    throw new IllegalStateException("Fuel restore lost custody during SQL read");
+                }
+            }
+            return ticket;
+        } catch (RuntimeException | Error failure) {
+            fence.close();
+            throw failure;
+        }
+    }
+
+    final class FuelRestoreTicket implements AutoCloseable {
+        private final EndpointWriteFence fence;
+        private final IDataSourceAdapter<?> adapter;
+        private final String chunk;
+        private final String slimefunId;
+        private final FuelCheckpointBatch.State snapshot;
+        private Thread consumer;
+
+        private FuelRestoreTicket(
+                EndpointWriteFence fence,
+                IDataSourceAdapter<?> adapter,
+                String chunk,
+                String slimefunId,
+                FuelCheckpointBatch.State snapshot) {
+            this.fence = fence;
+            this.adapter = adapter;
+            this.chunk = chunk;
+            this.slimefunId = slimefunId;
+            this.snapshot = snapshot;
+        }
+
+        // Called under writeSubmissionLock. No SQL or platform callbacks under the lock.
+        private boolean current() {
+            return !destroyed && !shuttingDown && dataAdapter == adapter && !fence.closed
+                    && endpointWriteFences.contains(fence)
+                    && !hasNetworkWritePreparation(fence.endpoints)
+                    && !hasIntersectingBulkRetirement(fence.endpoints)
+                    && !hasPendingNetworkPreQueueWork(fence.endpoints);
+        }
+
+        private boolean held() {
+            synchronized (writeSubmissionLock) {
+                return consumer == Thread.currentThread() && current();
+            }
+        }
+
+        <T> T consume(
+                ADataController controller,
+                String location,
+                String ownerChunk,
+                String ownerId,
+                BiFunction<FuelCheckpointBatch.State, BooleanSupplier, T> restore) {
+            synchronized (writeSubmissionLock) {
+                if (consumer != null || fence.closed) {
+                    throw new IllegalStateException("Fuel restore ticket already consumed");
+                }
+                consumer = Thread.currentThread();
+            }
+            try {
+                if (controller != ADataController.this || !fence.source.equals(location)
+                        || !chunk.equals(ownerChunk) || !slimefunId.equals(ownerId) || !held()) {
+                    throw new IllegalStateException("Fuel restore owner or storage changed");
+                }
+                return restore.apply(snapshot, this::held);
+            } finally {
+                synchronized (writeSubmissionLock) {
+                    consumer = null;
+                    fence.close();
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (writeSubmissionLock) {
+                if (consumer != null) {
+                    throw new IllegalStateException("Fuel restore callback is still running");
+                }
+                fence.close();
+            }
+        }
     }
 
     /** Exact queue outcome plus independent readback and settled custody. */

@@ -26,6 +26,9 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointHandoff;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointPlanner;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,6 +47,7 @@ import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
+import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.inventory.DirtyChestMenu;
@@ -1577,6 +1581,31 @@ public class BlockDataController extends ADataController {
             }
         }
         return isCurrentBlockData(blockData) ? blockData : null;
+    }
+
+    /**
+     * Owner-thread half of a controlled restore. The separate lifecycle coordinator
+     * must keep the qualified owner quiescent through this call and retain a recovery
+     * hold on any failure. Ordinary loading still rejects tracked records.
+     */
+    final FuelCheckpointHandoff.Result restoreLoadedFuel(
+            FuelRestoreTicket ticket,
+            AGenerator generator,
+            SlimefunBlockData owner,
+            FuelCheckpointPlanner.Machine machine,
+            FuelOperation recipe,
+            BooleanSupplier liveReservation) {
+        try (ticket) {
+            return ticket.consume(this, owner.getKey(), owner.getOwnerChunkKey(), owner.getSfId(), (snapshot, held) -> {
+                BooleanSupplier authorized = () -> liveReservation.getAsBoolean()
+                        && isCurrentBlockData(owner) && held.getAsBoolean();
+                if (!authorized.getAsBoolean()) {
+                    return FuelCheckpointHandoff.Result.REJECTED;
+                }
+                return FuelCheckpointHandoff.forLoadedGenerator(generator, owner, machine, snapshot, recipe, authorized)
+                        .apply();
+            });
+        }
     }
 
     private static void requireOrdinaryFuelLoad(List<RecordSet> metadata, String owner) {
