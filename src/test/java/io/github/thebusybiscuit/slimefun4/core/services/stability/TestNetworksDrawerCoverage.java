@@ -158,8 +158,7 @@ class TestNetworksDrawerCoverage {
         Files.writeString(backup.resolve("numeric-refresh.sha256"), plan.fingerprint());
         var checkpoint = root.resolve("resource-pack-doctor.yml");
         Files.writeString(
-                checkpoint, "schema: 1\noperation: refresh\nphase: active\nbackup: "
-                        + backup.getFileName() + "\n");
+                checkpoint, "schema: 1\noperation: refresh\nphase: active\nbackup: " + backup.getFileName() + "\n");
         var original = Files.readAllBytes(checkpoint);
         var slimefun = mock(Slimefun.class);
         var doctor = mock(ItemDoctorService.class);
@@ -216,9 +215,11 @@ class TestNetworksDrawerCoverage {
         var foreignRegistration = new NetworksDrawerSession.Registration(foreign, grant -> {});
         assertTrue(ResourcePackDoctorService.requiresNetworksDrawerCoverage(networks, foreignRegistration));
         try (var eligible = mockStatic(NetworksDrawerSession.Registration.class)) {
-            eligible.when(() -> NetworksDrawerSession.Registration.eligible(networks)).thenReturn(false);
+            eligible.when(() -> NetworksDrawerSession.Registration.eligible(networks))
+                    .thenReturn(false);
             assertTrue(ResourcePackDoctorService.requiresNetworksDrawerCoverage(networks, ownRegistration));
-            eligible.when(() -> NetworksDrawerSession.Registration.eligible(networks)).thenReturn(true);
+            eligible.when(() -> NetworksDrawerSession.Registration.eligible(networks))
+                    .thenReturn(true);
             assertFalse(ResourcePackDoctorService.requiresNetworksDrawerCoverage(networks, ownRegistration));
         }
     }

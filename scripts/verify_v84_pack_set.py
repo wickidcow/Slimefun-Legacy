@@ -23,6 +23,7 @@ if __package__:
     from . import verify_v84_companion_metadata as metadata
     from . import verify_v84_geyser_coverage as coverage_gate
     from . import verify_v84_geyser_member_review as member_review
+    from . import verify_v84_supreme_armor as armor
     from .verify_v84_operator_guide import operator_guide_problems
     from .verify_v84_model_gui_light import verify_model_gui_light
 else:
@@ -36,6 +37,7 @@ else:
     import verify_v84_companion_metadata as metadata
     import verify_v84_geyser_coverage as coverage_gate
     import verify_v84_geyser_member_review as member_review
+    import verify_v84_supreme_armor as armor
     from verify_v84_operator_guide import operator_guide_problems
     from verify_v84_model_gui_light import verify_model_gui_light
 
@@ -182,9 +184,19 @@ def verify(manifest, source, paths, release_dir=None):
         infernal.verify_java(models, archive)
     ie2_art_review = None
     primary_raw = None
+    # Validate the final review against actual staging files before stable
+    # release IDs exist. This never authorizes the publication path below.
+    evidence = manifest.get("review_evidence")
+    check_review = (release_dir is not None or pins["geyser"]["sha256"] == metadata.FINAL_GEYSER
+                    or (isinstance(evidence, dict) and metadata.BEDROCK_DEFERRAL in evidence.values()))
     with zipfile.ZipFile(io.BytesIO(raws["geyser"])) as archive:
         names = read_archive(archive)
         provenance = unique_json(archive.read("AUDIT/provenance.json"))
+        if check_review:
+            armor_path = "AUDIT/ARMOR-ICON-VERIFICATION.json"
+            receipt_path = "AUDIT/FINALIZATION-EVIDENCE.json"
+            armor_audit = unique_json(archive.read(armor_path)) if armor_path in names else {}
+            receipt = unique_json(archive.read(receipt_path)) if receipt_path in names else {}
         for field, expected in (("input_java_sha256", sha(raws["java"])),
                                 ("input_models_yaml_sha256", sha(mapping)),
                                 ("input_models_zip_sha256", sha(raws["models"]))):
@@ -229,13 +241,21 @@ def verify(manifest, source, paths, release_dir=None):
     if release_dir is not None or len(models) == 2596:
         companion_issues.extend(coverage_gate.problems(provenance, coverage))
     ie2_pair_count = None
+    armor_routes_checked = None
     reviewed_geyser_members = None
+    bedrock_client_review = None
     if release_dir is not None:
         metadata.approved_source(manifest, NAMES, REVIEW, LEGACY_GEYSER)
+    elif check_review:
+        metadata.reviewed_pins(manifest, NAMES, REVIEW, LEGACY_GEYSER)
+    if check_review:
         require(not companion_issues, "Unresolved companion metadata: " + "; ".join(companion_issues))
         require(not guide_issues, "Unresolved operator directions: " + "; ".join(guide_issues))
-        reviewed_geyser_members = member_review.verify_review(
-            member_review.inventory(raws["geyser"], mcpack["path"]), manifest.get("geyser_member_review"))
+        inventory = member_review.inventory(raws["geyser"], mcpack["path"])
+        reviewed_geyser_members = member_review.verify_review(inventory, manifest.get("geyser_member_review"))
+        bedrock_client_review = metadata.bedrock_review(
+            manifest, inventory["members"], provenance, armor_audit, receipt)
+    if release_dir is not None:
         core = "Slimefun-Legacy4.1.84.jar"
         bundle = "SF_Addons_1.21.11-26.3.zip"
         expected = set(NAMES.values()) | {core, bundle}
@@ -260,14 +280,23 @@ def verify(manifest, source, paths, release_dir=None):
         # this uses the exact nested bytes already verified above.
         with zipfile.ZipFile(io.BytesIO(primary_raw)) as nested:
             ie2_art_review = ie2_art.verify(ie2_routes.canonical_ids(models), pairs, atlas, nested)
+        # Armor definitions may sit behind Java trim selectors. Require the
+        # source-confirmed carrier routes and their exact inventory artwork,
+        # including the Supreme and core chestpieces missing from 1.0.10.
+        with zipfile.ZipFile(io.BytesIO(raws["java"])) as java_archive, \
+                zipfile.ZipFile(io.BytesIO(raws["geyser"])) as geyser_archive, \
+                zipfile.ZipFile(io.BytesIO(primary_raw)) as nested:
+            armor_routes_checked = len(armor.verify(java_archive, models, geyser_archive, nested))
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
             "gui_light_models_checked": gui_light_models,
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
             "ie2_inventory_art_review": ie2_art_review,
+            "armor_inventory_routes_checked": armor_routes_checked,
             "bedrock_numeric_coverage": coverage,
             "reviewed_geyser_members": reviewed_geyser_members,
+            "bedrock_client_review": bedrock_client_review,
             "unresolved_companion_metadata": companion_issues,
             "unresolved_operator_directions": guide_issues,
             "asset_sha256": {key: sha(raw) for key, raw in raws.items()},

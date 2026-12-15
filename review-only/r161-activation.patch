@@ -1,0 +1,783 @@
+diff --git a/.github/workflows/api-compatibility.yml b/.github/workflows/api-compatibility.yml
+index d3b630a..441976b 100644
+--- a/.github/workflows/api-compatibility.yml
++++ b/.github/workflows/api-compatibility.yml
+@@ -14,6 +14,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'settings.gradle.kts'
+       - 'gradlew'
+       - 'gradlew.bat'
+diff --git a/.github/workflows/build-sfl-addons-compat-bundle.yml b/.github/workflows/build-sfl-addons-compat-bundle.yml
+index 66239b9..1fbd65e 100644
+--- a/.github/workflows/build-sfl-addons-compat-bundle.yml
++++ b/.github/workflows/build-sfl-addons-compat-bundle.yml
+@@ -22,12 +22,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - 'compatibility/r156-official-addon-releases.json'
+       - 'compatibility/r157-infernal-expansion-release.json'
+       - 'scripts/stage_r157_infernal_release.py'
+@@ -82,12 +84,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - 'compatibility/r156-official-addon-releases.json'
+       - 'compatibility/r157-infernal-expansion-release.json'
+       - 'scripts/stage_r157_infernal_release.py'
+diff --git a/.github/workflows/folia-26.3-addon-admission.yml b/.github/workflows/folia-26.3-addon-admission.yml
+index c0272cb..05f1188 100644
+--- a/.github/workflows/folia-26.3-addon-admission.yml
++++ b/.github/workflows/folia-26.3-addon-admission.yml
+@@ -12,6 +12,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/test_release_validation_triggers.py'
+       - 'scripts/run_gradle_with_repository_retry.py'
+       - 'scripts/compile_addon_paper_26_3.py'
+@@ -38,6 +39,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/test_release_validation_triggers.py'
+       - 'scripts/run_gradle_with_repository_retry.py'
+       - 'scripts/compile_addon_paper_26_3.py'
+diff --git a/.github/workflows/folia-26.3-runtime-smoke.yml b/.github/workflows/folia-26.3-runtime-smoke.yml
+index edc07e8..7ed5b87 100644
+--- a/.github/workflows/folia-26.3-runtime-smoke.yml
++++ b/.github/workflows/folia-26.3-runtime-smoke.yml
+@@ -12,6 +12,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/paper_family_26_2_runtime_smoke.sh'
+       - 'scripts/test_purpur_26_3_runtime_contract.py'
+       - 'scripts/paper_candidate_versions.py'
+@@ -30,6 +31,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/paper_family_26_2_runtime_smoke.sh'
+       - 'scripts/test_purpur_26_3_runtime_contract.py'
+       - 'scripts/paper_candidate_versions.py'
+diff --git a/.github/workflows/native-entity-retirement.yml b/.github/workflows/native-entity-retirement.yml
+index 46ac04d..608b3a2 100644
+--- a/.github/workflows/native-entity-retirement.yml
++++ b/.github/workflows/native-entity-retirement.yml
+@@ -26,12 +26,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - '.github/workflows/reproducible-release.yml'
+       - 'docs/releases/**'
+       - 'scripts/runtime/entity_retirement/**'
+@@ -84,12 +86,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - '.github/workflows/reproducible-release.yml'
+       - 'docs/releases/**'
+       - 'scripts/runtime/entity_retirement/**'
+diff --git a/.github/workflows/native-live-identity-monitor.yml b/.github/workflows/native-live-identity-monitor.yml
+index 4e21412..71ec65c 100644
+--- a/.github/workflows/native-live-identity-monitor.yml
++++ b/.github/workflows/native-live-identity-monitor.yml
+@@ -18,12 +18,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - 'compatibility/release-baselines.json'
+       - 'compatibility/support-contract.json'
+       - 'compatibility/resource-pack-release.json'
+@@ -71,12 +73,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - 'compatibility/release-baselines.json'
+       - 'compatibility/support-contract.json'
+       - 'compatibility/resource-pack-release.json'
+diff --git a/.github/workflows/native-supreme-producer.yml b/.github/workflows/native-supreme-producer.yml
+index 9923f70..5d4d7fe 100644
+--- a/.github/workflows/native-supreme-producer.yml
++++ b/.github/workflows/native-supreme-producer.yml
+@@ -14,6 +14,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/runtime/supreme_producer/**'
+       - 'scripts/runtime/entity_retirement/run_probe.py'
+       - 'scripts/test_supreme_producer_probe.py'
+@@ -35,6 +36,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/runtime/supreme_producer/**'
+       - 'scripts/runtime/entity_retirement/run_probe.py'
+       - 'scripts/test_supreme_producer_probe.py'
+diff --git a/.github/workflows/reproducible-release.yml b/.github/workflows/reproducible-release.yml
+index b20aa87..ff0a14a 100644
+--- a/.github/workflows/reproducible-release.yml
++++ b/.github/workflows/reproducible-release.yml
+@@ -35,12 +35,14 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/r158_official_addons.py'
+       - 'scripts/stage_r158_official_addons.py'
+       - 'scripts/test_r158_official_addons.py'
+       - 'scripts/fixtures/r157-addon-release-matrix.json'
+       - 'scripts/fixtures/r158-addon-release-matrix.json'
+       - 'scripts/fixtures/r159-addon-release-matrix.json'
++      - 'scripts/fixtures/r160-addon-release-matrix.json'
+       - 'compatibility/release-baselines.json'
+       - 'compatibility/support-contract.json'
+       - 'compatibility/resource-pack-release.json'
+diff --git a/.github/workflows/resource-pack-doctor.yml b/.github/workflows/resource-pack-doctor.yml
+index 543efdb..37eeed8 100644
+--- a/.github/workflows/resource-pack-doctor.yml
++++ b/.github/workflows/resource-pack-doctor.yml
+@@ -12,6 +12,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/resource_pack_doctor_probe.py'
+       - 'scripts/test_resource_pack_doctor_probe.py'
+       - 'scripts/verify_v84_normal_play*.py'
+@@ -45,6 +46,7 @@ on:
+       - 'compatibility/r158-official-addon-releases.json'
+       - 'compatibility/r159-official-addon-releases.json'
+       - 'compatibility/r160-official-addon-releases.json'
++      - 'compatibility/r161-official-addon-releases.json'
+       - 'scripts/resource_pack_doctor_probe.py'
+       - 'scripts/test_resource_pack_doctor_probe.py'
+       - 'scripts/verify_v84_normal_play*.py'
+diff --git a/build.gradle.kts b/build.gradle.kts
+index e07a31b..3f7daa2 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -127,7 +127,7 @@ val generateMaintainedAddonSupportMetadata = tasks.register<GenerateMaintainedAd
+     "generateMaintainedAddonSupportMetadata"
+ ) {
+     sourceMatrix.set(layout.projectDirectory.file("compatibility/sfl-addon-release-matrix.json"))
+-    officialReleaseLock.set(layout.projectDirectory.file("compatibility/r160-official-addon-releases.json"))
++    officialReleaseLock.set(layout.projectDirectory.file("compatibility/r161-official-addon-releases.json"))
+     outputFile.set(layout.buildDirectory.file("generated/addon-support/maintained-addon-support.txt"))
+ }
+ 
+diff --git a/scripts/prepare_v84_r161.py b/scripts/prepare_v84_r161.py
+index 2eecc4c..1a824d0 100644
+--- a/scripts/prepare_v84_r161.py
++++ b/scripts/prepare_v84_r161.py
+@@ -71,6 +71,25 @@ QUALIFIED = {
+ }
+ 
+ 
++def published_source(repo: str) -> str:
++    """Resolve the published commit from the checked-in lock independently of the tested bundle."""
++    pin = QUALIFIED[repo]
++    lock = json.loads(official.lock_path(161).read_bytes())
++    matrix = (official.MATRIX if official.CURRENT_REVISION == 161
++              else ROOT / "scripts/fixtures/r161-addon-release-matrix.json")
++    rows = official.validate_local(json.loads(matrix.read_bytes()), lock, require_complete=True)
++    row = next((r for r in rows if r["repository"] == repo), None)
++    if row is None:
++        raise ValueError(f"Missing r161 release: {repo}")
++    source = row["source_commit"]
++    if (lock["bundle_revision"] != 161 or row["plugin_version"] != pin.version
++            or row["release_target"] != source or row["source_tree"] != pin.tree
++            or row["bytes"] != pin.size or row["sha256"] != pin.digest
++            or row["asset"] != row["jar"]):
++        raise ValueError(f"Unexpected r161 release source or asset: {repo}")
++    return source
++
++
+ def baseline() -> dict[str, bytes]:
+     files = {}
+     for name, digest in BASELINE.items():
+diff --git a/scripts/r158_official_addons.py b/scripts/r158_official_addons.py
+index f7cf462..3369321 100644
+--- a/scripts/r158_official_addons.py
++++ b/scripts/r158_official_addons.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Exact published source and raw-byte contracts for reviewed r158-r160 bundles.
++"""Exact published source and raw-byte contracts for reviewed r158-r161 bundles.
+ 
+ The historical r156/r157 locks remain separate. A successful check here proves
+ artifact provenance, not combined gameplay or Folia acceptance.
+@@ -25,9 +25,9 @@ sys.path.insert(0, str(ROOT))
+ from scripts.verify_addon_bytecode import inspect_jar
+ 
+ MATRIX = ROOT / "compatibility/sfl-addon-release-matrix.json"
+-CURRENT_REVISION = 160
+-REVIEWED_REVISIONS = (158, 159, 160)
+-LOCK = ROOT / "compatibility/r160-official-addon-releases.json"
++CURRENT_REVISION = 161
++REVIEWED_REVISIONS = (158, 159, 160, 161)
++LOCK = ROOT / "compatibility/r161-official-addon-releases.json"
+ SHA = re.compile(r"[0-9a-f]{40}\Z")
+ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+ PAIR_REPOSITORIES = {"wickidcow/SF_NetworksExp", "wickidcow/SF_InfinityExpansion2"}
+@@ -36,7 +36,7 @@ PAIR_REPOSITORIES = {"wickidcow/SF_NetworksExp", "wickidcow/SF_InfinityExpansion
+ def lock_path(revision: int, configuration: Path | None = None) -> Path:
+     """Select only an explicitly reviewed revision; never reuse the current lock for history."""
+     if type(revision) is not int or revision not in REVIEWED_REVISIONS:
+-        raise ValueError("Expected a reviewed r158, r159 or r160 official release lock")
++        raise ValueError("Expected a reviewed r158, r159, r160 or r161 official release lock")
+     if configuration is None and revision == CURRENT_REVISION:
+         return LOCK
+     return (configuration or ROOT / "compatibility") / f"r{revision}-official-addon-releases.json"
+@@ -55,7 +55,7 @@ def validate_local(matrix: dict, lock: dict, require_complete: bool = False) ->
+     if (matrix.get("schema") != 1 or type(revision) is not int or revision not in REVIEWED_REVISIONS
+             or lock.get("schema") != 1 or type(lock.get("bundle_revision")) is not int
+             or lock["bundle_revision"] != revision):
+-        raise ValueError("Expected matching reviewed r158/r159/r160 source and official release locks")
++        raise ValueError("Expected matching reviewed r158/r159/r160/r161 source and official release locks")
+     sources, rows = matrix.get("addons"), lock.get("releases")
+     if not isinstance(sources, list) or len(sources) != 45 or not isinstance(rows, list) or len(rows) != 45:
+         raise ValueError("Exactly 45 source pins and official release records are required")
+diff --git a/scripts/runtime/black_market/run_probe.py b/scripts/runtime/black_market/run_probe.py
+index 06eb155..9d1309e 100644
+--- a/scripts/runtime/black_market/run_probe.py
++++ b/scripts/runtime/black_market/run_probe.py
+@@ -91,6 +91,7 @@ MAGIC_VERSIONS = {
+     158: "1.1.21",
+     159: "1.1.21",
+     160: "1.1.23",
++    161: "1.1.24",
+ }
+ DIRECTORIES = {"full-stack-1.21.11", "full-stack-26.2", "full-stack-26.3", "full-stack-purpur-26.3"}
+ PLUGIN = "BlackMarketRestartProbe"
+@@ -106,6 +107,16 @@ commands:
+ """
+ 
+ 
++def magic_release(revision: int) -> tuple[str, str]:
++    if revision != 161:
++        return MAGIC_RELEASES[revision]
++    root = str(Path(__file__).resolve().parents[3])
++    if root not in sys.path:
++        sys.path.insert(0, root)
++    from scripts import prepare_v84_r161 as r161
++    return r161.published_source(MAGIC), "SF_MagicExpansion1.1.24.jar"
++
++
+ def digest(path: Path) -> str:
+     return hashlib.sha256(path.read_bytes()).hexdigest()
+ 
+@@ -151,11 +162,11 @@ def validate_fixture(work: Path, bundle: Path) -> dict:
+             raise RuntimeError("Duplicate ZIP entries")
+         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
+         revision = manifest.get("bundle_revision")
+-        if type(revision) is not int or revision not in MAGIC_RELEASES:
+-            raise RuntimeError("This exact-source probe requires candidate r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
+-        magic_commit, magic_jar = MAGIC_RELEASES[revision]
++        if type(revision) is not int or revision not in MAGIC_VERSIONS:
++            raise RuntimeError("This exact-source probe requires candidate r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
++        magic_commit, magic_jar = magic_release(revision)
+         rows = manifest.get("addons", [])
+-        expected_addons = 45 if revision in (157, 158, 159, 160) or revision < 153 else 44
++        expected_addons = 45 if revision in (157, 158, 159, 160, 161) or revision < 153 else 44
+         if len(rows) != expected_addons or len({r["repository"] for r in rows}) != expected_addons:
+             raise RuntimeError(f"Expected {expected_addons} unique canonical addon repositories")
+         if len({r["jar"] for r in rows}) != expected_addons:
+diff --git a/scripts/runtime/r135_fluffy_networks/failure_evidence.py b/scripts/runtime/r135_fluffy_networks/failure_evidence.py
+index efc720b..a467c24 100644
+--- a/scripts/runtime/r135_fluffy_networks/failure_evidence.py
++++ b/scripts/runtime/r135_fluffy_networks/failure_evidence.py
+@@ -34,7 +34,10 @@ SOURCE_PATHS = (
+     "scripts/full_stack_runtime_smoke.sh",
+     "gradle.properties",
+     "compatibility/sfl-addon-release-matrix.json",
+-    "compatibility/r160-official-addon-releases.json",
++    "compatibility/r161-official-addon-releases.json",
++    "scripts/prepare_v84_r161.py",
++    "scripts/r158_official_addons.py",
++    "scripts/verify_addon_bytecode.py",
+ )
+ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+ _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+diff --git a/scripts/runtime/r135_fluffy_networks/run_probe.py b/scripts/runtime/r135_fluffy_networks/run_probe.py
+index cd82ea5..bbaccde 100644
+--- a/scripts/runtime/r135_fluffy_networks/run_probe.py
++++ b/scripts/runtime/r135_fluffy_networks/run_probe.py
+@@ -101,6 +101,16 @@ NETWORK_VERSIONS = {
+ }
+ 
+ 
++def network_release(revision: int) -> tuple[str, str]:
++    if revision != 161:
++        return NETWORK_VERSIONS[revision]
++    root = str(Path(__file__).resolve().parents[3])
++    if root not in sys.path:
++        sys.path.insert(0, root)
++    from scripts import prepare_v84_r161 as r161
++    return "SF_Networks1.0.71.jar", r161.published_source(r161.NETWORKS)
++
++
+ def sha256(path: Path) -> str:
+     return hashlib.sha256(path.read_bytes()).hexdigest()
+ 
+@@ -125,19 +135,19 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
+     with zipfile.ZipFile(bundle) as archive:
+         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
+     revision = manifest.get("bundle_revision")
+-    if type(revision) is not int or revision not in NETWORK_VERSIONS:
+-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160; found bundle revision {revision!r}")
++    if type(revision) is not int or (revision != 161 and revision not in NETWORK_VERSIONS):
++        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161; found bundle revision {revision!r}")
+     expected_versions = dict(EXPECTED_VERSIONS)
+-    if revision in (153, 154, 155, 156, 157, 158, 159, 160):
++    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
+         expected_versions["wickidcow/SF_FluffyMachines"] = (
+-            FLUFFY_R159 if revision in (159, 160)
++            FLUFFY_R159 if revision in (159, 160, 161)
+             else FLUFFY_R158 if revision == 158
+             else FLUFFY_R157 if revision == 157
+             else FLUFFY_R156 if revision == 156
+             else FLUFFY_R154 if revision in (154, 155)
+             else FLUFFY_R153
+         )
+-    expected_versions["wickidcow/SF_NetworksExp"] = NETWORK_VERSIONS[revision]
++    expected_versions["wickidcow/SF_NetworksExp"] = network_release(revision)
+ 
+     workspace = (Path.cwd() / "build").resolve()
+     if not work.is_relative_to(workspace) or work.name != "full-stack-26.3":
+@@ -230,7 +240,7 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
+     result_file = work / "plugins" / "R135FluffyNetworksProbe" / "result.txt"
+     if result_file.exists():
+         raise RuntimeError("Stale probe evidence is forbidden")
+-    version = NETWORK_VERSIONS[evidence["bundle_revision"]][0].removeprefix("SF_Networks").removesuffix(".jar")
++    version = network_release(evidence["bundle_revision"])[0].removeprefix("SF_Networks").removesuffix(".jar")
+     fluffy_jar = evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["jar"]
+     fluffy_match = (
+         re.fullmatch(r"SF_FluffyMachines([0-9]+\.[0-9]+\.[0-9]+)\.jar", fluffy_jar)
+diff --git a/scripts/stage_r158_official_addons.py b/scripts/stage_r158_official_addons.py
+index 0229451..1a1ce28 100644
+--- a/scripts/stage_r158_official_addons.py
++++ b/scripts/stage_r158_official_addons.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Stage all 45 official JARs for the matching reviewed r158-r160 source matrix."""
++"""Stage all 45 official JARs for the matching reviewed r158-r161 source matrix."""
+ from __future__ import annotations
+ 
+ import argparse
+diff --git a/scripts/test_black_market_probe_contracts.py b/scripts/test_black_market_probe_contracts.py
+index 0ef1983..c4064ea 100644
+--- a/scripts/test_black_market_probe_contracts.py
++++ b/scripts/test_black_market_probe_contracts.py
+@@ -147,13 +147,13 @@ class AdmissionTests(unittest.TestCase):
+                          "1eb30acb5e52b9c7d8a78850fef9a308dda5245e")
+         self.assertEqual(evidence["tested_addons"][probe.MAGIC]["jar"],
+                          "SF_MagicExpansion1.1.20.jar")
+-        # Keep historical r156 fixture intact; validate latest canonical r160 45-addon source manifest.
++        # Keep historical r156 fixture intact; validate latest canonical r161 45-addon source manifest.
+         matrix = json.loads((SOURCE.parents[3] / "compatibility/sfl-addon-release-matrix.json")
+                             .read_text(encoding="utf-8"))
+-        self.assertEqual(160, matrix["bundle_revision"])
++        self.assertEqual(161, matrix["bundle_revision"])
+         selected = {r["repository"]: r["source_commit"] for r in matrix["addons"]}
+         self.assertEqual(45, len(selected))
+-        self.assertEqual(probe.MAGIC_RELEASES[160][0], selected[probe.MAGIC])
++        self.assertEqual(probe.magic_release(161)[0], selected[probe.MAGIC])
+         self.rows[0]["commit"] = probe.MAGIC_RELEASES[155][0]
+         self.write_bundle()
+         self.rejects()
+@@ -244,8 +244,33 @@ class AdmissionTests(unittest.TestCase):
+         with self.assertRaisesRegex(RuntimeError, "Wrong MagicExpansion source or JAR"):
+             self.validate()
+ 
++    def test_r161_requires_the_published_magic_source_and_jar(self):
++        source, name = probe.magic_release(161)
++        self.assertEqual("SF_MagicExpansion1.1.24.jar", name)
++        self.assertNotEqual(probe.MAGIC_RELEASES[160][0], source)
++        blob = self.blobs.pop(self.rows[0]["jar"])
++        self.blobs[name] = blob
++        (self.work / "plugins" / name).write_bytes(blob)
++        self.rows[0].update(jar=name, commit=source)
++        self.manifest["bundle_revision"] = 161
++        self.write_bundle()
++        evidence = self.validate()
++        self.assertEqual("1.1.24", evidence["magic_version"])
++        self.assertEqual(45, len(evidence["tested_addons"]))
++        for key, wrong in (("commit", probe.MAGIC_RELEASES[160][0]),
++                           ("jar", probe.MAGIC_RELEASES[160][1])):
++            self.rows[0].update(jar=name, commit=source)
++            self.rows[0][key] = wrong
++            self.write_bundle()
++            with self.assertRaisesRegex(RuntimeError, "Wrong MagicExpansion source or JAR"):
++                self.validate()
++        self.rows[0].update(jar=name, commit=source)
++        self.manifest["bundle_revision"] = 160
++        self.write_bundle()
++        self.rejects()
++
+     def test_bad_or_noninteger_revision_refused(self):
+-        for revision in (136, 161, "160", 160.0, "159", 159.0, "141", 141.0, "142", 142.0, "143", 143.0, "144", 144.0, "145", 145.0, "146", 146.0, "147", 147.0, "148", 148.0, "149", 149.0, "150", 150.0, "151", 151.0, "152", 152.0, "153", 153.0, "154", 154.0, "155", 155.0, "156", 156.0, True):
++        for revision in (136, 162, "161", 161.0, "160", 160.0, "159", 159.0, "141", 141.0, "142", 142.0, "143", 143.0, "144", 144.0, "145", 145.0, "146", 146.0, "147", 147.0, "148", 148.0, "149", 149.0, "150", 150.0, "151", 151.0, "152", 152.0, "153", 153.0, "154", 154.0, "155", 155.0, "156", 156.0, True):
+             with self.subTest(revision=revision):
+                 self.manifest["bundle_revision"] = revision
+                 self.write_bundle()
+diff --git a/scripts/test_native_storage_probe_contracts.py b/scripts/test_native_storage_probe_contracts.py
+index 0e0897c..2975057 100644
+--- a/scripts/test_native_storage_probe_contracts.py
++++ b/scripts/test_native_storage_probe_contracts.py
+@@ -119,9 +119,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
+     def populate(self, revision):
+         self.manifest["bundle_revision"] = revision
+         expected = dict(probe.EXPECTED_VERSIONS)
+-        if revision in (153, 154, 155, 156, 157, 158, 159, 160):
++        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
+             expected["wickidcow/SF_FluffyMachines"] = (
+-                probe.FLUFFY_R159 if revision in (159, 160)
++                probe.FLUFFY_R159 if revision in (159, 160, 161)
+                 else probe.FLUFFY_R158 if revision == 158
+                 else probe.FLUFFY_R157 if revision == 157
+                 else probe.FLUFFY_R156 if revision == 156
+@@ -142,6 +142,8 @@ class NativeStorageProbeContracts(unittest.TestCase):
+             if revision in (158, 159) else
+             ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
+             if revision == 160 else
++            ("SF_Networks1.0.71.jar", probe.network_release(161)[1])
++            if revision == 161 else
+             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
+             if revision == 157 else
+             ("SF_Networks1.0.65.jar", "8853a85c99acdb22c8d05d93f010272889922c9d")
+@@ -335,14 +337,14 @@ class NativeStorageProbeContracts(unittest.TestCase):
+         self.reject("addon source mismatch")
+ 
+     def test_unknown_revision_is_rejected_instead_of_skipped(self):
+-        self.manifest["bundle_revision"] = 161
+-        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
++        self.manifest["bundle_revision"] = 162
++        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
+ 
+     def test_non_integer_revisions_are_rejected(self):
+-        for value in (141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", True, None):
++        for value in (141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", True, None):
+             with self.subTest(value=value):
+                 self.manifest["bundle_revision"] = value
+-                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
++                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
+ 
+     def test_r141_requires_networks_1_0_59_and_its_exact_source(self):
+         self.populate(141)
+@@ -1090,6 +1092,30 @@ class NativeStorageProbeContracts(unittest.TestCase):
+         self.manifest["addons"][1]["commit"] = probe.NETWORK_VERSIONS[160][1]
+         self.reject("addon source mismatch")
+ 
++    def test_r161_requires_the_published_networks_successor_and_retains_fluffy(self):
++        self.populate(161)
++        evidence = self.prepare()
++        networks = evidence["tested_addons"]["wickidcow/SF_NetworksExp"]
++        self.assertEqual("SF_Networks1.0.71.jar", networks["jar"])
++        distribution = json.loads((SOURCE.parents[3] / "scripts/published_storage_pair_lock.json").read_bytes())
++        self.assertEqual(distribution["addons"]["networks"]["source"], networks["commit"])
++        self.assertEqual(probe.FLUFFY_R159[1], evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["commit"])
++        with self.assertRaisesRegex(AssertionError, "No server may run"):
++            probe.run(self.work, self.java, evidence, 1)
++        command = self.launch.call_args.args[0]
++        self.assertIn("-Dalbion.probe.fluffy.version=26.2.26", command)
++        self.assertIn("-Dalbion.probe.networks.version=1.0.71", command)
++        self.launch.reset_mock()
++        self.compile.reset_mock()
++        for key, wrong in (("jar", probe.NETWORK_VERSIONS[160][0]),
++                           ("commit", probe.NETWORK_VERSIONS[160][1])):
++            self.populate(161)
++            self.manifest["addons"][1][key] = wrong
++            self.reject("addon source mismatch")
++        self.populate(160)
++        self.manifest["addons"][1]["commit"] = networks["commit"]
++        self.reject("addon source mismatch")
++
+     def test_invalid_fluffy_jar_version_is_refused_before_server_launch(self):
+         evidence = self.prepare()
+         evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["jar"] = "SF_FluffyMachines26.2.18.jar -Dunsafe=true"
+diff --git a/scripts/test_prepare_v84_r161.py b/scripts/test_prepare_v84_r161.py
+index 3c1f397..8ce0b3a 100644
+--- a/scripts/test_prepare_v84_r161.py
++++ b/scripts/test_prepare_v84_r161.py
+@@ -20,6 +20,23 @@ class PrepareR161Test(unittest.TestCase):
+         self.addCleanup(tmp.cleanup)
+         self.directory = Path(tmp.name).resolve()
+         self.out = self.directory / "review"
++        # The one-time staging command still requires a pristine r160 checkout.
++        # Rebuild that exact isolated baseline from history for these offline tests.
++        temp = tempfile.TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        root = Path(temp.name).resolve()
++        archived = stage.ROOT / "scripts/fixtures/r160-addon-release-matrix.json"
++        lock = (stage.ROOT / stage.LOCK).read_bytes()
++        released = {r["repository"]: r for r in json.loads(lock)["releases"]}
++        files = {stage.MATRIX: archived.read_bytes(), stage.LOCK: lock}
++        for name in (stage.DISTRIBUTION, stage.NATIVE):
++            storage = json.loads((stage.ROOT / name).read_bytes())
++            storage["addons"]["networks"] = stage.storage_pin(released[stage.NETWORKS])
++            files[name] = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()
++        for name, data in files.items():
++            (root / name).parent.mkdir(parents=True, exist_ok=True)
++            (root / name).write_bytes(data)
++        self.start_patch(patch.object(stage, "ROOT", root))
+         self.originals = stage.baseline()
+         self.matrix = json.loads(self.originals[stage.MATRIX])
+         self.rows = json.loads(self.originals[stage.LOCK])["releases"]
+@@ -81,8 +98,8 @@ class PrepareR161Test(unittest.TestCase):
+         self.assertEqual(45, self.binary.call_count)
+         self.assertEqual(45, len(set(self.downloads)))
+         self.assertEqual(self.originals, stage.baseline())
+-        self.assertEqual(160, official.CURRENT_REVISION)
+-        self.assertNotIn(161, official.REVIEWED_REVISIONS)
++        self.assertEqual(161, official.CURRENT_REVISION)
++        self.assertIn(161, official.REVIEWED_REVISIONS)
+         paths = {p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file()}
+         archive = "scripts/fixtures/r160-addon-release-matrix.json"
+         lock = "compatibility/r161-official-addon-releases.json"
+diff --git a/scripts/test_r158_official_addons.py b/scripts/test_r158_official_addons.py
+index 6951134..e0bfa37 100644
+--- a/scripts/test_r158_official_addons.py
++++ b/scripts/test_r158_official_addons.py
+@@ -1,4 +1,4 @@
+-"""Reject source/byte drift and mismatched historical r158/r159/current r160 locks."""
++"""Reject source/byte drift and mismatched historical r158/r159/r160/current r161 locks."""
+ from copy import deepcopy
+ import hashlib
+ import io
+@@ -10,6 +10,7 @@ from unittest.mock import patch
+ import zipfile
+ 
+ from scripts import r158_official_addons as official
++from scripts import prepare_v84_r161 as r161
+ from scripts import stage_r158_official_addons as staging
+ from scripts.verify_published_addon_bundle import validate_bundle
+ from scripts.runtime.paired_addon_storage.run_probe import validate_jar
+@@ -52,7 +53,7 @@ class R158ProvenanceTest(unittest.TestCase):
+         successors = {row["repository"] for row in pending_updates_fixture()}
+         self.assertEqual({
+             "wickidcow/SF_SlimeTinkerIE2": "2.0.8",
+-            "wickidcow/SF_AlchimiaVitae": "1.0.7",
++            "wickidcow/SF_AlchimiaVitae": "1.0.8",
+             "wickidcow/SF_BetterChests": "1.0.5",
+             "wickidcow/SF_RelicsOfCthonia": "2.0.5",
+         }, {row["repository"]: row["plugin_version"] for row in rows if row["repository"] in successors})
+@@ -95,26 +96,89 @@ class R158ProvenanceTest(unittest.TestCase):
+                          hashlib.sha256(lock_path.read_bytes()).hexdigest())
+         historical_matrix = json.loads(matrix_path.read_text())
+         historical_lock = json.loads(lock_path.read_text())
+-        self.assertEqual(160, self.matrix["bundle_revision"])
++        r160_matrix = json.loads((official.ROOT / "scripts/fixtures/r160-addon-release-matrix.json").read_bytes())
++        r160_lock = json.loads(official.lock_path(160).read_bytes())
++        self.assertEqual(45, len(official.validate_local(r160_matrix, r160_lock, True)))
++        self.assertEqual(160, r160_matrix["bundle_revision"])
+         successors = {"wickidcow/SF_MagicExpansion", "wickidcow/SF_NetworksExp",
+                       "wickidcow/SF_InfinityExpansion2"}
+-        for key, before, after in (("addons", historical_matrix, self.matrix),
+-                                   ("releases", historical_lock, self.lock)):
++        for key, before, after in (("addons", historical_matrix, r160_matrix),
++                                   ("releases", historical_lock, r160_lock)):
+             original = {row["repository"]: row for row in before[key]}
+             current = {row["repository"]: row for row in after[key]}
+             self.assertEqual(original.keys(), current.keys())
+             self.assertEqual(successors, {repo for repo in original if original[repo] != current[repo]})
+         self.assertEqual({"wickidcow/SF_MagicExpansion": "1.1.23", "wickidcow/SF_NetworksExp": "1.0.70",
+                           "wickidcow/SF_InfinityExpansion2": "2.0.24"},
+-                         {row["repository"]: row["plugin_version"] for row in self.lock["releases"]
++                         {row["repository"]: row["plugin_version"] for row in r160_lock["releases"]
+                           if row["repository"] in successors})
+-        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r160-official-addon-releases.json"))',
++
++    def test_r161_updates_only_the_five_qualified_addons_and_both_storage_locks(self):
++        matrix = (official.ROOT / "scripts/fixtures/r160-addon-release-matrix.json").read_bytes()
++        lock = official.lock_path(160).read_bytes()
++        self.assertEqual(r161.BASELINE[r161.MATRIX], hashlib.sha256(matrix).hexdigest())
++        self.assertEqual(r161.BASELINE[r161.LOCK], hashlib.sha256(lock).hexdigest())
++        self.assertEqual(161, self.matrix["bundle_revision"])
++        rows = official.validate_local(self.matrix, self.lock, require_complete=True)
++        self.assertEqual(45, len({row["release_id"] for row in rows}))
++        self.assertEqual(45, len({row["asset_id"] for row in rows}))
++        previous = {r["repository"]: r for r in json.loads(lock)["releases"]}
++        current = {r["repository"]: r for r in rows}
++        self.assertEqual(previous.keys(), current.keys())
++        expected = {r161.NETWORKS, r161.MAGIC, "wickidcow/SF_Galactifun",
++                    "wickidcow/SF_AlchimiaVitae", "wickidcow/SF_JustEnoughGuide"}
++        self.assertEqual(expected, {repo for repo in previous if previous[repo] != current[repo]})
++        self.assertEqual(expected, set(r161.QUALIFIED))
++        wanted = json.loads(matrix)
++        wanted["bundle_revision"] = 161
++        for row in wanted["addons"]:
++            repo = row["repository"]
++            if repo in expected:
++                source = r161.published_source(repo)
++                pin = r161.QUALIFIED[repo]
++                self.assertNotEqual(previous[repo]["source_commit"], source)
++                row["source_commit"] = source
++                jar = official.canonical_name(repo, previous[repo]["artifact_base"], pin.version)
++                expected_row = previous[repo] | {
++                    "plugin_version": pin.version, "tag": "v" + pin.version, "asset": jar, "jar": jar,
++                    "source_commit": source, "release_target": source, "source_tree": pin.tree,
++                    "sha256": pin.digest, "bytes": pin.size,
++                    "release_id": current[repo]["release_id"], "asset_id": current[repo]["asset_id"],
++                }
++                self.assertEqual(expected_row, current[repo])
++                for field in ("asset_id", "release_id"):
++                    self.assertNotEqual(previous[repo][field], current[repo][field])
++                if pin.published_ids:
++                    self.assertEqual(pin.source, source)
++                    self.assertEqual(pin.published_ids, (current[repo]["release_id"], current[repo]["asset_id"]))
++        self.assertEqual(wanted, self.matrix)
++        for name in (r161.DISTRIBUTION, r161.NATIVE):
++            storage = json.loads((official.ROOT / name).read_bytes())
++            self.assertEqual(r161.storage_pin(current[r161.NETWORKS]), storage["addons"]["networks"])
++            storage["addons"]["networks"] = r161.storage_pin(previous[r161.NETWORKS])
++            original = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()
++            self.assertEqual(r161.BASELINE[name], hashlib.sha256(original).hexdigest())
++        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r161-official-addon-releases.json"))',
+                       (official.ROOT / "build.gradle.kts").read_text())
+ 
++    def test_r161_native_selection_rejects_a_substituted_lock(self):
++        with tempfile.TemporaryDirectory() as temp:
++            lock_file = Path(temp) / "changed-lock.json"
++            with patch.object(official, "LOCK", lock_file):
++                for repo in (r161.NETWORKS, r161.MAGIC):
++                    row = next(item for item in self.lock["releases"] if item["repository"] == repo)
++                    for field, value in (("source_tree", "0" * 40), ("source_commit", "2" * 40),
++                                         ("release_target", "master"), ("asset", "wrong.jar"),
++                                         ("sha256", "b" * 64), ("bytes", row["bytes"] + 1)):
++                        with self.subTest(repo=repo, field=field), patch.dict(row, {field: value}):
++                            lock_file.write_text(json.dumps(self.lock))
++                            with self.assertRaises(ValueError):
++                                r161.published_source(repo)
++
+     def test_historical_and_current_lock_selection_rejects_cross_revision_and_unknown_inputs(self):
+         matrices = {revision: json.loads((official.ROOT / f"scripts/fixtures/r{revision}-addon-release-matrix.json")
+-                                         .read_text()) for revision in (158, 159)}
+-        matrices[160] = self.matrix
++                                         .read_text()) for revision in (158, 159, 160)}
++        matrices[161] = self.matrix
+         for revision, matrix in matrices.items():
+             self.assertEqual(f"r{revision}-official-addon-releases.json", official.lock_path(revision).name)
+             for lock_revision in matrices:
+@@ -125,7 +189,7 @@ class R158ProvenanceTest(unittest.TestCase):
+                     else:
+                         with self.assertRaisesRegex(ValueError, "matching"):
+                             official.validate_local(matrix, lock)
+-        for revision in (157, 161, 159.0, "159", 160.0, "160", True, None):
++        for revision in (157, 162, 161.0, "161", 159.0, "159", 160.0, "160", True, None):
+             with self.subTest(revision=revision):
+                 with self.assertRaisesRegex(ValueError, "reviewed"):
+                     official.lock_path(revision)
+@@ -379,7 +443,7 @@ class R158StagingTest(unittest.TestCase):
+         manifest = self.manifest()
+         manifest["compatibility"] = self.matrix["compatibility"]
+         bundle = self.root / "invalid-revision.zip"
+-        for revision in (161, 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
++        for revision in (162, 161.0, "161", 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
+             with self.subTest(revision=revision):
+                 manifest["bundle_revision"] = revision
+                 with zipfile.ZipFile(bundle, "w") as archive:
+diff --git a/scripts/test_release_validation_triggers.py b/scripts/test_release_validation_triggers.py
+index 23fcd01..ae240a8 100644
+--- a/scripts/test_release_validation_triggers.py
++++ b/scripts/test_release_validation_triggers.py
+@@ -25,6 +25,7 @@ GENERATED_CORE_INPUTS = (
+     "compatibility/r158-official-addon-releases.json",
+     "compatibility/r159-official-addon-releases.json",
+     "compatibility/r160-official-addon-releases.json",
++    "compatibility/r161-official-addon-releases.json",
+ )
+ CORE_BUILD_INPUTS = (
+     "src/**",
+@@ -64,12 +65,14 @@ RELEASE_INPUTS = (
+     "compatibility/r158-official-addon-releases.json",
+     "compatibility/r159-official-addon-releases.json",
+     "compatibility/r160-official-addon-releases.json",
++    "compatibility/r161-official-addon-releases.json",
+     "scripts/r158_official_addons.py",
+     "scripts/stage_r158_official_addons.py",
+     "scripts/test_r158_official_addons.py",
+     "scripts/fixtures/r157-addon-release-matrix.json",
+     "scripts/fixtures/r158-addon-release-matrix.json",
+     "scripts/fixtures/r159-addon-release-matrix.json",
++    "scripts/fixtures/r160-addon-release-matrix.json",
+     "compatibility/release-baselines.json",
+     "compatibility/support-contract.json",
+     "compatibility/resource-pack-release.json",
+diff --git a/scripts/verify_published_addon_bundle.py b/scripts/verify_published_addon_bundle.py
+index e66c21a..4a7885c 100644
+--- a/scripts/verify_published_addon_bundle.py
++++ b/scripts/verify_published_addon_bundle.py
+@@ -228,12 +228,12 @@ def validate_bundle(path: Path, require_complete: bool = False) -> dict:
+             verify_r157_infernal_records(manifest, json.loads(infernal_lock.read_text(encoding="utf-8")), archive.read)
+             fluffy_lock = Path(__file__).resolve().parents[1] / "compatibility/r157-fluffymachines-release.json"
+             verify_r157_fluffymachines_records(manifest, json.loads(fluffy_lock.read_text(encoding="utf-8")), archive.read)
+-        if manifest.get("bundle_revision") in (158, 159, 160):
++        if manifest.get("bundle_revision") in (158, 159, 160, 161):
+             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+             from scripts.r158_official_addons import lock_path, verify_records
+             lock = lock_path(manifest["bundle_revision"])
+             verify_records(manifest, json.loads(lock.read_text(encoding="utf-8")), archive.read, require_complete)
+-        elif manifest.get("bundle_revision", 0) > 160:
++        elif manifest.get("bundle_revision", 0) > 161:
+             raise ValueError("Unreviewed future addon bundle revision")
+         actual = {name for name in names if name.endswith(".jar")}
+         if actual != expected:

@@ -2,7 +2,7 @@
 """Read-only download and exact five-asset validation for an authorized v84 pack set.
 
 Never publish to GitHub, mutate an existing release, or substitute old pack bytes.
-The committed acceptance records must already contain actual client and source evidence.
+The committed records must identify the approved source and the scope of client review.
 """
 from __future__ import annotations
 

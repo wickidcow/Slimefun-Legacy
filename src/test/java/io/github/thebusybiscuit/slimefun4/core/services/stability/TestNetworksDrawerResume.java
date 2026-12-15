@@ -34,9 +34,7 @@ class TestNetworksDrawerResume {
                     bukkit.when(Bukkit::isPrimaryThread).thenReturn(primary);
                     for (boolean global : new boolean[] {false, true}) {
                         bukkit.when(Bukkit::isGlobalTickThread).thenReturn(global);
-                        assertEquals(
-                                folia ? global : primary,
-                                NetworksDrawerSession.Registration.observationThread());
+                        assertEquals(folia ? global : primary, NetworksDrawerSession.Registration.observationThread());
                     }
                 }
             }

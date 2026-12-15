@@ -39,8 +39,7 @@ enum DoctorPackAction {
         this.timing = timing;
     }
 
-    @Nullable
-    String numericOperation() {
+    @Nullable String numericOperation() {
         return switch (this) {
             case SYNC -> "sync";
             case REFRESH -> "refresh";
