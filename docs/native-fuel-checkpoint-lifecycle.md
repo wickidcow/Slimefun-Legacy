@@ -179,3 +179,31 @@ These storage operations remain isolated from automatic hydration. A live
 coordinator still needs to move directly from the unpublished load reservation
 to the write fence, confirm the owner's menu and processor, and reconcile
 abandoned claims. This change introduces no live writes or background ticks.
+
+## Transferring one held read to a durable claim
+
+HeldFuelRestore.claim validates the owner region, the caller's live reservation,
+the selected recipe and the complete inventory. It submits the exact snapshot
+through the original database fence. Only that plan can share that specific
+unpublished load attempt. The SQL worker checks the cached block identity
+without resolving a Bukkit location. An ordinary retry or a replacement at the
+same position invalidates the request.
+
+Wait asynchronously for confirmation, then schedule HeldFuelRestore.admit on
+the owner region. A copied future cannot grant admission. The controller
+requires the original fresh receipt and rechecks the live reservation before
+delivering the operation and inventory to one synchronous callback. The block
+stays protected and unpublished. The callback guard expires on return.
+
+Close the request if owner scheduling fails or is cancelled. An already queued
+transaction may still commit, but closing disarms delivery and keeps the
+database reservation until execution settles. A verified pre-SQL refusal can
+release the reservation. An uncertain SQL outcome retains it. Reconcile only
+the same claim using the original adapter, then close the request. Reconciliation
+cannot activate an operation. A durable marker with no active owner stays offline.
+
+The focused tests use the SQLite adapter, a single writer, MockBukkit and an
+isolated native MachineProcessor. They exercise the transfer, cancellation,
+stale loads, replacement, executor refusal and lost acknowledgement. No normal
+gameplay path submits these claims yet. Live menu readiness, addon registration,
+energy accounting and native server restart validation remain separate.

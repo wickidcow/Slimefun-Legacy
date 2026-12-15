@@ -1,9 +1,13 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import city.norain.slimefun4.api.menu.UniversalMenuPreset;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteConfig;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
@@ -18,6 +22,8 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.attributes.Univers
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
+import io.github.thebusybiscuit.slimefun4.core.attributes.MachineProcessHolder;
+import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointPlanner;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
@@ -31,7 +37,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
@@ -220,6 +234,233 @@ class InventoryReadFailureTest {
     }
 
     @Test
+    void fuelClaimRejectsQueuedReplacementAtIdenticalCoordinates() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, true);
+            var release = new CountDownLatch(1);
+            var replacement = new SlimefunBlockData(location(), h.id());
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                CompletableFuture<FuelCheckpointBatch.CommitResult> confirmation;
+                try {
+                    occupyFuelWriter(h, release);
+                    confirmation = request.claim(sample.machine(), sample.recipe(), () -> true);
+                    h.blocks.getAllLoadedChunkData().iterator().next().addBlockCacheInternal(replacement, true);
+                } finally {
+                    release.countDown();
+                }
+                assertThrows(ExecutionException.class, () -> confirmation.get(5, TimeUnit.SECONDS));
+                drainFuelWriter(h);
+                assertFalse(request.admit((a, b, c, d) -> fail("replacement")));
+            }
+            assertFalse(readFuel(h).isRestoreClaimed());
+            assertFalse(replacement.isDataLoaded());
+            assertNull(replacement.getBlockMenu());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelClaimRejectedByExecutorReleasesOnlyTheDatabaseReservation() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, true);
+            h.blocks.writeExecutor.shutdown();
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                assertThrows(RejectedExecutionException.class,
+                        () -> request.claim(sample.machine(), sample.recipe(), () -> true));
+            }
+            assertFalse(readFuel(h).isRestoreClaimed());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fuelClaimTransfersHeldReadToOneNativeProcessorCallback() throws Exception {
+        for (boolean lava : new boolean[] {false, true}) {
+            for (boolean finished : new boolean[] {false, true}) {
+                try (var h = new Harness(Kind.BLOCK)) {
+                    var sample = seedHeldFuel(h, lava, finished);
+                    var processor = new MachineProcessor<FuelOperation>(
+                            (MachineProcessHolder<FuelOperation>) mock(MachineProcessHolder.class));
+                    try (var request = h.blocks.readHeldFuel(h.block)) {
+                        var result = request.claim(sample.machine(), sample.recipe(), () -> true);
+                        sample.recipe().addProgress(1);
+                        assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED, result.get(5, TimeUnit.SECONDS));
+                        drainFuelWriter(h);
+                        assertEquals(1, h.blocks.getPendingWriteTaskCount());
+                        assertFalse(h.blocks.tryRunNetworkRetirementPreparation(h.block.getKey(), () -> {}));
+                        assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+                        h.assertUnpublished();
+                        var stored = readFuel(h);
+                        assertTrue(stored.isRestoreClaimed());
+                        assertTrue(stored.matches(stored.data(), sample.saved().inventory()));
+                        var callbackGuard = new AtomicReference<BooleanSupplier>();
+                        assertTrue(request.admit((claim, operation, items, current) -> {
+                            callbackGuard.set(current);
+                            assertTrue(current.getAsBoolean());
+                            assertTrue(claim.after().matches(stored.data(), stored.inventory()));
+                            assertEquals(finished ? 0 : (lava ? 54 : 27), operation.getRemainingTicks());
+                            assertEquals(finished, operation.isFinished());
+                            assertEquals(sample.recipe().getResult(), operation.getResult());
+                            assertNull(items[19]);
+                            assertEquals(new ItemStack(Material.AMETHYST_SHARD, 3), items[20]);
+                            if (finished) {
+                                assertEquals(new ItemStack(Material.STONE, 64), items[24]);
+                                assertEquals(new ItemStack(Material.STONE, 64), items[25]);
+                            }
+                            assertThrows(IllegalStateException.class, request::close);
+                            assertFalse(request.admit((a, b, c, d) -> fail("reentrant restore")));
+                            assertTrue(processor.startOperation(location(), operation));
+                            assertSame(operation, processor.getOperation(location()));
+                            h.assertUnpublished();
+                        }));
+                        assertFalse(callbackGuard.get().getAsBoolean());
+                        var installed = processor.getOperation(location());
+                        assertNotNull(installed);
+                        assertTrue(processor.detachCheckpointedOperation(location(), installed));
+                        assertFalse(request.admit((a, b, c, d) -> fail("replayed operation")));
+                    }
+                    assertNull(processor.getOperation(location()));
+                    assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+                    assertHeld(h, sample);
+                }
+            }
+        }
+    }
+
+    @Test
+    void fuelClaimRetainsFenceThroughQueuedCancellationAndRejectsSpoofedFuture() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, false);
+            var release = new CountDownLatch(1);
+            var request = h.blocks.readHeldFuel(h.block);
+            try {
+                occupyFuelWriter(h, release);
+                var copy = request.claim(sample.machine(), sample.recipe(), () -> true);
+                assertTrue(copy.complete(FuelCheckpointBatch.CommitResult.COMMITTED));
+                assertFalse(request.admit((a, b, c, d) -> fail("spoofed completion")));
+                assertFalse(readFuel(h).isRestoreClaimed());
+                assertTrue(h.save().isCompletedExceptionally());
+                assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+                request.close();
+                assertFalse(h.blocks.tryRunNetworkRetirementPreparation(h.block.getKey(), () -> {}));
+                assertThrows(IllegalStateException.class,
+                        () -> h.blocks.withNetworkMetadataPreparation(h.block.getKey(), () -> fail("metadata write")));
+            } finally {
+                release.countDown();
+            }
+            drainFuelWriter(h);
+            assertTrue(readFuel(h).isRestoreClaimed());
+            assertFalse(request.admit((a, b, c, d) -> fail("cancelled owner task")));
+            assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelClaimRefusesOwnerLossBeforeSubmissionAndAfterReadback() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, true);
+            try (var refused = h.blocks.readHeldFuel(h.block)) {
+                assertThrows(IllegalStateException.class,
+                        () -> refused.claim(sample.machine(), sample.recipe(), () -> false));
+            }
+            assertFalse(readFuel(h).isRestoreClaimed());
+            var reserved = new AtomicBoolean(true);
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                request.claim(sample.machine(), sample.recipe(), reserved::get).get(5, TimeUnit.SECONDS);
+                drainFuelWriter(h);
+                reserved.set(false);
+                assertFalse(request.admit((a, b, c, d) -> fail("lost reservation")));
+                reserved.set(true);
+                assertFalse(request.admit((a, b, c, d) -> fail("resurrected reservation")));
+            }
+            assertTrue(readFuel(h).isRestoreClaimed());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelClaimRejectsStaleQueueWorkBeforeSqlWithoutLeakingFence() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, true);
+            var release = new CountDownLatch(1);
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                CompletableFuture<FuelCheckpointBatch.CommitResult> confirmation;
+                try {
+                    occupyFuelWriter(h, release);
+                    confirmation = request.claim(sample.machine(), sample.recipe(), () -> true);
+                    assertThrows(IllegalStateException.class, h::load);
+                } finally {
+                    release.countDown();
+                }
+                assertThrows(ExecutionException.class, () -> confirmation.get(5, TimeUnit.SECONDS));
+                drainFuelWriter(h);
+                assertFalse(request.admit((a, b, c, d) -> fail("stale load")));
+            }
+            assertFalse(readFuel(h).isRestoreClaimed());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelClaimReconcilesLostReadbackWithoutReactivating() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, false);
+            var adapter = mock(IDataSourceAdapter.class);
+            String key = h.block.getKey();
+            var reads = new AtomicInteger();
+            when(adapter.readFuelCheckpoint(key, h.block.getOwnerChunkKey(), h.block.getSfId())).thenAnswer(call -> {
+                if (reads.incrementAndGet() == 2) {
+                    throw new IllegalStateException("lost readback after durable commit");
+                }
+                return readFuel(h);
+            });
+            when(adapter.commitFuelCheckpoint(any(FuelCheckpointBatch.class)))
+                    .thenAnswer(call -> h.adapter.commitFuelCheckpoint(call.getArgument(0)));
+            var field = ADataController.class.getDeclaredField("dataAdapter");
+            field.setAccessible(true);
+            field.set(h.blocks, adapter);
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                var lost = request.claim(sample.machine(), sample.recipe(), () -> true);
+                assertThrows(ExecutionException.class, () -> lost.get(5, TimeUnit.SECONDS));
+                drainFuelWriter(h);
+                var persisted = readFuel(h);
+                assertTrue(persisted.isRestoreClaimed());
+                assertThrows(IllegalStateException.class, request::close);
+                assertFalse(h.blocks.tryRunNetworkRetirementPreparation(key, () -> {}));
+                assertEquals(FuelCheckpointBatch.CommitResult.ALREADY_COMMITTED,
+                        request.reconcileClaim().get(5, TimeUnit.SECONDS));
+                drainFuelWriter(h);
+                assertFalse(request.admit((a, b, c, d) -> fail("replayed uncertain claim")));
+                var after = readFuel(h);
+                assertTrue(after.matches(persisted.data(), persisted.inventory()));
+            }
+            assertHeld(h, sample);
+        }
+    }
+
+    private static FuelCheckpointBatch.State readFuel(Harness h) {
+        return h.adapter.readFuelCheckpoint(h.block.getKey(), h.block.getOwnerChunkKey(), h.block.getSfId());
+    }
+
+    private static void occupyFuelWriter(Harness h, CountDownLatch release) throws Exception {
+        var entered = new CountDownLatch(1);
+        h.blocks.writeExecutor.submit(() -> {
+            entered.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("Test writer timed out");
+            }
+            return null;
+        });
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+    }
+
+    private static void drainFuelWriter(Harness h) throws Exception {
+        h.blocks.writeExecutor.submit(() -> {}).get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
     void fuelHeldRecoveryStagesPartialAndBlockedBurnsWithoutPublishing() throws Exception {
         for (boolean lava : new boolean[] {false, true}) {
             for (boolean finished : new boolean[] {false, true}) {
@@ -401,6 +642,7 @@ class InventoryReadFailureTest {
         var field = ADataController.class.getDeclaredField("dataAdapter");
         field.setAccessible(true);
         field.set(h.blocks, h.adapter);
+        h.blocks.writeExecutor = Executors.newSingleThreadExecutor();
         assertThrows(IllegalStateException.class, h::load);
         var sample = new HeldSample(machine, recipe, saved);
         assertHeld(h, sample);
@@ -616,6 +858,10 @@ class InventoryReadFailureTest {
             var field = ProfileDataController.class.getDeclaredField("backpackCache");
             field.setAccessible(true);
             ((BackpackCache) field.get(profiles)).clean();
+            if (blocks.writeExecutor != null) {
+                blocks.writeExecutor.shutdownNow();
+                assertTrue(blocks.writeExecutor.awaitTermination(5, TimeUnit.SECONDS));
+            }
             if (adapter != null) adapter.shutdown();
             store.close();
         }

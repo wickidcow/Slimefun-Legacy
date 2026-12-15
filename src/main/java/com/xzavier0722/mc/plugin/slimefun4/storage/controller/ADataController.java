@@ -628,6 +628,9 @@ public abstract class ADataController {
         private IDataSourceAdapter<?> checkpointAdapter;
         private boolean checkpointRetryAllowed;
         private FuelCheckpointWriteReceipt restoreReceipt;
+        // Set only by the exact held recovery reader. No other writes can use
+        // the load exception, even if they name the same block or revision.
+        private FuelRestoreTicket promotedReader;
 
         private EndpointWriteFence(String source, String target) {
             this.source = source;
@@ -1353,6 +1356,12 @@ public abstract class ADataController {
         private final FuelCheckpointBatch.State snapshot;
         private final Object recoveryHold;
         private Thread consumer;
+        private FuelCheckpointBatch claim;
+        private FuelCheckpointWriteReceipt pending;
+        private boolean abandoned;
+        // Monotonic across identical retries. A pre-SQL rejection must not
+        // release a reservation that already had an uncertain SQL attempt.
+        private boolean sqlEntered;
 
         private FuelRestoreTicket(
                 EndpointWriteFence fence,
@@ -1391,7 +1400,7 @@ public abstract class ADataController {
                 String ownerId,
                 BiFunction<FuelCheckpointBatch.State, BooleanSupplier, T> restore) {
             synchronized (writeSubmissionLock) {
-                if (consumer != null || fence.closed) {
+                if (consumer != null || fence.closed || claim != null) {
                     throw new IllegalStateException("Fuel restore ticket already consumed");
                 }
                 consumer = Thread.currentThread();
@@ -1410,11 +1419,110 @@ public abstract class ADataController {
             }
         }
 
+        /**
+         * Transfer the existing single-owner reservation without releasing and
+         * reacquiring it. The region callback runs outside the admission lock.
+         * Only the exact snapshot read by this ticket may be claimed.
+         */
+        CompletableFuture<FuelCheckpointBatch.CommitResult> submitClaim(
+                Object expectedHold,
+                BiFunction<FuelCheckpointBatch.State, BooleanSupplier, FuelCheckpointBatch> build) {
+            synchronized (writeSubmissionLock) {
+                if (recoveryHold == null || recoveryHold != expectedHold || consumer != null
+                        || claim != null || fence.closed) {
+                    throw new IllegalStateException("Fuel recovery reader cannot submit another claim");
+                }
+                consumer = Thread.currentThread();
+            }
+            try {
+                if (!held()) {
+                    throw new IllegalStateException("Fuel recovery lost storage ownership");
+                }
+                var proposed = Objects.requireNonNull(build.apply(snapshot, this::planning));
+                synchronized (writeSubmissionLock) {
+                    if (!current() || proposed.before() != snapshot || !proposed.after().isRestoreClaimed()
+                            || !fence.source.equals(proposed.location()) || !chunk.equals(proposed.chunk())
+                            || !slimefunId.equals(proposed.slimefunId())) {
+                        throw new IllegalStateException("Fuel claim does not match its reserved snapshot");
+                    }
+                    claim = proposed;
+                    fence.promotedReader = this;
+                }
+                pending = submitFencedFuelCheckpoint(claim, fence);
+                return pending.confirmation();
+            } finally {
+                synchronized (writeSubmissionLock) {
+                    consumer = null;
+                    if (pending == null && !fence.uncertain && fence.inFlightStagedWrites == 0) {
+                        fence.close();
+                    }
+                }
+            }
+        }
+
+        private boolean planning() {
+            synchronized (writeSubmissionLock) {
+                return claim == null && consumer == Thread.currentThread() && current();
+            }
+        }
+
+        // Reconcile only an uncertain submission with its original immutable
+        // plan and adapter. A retry is never permission to activate a generator.
+        CompletableFuture<FuelCheckpointBatch.CommitResult> reconcileClaim() {
+            synchronized (writeSubmissionLock) {
+                if (consumer != null || pending == null || !pending.confirmed.isCompletedExceptionally()
+                        || !fence.uncertain || !fence.checkpointRetryAllowed || !current()) {
+                    throw new IllegalStateException("No uncertain fuel claim eligible for reconciliation");
+                }
+                abandoned = true;
+                consumer = Thread.currentThread();
+            }
+            try {
+                pending = submitFencedFuelCheckpoint(claim, fence);
+                return pending.confirmation();
+            } finally {
+                synchronized (writeSubmissionLock) {
+                    consumer = null;
+                }
+            }
+        }
+
+        boolean consumeClaim(BiFunction<FuelCheckpointBatch, BooleanSupplier, Boolean> admit) {
+            synchronized (writeSubmissionLock) {
+                if (consumer != null || abandoned || pending == null || !current()
+                        || !tryConsumeRestoreClaim(claim, fence, pending)) {
+                    return false;
+                }
+                consumer = Thread.currentThread();
+            }
+            try {
+                return admit.apply(claim, this::held);
+            } finally {
+                synchronized (writeSubmissionLock) {
+                    consumer = null;
+                    fence.close();
+                }
+            }
+        }
+
         @Override
         public void close() {
             synchronized (writeSubmissionLock) {
                 if (consumer != null) {
                     throw new IllegalStateException("Fuel restore callback is still running");
+                }
+                abandoned = true;
+                if (pending != null && !pending.confirmed.isDone()) {
+                    // Cancellation disarms the callback immediately. Never release
+                    // the reservation underneath a running SQL statement.
+                    pending.confirmed.whenComplete((result, error) -> {
+                        synchronized (writeSubmissionLock) {
+                            if (!fence.uncertain && fence.inFlightStagedWrites == 0) {
+                                fence.close();
+                            }
+                        }
+                    });
+                    return;
                 }
                 fence.close();
             }
@@ -1490,8 +1598,7 @@ public abstract class ADataController {
                     || fence.uncertain || fence.inFlightStagedWrites != 0
                     || !claim.after().isRestoreClaimed() || receipt.confirmed.isCompletedExceptionally()
                     || receipt.confirmed.getNow(null) != FuelCheckpointBatch.CommitResult.COMMITTED
-                    || hasNetworkWritePreparation(fence.endpoints) || hasIntersectingBulkRetirement(fence.endpoints)
-                    || hasPendingNetworkPreQueueWork(fence.endpoints)) {
+                    || hasCheckpointConflict(fence, claim)) {
                 return false;
             }
             fence.restoreReceipt = null;
@@ -1536,6 +1643,16 @@ public abstract class ADataController {
 
     private record FencedWriteReceipt<T>(BlockRecordWriteReceipt execution, CompletableFuture<T> confirmed) {}
 
+    // Under writeSubmissionLock at queue admission, worker execution and
+    // receipt consumption. The held read exception is specific to one plan.
+    private boolean hasCheckpointConflict(EndpointWriteFence fence, Object batch) {
+        if (fence.promotedReader != null) {
+            return fence.promotedReader.claim != batch || !fence.promotedReader.current();
+        }
+        return hasNetworkWritePreparation(fence.endpoints) || hasIntersectingBulkRetirement(fence.endpoints)
+                || hasPendingNetworkPreQueueWork(fence.endpoints);
+    }
+
     private <T> FencedWriteReceipt<T> submitFencedCheckpoint(
             Object batch, String location, EndpointWriteFence fence, Runnable requireOwner,
             Function<IDataSourceAdapter<?>, T> commitAndVerify) {
@@ -1549,8 +1666,7 @@ public abstract class ADataController {
                 throw new IllegalStateException("Checkpoint write fence belongs to another or retired controller");
             }
             requireOwner.run();
-            if (fence.isCheckpoint()
-                    && (hasNetworkWritePreparation(fence.endpoints) || hasPendingNetworkPreQueueWork(fence.endpoints))) {
+            if (fence.isCheckpoint() && hasCheckpointConflict(fence, batch)) {
                 throw new IllegalStateException("Checkpoint has pending pre-queue owner writes");
             }
             if (fence.inFlightStagedWrites != 0
@@ -1586,11 +1702,12 @@ public abstract class ADataController {
                                     // SQL execution boundary, not just submission. This
                                     // does not fence NEW live tick/menu writes after
                                     // this check; the owning coordinator must do that.
-                                    if (fence.isCheckpoint()
-                                            && (hasNetworkWritePreparation(fence.endpoints)
-                                                    || hasPendingNetworkPreQueueWork(fence.endpoints))) {
+                                    if (fence.isCheckpoint() && hasCheckpointConflict(fence, batch)) {
                                         throw new IllegalStateException(
                                                 "Checkpoint gained pre-queue owner writes before SQL claim");
+                                    }
+                                    if (fence.promotedReader != null) {
+                                        fence.promotedReader.sqlEntered = true;
                                     }
                                 }
                                 var committed = Objects.requireNonNull(commitAndVerify.apply(adapter));
@@ -1606,7 +1723,10 @@ public abstract class ADataController {
         } catch (RuntimeException | Error failure) {
             synchronized (writeSubmissionLock) {
                 fence.inFlightStagedWrites--;
-                fence.uncertain = true;
+                // Executor rejection aborts and unregisters the queue before
+                // returning. An earlier SQL attempt still requires recovery.
+                fence.uncertain = !(failure instanceof RejectedExecutionException)
+                        || fence.promotedReader == null || fence.promotedReader.sqlEntered;
                 fence.checkpointRetryAllowed = false;
             }
             throw failure;
@@ -1625,7 +1745,8 @@ public abstract class ADataController {
                     fence.checkpointRetryAllowed = false;
                 } else {
                     if (failure != null || outcome == null
-                            || outcome.state() != BlockRecordWriteReceipt.State.NOT_EXECUTED) {
+                            || (outcome.state() != BlockRecordWriteReceipt.State.NOT_EXECUTED
+                                    && (fence.promotedReader == null || fence.promotedReader.sqlEntered))) {
                         fence.uncertain = true;
                     }
                     fence.checkpointRetryAllowed = failure == null && outcome != null;

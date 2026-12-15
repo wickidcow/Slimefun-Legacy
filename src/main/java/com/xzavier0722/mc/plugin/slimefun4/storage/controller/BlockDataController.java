@@ -1144,8 +1144,19 @@ public class BlockDataController extends ADataController {
 
     @Override
     final boolean hasPendingRestoreWork(Set<String> endpoints, Object recoveryHold) {
-        if (recoveryHold != null && (!(recoveryHold instanceof FuelLoadHold) || endpoints.size() != 1)) {
-            return true;
+        if (recoveryHold != null) {
+            if (!(recoveryHold instanceof FuelLoadHold hold) || endpoints.size() != 1) {
+                return true;
+            }
+            // The SQL worker must not touch Bukkit or take a block monitor.
+            // The same coordinates and the same item ID can belong to a replacement.
+            var block = hold.owner.get();
+            var chunk = loadedChunk.get(hold.chunkKey);
+            if (block == null || block.isInventoryPersistenceRetired() || chunk == null
+                    || chunk.isPersistenceRetired()
+                    || chunk.getBlockCacheInternal(endpoints.iterator().next()) != block) {
+                return true;
+            }
         }
         for (var key : delayedWriteTasks.keySet()) {
             if (!(key.getParent() instanceof LocationKey location)
@@ -1629,10 +1640,12 @@ public class BlockDataController extends ADataController {
     // world nor the inventory alive through the controller's recovery index.
     private static final class FuelLoadHold {
         private final WeakReference<SlimefunBlockData> owner;
+        private final String chunkKey;
         private final Map<String, String> reserved;
 
         private FuelLoadHold(SlimefunBlockData block, List<RecordSet> rows) {
             owner = new WeakReference<>(block);
+            chunkKey = block.getOwnerChunkKey();
             Map<String, String> values = new HashMap<>();
             for (RecordSet row : rows) {
                 String key = row.getString(FieldKey.DATA_KEY);
@@ -1683,10 +1696,18 @@ public class BlockDataController extends ADataController {
                 BooleanSupplier current);
     }
 
+    @FunctionalInterface
+    interface ClaimedFuelHydration {
+        void prepare(FuelCheckpointBatch claim, FuelOperation operation, ItemStack[] items, BooleanSupplier current);
+    }
+
     final class HeldFuelRestore implements AutoCloseable {
         private final SlimefunBlockData owner;
         private final FuelLoadHold hold;
         private final FuelRestoreTicket ticket;
+        private FuelCheckpointPlanner.Machine plannedMachine;
+        private FuelOperation plannedRecipe;
+        private BooleanSupplier liveReservation;
 
         private HeldFuelRestore(SlimefunBlockData owner, FuelLoadHold hold, FuelRestoreTicket ticket) {
             this.owner = owner;
@@ -1694,36 +1715,88 @@ public class BlockDataController extends ADataController {
             this.ticket = ticket;
         }
 
-        // The caller supplies independently registered machine and recipe data.
-        // Only detached items and progress reach this callback. The block remains
-        // unpublished and protected even after a successful decode.
-        void stage(FuelCheckpointPlanner.Machine machine, FuelOperation recipe, FuelHydration hydration) {
-            try (ticket) {
-                ticket.consume(BlockDataController.this, owner.getKey(), owner.getOwnerChunkKey(), owner.getSfId(),
-                        (snapshot, held) -> {
-                            Location location = owner.getLocation();
-                            BooleanSupplier current = () -> held.getAsBoolean()
-                                    && location.getWorld() != null
-                                    && Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
-                                    && location.getWorld().isChunkLoaded(
-                                            location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                                    && ownsFuelLoad(owner, hold);
-                            if (!current.getAsBoolean() || !machine.slimefunId().equals(owner.getSfId())
-                                    || !machine.worldId().equals(location.getWorld().getUID())
-                                    || !machine.worldName().equals(location.getWorld().getName())
-                                    || machine.x() != location.getBlockX() || machine.y() != location.getBlockY()
-                                    || machine.z() != location.getBlockZ()) {
-                                throw new IllegalStateException("Stale fuel restore or wrong region");
-                            }
-                            var operation = FuelCheckpointPlanner.restore(machine, snapshot, recipe);
-                            var items = FuelCheckpointPlanner.restoreInventory(snapshot);
-                            if (!current.getAsBoolean()) {
-                                throw new IllegalStateException("Fuel owner changed during inventory decode");
-                            }
-                            hydration.stage(snapshot, operation, items, current);
-                            return null;
-                        });
+        private boolean ownsRegion(FuelCheckpointPlanner.Machine machine, BooleanSupplier held) {
+            if (!held.getAsBoolean()) {
+                return false;
             }
+            Location location = owner.getLocation();
+            World world = location.getWorld();
+            return world != null && Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                    && world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
+                    && machine.slimefunId().equals(owner.getSfId())
+                    && machine.worldId().equals(world.getUID()) && machine.worldName().equals(world.getName())
+                    && machine.x() == location.getBlockX() && machine.y() == location.getBlockY()
+                    && machine.z() == location.getBlockZ() && ownsFuelLoad(owner, hold);
+        }
+
+        // Inspection only. The block stays unpublished even after a successful decode.
+        void stage(FuelCheckpointPlanner.Machine machine, FuelOperation recipe, FuelHydration hydration) {
+            ticket.consume(BlockDataController.this, owner.getKey(), owner.getOwnerChunkKey(), owner.getSfId(),
+                    (snapshot, held) -> {
+                        BooleanSupplier current = () -> ownsRegion(machine, held);
+                        if (!current.getAsBoolean()) {
+                            throw new IllegalStateException("Stale fuel restore or wrong region");
+                        }
+                        var operation = FuelCheckpointPlanner.restore(machine, snapshot, recipe);
+                        var items = FuelCheckpointPlanner.restoreInventory(snapshot);
+                        if (!current.getAsBoolean()) {
+                            throw new IllegalStateException("Fuel owner changed during inventory decode");
+                        }
+                        hydration.stage(snapshot, operation, items, current);
+                        return null;
+                    });
+        }
+
+        /**
+         * Called on the owning region with the independently selected native
+         * recipe and a live machine reservation. The future reports SQL only.
+         * The coordinator must return to the owner thread for admission.
+         */
+        CompletableFuture<FuelCheckpointBatch.CommitResult> claim(
+                FuelCheckpointPlanner.Machine machine, FuelOperation recipe, BooleanSupplier reservation) {
+            return ticket.submitClaim(hold, (snapshot, held) -> {
+                if (!ownsRegion(machine, held) || !reservation.getAsBoolean()
+                        || recipe == null || recipe.getClass() != FuelOperation.class || recipe.getProgress() != 0) {
+                    throw new IllegalStateException("Unqualified fuel restore owner or recipe");
+                }
+                var selected = new FuelOperation(recipe.getIngredient(), recipe.getResult(), recipe.getTotalTicks());
+                var proposed = FuelCheckpointPlanner.claimRestore(machine, snapshot, selected);
+                if (!reservation.getAsBoolean() || !ownsRegion(machine, held)) {
+                    throw new IllegalStateException("Fuel owner changed before claim submission");
+                }
+                plannedRecipe = selected;
+                plannedMachine = machine;
+                liveReservation = reservation;
+                return proposed;
+            });
+        }
+
+        /**
+         * A fresh SQL winner gets one synchronous owner callback. Never pass an
+         * inventory or operation captured before the write to the callback.
+         * Return false on lost ownership, stale receipts or duplicate delivery.
+         */
+        boolean admit(ClaimedFuelHydration hydration) {
+            return ticket.consumeClaim((claim, held) -> {
+                BooleanSupplier current = () -> ownsRegion(plannedMachine, held)
+                        && liveReservation.getAsBoolean() && ownsRegion(plannedMachine, held);
+                if (!current.getAsBoolean()) {
+                    return false;
+                }
+                // Only the marker and revision differ. The batch constructor
+                // preserves the operation and slots from the exact before-state.
+                var operation = FuelCheckpointPlanner.restore(plannedMachine, claim.before(), plannedRecipe);
+                var items = FuelCheckpointPlanner.restoreInventory(claim.before());
+                if (operation == null || !current.getAsBoolean()) {
+                    return false;
+                }
+                hydration.prepare(claim, operation, items, current);
+                return true;
+            });
+        }
+
+        CompletableFuture<FuelCheckpointBatch.CommitResult> reconcileClaim() {
+            return ticket.reconcileClaim();
         }
 
         @Override
