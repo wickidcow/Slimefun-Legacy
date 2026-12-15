@@ -57,6 +57,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     };
 
     private final boolean repair;
+    private final ServerItemUpdate update;
     private final Map<String, Integer> bundledModels;
     private final NumericPackRefreshPlan refresh;
 
@@ -64,9 +65,15 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         this.repair = repair;
         this.bundledModels = loadBundledModels();
         this.refresh = null;
+        this.update = null;
     }
 
     ItemModelEnableExecutor(boolean repair, NumericPackRefreshPlan refresh) {
+        this(repair, refresh, null);
+    }
+
+    ItemModelEnableExecutor(boolean repair, NumericPackRefreshPlan refresh, ServerItemUpdate update) {
+        this.update = update;
         this.repair = repair;
         this.refresh = refresh;
         this.bundledModels = refresh.targets();
@@ -114,8 +121,9 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             }
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
+                if (update != null) return update.inspect(item, storedId.get(), report, refresh, repair);
                 changed = inspectCandidate(item, storedId.get(), report);
-            } else if (refresh != null && guideMode(item) != null) {
+            } else if (update == null && refresh != null && guideMode(item) != null) {
                 report.slimefunStackFound();
                 changed = inspectCandidate(item, "SLIMEFUN_GUIDE", report);
             }

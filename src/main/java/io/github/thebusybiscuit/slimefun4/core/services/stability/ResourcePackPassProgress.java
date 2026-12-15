@@ -28,7 +28,7 @@ final class ResourcePackPassProgress {
 
     ResourcePackPassProgress(String operation, boolean repair, long now) {
         label = operation + (repair ? " repair" : " preview");
-        numeric = operation.equals("sync") || operation.equals("refresh");
+        numeric = operation.equals("sync") || operation.equals("refresh") || operation.equals("update");
         loaded = new ItemDoctorReport(repair);
         started = now;
     }
@@ -61,9 +61,13 @@ final class ResourcePackPassProgress {
 
     List<String> running(long now) {
         Database db = database;
-        String phase = db != null ? db.phase()
-                : inventoriesDone && backpacksDone ? "Waiting for saves"
-                : inventoriesDone ? "Backpacks" : backpacksDone ? "Live inventories" : "Inventories and backpacks";
+        String phase = db != null
+                ? db.phase()
+                : inventoriesDone && backpacksDone
+                        ? "Waiting for saves"
+                        : inventoriesDone
+                                ? "Backpacks"
+                                : backpacksDone ? "Live inventories" : "Inventories and backpacks";
         var lines = new ArrayList<String>();
         lines.add(header("Running", phase, now));
         addLive(lines);
@@ -75,8 +79,9 @@ final class ResourcePackPassProgress {
             long total = db.total;
             long visited = db.visited;
             lines.add("Database attempt " + (db.attempt + 1)
-                    + (total < 0 ? "" : " | rows visited " + visited + " of " + total
-                            + " | remaining " + (total - visited))
+                    + (total < 0
+                            ? ""
+                            : " | rows visited " + visited + " of " + total + " | remaining " + (total - visited))
                     + " | candidates " + db.report.getItemModelCandidates());
         }
         if (drawerStatus != null) lines.add(drawerStatus);
@@ -87,15 +92,16 @@ final class ResourcePackPassProgress {
     // Retain only the rendered counters. No inventory, report or executor survives in the history.
     List<String> finished(ResourcePackDoctorService.SweepResult result, long now) {
         var saved = result.persisted();
-        String outcome = result.storageBusy() ? "Incomplete, storage busy"
-                : loaded.getFailures() + saved.getFailures() > 0 ? "Finished with failures"
-                : "Complete";
+        String outcome = result.storageBusy()
+                ? "Incomplete, storage busy"
+                : loaded.getFailures() + saved.getFailures() > 0 ? "Finished with failures" : "Complete";
         var lines = new ArrayList<String>();
         lines.add(header("Last pass", outcome, now));
         addLive(lines);
         lines.add("Database rows | visited " + result.persistedRows() + " | saved " + result.rewrittenRows()
                 + " | deferred " + result.deferredRows() + " | protected in cache " + result.coldCachedRows());
-        lines.add("Database models | candidates " + saved.getItemModelCandidates()
+        lines.add((label.startsWith("update ") ? "Database items | candidates " : "Database models | candidates ")
+                + saved.getItemModelCandidates()
                 + (loaded.isRepairMode() && numeric ? " | verified repairs " + saved.getItemModelRepairs() : ""));
         if (drawerStatus != null) lines.add(drawerStatus);
         addIssues(lines, saved);
@@ -107,10 +113,10 @@ final class ResourcePackPassProgress {
     }
 
     private void addLive(List<String> lines) {
-        lines.add("Live and backpack storage | inventories " + loaded.getInventories()
-                + " | backpacks " + loaded.getBackpacks() + " | stacks " + loaded.getScannedStacks());
-        lines.add("Live models | candidates " + loaded.getItemModelCandidates()
-                + " | repairs " + loaded.getItemModelRepairs());
+        lines.add("Live and backpack storage | inventories " + loaded.getInventories() + " | backpacks "
+                + loaded.getBackpacks() + " | stacks " + loaded.getScannedStacks());
+        lines.add((label.startsWith("update ") ? "Live items | candidates " : "Live models | candidates ")
+                + loaded.getItemModelCandidates() + " | repairs " + loaded.getItemModelRepairs());
     }
 
     private void addIssues(List<String> lines, ItemDoctorReport saved) {
@@ -120,12 +126,12 @@ final class ResourcePackPassProgress {
                 + (saved == null ? 0 : saved.getItemModelManagedOwnerDeferrals());
         long unresolved = loaded.getItemModelUnresolvedOwnerDeferrals()
                 + (saved == null ? 0 : saved.getItemModelUnresolvedOwnerDeferrals());
-        long readiness = loaded.getItemModelReadinessDeferrals()
-                + (saved == null ? 0 : saved.getItemModelReadinessDeferrals());
+        long readiness =
+                loaded.getItemModelReadinessDeferrals() + (saved == null ? 0 : saved.getItemModelReadinessDeferrals());
         lines.add("Preserved conflicts " + conflicts + " | failures " + failures);
         if (managed != 0 || unresolved != 0 || readiness != 0) {
-            lines.add("Deferrals (encounters) | unready " + readiness + " | managed " + managed
-                    + " | unresolved " + unresolved);
+            lines.add("Deferrals (encounters) | unready " + readiness + " | managed " + managed + " | unresolved "
+                    + unresolved);
         }
     }
 

@@ -1,0 +1,227 @@
+package io.github.thebusybiscuit.slimefun4.core.services.stability;
+
+import static io.papermc.paper.datacomponent.DataComponentTypes.CUSTOM_MODEL_DATA;
+import static io.papermc.paper.datacomponent.DataComponentTypes.CUSTOM_NAME;
+import static io.papermc.paper.datacomponent.DataComponentTypes.ITEM_NAME;
+import static io.papermc.paper.datacomponent.DataComponentTypes.LORE;
+
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.papermc.paper.datacomponent.item.CustomModelData;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextComponent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
+
+/** One preview, then one guarded pass. Never grant authority from the editable text alone. */
+final class ServerItemUpdate {
+    private static final NamespacedKey KEY = new NamespacedKey("slimefun", "slimefun_item");
+    private final TreeMap<String, String> variants = new TreeMap<>();
+    private final String token = UUID.randomUUID().toString().substring(0, 12);
+    private final Path review;
+    private long issued;
+    private int size;
+    private Set<String> approved;
+
+    ServerItemUpdate(Path directory) {
+        review = directory.resolve("update-" + token + ".txt");
+    }
+
+    synchronized boolean observe(String key, String description) {
+        if (approved != null) return approved.contains(key);
+        if (!variants.containsKey(key)) {
+            if (variants.size() >= 4096 || size + description.length() > 1_000_000) return false;
+            variants.put(key, description);
+            size += description.length();
+        }
+        return true;
+    }
+
+    String publish() throws IOException {
+        Files.createDirectories(review.getParent());
+        var lines = new ArrayList<String>();
+        lines.add(
+                "# Keep YES for approved variants. Change NO to YES only for verified legacy wording. Preserve player renames.");
+        variants.forEach(
+                (key, value) -> lines.add(value.substring(0, 3).trim() + " " + key + " " + value.substring(3)));
+        Files.write(review, lines, StandardOpenOption.CREATE_NEW);
+        issued = System.nanoTime();
+        return token;
+    }
+
+    Path review() {
+        return review;
+    }
+
+    synchronized boolean authorize(String code) throws IOException {
+        if (approved != null
+                || issued == 0
+                || !token.equals(code)
+                || System.nanoTime() - issued > TimeUnit.MINUTES.toNanos(30)
+                || Files.size(review) > 6_000_000) return false;
+        Set<String> selected = new HashSet<>();
+        for (String line : Files.readAllLines(review)) {
+            if (line.startsWith("#") || line.isBlank() || line.startsWith("NO ")) continue;
+            if (!line.startsWith("YES ") || line.length() < 70) return false;
+            String key = line.substring(4, 68);
+            String description = variants.get(key);
+            if (description == null || !line.substring(68).equals(" " + description.substring(3))) return false;
+            selected.add(key);
+        }
+        if (selected.isEmpty()) return false;
+        approved = Set.copyOf(selected);
+        return true;
+    }
+
+    boolean inspect(ItemStack item, String id, ItemDoctorReport report, NumericPackRefreshPlan plan, boolean repair) {
+        if (!id.matches("[A-Z0-9_]{1,120}") || !id.equals(id(item))) return conflict(report, "invalid identity");
+        SlimefunItem registered = SlimefunItem.getById(id);
+        if (registered == null || registered.isDisabled() || !id.equals(registered.getId()))
+            return conflict(report, id + " (unavailable)");
+        ItemStack template = registered.getItem();
+        if (item.isSimilar(template) && template.isSimilar(item)) return false;
+        if (item.getType() != template.getType()
+                || item.getAmount() < 1
+                || item.getAmount() > item.getMaxStackSize()
+                || item.getAmount() > template.getMaxStackSize()
+                || id.startsWith("DK2_")
+                || id.startsWith("IE_MOB_DATA_CARD")
+                || id.contains("BACKPACK")
+                || id.startsWith("NTW_REMOTE")
+                || id.contains("QUANTUM_STORAGE")) return conflict(report, id + " (identity or private)");
+        var old = item.asQuantity(1);
+        var fresh = ItemStack.deserializeBytes(template.clone().serializeAsBytes());
+        fresh.setAmount(1);
+        var recipe = registered.getRecipeOutput();
+        if (!id.equals(id(fresh))
+                || recipe == null
+                || !same(
+                        fresh,
+                        ItemStack.deserializeBytes(recipe.serializeAsBytes()).asQuantity(1)))
+            return conflict(report, id + " (recipe)");
+        if (same(old, fresh)) return false;
+        boolean model = !Objects.equals(old.getData(CUSTOM_MODEL_DATA), fresh.getData(CUSTOM_MODEL_DATA));
+        if (model
+                && (old.isDataOverridden(CUSTOM_MODEL_DATA) && !old.hasData(CUSTOM_MODEL_DATA)
+                        || !approvedModel(plan, id, old.getData(CUSTOM_MODEL_DATA), fresh.getData(CUSTOM_MODEL_DATA))))
+            return conflict(report, id + " (model)");
+        var projected = old.clone();
+        projected.copyDataFrom(
+                fresh,
+                key -> key.equals(CUSTOM_NAME)
+                        || key.equals(LORE)
+                        || key.equals(ITEM_NAME)
+                        || model && key.equals(CUSTOM_MODEL_DATA));
+        if (!same(projected, fresh)) return conflict(report, id + " (other metadata)");
+        var check = old.clone();
+        if (!check.setItemMeta(projected.getItemMeta()) || !same(check, fresh))
+            return conflict(report, id + " (round trip)");
+        List<String> before = plain(old, fresh), after = plain(fresh, old);
+        if (before.contains(null) || after.contains(null)) return conflict(report, id + " (rich text)");
+        String description =
+                (before.equals(after) ? "YES" : "NO ") + id + (model ? " model " : " ") + before + " -> " + after;
+        if (description.length() > 8192) return conflict(report, id + " (long description)");
+        String key = fingerprint(old, fresh);
+        if (!observe(key, description)) return conflict(report, id + " (unapproved)");
+        report.itemModelCandidateFound(id);
+        if (!repair) return false;
+        if (approved == null || !item.setItemMeta(check.getItemMeta())) {
+            report.failure();
+            return false;
+        }
+        report.itemModelRepaired();
+        report.stackRepaired();
+        return true;
+    }
+
+    private static String fingerprint(ItemStack old, ItemStack fresh) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            digest.update(old.serializeAsBytes());
+            return HexFormat.of().formatHex(digest.digest(fresh.serializeAsBytes()));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static boolean conflict(ItemDoctorReport report, String id) {
+        report.itemModelConflictFound(id);
+        return false;
+    }
+
+    private static String id(ItemStack stack) {
+        var data = stack.getItemMeta().getPersistentDataContainer();
+        return data.has(KEY, PersistentDataType.STRING) ? data.get(KEY, PersistentDataType.STRING) : null;
+    }
+
+    private static boolean same(ItemStack a, ItemStack b) {
+        return a.isSimilar(b) && b.isSimilar(a) && Arrays.equals(a.serializeAsBytes(), b.serializeAsBytes());
+    }
+
+    private static boolean approvedModel(
+            NumericPackRefreshPlan plan, String id, CustomModelData previous, CustomModelData target) {
+        int value = plan.targets().getOrDefault(id, 0);
+        if (value <= 0
+                || target == null
+                || target.floats().size() != 1
+                || target.floats().getFirst() != (float) value) return false;
+        if (previous == null)
+            return target.colors().isEmpty()
+                    && target.strings().isEmpty()
+                    && target.flags().isEmpty();
+        return previous.floats().size() == 1
+                && plan.replaceable(id, previous.floats().getFirst())
+                && previous.colors().equals(target.colors())
+                && previous.strings().equals(target.strings())
+                && previous.flags().equals(target.flags());
+    }
+
+    private static List<String> plain(ItemStack stack, ItemStack other) {
+        var rows = new ArrayList<String>();
+        rows.add(
+                Objects.equals(stack.getData(CUSTOM_NAME), other.getData(CUSTOM_NAME))
+                        ? "="
+                        : stack.hasData(CUSTOM_NAME) ? text(stack.getData(CUSTOM_NAME)) : "-");
+        rows.add(
+                Objects.equals(stack.getData(ITEM_NAME), other.getData(ITEM_NAME))
+                        ? "="
+                        : stack.hasData(ITEM_NAME) ? text(stack.getData(ITEM_NAME)) : "-");
+        if (Objects.equals(stack.getData(LORE), other.getData(LORE))) rows.add("=");
+        else if (stack.hasData(LORE)) for (var line : stack.getData(LORE).lines()) rows.add(text(line));
+        return rows;
+    }
+
+    private static String text(Component component) {
+        for (var part : component.iterable(net.kyori.adventure.text.ComponentIteratorType.DEPTH_FIRST)) {
+            if (!(part instanceof TextComponent)
+                    || part.clickEvent() != null
+                    || part.hoverEvent() != null
+                    || part.insertion() != null
+                    || part.font() != null) return null;
+        }
+        String value = PlainTextComponentSerializer.plainText().serialize(component);
+        if (value.codePoints()
+                .anyMatch(c -> Character.isISOControl(c)
+                        || Character.getType(c) == Character.FORMAT
+                        || c == 8232
+                        || c == 8233)) return null;
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+}

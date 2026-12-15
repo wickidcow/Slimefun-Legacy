@@ -1144,6 +1144,91 @@ public final class ResourcePackDoctorService {
         return scan("cleanup", completion);
     }
 
+    private ServerItemUpdate pendingUpdate;
+
+    public synchronized void serverUpdate(String[] args, Consumer<String> send) {
+        if (args.length == 3 && args[2].equalsIgnoreCase("status")) {
+            statusLines().forEach(send);
+            if (pendingUpdate != null) send.accept("Pending update review " + pendingUpdate.review());
+            return;
+        }
+        boolean repair = args.length == 4 && args[2].equalsIgnoreCase("confirm");
+        if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
+            send.accept("Use /sf doctor update scan, status or confirm <code>.");
+            return;
+        }
+        if (isLegacyModelChangeBlocked()
+                || deferredExecutor() != null
+                || !Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
+            send.accept("Update blocked. Check /sf doctor rp status for active work, recovery or live repair.");
+            return;
+        }
+        Path directory = plugin.getDataFolder().toPath();
+        try {
+            var plan = numericPlan("sync");
+            var update = repair ? pendingUpdate : new ServerItemUpdate(directory.resolve("doctor-updates"));
+            if (repair && (update == null || !update.authorize(args[3]))) {
+                send.accept(
+                        "No matching approved preview. Check the code and review file or run /sf doctor update scan.");
+                return;
+            }
+            pendingUpdate = null;
+            var models = new ItemModelEnableExecutor(repair, plan, update);
+            var journal = repair ? ResourcePackDoctorBackup.create(directory, "server-update") : null;
+            var executor = repair
+                    ? new ResourcePackModelExecutor(journal, models)
+                    : new ResourcePackModelExecutor(false, (id, item) -> {}, models);
+            if (!startSweep("update", repair, executor, result -> finishUpdate(update, result, repair, send))) {
+                send.accept("Update could not start. Scan again when Doctor is idle.");
+                return;
+            }
+            send.accept("Started item update "
+                    + (repair ? "repair. Journal " + journal.directory() : "preview. No items will be written."));
+            send.accept(
+                    "Coverage excludes offline players, unloaded vanilla storage, managed shops and private addon storage.");
+        } catch (IOException | RuntimeException failure) {
+            plugin.getLogger().log(Level.WARNING, "Unable to prepare item update", failure);
+            send.accept("Could not prepare update. Check the server log and scan again.");
+        }
+    }
+
+    private synchronized void finishUpdate(
+            ServerItemUpdate update, SweepResult result, boolean repair, Consumer<String> send) {
+        var live = result.loaded();
+        var saved = result.persisted();
+        long failures = live.getFailures() + saved.getFailures();
+        long candidates = live.getItemModelCandidates() + saved.getItemModelCandidates();
+        send.accept("Item update " + (repair ? "repair" : "preview") + " | scanned "
+                + (live.getScannedStacks() + saved.getScannedStacks()) + " | candidates " + candidates + " | updated "
+                + (live.getItemModelRepairs() + saved.getItemModelRepairs()) + " | protected "
+                + (live.getItemModelConflicts() + saved.getItemModelConflicts()) + " | failures " + failures);
+        send.accept("Deferred encounters "
+                + (live.getItemModelReadinessDeferrals() + saved.getItemModelReadinessDeferrals()) + " | deferred rows "
+                + result.deferredRows() + " | cold cached rows " + result.coldCachedRows() + " | storage busy "
+                + result.storageBusy());
+        java.util.stream.Stream.concat(
+                        live.getItemModelConflictCounts().entrySet().stream(),
+                        saved.getItemModelConflictCounts().entrySet().stream())
+                .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(10)
+                .forEach(entry -> send.accept("Protected " + entry.getKey() + " x " + entry.getValue()));
+        if (repair || failures != 0 || result.storageBusy()) {
+            send.accept("Run /sf doctor update scan again to verify coverage after resolving any errors.");
+        } else if (candidates > 0) {
+            try {
+                String code = update.publish();
+                pendingUpdate = update;
+                send.accept("Review " + update.review()
+                        + ". Only YES lines apply. Verify renamed items and lore individually.");
+                send.accept("After a full backup, during maintenance run /sf doctor update confirm " + code
+                        + " within 30 minutes.");
+            } catch (IOException failure) {
+                plugin.getLogger().log(Level.WARNING, "Item update review unavailable", failure);
+                send.accept("Review could not be saved. No update authorized.");
+            }
+        }
+    }
+
     private synchronized boolean startSweep(
             String operation, boolean repair, ResourcePackModelExecutor executor, Consumer<SweepResult> completion) {
         return startSweep(operation, repair, executor, completion, null);
@@ -1340,7 +1425,9 @@ public final class ResourcePackDoctorService {
                             }
                         }
                         // Journal errors remain fatal for the batch, never a row-local skip.
-                        this.job.backup().row(record.identity(), record.storedValue());
+                        var journal = executor.physicalBackup();
+                        if (journal == null) journal = this.job.backup();
+                        journal.row(record.identity(), record.storedValue());
                         if (numeric) {
                             ownedRequests.add(
                                     new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));

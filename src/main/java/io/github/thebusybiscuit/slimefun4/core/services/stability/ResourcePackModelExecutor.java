@@ -36,6 +36,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         this(true, journal::item, models, journal);
     }
 
+    ResourcePackDoctorBackup physicalBackup() {
+        return physicalBackup;
+    }
+
     NumericPhysicalJournal beginPhysicalJournal() {
         return physicalBackup == null ? null : new NumericPhysicalJournal(physicalBackup);
     }
@@ -607,10 +611,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             try {
                 // Only an interrupted setter can need compensation. After it returns, lost ownership
                 // or a failed readback ends this visit. A later matching stack may belong to someone else.
-                if (writing
-                        && owner.getAsBoolean()
-                        && sameNumericSlot(candidate, read.get())
-                        && owner.getAsBoolean()) {
+                if (writing && owner.getAsBoolean() && sameNumericSlot(candidate, read.get()) && owner.getAsBoolean()) {
                     write.accept(original.clone());
                     if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get()) || !owner.getAsBoolean()) {
                         throw new IOException("Owned item restoration could not be verified");
