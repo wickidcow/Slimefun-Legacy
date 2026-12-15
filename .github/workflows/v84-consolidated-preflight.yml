@@ -1,0 +1,304 @@
+name: v84 consolidated source-pinned preflight
+
+# Temporary validation branch only. Keep this workflow out of the integration PR.
+# First create the candidate source commit, then put its full SHA and tree below
+# in a second commit containing this workflow. Push that two-commit chain once.
+on:
+  push:
+    branches: ['validation/v84-consolidated-preflight-20261214']
+    paths: ['.github/workflows/v84-consolidated-preflight.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v84-consolidated-preflight-20261214
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_SHA: '0261f45050110440e0fea574ad77d9918935a216'
+  EXPECTED_SOURCE_TREE: '09ed9b2cc6b3e55deffa3542a36135453a71a438'
+  BASE_SHA: '11ec463d7776862f092f9ef3337d6e0825a44827'
+  EVIDENCE_DIR: '${{ github.workspace }}/qualification-evidence'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  focused:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/validation/v84-consolidated-preflight-20261214'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: candidate
+    steps:
+      - name: Check out the immutable candidate source
+        uses: actions/checkout@v6
+        with:
+          ref: '${{ env.CANDIDATE_SHA }}'
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify source identity and record exact test scope
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+
+          candidate = os.environ['CANDIDATE_SHA']
+          tree = os.environ['EXPECTED_SOURCE_TREE']
+          base = os.environ['BASE_SHA']
+          for value in (candidate, tree, base):
+              if not re.fullmatch(r'[0-9a-f]{40}', value):
+                  raise SystemExit('Replace all source placeholders with full reviewed Git identities')
+          if git('rev-parse', 'HEAD') != candidate or git('rev-parse', 'HEAD^{tree}') != tree:
+              raise SystemExit('The checkout differs from the reviewed source commit/tree')
+          subprocess.run(['git', 'merge-base', '--is-ancestor', base, candidate], check=True)
+          if git('status', '--porcelain', '--untracked-files=no'):
+              raise SystemExit('The initial tracked checkout is not clean')
+
+          evidence = Path(os.environ['EVIDENCE_DIR'])
+          evidence.mkdir(exist_ok=False)
+          stability = 'io.github.thebusybiscuit.slimefun4.core.services.stability.'
+          suites = [stability + name for name in (
+              'TestNetworksDrawerCoverage', 'TestNetworksDrawerGrant',
+              'TestNetworksDrawerPreparation', 'TestNetworksDrawerResume',
+              'TestNumericRefreshInventoryOwners', 'TestNumericRefreshReadinessReport',
+              'TestResourcePackPassProgress', 'TestLegacyModelChangeGate',
+          )]
+          suites.append('io.github.thebusybiscuit.slimefun4.core.guide.options.TestDoctorPackAction')
+          for name in suites:
+              if not Path('src/test/java', name.replace('.', '/') + '.java').is_file():
+                  raise SystemExit('Missing required focused suite: ' + name)
+          changes = subprocess.check_output([
+              'git', 'diff', '--no-renames', '--name-only', '--diff-filter=ACM', '-z',
+              base, candidate, '--', 'src/main/java', 'src/test/java',
+          ]).decode().split('\0')
+          changed_java = sorted(p for p in changes if p.endswith('.java'))
+          if not changed_java:
+              raise SystemExit('Expected the reviewed Guide/core Java correction')
+          record = {
+              'release_eligible': False, 'native_runtime_executed': False,
+              'candidate_commit': candidate, 'candidate_tree': tree, 'base_commit': base,
+              'workflow_commit': os.environ['GITHUB_SHA'],
+              'run_id': os.environ['GITHUB_RUN_ID'],
+              'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+              'required_suites': suites, 'changed_java': changed_java,
+          }
+          (evidence / 'source-identity.json').write_text(json.dumps(record, indent=2) + '\n')
+          with Path(os.environ['GITHUB_ENV']).open('a') as env:
+              env.write('SOURCE_COMMIT=' + candidate + '\n')
+              env.write('SOURCE_DATE_EPOCH=' + git('show', '-s', '--format=%ct', candidate) + '\n')
+          PY
+
+      - name: Set up the repository's Java 25 toolchain
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+          cache-dependency-path: |
+            candidate/build.gradle.kts
+            candidate/settings.gradle.kts
+            candidate/gradle/libs.versions.toml
+            candidate/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Run the current source invariant preflight
+        run: |
+          set -euo pipefail
+          python3 -B scripts/verify_legacy.py . 2>&1 | tee "$EVIDENCE_DIR/source-preflight.log"
+          # The legacy aggregator can apply historical updaters. Those must not
+          # silently alter a source-pinned candidate during qualification.
+          git diff --exit-code HEAD -- .
+
+      - name: Format once and retain only candidate-changed Java corrections
+        run: |
+          set -euo pipefail
+          python3 -B scripts/run_gradle_with_repository_retry.py \
+            --log "$EVIDENCE_DIR/format.log" -- \
+            ./gradlew spotlessApply --no-daemon --no-build-cache --no-configuration-cache --console=plain
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+
+          evidence = Path(os.environ['EVIDENCE_DIR'])
+          identity = json.loads((evidence / 'source-identity.json').read_text())
+          keep = set(identity['changed_java'])
+          def modified():
+              return set(filter(None, subprocess.check_output([
+                  'git', 'diff', '--name-only', '-z', 'HEAD', '--', '.',
+              ]).decode().split('\0')))
+          changed = modified()
+          if any(not p.endswith('.java') or not p.startswith(('src/main/java/', 'src/test/java/'))
+                 for p in changed):
+              raise SystemExit('Formatter changed a non-Java tracked input')
+          unrelated = sorted(changed - keep)
+          if unrelated:
+              subprocess.run(['git', 'restore', '--source=HEAD', '--worktree', '--', *unrelated], check=True)
+          if not modified() <= keep:
+              raise SystemExit('Unrelated formatter changes remain')
+          patch = subprocess.check_output(['git', 'diff', '--binary', 'HEAD', '--', *sorted(keep)])
+          (evidence / 'changed-java-format.patch').write_bytes(patch)
+
+          # Build the exact formatted files whose patch is retained, without
+          # committing them or retaining unrelated baseline formatting.
+          index = Path(os.environ['RUNNER_TEMP']) / 'v84-qualified-tree.index'
+          index_env = dict(os.environ, GIT_INDEX_FILE=str(index))
+          subprocess.run(['git', 'read-tree', 'HEAD'], env=index_env, check=True)
+          subprocess.run(['git', 'add', '--', *sorted(keep)], env=index_env, check=True)
+          qualified_tree = subprocess.check_output(['git', 'write-tree'], env=index_env, text=True).strip()
+          identity.update(
+              compiled_tree=qualified_tree,
+              formatter_patch_sha256=hashlib.sha256(patch).hexdigest(),
+              formatter_changed_files=sorted(modified()),
+              unrelated_formatter_changes_discarded=len(unrelated),
+          )
+          roots = ('src/', 'gradle/', 'compatibility/')
+          files = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          inputs = {}
+          for name in sorted(filter(None, files)):
+              if name.startswith(roots) or name in (
+                  'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradlew', 'gradlew.bat',
+              ):
+                  path = Path(name)
+                  if path.is_file():
+                      inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+          identity['compiled_input_count'] = len(inputs)
+          (evidence / 'compiled-inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
+          (evidence / 'source-identity.json').write_text(json.dumps(identity, indent=2) + '\n')
+          PY
+
+      - name: Compile and execute only the required focused suites and package core
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          evidence = Path(os.environ['EVIDENCE_DIR'])
+          suites = json.loads((evidence / 'source-identity.json').read_text())['required_suites']
+          command = ['./gradlew', 'clean', 'test']
+          for suite in suites:
+              command.extend(['--tests', suite])
+          command.extend([
+              'shadowJar', 'writeCompatibilityCompileClasspath', '--no-daemon',
+              '--no-build-cache', '--no-configuration-cache', '--rerun-tasks', '--console=plain',
+          ])
+          (evidence / 'gradle-command.json').write_text(json.dumps(command, indent=2) + '\n')
+          subprocess.run([
+              'python3', '-B', 'scripts/run_gradle_with_repository_retry.py',
+              '--log', str(evidence / 'focused-build.log'), '--', *command,
+          ], check=True)
+          PY
+
+      - name: Require executed passing suites and record code and artifact identity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, struct, subprocess, xml.etree.ElementTree as ET
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          evidence = Path(os.environ['EVIDENCE_DIR'])
+          identity = json.loads((evidence / 'source-identity.json').read_text())
+          required = set(identity['required_suites'])
+          totals = {}
+          for report in sorted(Path('build/test-results/test').glob('TEST-*.xml')):
+              root = ET.parse(report).getroot()
+              suites = [root] if root.tag == 'testsuite' else list(root.iter('testsuite'))
+              for suite in suites:
+                  name = suite.attrib['name']
+                  if name not in required or name in totals:
+                      raise SystemExit('Unexpected or duplicate JUnit suite: ' + name)
+                  counters = {key: int(suite.attrib.get(key, '0')) for key in ('tests', 'failures', 'errors', 'skipped')}
+                  cases = suite.findall('testcase')
+                  if counters['tests'] <= 0 or counters['tests'] != len(cases):
+                      raise SystemExit('Empty or inconsistent JUnit suite: ' + name)
+                  if any(counters[k] for k in ('failures', 'errors', 'skipped')):
+                      raise SystemExit('Focused suite contains failures/errors/skips: ' + name)
+                  if any(case.find(tag) is not None for case in cases for tag in ('failure', 'error', 'skipped')):
+                      raise SystemExit('Focused testcase did not complete: ' + name)
+                  totals[name] = counters
+          if set(totals) != required:
+              raise SystemExit('Missing required JUnit reports: ' + ', '.join(sorted(required - set(totals))))
+          (evidence / 'focused-junit-summary.json').write_text(json.dumps(totals, indent=2) + '\n')
+
+          inputs = json.loads((evidence / 'compiled-inputs.json').read_text())
+          for name, expected in inputs.items():
+              if hashlib.sha256(Path(name).read_bytes()).hexdigest() != expected:
+                  raise SystemExit('Tracked compilation input changed during the build: ' + name)
+          if subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() != identity['candidate_commit']:
+              raise SystemExit('Source ref changed during the build')
+          dependencies = {}
+          for line in Path('build/compatibility/compile-classpath.txt').read_text().splitlines():
+              dependency = Path(line)
+              if not dependency.is_file():
+                  raise SystemExit('Missing resolved dependency: ' + line)
+              key = str(dependency)
+              dependencies[key] = hashlib.sha256(dependency.read_bytes()).hexdigest()
+          if not dependencies:
+              raise SystemExit('Empty compilation classpath')
+          (evidence / 'compile-dependencies.json').write_text(json.dumps(dependencies, indent=2) + '\n')
+
+          jars = [p for p in Path('build/libs').glob('Slimefun-*.jar')
+                  if not p.name.endswith(('-sources.jar', '-javadoc.jar'))]
+          if len(jars) != 1:
+              raise SystemExit('Expected exactly one newly built shaded core JAR')
+          jar = jars[0]
+          classes = {}
+          with ZipFile(jar) as archive:
+              if archive.testzip() is not None or len(archive.namelist()) != len(set(archive.namelist())):
+                  raise SystemExit('Invalid or duplicate archive members')
+              properties = dict(line.split('=', 1) for line in archive.read('git.properties').decode().splitlines()
+                                if '=' in line and not line.startswith(('#', '!')))
+              if properties.get('git.source.commit') != identity['candidate_commit']:
+                  raise SystemExit('JAR source identity does not match the pinned candidate')
+              for name in sorted(archive.namelist()):
+                  if name.endswith('.class'):
+                      data = archive.read(name)
+                      if len(data) < 8 or data[:4] != b'\xca\xfe\xba\xbe':
+                          raise SystemExit('Invalid class: ' + name)
+                      minor, major = struct.unpack('>HH', data[4:8])
+                      classes[name] = dict(sha256=hashlib.sha256(data).hexdigest(), major=major, minor=minor)
+          for name in (
+              'core/guide/options/DoctorGuideMenu', 'core/guide/options/DoctorPackAction',
+              'core/services/stability/ResourcePackDoctorService',
+          ):
+              member = 'io/github/thebusybiscuit/slimefun4/' + name + '.class'
+              if member not in classes:
+                  raise SystemExit('Missing changed production class: ' + member)
+          identity.update(
+              result='FOCUSED_PASS', jar_name=jar.name, jar_bytes=jar.stat().st_size,
+              jar_sha256=hashlib.sha256(jar.read_bytes()).hexdigest(),
+              tests_executed=sum(row['tests'] for row in totals.values()),
+              source_format_patch_required=bool(identity['formatter_changed_files']),
+          )
+          (evidence / 'packaged-class-identity.json').write_text(json.dumps(classes, indent=2) + '\n')
+          subprocess.run([
+              'python3', '-B', 'scripts/check_bytecode_target.py', str(jar), '--expected-java', '21',
+              '--all-classes', '--report', str(evidence / 'java21-packaged-bytecode.txt'),
+          ], check=True)
+          (evidence / 'source-identity.json').write_text(json.dumps(identity, indent=2) + '\n')
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
+              summary.write('## Focused v84 qualification\n\n')
+              summary.write('Candidate: `' + identity['candidate_commit'] + '`\n\n')
+              summary.write('Compiled tree: `' + identity['compiled_tree'] + '`\n\n')
+              summary.write(str(identity['tests_executed']) + ' focused tests passed with no failures or skips.\n\n')
+              summary.write('Native runtime and full-stack tests were not run; this is not release approval.\n\n')
+              summary.write('Changed-file formatter patch required: ' + str(identity['source_format_patch_required']) + '.\n')
+          PY
+
+      - name: Retain scoped formatter, JUnit and code identity evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-consolidated-preflight-${{ env.CANDIDATE_SHA }}-${{ github.run_attempt }}
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            qualification-evidence/
+            candidate/build/test-results/test/TEST-*.xml
