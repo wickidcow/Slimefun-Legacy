@@ -37,6 +37,17 @@ public class SlimefunDatabaseManager {
     private final File storageInitializedMarker;
     private boolean previousShutdownClean = true;
     private java.util.UUID fuelLineage;
+    private FuelStandby fuelStandby;
+    private volatile boolean drainingFuel;
+
+    public java.util.concurrent.CompletableFuture<java.util.UUID> claimFuelStandby(String encoded) {
+        return fuelStandby.claim(encoded, fuelLineage);
+    }
+
+    public void stageFuelStandby(String encoded) {
+        if (!drainingFuel) throw new IllegalStateException("Standby requires shutdown drain");
+        fuelStandby.stage(encoded, fuelLineage);
+    }
 
     public java.util.UUID getFuelLineage() {
         return fuelLineage;
@@ -196,7 +207,12 @@ public class SlimefunDatabaseManager {
                 getProfileDataController().shutdown();
             }
             if (getBlockDataController() != null) {
-                getBlockDataController().shutdown();
+                drainingFuel = true;
+                try {
+                    getBlockDataController().shutdown();
+                } finally {
+                    drainingFuel = false;
+                }
             }
             clean = (getProfileDataController() == null
                             || getProfileDataController().wasLastShutdownClean())
@@ -221,6 +237,14 @@ public class SlimefunDatabaseManager {
             ControllerHolder.clearControllers();
         }
 
+        if (fuelStandby != null) {
+            try {
+                fuelStandby.finish(clean && fuelLineage != null, fuelLineage);
+            } catch (IOException | RuntimeException failure) {
+                clean = false;
+                plugin.getLogger().log(Level.SEVERE, "Could not finalize dormant fuel recovery", failure);
+            }
+        }
         if (clean && fuelLineage != null) {
             writeCleanShutdownMarker();
         } else {
@@ -250,7 +274,23 @@ public class SlimefunDatabaseManager {
                     && Files.size(cleanShutdownMarker.toPath()) < 100
                     && Files.readString(cleanShutdownMarker.toPath()).equals("Slimefun Legacy clean shutdown\n");
             Files.deleteIfExists(cleanShutdownMarker.toPath());
-            fuelLineage = FuelLineage.begin(storageDirectory.toPath().resolve(".fuel-lineage"), continuity);
+            var lineagePath = storageDirectory.toPath().resolve(".fuel-lineage");
+            var proofPath = storageDirectory.toPath().resolve(".fuel-standby");
+            try {
+                java.util.UUID prior = null;
+                if (Files.isRegularFile(lineagePath) && Files.size(lineagePath) == 36) {
+                    String value = Files.readString(lineagePath);
+                    var parsed = java.util.UUID.fromString(value);
+                    if (parsed.toString().equals(value)) prior = parsed;
+                }
+                fuelStandby = FuelStandby.open(proofPath, prior);
+            } catch (IOException | IllegalArgumentException damaged) {
+                // Do not let a temporarily unreadable proof reappear after an unrecorded activation.
+                plugin.getLogger().log(Level.WARNING, "Invalid dormant fuel index, rotating lineage", damaged);
+                continuity = false;
+                fuelStandby = FuelStandby.open(proofPath, null);
+            }
+            fuelLineage = FuelLineage.begin(lineagePath, continuity);
         } catch (IOException ex) {
             plugin.getLogger().log(Level.WARNING, "Could not establish clean shutdown and fuel tracking state", ex);
         }

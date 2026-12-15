@@ -37,6 +37,8 @@ final class LiveFuelTracker {
     private volatile FuelOperation ignition;
     private int progress;
     private boolean initialized;
+    private java.util.concurrent.CompletableFuture<UUID> claim;
+    private String requestedPayload;
     private boolean held;
     private boolean inFlight;
     private boolean dispatching;
@@ -74,7 +76,7 @@ final class LiveFuelTracker {
         preparedForEviction = false;
         try {
             if (!initialized) {
-                resume();
+                if (!resume()) return -1;
                 initialized = true;
             }
             if (processor.getOperation(position) != operation
@@ -139,7 +141,7 @@ final class LiveFuelTracker {
         if (!held) inFlight = false;
     }
 
-    private void resume() {
+    private boolean resume() {
         if (rate <= 0 || !generator.getId().equals(block.getSfId())
                 || !generator.ownsNativeFuelPreset(menu.getPreset())
                 || SlimefunItem.getById(block.getSfId()) != generator
@@ -151,10 +153,20 @@ final class LiveFuelTracker {
         String encoded = block.getData(PAYLOAD);
         String ownerId = block.getData(OWNER);
         String operationId = block.getData(BURN);
-        if (encoded == null && ownerId == null && operationId == null) return;
-        generation = parse(ownerId);
-        burn = parse(operationId);
-        var restored = FuelOperationCheckpoint.restoreRated(identity(), charge(), encoded, rate);
+        if (encoded == null && ownerId == null && operationId == null && claim == null) return true;
+        if (claim == null) {
+            generation = parse(ownerId);
+            burn = parse(operationId);
+            requestedPayload = java.util.Objects.requireNonNull(encoded);
+            claim = Slimefun.getDatabaseManager().claimFuelStandby(encoded);
+        }
+        if (!claim.isDone()) return false;
+        if (!requestedPayload.equals(encoded) || !generation.toString().equals(ownerId)
+                || !burn.toString().equals(operationId)) {
+            throw new IllegalStateException("Fuel identity changed during standby claim");
+        }
+        UUID origin = claim.join();
+        var restored = FuelOperationCheckpoint.restoreRated(identity(origin), charge(), encoded, rate);
         validateRecipe(restored);
         if (!processor.startOperation(position, restored)) {
             throw new IllegalStateException("Native processor already occupied");
@@ -162,6 +174,9 @@ final class LiveFuelTracker {
         operation = restored;
         progress = restored.getProgress();
         changed = true;
+        claim = null;
+        requestedPayload = null;
+        return true;
     }
 
     private static UUID parse(String value) {
@@ -171,8 +186,7 @@ final class LiveFuelTracker {
         return UUID.fromString(value);
     }
 
-    private FuelOperationCheckpoint.Owner identity() {
-        var lineage = Slimefun.getDatabaseManager().getFuelLineage();
+    private FuelOperationCheckpoint.Owner identity(UUID lineage) {
         UUID scoped = UUID.nameUUIDFromBytes((lineage + "/" + generation).getBytes(StandardCharsets.UTF_8));
         return new FuelOperationCheckpoint.Owner(location.getWorld().getUID(), location.getBlockX(),
                 location.getBlockY(), location.getBlockZ(), block.getSfId(), scoped, burn);
@@ -209,7 +223,7 @@ final class LiveFuelTracker {
     // Only read the published snapshot under the controller's final I/O fence.
     // Never enter the tick monitor while holding the delayed-write lock.
     boolean readyForEviction() {
-        return preparedForEviction && !saved && !held && !block.isPendingRemove()
+        return preparedForEviction && claim == null && !saved && !held && !block.isPendingRemove()
                 && block.isDataLoaded() && menu == block.getBlockMenu()
                 && java.util.Objects.equals(preparedCharge, block.getData("energy-charge"))
                 && processor.getOperation(position) == operation
@@ -242,9 +256,11 @@ final class LiveFuelTracker {
         }
         if (operation.getProgress() != progress) throw new IllegalStateException("Fuel changed after distribution");
         validateRecipe(operation);
-        String encoded = FuelOperationCheckpoint.captureRated(identity(), charge(), operation, rate);
+        var database = Slimefun.getDatabaseManager();
+        String encoded = FuelOperationCheckpoint.captureRated(identity(database.getFuelLineage()), charge(), operation, rate);
         block.writeLiveFuel(OWNER, generation.toString());
         block.writeLiveFuel(BURN, burn.toString());
         block.writeLiveFuel(PAYLOAD, encoded);
+        if (saved) database.stageFuelStandby(encoded);
     }
 }
