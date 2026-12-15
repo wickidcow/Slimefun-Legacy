@@ -1,0 +1,118 @@
+name: Verify v84 Networks drawer repair on the exact integration JAR
+on:
+  push:
+    branches: ['validation/v84-consolidated-preflight-20261214']
+    paths: ['.github/workflows/v84-drawer-pair.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  drawer:
+    if: github.repository == 'wickidcow/Slimefun-Legacy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CORE: 8c0c81538f77b08bceae05ed9bc242a572c6d1bf
+      MERGE_COMMIT: 210411d401797b1a79b3425c56a4e57a683accad
+      CORE_HASH: a2790370eacfc85053dbc5bb2617242152a859cf72fb9e9df492b3548e82def4
+      NETWORKS: 95cd17f501789accbb220de0167e5bdf90c6aeeb
+      NETWORK_HASH: b2f04a094db65f81d8878b3c3c747bfe0401dd52c19e160152b59d4adb7712fa
+      PAPER_HASH: 0836f9303b8a4e5b251c6029965f81447105d6123247a9e53ed9c212a47a6bea
+    steps:
+      - name: Check out only the reviewed disposable drawer probe
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: wickidcow/SF_NetworksExp
+          ref: ${{ env.NETWORKS }}
+          path: networks
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25.0.5+2'
+      - name: Retrieve the existing candidate JAR from the 45-addon build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: '49461675516'
+          name: sfl-26.3-candidate-core
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify both producers and runtime digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C networks rev-parse HEAD)" = "$NETWORKS"
+          test "$(git -C networks rev-parse HEAD^{tree})" = 44672b43368d59b39d164e9f0274555921273124
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49461675516" | jq -e --arg src "$CORE" '
+            .head_sha==$src and .run_attempt==1 and .conclusion=="success" and .event=="pull_request"
+            and .path==".github/workflows/build-sfl-addons-compat-bundle.yml" and any(.pull_requests[]; .number==747)'
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$MERGE_COMMIT" | jq -e --arg src "$CORE" '
+            .tree.sha=="01a2e55891ec2d9bc67b0c853e3f917b26769919" and .parents[1].sha==$src'
+          mv candidate/Slimefun-Legacy-candidate.jar core.jar
+          echo "$CORE_HASH  core.jar" | sha256sum -c -
+          base=repos/wickidcow/SF_NetworksExp/actions
+          gh api "$base/runs/49429582359" | jq -e --arg src "$NETWORKS" '
+            .head_sha==$src and .run_attempt==1 and .conclusion=="success" and .path==".github/workflows/build.yml"'
+          gh api "$base/artifacts/16827988958" | jq -e --arg hash "$NETWORK_HASH" '
+            .workflow_run.id==49429582359 and .expired==false and .digest==("sha256:"+$hash)'
+          gh api "$base/artifacts/16827988958/zip" > Networks.jar
+          echo "$NETWORK_HASH  Networks.jar" | sha256sum -c -
+      - name: Fetch pinned Paper 26.4 build 64
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 2 --max-time 240 \
+            "https://fill-data.papermc.io/v1/objects/$PAPER_HASH/paper-26.4-64.jar" -o paper.jar
+          echo "$PAPER_HASH  paper.jar" | sha256sum -c -
+      - name: Require three distinct JVMs, final Networks proof and accurate operator status
+        working-directory: networks
+        run: |
+          set -euo pipefail
+          # Retain the probe's checks. The PR head and CI merge share the same tree.
+          python3 -B - <<'PY'
+          import os, sys
+          if not __debug__:
+              raise RuntimeError("Probe assertions must be enabled")
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          import native_drawer_doctor_probe as probe
+          assert probe.CORE_HEAD == '3cb1302d8965ab8142cd633b852faf8c93bfdbee'
+          assert probe.CORE_BUILT_COMMIT == 'f4898309dc09da438c4d385c77259a923257399e'
+          probe.CORE_HEAD = os.environ['CORE']
+          probe.CORE_BUILT_COMMIT = os.environ['MERGE_COMMIT']
+          work = Path('build/native-drawer-doctor')
+          sys.argv = ['probe', '--core','../core.jar', '--networks','../Networks.jar', '--server','../paper.jar',
+                      '--paper-build','26.4-64','--java-home',os.environ['JAVA_HOME'],'--work-dir',str(work),
+                      '--core-head',os.environ['CORE'],'--networks-head',os.environ['NETWORKS'],
+                      '--core-sha256',os.environ['CORE_HASH'], '--networks-sha256',os.environ['NETWORK_HASH']]
+          probe.main()
+          status = (work / 'plugins/native-drawer-doctor-doctor-status.txt').read_text()
+          console = (work / 'repair-console.log').read_text()
+          print(status)
+          assert 'Networks owner reported verified drawer maintenance.' in status
+          assert 'final Networks verification' in status and 'Numeric repair is OFF' in status
+          assert 'private drawer stock has not been verified' not in status
+          assert 'live confirm' not in status and 'Live upgrade repair OFF' in status
+          assert console.count('Networks private drawer numeric Doctor verified 1 template(s).') == 1
+          for phase in ('seed','repair','verify'):
+              log = (work / (phase + '-console.log')).read_text()
+              assert 'All RegionFile I/O tasks to complete' in log and 'Awaiting termination of I/O pool' in log
+              assert all(k not in log for k in ('Thread failed main thread check','Accessing poi chunk off-main',
+                          'Error executing task on Server', 'Watchdog Thread','Server thread dump',' ERROR]'))
+          print('NETWORKS_RETIRED_STATUS_PASS')
+          PY
+      - name: Retain bounded verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verified-drawer-8c0c8153-${{ github.run_id }}
+          retention-days: 14
+          path: |
+            networks/build/native-drawer-doctor/inputs.json
+            networks/build/native-drawer-doctor/*-ledger.json
+            networks/build/native-drawer-doctor/*.log
+            networks/build/native-drawer-doctor/plugins/native-drawer-doctor-*.txt
+            networks/build/native-drawer-doctor/plugins/native-drawer-doctor-*.properties
+          if-no-files-found: error

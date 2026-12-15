@@ -42,6 +42,24 @@ class StagePackSetTests(unittest.TestCase):
         self.assertEqual({*packs.NAMES, "hosted_alias"}, set(gate.verify_remote(
             self.manifest, self.source, self.release, self.commit)))
 
+    def test_reject_unreviewed_extra_file_even_when_all_four_assets_match(self):
+        self.release["assets"].append(dict(self.release["assets"][0], id=99, name="extra.zip"))
+        with self.assertRaisesRegex(ValueError, "additional official pack asset"):
+            gate.verify_remote(self.manifest, self.source, self.release, self.commit)
+
+    def test_refuse_malformed_official_asset_and_non_integer_metadata(self):
+        for key in ("id", "size"):
+            for index in range(len(self.release["assets"])):
+                candidate = copy.deepcopy(self.release)
+                row = candidate["assets"][index]
+                row[key] = float(row[key])
+                with self.subTest(key=key, index=index), self.assertRaises(ValueError):
+                    gate.verify_remote(self.manifest, self.source, candidate, self.commit)
+        for candidate in (dict(self.release, id=float(self.release["id"])),
+                          dict(self.release, assets=[*self.release["assets"], None])):
+            with self.assertRaises(ValueError):
+                gate.verify_remote(self.manifest, self.source, candidate, self.commit)
+
     def test_hosted_alias_pin_must_exist_and_be_distinct(self):
         for value in (None, 0, True, 11):
             candidate = copy.deepcopy(self.manifest)
