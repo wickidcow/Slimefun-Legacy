@@ -102,6 +102,103 @@ class TestNetworksDrawerResume {
     }
 
     @Test
+    void historicalIdleSyncAllowsObservationButNeverRepair(@TempDir Path root) throws Exception {
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        var backup = ResourcePackDoctorBackup.create(root, "sync").directory();
+        var state = root.resolve("resource-pack-doctor.yml");
+        String checkpoint = "schema: 1\noperation: sync\nownership: external\nphase: active\nbackup: "
+                + backup.getFileName() + "\n";
+        Files.writeString(state, checkpoint);
+        var marker = root.resolve("networks-drawers.pending");
+        var journal = backup.resolve("numeric-refresh.sha256");
+        var plan = NumericPackRefreshPlan.load().forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            for (var map : java.util.List.of(
+                    "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf",
+                    "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f",
+                    "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805",
+                    "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c")) {
+                String old = plan.fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, map);
+                Files.writeString(journal, old);
+                var service = new ResourcePackDoctorService(plugin, doctor);
+                service.register();
+                assertFalse(plan.matchesJournal(old));
+                assertFalse(service.isLiveUpgradeReady());
+                assertFalse(service.enableLiveRefresh().accepted());
+                assertFalse(service.resume(result -> fail()).accepted());
+                assertEquals(
+                        NetworksMaintenanceStatus.NO_PENDING_CHECKPOINT, service.getNetworksMaintenanceStatus(plugin));
+                when(doctor.isServerRunActive()).thenReturn(true);
+                assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+                when(doctor.isServerRunActive()).thenReturn(false);
+                Files.writeString(marker, "pending");
+                assertEquals(NetworksMaintenanceStatus.PENDING, service.getNetworksMaintenanceStatus(plugin));
+                assertEquals("pending", Files.readString(marker));
+                Files.delete(marker);
+                assertEquals(checkpoint, Files.readString(state));
+                assertEquals(old, Files.readString(journal));
+                Files.delete(journal);
+                assertEquals(NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+            }
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+        }
+    }
+
+    @Test
+    void damagedOrNonIdleJournalCannotUnblockNetworks(@TempDir Path root) throws Exception {
+        var plugin = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        when(plugin.getDataFolder()).thenReturn(root.toFile());
+        when(plugin.getLogger()).thenReturn(mock(Logger.class));
+        var backup = ResourcePackDoctorBackup.create(root, "sync").directory();
+        var state = root.resolve("resource-pack-doctor.yml");
+        var journal = backup.resolve("numeric-refresh.sha256");
+        var oldMap = "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c";
+        var refresh =
+                NumericPackRefreshPlan.load().fingerprint().replace(NumericPackRefreshPlan.V84_MAP_SHA256, oldMap);
+        var sync = "sync-v1:" + refresh + ":" + "b".repeat(64);
+        try (var bukkit = mockStatic(Bukkit.class, RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            owner.when(() -> NetworksDrawerSession.Registration.observationEligible(plugin))
+                    .thenReturn(true);
+            for (var operation : java.util.List.of("refresh", "sync")) {
+                for (var phase : java.util.List.of("active", "prepared", "awaiting-restart")) {
+                    Files.writeString(
+                            state,
+                            "schema: 1\noperation: " + operation + "\nphase: " + phase + "\nbackup: "
+                                    + backup.getFileName() + "\n");
+                    for (var content : java.util.List.of(
+                            "",
+                            "garbage",
+                            sync + "\n",
+                            sync.substring(1),
+                            sync.replace(oldMap, "c".repeat(64)),
+                            sync.replace(refresh, oldMap + ":" + "d".repeat(64)),
+                            sync.substring(0, sync.length() - 1) + "x",
+                            sync + "a".repeat(257),
+                            refresh,
+                            sync)) {
+                        if (operation.equals("sync") && phase.equals("active") && content.equals(sync)) continue;
+                        if (content.isEmpty()) Files.deleteIfExists(journal);
+                        else Files.writeString(journal, content);
+                        var service = new ResourcePackDoctorService(plugin, doctor);
+                        service.register();
+                        assertEquals(
+                                NetworksMaintenanceStatus.UNAVAILABLE, service.getNetworksMaintenanceStatus(plugin));
+                    }
+                }
+            }
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+        }
+    }
+
+    @Test
     void startupObservationDoesNotTreatMalformedCheckpointAsAbsent(@TempDir Path root) throws Exception {
         var plugin = mock(Slimefun.class);
         var doctor = mock(ItemDoctorService.class);

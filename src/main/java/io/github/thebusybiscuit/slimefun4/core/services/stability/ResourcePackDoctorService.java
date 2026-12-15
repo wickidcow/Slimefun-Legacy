@@ -10,6 +10,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.ResourcePackOwnershipMod
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -52,6 +53,7 @@ public final class ResourcePackDoctorService {
     private volatile boolean stopping;
     private Path refreshRestartRequired;
     private volatile Path incompatibleCheckpoint;
+    private volatile String historicalSync;
     private volatile NumericPackRefreshPlan activeNumericPlan;
     private volatile NetworksDrawerSession.Registration drawerOwner;
     private volatile boolean drawersPending;
@@ -73,6 +75,7 @@ public final class ResourcePackDoctorService {
         Bukkit.getPluginManager()
                 .registerEvents((Listener) new ResourcePackDoctorListener(this.plugin, this), (Plugin) this.plugin);
         checkpointRead = false;
+        historicalSync = null;
         try {
             drawersPending = drawerMarkerNotProvenAbsent(drawerMarker());
             Path state = this.stateFile();
@@ -118,8 +121,14 @@ public final class ResourcePackDoctorService {
             }
             this.job = new Job(operation, mode, phase, new ResourcePackDoctorBackup(backup));
             Job pending = this.job;
-            if (isNumeric(operation) && !checkpointReferencesCurrentMap(backup, operation)) {
+            String fingerprint = isNumeric(operation) ? readNumericJournal(backup) : "";
+            if (isNumeric(operation) && !NumericPackRefreshPlan.referencesCurrentMap(operation, fingerprint)) {
                 incompatibleCheckpoint = backup;
+                if (operation.equals("sync")
+                        && phase.equals("active")
+                        && NumericPackRefreshPlan.isHistoricalSync(fingerprint)) {
+                    historicalSync = fingerprint;
+                }
                 // The checkpoint was readable. A new preview can supersede an obsolete model map.
                 checkpointRead = true;
                 this.plugin.getLogger().warning(checkpointAdvice(pending));
@@ -141,13 +150,20 @@ public final class ResourcePackDoctorService {
     }
 
     static boolean checkpointReferencesCurrentMap(Path backup, String operation) {
+        return NumericPackRefreshPlan.referencesCurrentMap(operation, readNumericJournal(backup));
+    }
+
+    private static String readNumericJournal(Path backup) {
         Path file = backup.resolve("numeric-refresh.sha256");
         try {
-            return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                    && Files.size(file) <= 256
-                    && NumericPackRefreshPlan.referencesCurrentMap(operation, Files.readString(file));
-        } catch (IOException | SecurityException failure) {
-            return false;
+            if (!Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return "";
+            try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] bytes = input.readNBytes(257);
+                return bytes.length > 256 ? "" : new String(bytes, StandardCharsets.US_ASCII);
+            }
+        } catch (IOException | SecurityException | UnsupportedOperationException failure) {
+            return "";
         }
     }
 
@@ -157,7 +173,12 @@ public final class ResourcePackDoctorService {
                 && current.backup().directory().equals(incompatibleCheckpoint);
     }
 
-    private static String checkpointAdvice(Job current) {
+    private String checkpointAdvice(Job current) {
+        if (historicalSync != null && requiresNewPreview(current)) {
+            return "Live upgrade repair OFF. The saved sync uses an earlier model map. "
+                    + "Backups were preserved. This sync cannot resume. "
+                    + "Check /sf doctor rp status before planning a new pass.";
+        }
         return "Live upgrade repair OFF. The saved " + current.operation()
                 + " checkpoint is missing or incompatible with this model map. Backups were preserved. "
                 + "If older items still need updating, review /sf doctor rp " + current.operation()
@@ -1464,10 +1485,21 @@ public final class ResourcePackDoctorService {
             }
             var current = job;
             if (current != null && isNumeric(current.operation())) {
-                if (requiresNewPreview(current)
-                        || current.phase().equals("prepared")
+                if (current.phase().equals("prepared")
                         || current.backup().directory().equals(refreshRestartRequired)) {
                     return NetworksMaintenanceStatus.UNAVAILABLE;
+                }
+                // An idle sync never resumes at startup. Only the previously recognized, unchanged
+                // journal can coexist with ordinary startup. The old sync still cannot authorize repair.
+                if (requiresNewPreview(current)) {
+                    String saved = historicalSync;
+                    if (saved == null
+                            || !current.operation().equals("sync")
+                            || !current.phase().equals("active")
+                            || !saved.equals(readNumericJournal(current.backup().directory()))) {
+                        return NetworksMaintenanceStatus.UNAVAILABLE;
+                    }
+                    if (hasPendingDrawerRecovery()) return NetworksMaintenanceStatus.PENDING;
                 }
                 if (current.operation().equals("refresh") && current.phase().equals("awaiting-restart")) {
                     return NetworksMaintenanceStatus.PENDING;
