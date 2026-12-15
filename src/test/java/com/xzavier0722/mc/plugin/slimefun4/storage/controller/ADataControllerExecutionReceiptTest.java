@@ -1112,11 +1112,14 @@ class ADataControllerExecutionReceiptTest {
         when(receiverChunk.getZ()).thenReturn(0);
 
         var fence = controller.tryFenceNetworkSettlementWrites(plan).orElseThrow();
+        // The custody fence itself is counted as one pending write hold.
+        assertEquals(1, controller.getPendingWriteTaskCount());
         try {
             assertThrows(IllegalStateException.class, () -> controller.removeAllDataInChunk(sourceChunk));
             assertThrows(IllegalStateException.class, () -> controller.removeAllDataInChunk(receiverChunk));
             assertThrows(IllegalStateException.class, () -> controller.removeAllDataInWorld(world));
-            assertEquals(0, controller.getPendingWriteTaskCount());
+            // No additional DB queue was admitted by any rejected deletion.
+            assertEquals(1, controller.getPendingWriteTaskCount());
             assertTrue(controller.getAllLoadedChunkData().isEmpty());
             assertTrue(controller.tryRunNetworkBulkRetirementPreparation(
                     location -> location.startsWith("other;"), () -> {}));
@@ -1127,6 +1130,7 @@ class ADataControllerExecutionReceiptTest {
         } finally {
             fence.close();
         }
+        assertEquals(0, controller.getPendingWriteTaskCount());
         controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
     }
 
