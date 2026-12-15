@@ -731,6 +731,9 @@ final class DoctorGuideMenu {
         var pack = service.getResourcePackDoctor();
         boolean busy = pack.isSweepActive() || service.isServerRunActive();
         boolean live = pack.isNumericStorageRefreshActive();
+        boolean liveReady = pack.isLiveUpgradeReady();
+        var sync = pack.numericUpgradeAvailability("sync");
+        var refresh = pack.numericUpgradeAvailability("refresh");
         Path backup = pack.backupPath();
         ChestMenu menu = subMenu("&6&lUpgrade Items for Resource Pack", 36);
         menu.addItem(
@@ -754,13 +757,22 @@ final class DoctorGuideMenu {
                 "&7Check stored items against item-models.yml.",
                 "&7Restart first if you edited the file.",
                 "&aRead-only. Intentional zeros stay disabled.");
-        addPackAction(menu, 12, Material.ANVIL, DoctorPackAction.SYNC, returnGuide, backup, !busy);
+        addPackAction(
+                menu, 12, Material.ANVIL, DoctorPackAction.SYNC, returnGuide, backup, sync.available(), sync.reason());
         addCommandButton(
                 menu, 14, Material.MAP, "&6Preview Refresh", "slimefun doctor rp refresh scan",
                 "&7Only for adopting the official numeric pack.",
                 "&7Review conflicts and disabled mappings.",
                 "&aRead-only. No mappings or items change.");
-        addPackAction(menu, 16, Material.SMITHING_TABLE, DoctorPackAction.REFRESH, returnGuide, backup, !busy);
+        addPackAction(
+                menu,
+                16,
+                Material.SMITHING_TABLE,
+                DoctorPackAction.REFRESH,
+                returnGuide,
+                backup,
+                refresh.available(),
+                refresh.reason());
         addCommandButton(
                 menu, 20, Material.CLOCK, "&ePass Status and Backups", "slimefun doctor rp status",
                 "&7Check progress, saved operation and live mode.",
@@ -772,31 +784,62 @@ final class DoctorGuideMenu {
                         Material.GLOW_ITEM_FRAME,
                         "&fWhen Players Return",
                         "",
-                        "&7Optional after a confirmed sync or refresh.",
-                        "&7Live repair checks returning players,",
-                        "&7containers and loaded item frames.",
+                        live || liveReady
+                                ? "&7Optional for returning players, containers"
+                                : "&7Live repair is currently unavailable.",
+                        live || liveReady
+                                ? "&7and loaded item frames. Review status first."
+                                : "&7Review Pass Status before more maintenance.",
+                        "&7With Networks, keep live repair off and",
+                        "&7start maintenance again for another pass.",
                         "&7Check shop listings and stock together.",
                         "&7Protected stock can remain deferred."));
         var toggle = live ? DoctorPackAction.OFF : DoctorPackAction.LIVE;
-        addPackAction(menu, 24, live ? Material.REDSTONE : Material.EMERALD, toggle, returnGuide, backup,
-                live || pack.isLiveUpgradeReady());
+        addPackAction(
+                menu,
+                24,
+                live ? Material.REDSTONE : Material.EMERALD,
+                toggle,
+                returnGuide,
+                backup,
+                live || liveReady,
+                "Unavailable. Check pass status first.");
         addBack(menu, 27, "&fBack to Resource Pack & Item Textures",
                 () -> openResourcePackRecovery(player, returnGuide));
         menu.open(player);
     }
 
     private static void addPackAction(
-            ChestMenu menu, int slot, Material icon, DoctorPackAction action, ItemStack guide,
-            @Nullable Path backup, boolean available) {
+            ChestMenu menu,
+            int slot,
+            Material icon,
+            DoctorPackAction action,
+            ItemStack guide,
+            @Nullable Path backup,
+            boolean available,
+            String unavailableReason) {
+        var lore = new ArrayList<String>(List.of("", action.effect, action.timing));
+        if (available) {
+            lore.add("&eClick for confirmation.");
+        } else {
+            // Keep the full command refusal readable in an inventory tooltip.
+            var line = new StringBuilder();
+            for (String word : unavailableReason.split(" ")) {
+                if (!line.isEmpty() && line.length() + word.length() + 1 > 48) {
+                    lore.add("&7" + line);
+                    line.setLength(0);
+                }
+                if (!line.isEmpty()) line.append(' ');
+                line.append(word);
+            }
+            if (!line.isEmpty()) lore.add("&7" + line);
+        }
         menu.addItem(
                 slot,
                 menuItem(
                         available ? icon : Material.GRAY_DYE,
                         (available ? "&e" : "&7") + action.label,
-                        "",
-                        action.effect,
-                        action.timing,
-                        available ? "&eClick for confirmation." : "&7Unavailable. Check pass status first."));
+                        lore.toArray(String[]::new)));
         if (available) {
             menu.addMenuClickHandler(slot, (player, clicked, item, click) -> {
                 openPackConfirmation(player, guide, action, backup);
@@ -829,16 +872,21 @@ final class DoctorGuideMenu {
             var pack = service.getResourcePackDoctor();
             // Keep the displayed checkpoint valid through synchronous command dispatch.
             synchronized (pack) {
+                String operation = action.numericOperation();
+                var availability = operation == null ? null : pack.numericUpgradeAvailability(operation);
                 if (action.canConfirm(
                         backup,
                         pack.backupPath(),
                         pack.isSweepActive() || service.isServerRunActive(),
+                        availability == null || availability.available(),
                         pack.isLiveUpgradeReady(),
                         pack.isNumericStorageRefreshActive())) {
                     runCommand(clickedPlayer, action.command);
                 } else {
-                    clickedPlayer.sendMessage(Component.text(
-                            "Doctor state changed. Review status before confirming again.", NamedTextColor.YELLOW));
+                    String reason = availability != null && !availability.available()
+                            ? availability.reason()
+                            : "Doctor state changed. Review status before confirming again.";
+                    clickedPlayer.sendMessage(Component.text(reason, NamedTextColor.YELLOW));
                     runCommand(clickedPlayer, "slimefun doctor rp status");
                 }
             }

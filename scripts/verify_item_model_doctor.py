@@ -200,6 +200,9 @@ require(all(f'"slimefun doctor rp {action}"' in pack_action
         and "openPackConfirmation(player, guide, action, backup)" in pack_flow
         and "requireRecoveryAccess(clickedPlayer)" in confirmation
         and "action.canConfirm(" in confirmation and "pack.backupPath()" in confirmation
+        and all(f'pack.numericUpgradeAvailability("{operation}")' in pack_flow
+                and f"{operation}.available()" in pack_flow and f"{operation}.reason()" in pack_flow
+                for operation in ("sync", "refresh"))
         and "pack.isLiveUpgradeReady()" in confirmation and "pack.isSweepActive()" in confirmation
         and "runCommand(clickedPlayer, action.command)" in confirmation
         and "Objects.equals(displayedBackup, currentBackup)" in pack_action,
@@ -218,8 +221,12 @@ for index, character in enumerate(lock_body):
         break
 require("action.canConfirm(" in locked_confirmation
         and "pack.backupPath()" in locked_confirmation
+        and "pack.numericUpgradeAvailability(operation)" in locked_confirmation
+        and "availability == null || availability.available()" in locked_confirmation
+        and "availability.reason()" in locked_confirmation
+        and "case SYNC, REFRESH -> !running && numericAvailable;" in pack_action
         and "runCommand(clickedPlayer, action.command)" in locked_confirmation,
-        "Guide confirmation must hold the pack monitor from checkpoint validation through command dispatch")
+        "Guide confirmation must recheck numeric admission and checkpoint under the pack monitor through dispatch")
 reject("item-models enable-pack" in doctor_menu,
         "Guide numeric upgrades must use RP Doctor so operators can opt into live repair")
 require('"slimefun doctor item-models remove-resourcepack-texture-ids confirm"' in doctor_menu

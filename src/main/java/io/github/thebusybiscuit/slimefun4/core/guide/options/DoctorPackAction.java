@@ -39,16 +39,26 @@ enum DoctorPackAction {
         this.timing = timing;
     }
 
+    @Nullable
+    String numericOperation() {
+        return switch (this) {
+            case SYNC -> "sync";
+            case REFRESH -> "refresh";
+            case LIVE, OFF -> null;
+        };
+    }
+
     // A second operator can replace the saved operation while the confirmation screen is open.
     boolean canConfirm(
             @Nullable Path displayedBackup,
             @Nullable Path currentBackup,
             boolean running,
+            boolean numericAvailable,
             boolean liveReady,
             boolean liveActive) {
         if (!Objects.equals(displayedBackup, currentBackup)) return false;
         return switch (this) {
-            case SYNC, REFRESH -> !running;
+            case SYNC, REFRESH -> !running && numericAvailable;
             case LIVE -> currentBackup != null && !running && liveReady && !liveActive;
             case OFF -> currentBackup != null && liveActive;
         };

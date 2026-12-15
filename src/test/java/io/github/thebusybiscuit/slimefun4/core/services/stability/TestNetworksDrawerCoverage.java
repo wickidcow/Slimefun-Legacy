@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,12 +45,106 @@ class TestNetworksDrawerCoverage {
             var service = new ResourcePackDoctorService(slimefun, doctor);
             service.register();
             for (String operation : List.of("sync", "refresh")) {
+                var availability = service.numericUpgradeAvailability(operation);
+                assertFalse(availability.available());
                 var result = service.begin(operation, sweep -> {});
                 assertFalse(result.accepted());
+                assertEquals(result.message(), availability.reason());
                 assertTrue(result.message().contains("qualified drawer maintenance owner"));
                 assertTrue(result.message().contains("private drawer stock"));
             }
             assertTrue(service.status().contains("private drawer stock"));
+            assertFalse(Files.exists(root.resolve("resource-pack-doctor.yml")));
+            assertFalse(Files.exists(root.resolve("backups")));
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+        }
+    }
+
+    @Test
+    void freshNumericAvailabilityTracksOwnerWithoutRequiringOrCreatingACheckpoint() {
+        var slimefun = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        var networks = mock(Plugin.class);
+        var manager = mock(PluginManager.class);
+        when(slimefun.getDataFolder()).thenReturn(root.toFile());
+        when(slimefun.getLogger()).thenReturn(mock(Logger.class));
+        when(networks.getName()).thenReturn("Networks");
+        try (var bukkit = mockStatic(Bukkit.class);
+                var core = mockStatic(Slimefun.class, Mockito.RETURNS_DEEP_STUBS);
+                var owner = mockStatic(NetworksDrawerSession.Registration.class)) {
+            bukkit.when(Bukkit::getPluginManager).thenReturn(manager);
+            when(Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized())
+                    .thenReturn(true);
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(networks))
+                    .thenReturn(true);
+            var service = new ResourcePackDoctorService(slimefun, doctor);
+            service.register();
+
+            // Standalone servers need no saved operation before their first sync or refresh.
+            for (String operation : List.of("sync", "refresh")) {
+                assertTrue(service.numericUpgradeAvailability(operation).available());
+            }
+            assertFalse(service.isLiveUpgradeReady());
+            assertFalse(service.numericUpgradeAvailability("install").available());
+            when(manager.getPlugin("Networks")).thenReturn(networks);
+            assertFalse(service.numericUpgradeAvailability("sync").available());
+
+            assertTrue(service.registerNetworksDrawerMaintenance(networks, grant -> {
+                throw new AssertionError("A menu availability check must not dispatch the owner");
+            }));
+            for (String operation : List.of("sync", "refresh")) {
+                assertTrue(service.numericUpgradeAvailability(operation).available());
+            }
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(networks))
+                    .thenReturn(false);
+            assertFalse(service.numericUpgradeAvailability("refresh").available());
+            owner.when(() -> NetworksDrawerSession.Registration.eligible(networks))
+                    .thenReturn(true);
+            service.unregisterNetworksDrawerMaintenance(networks);
+            assertFalse(service.numericUpgradeAvailability("sync").available());
+
+            assertFalse(Files.exists(root.resolve("resource-pack-doctor.yml")));
+            assertFalse(Files.exists(root.resolve("networks-drawers.pending")));
+            assertFalse(Files.exists(root.resolve("backups")));
+            verify(doctor, never()).startResourcePackRun(any(), any(), any());
+        }
+    }
+
+    @Test
+    void pendingReceiptHintsPreserveTheMarkerAndCommandRefusalOrder() throws Exception {
+        var slimefun = mock(Slimefun.class);
+        var doctor = mock(ItemDoctorService.class);
+        var networks = mock(Plugin.class);
+        var manager = mock(PluginManager.class);
+        when(slimefun.getDataFolder()).thenReturn(root.toFile());
+        when(slimefun.getLogger()).thenReturn(mock(Logger.class));
+        when(networks.getName()).thenReturn("Networks");
+        when(manager.getPlugin("Networks")).thenReturn(networks);
+        try (var bukkit = mockStatic(Bukkit.class);
+                var core = mockStatic(Slimefun.class, Mockito.RETURNS_DEEP_STUBS)) {
+            bukkit.when(Bukkit::getPluginManager).thenReturn(manager);
+            var registry = Slimefun.getRegistryRuntimeService().getSnapshot();
+            when(registry.isInitialRegistrationFinalized()).thenReturn(true);
+            var service = new ResourcePackDoctorService(slimefun, doctor);
+            service.register();
+            var marker = root.resolve("networks-drawers.pending");
+            Files.writeString(marker, "existing-owner-receipt");
+
+            for (String operation : List.of("sync", "refresh")) {
+                var availability = service.numericUpgradeAvailability(operation);
+                assertFalse(availability.available());
+                assertTrue(availability.reason().contains("drawer recovery pending"));
+                assertEquals(
+                        availability.reason(),
+                        service.begin(operation, sweep -> {}).message());
+            }
+            when(doctor.isServerRunActive()).thenReturn(true);
+            assertTrue(service.numericUpgradeAvailability("sync").reason().contains("Doctor run is active"));
+            when(doctor.isServerRunActive()).thenReturn(false);
+            when(registry.isInitialRegistrationFinalized()).thenReturn(false);
+            assertTrue(service.numericUpgradeAvailability("sync").reason().contains("item registration"));
+
+            assertEquals("existing-owner-receipt", Files.readString(marker));
             assertFalse(Files.exists(root.resolve("resource-pack-doctor.yml")));
             assertFalse(Files.exists(root.resolve("backups")));
             verify(doctor, never()).startResourcePackRun(any(), any(), any());

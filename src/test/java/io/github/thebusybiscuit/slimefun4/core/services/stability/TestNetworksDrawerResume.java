@@ -459,6 +459,14 @@ class TestNetworksDrawerResume {
                 assertTrue(status.contains("Numeric repair is OFF"));
                 assertFalse(status.contains("private drawer stock has not been verified"));
                 assertFalse(status.contains("/sf doctor rp live confirm"));
+                for (String operation : java.util.List.of("sync", "refresh")) {
+                    var availability = service.numericUpgradeAvailability(operation);
+                    assertFalse(availability.available());
+                    assertTrue(availability.reason().contains("unavailable for further work"));
+                    assertEquals(
+                            availability.reason(),
+                            service.begin(operation, completed::set).message());
+                }
                 assertFalse(service.isLiveUpgradeReady());
                 assertFalse(service.enableLiveRefresh().accepted());
                 assertFalse(service.resume(completed::set).accepted());

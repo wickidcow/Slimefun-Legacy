@@ -200,7 +200,17 @@ public final class ResourcePackDoctorService {
         this.plugin.getLogger().info("Resource-pack Doctor resume: " + result.message());
     }
 
-    public synchronized BeginResult begin(String operation, Consumer<SweepResult> completion) {
+    /** Read-only menu hint. Confirmation still rechecks admission before creating a checkpoint. */
+    public synchronized NumericUpgradeAvailability numericUpgradeAvailability(String operation) {
+        if (!isNumeric(operation)) {
+            return new NumericUpgradeAvailability(false, "Unknown numeric resource-pack operation.");
+        }
+        BeginResult refusal = beginRefusal(operation);
+        return new NumericUpgradeAvailability(refusal == null, refusal == null ? "" : refusal.message());
+    }
+
+    // Shared by the menu hint and begin while holding this service's monitor. No writes or grants.
+    private BeginResult beginRefusal(String operation) {
         if (!checkpointRead) {
             return new BeginResult(false, CHECKPOINT_UNAVAILABLE, backupPath());
         }
@@ -228,6 +238,12 @@ public final class ResourcePackDoctorService {
         if (isNumeric(operation) && networksDrawerCoverageUnavailable()) {
             return new BeginResult(false, NETWORKS_COVERAGE_UNAVAILABLE, backupPath());
         }
+        return null;
+    }
+
+    public synchronized BeginResult begin(String operation, Consumer<SweepResult> completion) {
+        BeginResult refusal = beginRefusal(operation);
+        if (refusal != null) return refusal;
         Job previousJob = this.job;
         ResourcePackModelExecutor previousExecutor = this.deferredExecutor;
         boolean authorizationSaved = false;
@@ -1747,6 +1763,8 @@ public final class ResourcePackDoctorService {
             return new Job(this.operation, this.owner, phase, this.backup);
         }
     }
+
+    public record NumericUpgradeAvailability(boolean available, String reason) {}
 
     public record BeginResult(boolean accepted, String message, Path backup) {}
 
