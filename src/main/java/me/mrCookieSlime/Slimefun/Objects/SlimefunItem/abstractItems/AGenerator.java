@@ -234,8 +234,11 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
                     inv.consumeItem(entry.getKey(), entry.getValue());
                 }
 
-                processor.startOperation(
-                        l, new FuelOperation(fuel.getInput(), result == null ? null : result.clone(), fuel.getTicks()));
+                var started = new FuelOperation(
+                        fuel.getInput(), result == null ? null : result.clone(), fuel.getTicks());
+                if (processor.startOperation(l, started) && data instanceof SlimefunBlockData owner) {
+                    owner.recordNativeIgnition(started);
+                }
             }
 
             return 0;

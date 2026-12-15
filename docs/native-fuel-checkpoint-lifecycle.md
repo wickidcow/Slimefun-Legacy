@@ -8,6 +8,8 @@ The native fixed-rate provider must declare the admission hook and inherit all n
 
 At shutdown the block controller queues live-fuel-owner, live-fuel-burn and live-fuel-checkpoint in its usual drain, or removes all three for a completed operation. These are independent of the experimental native-fuel transaction namespace. The two paths cannot claim the same record. There is no per-tick item encoding, checkpoint write or world scan. Keep the whole storage directory together, including .fuel-lineage, the database and shutdown markers. Missing continuity invalidates old checkpoints across future sessions, even for unloaded chunks. A mismatched owner, rate, recipe, processor, charge or lineage holds the operation for inspection.
 
+A permanently retired block discards only the native operation registered to its exact storage owner. This also covers controller removals that bypass the normal break listener. Late retirement after the normal break callback cannot cancel an equivalent operation on a replacement block. Retirement never refunds consumed fuel or transfers pending output to a new machine. An ordinary chunk unload leaves the storage owner intact.
+
 This is a clean stop contract only. It does not provide transactional crash recovery, cross-server moves, downgrade safety, or a guarantee for custom providers, direct provider calls, or reactors. An unclean shutdown can strand fuel. Test on a copy of the complete server before deployment. The work remains isolated from the v84 release.
 
 ## Version 1 payload

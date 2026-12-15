@@ -53,6 +53,31 @@ class MachineProcessorCheckpointDetachTest {
     }
 
     @Test
+    void storageRetirementIsSilentAndIdempotent() {
+        var position = new BlockPosition(location);
+        var active = mock(MachineOperation.class);
+        assertTrue(processor.startOperation(location, active));
+        assertTrue(processor.discardRetiredOperation(position, active));
+        assertFalse(processor.discardRetiredOperation(position, active));
+        assertNull(processor.getOperation(location));
+        verifyNoInteractions(active);
+    }
+
+    @Test
+    void lateRetirementCannotRemoveAnEquivalentSuccessor() {
+        var position = new BlockPosition(location);
+        var old = new EqualOperation();
+        var next = new EqualOperation();
+        assertTrue(processor.startOperation(location, old));
+        assertTrue(processor.endOperation(location));
+        assertTrue(processor.startOperation(location, next));
+        assertFalse(processor.discardRetiredOperation(position, old));
+        assertSame(next, processor.getOperation(location));
+        assertEquals(1, old.cancellations);
+        assertEquals(0, next.cancellations);
+    }
+
+    @Test
     void legacyCancellationStillInvokesItsOriginalHookExactlyOnce() {
         var operation = new EqualOperation();
         assertTrue(processor.startOperation(location, operation));

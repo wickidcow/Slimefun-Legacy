@@ -2,6 +2,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
@@ -43,6 +44,11 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
             }
         }
         return tracker.supply(generator);
+    }
+
+    public final void recordNativeIgnition(FuelOperation started) {
+        var tracker = liveFuel;
+        if (tracker != null && tracker.inProvider()) tracker.recordIgnition(started);
     }
 
     public final void confirmFuelDistribution() {
@@ -98,6 +104,10 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
     void retireInventoryPersistence() {
         synchronized (inventoryPersistenceLock) {
             inventoryPersistenceRetired = true;
+            // Storage-only removals bypass the normal break callback. Never take
+            // the tick monitor under a persistence lock or call into addon code.
+            var tracker = liveFuel;
+            if (tracker != null) tracker.discardRetiredBurn();
         }
     }
 

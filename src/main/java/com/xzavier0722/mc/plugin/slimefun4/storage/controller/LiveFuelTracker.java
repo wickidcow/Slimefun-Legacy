@@ -1,7 +1,9 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.bakedlibs.dough.blocks.BlockPosition;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.machines.MachineProcessor;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
 import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperationCheckpoint;
@@ -29,7 +31,10 @@ final class LiveFuelTracker {
     private final int rate;
     private UUID generation;
     private UUID burn;
-    private FuelOperation operation;
+    private final BlockPosition position;
+    private final MachineProcessor<FuelOperation> processor;
+    private volatile FuelOperation operation;
+    private volatile FuelOperation ignition;
     private int progress;
     private boolean initialized;
     private boolean held;
@@ -42,8 +47,14 @@ final class LiveFuelTracker {
         this.block = block;
         this.generator = generator;
         location = block.getLocation();
+        position = new BlockPosition(location);
+        processor = generator.getMachineProcessor();
         menu = block.getBlockMenu();
         rate = generator.getEnergyProduction();
+    }
+
+    void recordIgnition(FuelOperation started) {
+        ignition = started;
     }
 
     boolean inProvider() {
@@ -52,7 +63,7 @@ final class LiveFuelTracker {
 
     // A negative result excludes this owner (including its buffer) from the network pass.
     synchronized long supply(AGenerator current) {
-        if (held || saved || inFlight || menu.locked() || current != generator || menu != block.getBlockMenu()
+        if (block.isInventoryPersistenceRetired() || held || saved || inFlight || menu.locked() || current != generator || menu != block.getBlockMenu()
                 || rate != generator.getEnergyProduction() || generator.isDisabled()
                 || StorageCacheUtils.getBlock(location) != block || block.isPendingRemove()
                 || location.getBlock().getType() != generator.getItem().getType()) {
@@ -63,8 +74,7 @@ final class LiveFuelTracker {
                 resume();
                 initialized = true;
             }
-            var processor = generator.getMachineProcessor();
-            if (processor.getOperation(location) != operation
+            if (processor.getOperation(position) != operation
                     || (operation != null && progress != operation.getProgress())) {
                 throw new IllegalStateException("Native processor ownership changed");
             }
@@ -76,7 +86,11 @@ final class LiveFuelTracker {
             } finally {
                 dispatching = false;
             }
-            var after = processor.getOperation(location);
+            var after = processor.getOperation(position);
+            // A coordinate lookup alone cannot prove which owner started the operation.
+            if (operation == null && after != ignition) {
+                throw new IllegalStateException("Unowned ignition at generator position");
+            }
             if (after != operation) {
                 if (output != 0 || (operation != null && (!operation.isFinished() || after != null))) {
                     throw new IllegalStateException("Unexpected fuel transition");
@@ -88,6 +102,7 @@ final class LiveFuelTracker {
                     burn = UUID.randomUUID();
                 }
                 operation = after;
+                ignition = null;
                 progress = 0;
                 changed = true;
             } else {
@@ -103,7 +118,18 @@ final class LiveFuelTracker {
             held = true;
             Logger.getLogger("Slimefun").log(Level.WARNING, "Holding native fuel at " + block.getKey(), failure);
             return -1;
+        } finally {
+            // Pair volatile publications with the controller's retirement check.
+            // If removal raced with ignition or recovery, one side sees both.
+            if (block.isInventoryPersistenceRetired()) discardRetiredBurn();
         }
+    }
+
+    void discardRetiredBurn() {
+        FuelOperation starting = ignition;
+        if (starting != null) processor.discardRetiredOperation(position, starting);
+        FuelOperation retired = operation;
+        if (retired != null) processor.discardRetiredOperation(position, retired);
     }
 
     synchronized void distributed() {
@@ -116,7 +142,7 @@ final class LiveFuelTracker {
                 || SlimefunItem.getById(block.getSfId()) != generator
                 || Slimefun.getDatabaseManager().getFuelLineage() == null
                 || block.getDataKeys().stream().anyMatch(key -> key.startsWith("native-fuel-"))
-                || generator.getMachineProcessor().getOperation(location) != null) {
+                || processor.getOperation(position) != null) {
             throw new IllegalStateException("Native fuel owner is unavailable or already claimed");
         }
         String encoded = block.getData(PAYLOAD);
@@ -127,7 +153,7 @@ final class LiveFuelTracker {
         burn = parse(operationId);
         var restored = FuelOperationCheckpoint.restoreRated(identity(), charge(), encoded, rate);
         validateRecipe(restored);
-        if (!generator.getMachineProcessor().startOperation(location, restored)) {
+        if (!processor.startOperation(position, restored)) {
             throw new IllegalStateException("Native processor already occupied");
         }
         operation = restored;
@@ -176,7 +202,7 @@ final class LiveFuelTracker {
         if (!changed) return;
         if (!block.canMutateData() || !block.isDataLoaded() || block.isPendingRemove()
                 || menu != block.getBlockMenu() || rate != generator.getEnergyProduction()
-                || generator.getMachineProcessor().getOperation(location) != operation) {
+                || processor.getOperation(position) != operation) {
             throw new IllegalStateException("Fuel owner changed before shutdown");
         }
         if (operation == null) {

@@ -250,7 +250,22 @@ public class MachineProcessor<T extends MachineOperation> {
     public boolean detachCheckpointedOperation(@Nonnull Location location, @Nonnull T expected) {
         Validate.notNull(location, "The location cannot be null");
         Validate.notNull(expected, "The operation cannot be null");
-        var position = new BlockPosition(location);
+        return detachExact(new BlockPosition(location), expected);
+    }
+
+    /**
+     * Discard the operation owned by a permanently retired storage generation.
+     * The caller supplies a previously captured position and operation reference.
+     * Never use this for temporary chunk unloads or as a completion callback.
+     */
+    @ApiStatus.Internal
+    public final boolean discardRetiredOperation(@Nonnull BlockPosition position, @Nonnull T expected) {
+        Validate.notNull(position, "The position cannot be null");
+        Validate.notNull(expected, "The operation cannot be null");
+        return detachExact(position, expected);
+    }
+
+    private boolean detachExact(BlockPosition position, T expected) {
         var detached = new AtomicBoolean();
         machines.computeIfPresent(position, (key, current) -> {
             if (current != expected) {
