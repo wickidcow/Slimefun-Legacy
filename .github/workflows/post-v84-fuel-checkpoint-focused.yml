@@ -130,7 +130,7 @@ jobs:
       - name: Compile actual adapter API and test native item checkpoint transitions
         run: |
           chmod +x gradlew
-          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --tests '*NetworkSettlementLoadedOwnerWitnessTest' --no-daemon --no-build-cache
+          ./gradlew test --tests '*SqlFuelCheckpointAdapterTest' --tests '*SqlNetworkSettlementTransactionTest' --tests '*SqlNetworkSettlementAdapterTest' --tests '*SqlFuelCheckpointLifecycleTest' --tests '*FuelOperationCheckpointTest' --tests '*FuelCheckpointHandoffTest' --tests '*FuelCheckpointRecipeIdentityTest' --tests '*MachineProcessorCheckpointDetachTest' --tests '*InventoryReadFailureTest.fuel*' --tests '*ADataControllerExecutionReceiptTest' --tests '*NetworkSettlementLoadedOwnerWitnessTest' --tests '*EnergyNetComponentLocationTest' --tests '*EnergyNetLocationStorageTest' --tests '*EnergyNetAggregateConservationTest' --no-daemon --no-build-cache
       - name: Require actual adapter and unsupported-adapter test evidence
         run: |
           python3 - <<'PYTHON'
@@ -185,11 +185,16 @@ jobs:
               "duplicateMissingAndMisplacedOwnerHandlesFailClosed"
           } <= observed, observed
           print("NETWORK_LOADED_OWNER_READ_ONLY_WITNESS_PASS", witness.attrib)
+          for name in ("EnergyNetComponentLocationTest", "EnergyNetLocationStorageTest", "EnergyNetAggregateConservationTest"):
+              result = ET.parse(next(root.glob("TEST-*" + name + ".xml"))).getroot()
+              assert int(result.get("tests")) > 0, result.attrib
+              assert all(int(result.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), result.attrib
+              print("ENERGY_CACHE_REGRESSION_PASS", result.attrib)
           suite = ET.parse(next(root.glob("TEST-*SqlFuelCheckpointAdapterTest.xml"))).getroot()
           assert int(suite.get("tests")) == 2, suite.attrib
           assert all(int(suite.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), suite.attrib
           print("FUEL_ADAPTER_API_PASS", suite.attrib)
-          for name, count in (("SqlFuelCheckpointLifecycleTest", 6), ("FuelOperationCheckpointTest", 7), ("FuelCheckpointHandoffTest", 14), ("FuelCheckpointRecipeIdentityTest", 3), ("MachineProcessorCheckpointDetachTest", 3), ("InventoryReadFailureTest", 25), ("ADataControllerExecutionReceiptTest", 47)):
+          for name, count in (("SqlFuelCheckpointLifecycleTest", 6), ("FuelOperationCheckpointTest", 7), ("FuelCheckpointHandoffTest", 14), ("FuelCheckpointRecipeIdentityTest", 3), ("MachineProcessorCheckpointDetachTest", 3), ("InventoryReadFailureTest", 29), ("ADataControllerExecutionReceiptTest", 47)):
               result = ET.parse(next(root.glob("TEST-*" + name + ".xml"))).getroot()
               assert int(result.get("tests")) == count, result.attrib
               assert all(int(result.get(k, "0")) == 0 for k in ("failures", "errors", "skipped")), result.attrib
@@ -202,7 +207,11 @@ jobs:
                   "networkBulkRetirementHoldsExactScopeThroughNestedAndFailedCallbacks",
                   "fuelCheckpointRefusesDelayedAndUnsettledInventoryWrites", "fuelCheckpointAndOwnerPreparationExcludeEachOther", "queuedFuelCheckpointRechecksPendingWritesBeforeSqlAndRetainsFence",
                   "fuelRestoreHoldsOwnerThroughReadAndSingleCallback", "fuelRestoreRejectsMissingUntrackedChangedAndFailedReads", "fuelRestoreInvalidatesForeignReplacedAndAbandonedOwners", "fuelRestoreRechecksLateWorkAndReleasesAfterCallbackFailure", "fuelRestoreBridgeRejectsLostLiveReservationBeforeProcessorAccess"},
-                  "InventoryReadFailureTest": {"fuelTrackedRecordsRemainUnpublishedAndImmutableAcrossLoadRetry", "fuelOrdinaryUntrackedEnergyAndUnrelatedMetadataStillHydrateNormally", "fuelTrackedOrdinarySourceCannotEnterUniversalMigration",
+                  "InventoryReadFailureTest": {"fuelDemandCoalescesBurstsAndLeavesTrackedRowsHeld",
+                          "fuelDemandQueuedBeforeRecoveryCannotReplaceItsClaim",
+                          "fuelDemandClearsRejectedWorkAndProtectsCorruptRowsUntilExplicitRetry",
+                          "fuelDemandProtectsReplacementAndStillLoadsHealthyStorage",
+                          "fuelTrackedRecordsRemainUnpublishedAndImmutableAcrossLoadRetry", "fuelOrdinaryUntrackedEnergyAndUnrelatedMetadataStillHydrateNormally", "fuelTrackedOrdinarySourceCannotEnterUniversalMigration",
                   "fuelHeldRecoveryStagesPartialAndBlockedBurnsWithoutPublishing", "fuelHeldRecoveryCancellationAndRetryKeepTheOriginalHold", "fuelHeldRecoveryRejectsStaleLoadAndSameLocationReplacement", "fuelHeldRecoveryRefusesLateInventoryWorkAndChangedDatabase", "fuelHeldRecoveryRejectsWrongRecipeAndOpaqueInventoryBeforeCallback",
                   "fuelCoordinatorSuspendsWithoutPayingOrPublishingAndRejectsOldRevisions",
                   "fuelCoordinatorRejectsIndependentIdentityAndChargeMismatchBeforeSql",
@@ -247,4 +256,7 @@ jobs:
             build/test-results/test/TEST-*InventoryReadFailureTest.xml
             build/test-results/test/TEST-*ADataControllerExecutionReceiptTest.xml
             build/test-results/test/TEST-*NetworkSettlementLoadedOwnerWitnessTest.xml
+            build/test-results/test/TEST-*EnergyNetComponentLocationTest.xml
+            build/test-results/test/TEST-*EnergyNetLocationStorageTest.xml
+            build/test-results/test/TEST-*EnergyNetAggregateConservationTest.xml
           if-no-files-found: warn

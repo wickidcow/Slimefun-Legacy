@@ -236,6 +236,102 @@ class InventoryReadFailureTest {
     }
 
     @Test
+    void fuelDemandCoalescesBurstsAndLeavesTrackedRowsHeld() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, true, true, true);
+            var queued = new ArrayList<Runnable>();
+            h.blocks.demandDispatch = queued::add;
+            for (int i = 0; i < 4096; i++) h.blocks.requestCachedBlockLoad(h.block);
+            assertEquals(1, queued.size());
+            queued.removeFirst().run();
+            assertEquals(1, h.blocks.metadataReads.get());
+            assertHeld(h, sample);
+            try (var request = h.blocks.readHeldFuel(h.block)) {
+                for (int i = 0; i < 4096; i++) h.blocks.requestCachedBlockLoad(h.block);
+                assertTrue(queued.isEmpty());
+                request.stage(sample.machine(), sample.recipe(), (stored, op, items, current) -> {
+                    assertTrue(current.getAsBoolean());
+                    assertTrue(op.isFinished());
+                    assertEquals(new ItemStack(Material.STONE, 64), items[53]);
+                });
+            }
+            assertEquals(1, h.blocks.metadataReads.get());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelDemandQueuedBeforeRecoveryCannotReplaceItsClaim() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, false, false, true);
+            var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+            var queued = new ArrayList<Runnable>();
+            h.blocks.demandDispatch = queued::add;
+            h.blocks.requestCachedBlockLoad(h.block);
+            try (var request = h.blocks.readNativeFuel(h.block, expectedFuel(sample), false)) {
+                assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED, request.claimNative(
+                        sample.machine(), sample.recipe(), () -> true, generator).get(5, TimeUnit.SECONDS));
+                queued.removeFirst().run();
+                assertEquals(1, h.blocks.metadataReads.get());
+                assertTrue(readFuel(h).isRestoreClaimed());
+                assertEquals(27, request.suspendNative().get(5, TimeUnit.SECONDS).observed().remainingTicks());
+            }
+            drainFuelWriter(h);
+            assertFalse(readFuel(h).isRestoreClaimed());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelDemandClearsRejectedWorkAndProtectsCorruptRowsUntilExplicitRetry() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var bad = new byte[] {'S', 'F', '2', 0};
+            h.store.put("8", bad);
+            h.blocks.demandDispatch = task -> { throw new RejectedExecutionException(); };
+            assertThrows(RejectedExecutionException.class, () -> h.blocks.requestCachedBlockLoad(h.block));
+            var queued = new ArrayList<Runnable>();
+            h.blocks.demandDispatch = queued::add;
+            h.blocks.requestCachedBlockLoad(h.block);
+            assertEquals(1, queued.size());
+            assertThrows(IllegalStateException.class, queued.removeFirst()::run);
+            assertTrue(h.blocks.isInventoryMutationBlocked(location()));
+            for (int i = 0; i < 4096; i++) h.blocks.requestCachedBlockLoad(h.block);
+            assertTrue(queued.isEmpty());
+            assertEquals(1, h.blocks.inventoryReads.get());
+            assertArrayEquals(bad, h.store.raw("8"));
+            assertTrue(h.save().isCompletedExceptionally());
+            h.store.put("8", ItemStackDataCodec.serialize(StoredInventoryReaderTest.item()));
+            assertEquals(37, h.load()[8].getAmount());
+            assertFalse(h.blocks.isInventoryMutationBlocked(location()));
+            h.blocks.requestCachedBlockLoad(h.block);
+            assertTrue(queued.isEmpty());
+        }
+    }
+
+    @Test
+    void fuelDemandProtectsReplacementAndStillLoadsHealthyStorage() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var queued = new ArrayList<Runnable>();
+            h.blocks.demandDispatch = queued::add;
+            h.store.put("8", ItemStackDataCodec.serialize(StoredInventoryReaderTest.item()));
+            h.blocks.requestCachedBlockLoad(h.block);
+            var replacement = new SlimefunBlockData(location(), h.id());
+            h.blocks.getAllLoadedChunkData().iterator().next().addBlockCacheInternal(replacement, true);
+            h.blocks.requestCachedBlockLoad(replacement);
+            assertEquals(2, queued.size());
+            queued.removeFirst().run();
+            h.assertUnpublished();
+            assertEquals(0, h.blocks.metadataReads.get());
+            queued.removeFirst().run();
+            assertTrue(replacement.isDataLoaded());
+            assertSame(replacement, h.blocks.getBlockDataFromCache(location()));
+            assertEquals(37, replacement.getBlockMenu().getItemInSlot(8).getAmount());
+            assertEquals(1, h.blocks.metadataReads.get());
+            assertEquals(1, h.blocks.inventoryReads.get());
+        }
+    }
+
+    @Test
     void fuelCoordinatorSuspendsWithoutPayingOrPublishingAndRejectsOldRevisions() throws Exception {
         for (boolean lava : new boolean[] {false, true}) {
             for (boolean finished : new boolean[] {false, true}) {
@@ -1282,6 +1378,15 @@ class InventoryReadFailureTest {
         final AtomicInteger writes;
         final AtomicInteger inventoryReads = new AtomicInteger();
 
+        final AtomicInteger metadataReads = new AtomicInteger();
+        java.util.function.Consumer<Runnable> demandDispatch;
+
+        @Override
+        protected void scheduleReadTask(Runnable task) {
+            if (demandDispatch == null) super.scheduleReadTask(task);
+            else demandDispatch.accept(task);
+        }
+
         TestBlocks(Store store, AtomicInteger writes) {
             this.store = store;
             this.writes = writes;
@@ -1294,6 +1399,7 @@ class InventoryReadFailureTest {
         @Override
         protected List<RecordSet> getData(RecordKey key) {
             if (key.getScope() == DataScope.BLOCK_DATA) {
+                metadataReads.incrementAndGet();
                 return store.readMetadata();
             }
             if (key.getScope() == DataScope.BLOCK_INVENTORY || key.getScope() == DataScope.UNIVERSAL_INVENTORY) {

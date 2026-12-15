@@ -268,3 +268,24 @@ future. Dropped owner tasks expire before they can run late, while submitted
 writes keep custody until they settle. On any ambiguous failure keep the
 owner offline. This path never enables a ticker or pays energy. It does not
 automatically enroll ordinary active burns or rejoin a live network.
+
+## Cache reads during recovery
+
+An energy, cargo or menu lookup can request a background load when it finds
+an unloaded ordinary block. Duplicate requests now share one queued read per
+cached owner. The worker checks the owner and recovery hold again under the
+normal block data lock. A late cache miss cannot supersede a claim already
+being processed. A tracked record stays offline and its menu stays hidden.
+
+A failed inventory read also leaves that generation protected. Repair the
+underlying cause before using the controller's explicit load path to retry.
+The cache never loops on a corrupt row. A rejected task can be submitted again.
+A replacement at the same coordinates has its own identity and must pass the
+normal ownership and inventory checks.
+
+The [controlled Paper restart](https://github.com/wickidcow/SF_UltimateGen/actions/runs/49445610920)
+on core `5436810d` exercised the suspension path before the cache change.
+Four explicitly enrolled fixtures each retained 73 J, their exact slots and
+fuel progress through suspension and two further boots on each server.
+Network tickers were paused. Ordinary enrollment and live energy settlement
+remain separate release requirements.

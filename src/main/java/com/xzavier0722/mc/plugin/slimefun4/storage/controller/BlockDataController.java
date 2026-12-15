@@ -98,6 +98,8 @@ public class BlockDataController extends ADataController {
     private final Set<String> incompleteInventoryLoads = ConcurrentHashMap.newKeySet();
     /** Exact ordinary load attempts; an obsolete reader must not release a successor's recovery hold. */
     private final Map<String, Object> incompleteBlockInventoryLoads = new ConcurrentHashMap<>();
+    /** Requests from energy, cargo and menu cache misses share one read per current block object. */
+    private final Set<SlimefunBlockData> pendingBlockDemands = ConcurrentHashMap.newKeySet();
     /** Maps known universal positions while their UUID's inventory is incomplete; never loads chunks. */
     private final InventoryRecoveryLocations inventoryRecoveryLocations = new InventoryRecoveryLocations();
     /** Retains a destination UUID when commit acknowledgement or activation needs a retry. */
@@ -1473,7 +1475,45 @@ public class BlockDataController extends ADataController {
         loadCurrentBlockData(blockData);
     }
 
+    /**
+     * Coalesce background cache misses without scheduling an ordinary reload
+     * over the exact owner of a fuel recovery. Explicit owner-qualified retries
+     * remain available through the normal controller load methods.
+     */
+    @ApiStatus.Internal
+    public final void requestCachedBlockLoad(SlimefunBlockData block) {
+        if (block.isDataLoaded() || block.isPendingRemove() || heldForRecovery(block)
+                || !isCurrentBlockData(block) || !pendingBlockDemands.add(block)) {
+            return;
+        }
+        try {
+            scheduleReadTask(() -> {
+                try {
+                    loadCurrentBlockData(block, true);
+                } finally {
+                    pendingBlockDemands.remove(block);
+                }
+            });
+        } catch (RuntimeException | Error failure) {
+            pendingBlockDemands.remove(block);
+            throw failure;
+        }
+    }
+
+    // Do not keep retired owners/worlds alive after a failed background read.
+    private record FailedBlockLoad(WeakReference<SlimefunBlockData> owner) {}
+
+    private boolean heldForRecovery(SlimefunBlockData owner) {
+        Object attempt = incompleteBlockInventoryLoads.get(owner.getKey());
+        if (attempt instanceof FuelLoadHold hold) return hold.owner.get() == owner;
+        return attempt instanceof FailedBlockLoad failed && failed.owner().get() == owner;
+    }
+
     @Nullable private ASlimefunDataContainer loadCurrentBlockData(SlimefunBlockData blockData) {
+        return loadCurrentBlockData(blockData, false);
+    }
+
+    @Nullable private ASlimefunDataContainer loadCurrentBlockData(SlimefunBlockData blockData, boolean demand) {
         if (!isCurrentBlockData(blockData)) {
             return null;
         }
@@ -1495,6 +1535,11 @@ public class BlockDataController extends ADataController {
                 }
                 if (blockData.isDataLoaded()) {
                     return blockData;
+                }
+                // A worker queued before the recovery reader can arrive after it.
+                // Recheck within the same per-record lock used by readNativeFuel.
+                if (demand && (blockData.isPendingRemove() || heldForRecovery(blockData))) {
+                    return null;
                 }
                 incompleteBlockInventoryLoads.put(blockData.getKey(), attempt);
             }
@@ -1585,10 +1630,18 @@ public class BlockDataController extends ADataController {
                 invSnapshots.remove(blockData.getKey());
                 if (recovery != null) {
                     incompleteBlockInventoryLoads.replace(blockData.getKey(), attempt, recovery);
+                } else if (demand) {
+                    incompleteBlockInventoryLoads.replace(
+                            blockData.getKey(), attempt, new FailedBlockLoad(new WeakReference<>(blockData)));
                 }
             }
             if (menu != null) {
                 menu.lock();
+            }
+            if (demand && recovery != null) {
+                // A valid tracked record remains intentionally unavailable until
+                // native recovery. No success callback and no repeated SQL reads.
+                return null;
             }
             throw StoredInventoryReader.refused("block " + blockData.getKey(), "load did not complete", failure);
         } finally {
@@ -2849,6 +2902,7 @@ public class BlockDataController extends ADataController {
         try {
             super.shutdown();
         } finally {
+            pendingBlockDemands.clear();
             universalBlockLocationHints.clear();
         }
     }

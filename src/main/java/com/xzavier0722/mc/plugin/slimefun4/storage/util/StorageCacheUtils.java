@@ -298,32 +298,9 @@ public class StorageCacheUtils {
     }
 
     public static void requestLoad(SlimefunBlockData data) {
-        if (data.isDataLoaded()) {
-            return;
+        if (!data.isDataLoaded()) {
+            Slimefun.getDatabaseManager().getBlockDataController().requestCachedBlockLoad(data);
         }
-
-        if (loadingData.contains(data)) {
-            return;
-        }
-
-        synchronized (loadingData) {
-            if (loadingData.contains(data)) {
-                return;
-            }
-            loadingData.add(data);
-        }
-
-        Slimefun.getDatabaseManager().getBlockDataController().loadBlockDataAsync(data, new IAsyncReadCallback<>() {
-            @Override
-            public void onResult(SlimefunBlockData result) {
-                loadingData.remove(data);
-            }
-
-            @Override
-            public void onResultNotFound() {
-                loadingData.remove(data);
-            }
-        });
     }
 
     public static void requestLoad(SlimefunUniversalBlockData data) {
