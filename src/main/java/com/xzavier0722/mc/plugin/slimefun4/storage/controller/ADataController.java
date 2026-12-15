@@ -723,7 +723,8 @@ public abstract class ADataController {
         }
     }
 
-    private record ScopedWriteSubmission(CompletableFuture<Void> completion, BlockRecordWriteReceipt receipt) {}
+    private record ScopedWriteSubmission(
+            CompletableFuture<Void> completion, BlockRecordWriteReceipt receipt, QueuedWriteTask queue) {}
 
     private ScopedWriteSubmission submitScopedWrite(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, boolean individualReceipt) {
@@ -816,9 +817,9 @@ public abstract class ADataController {
             QueuedWriteTask queue, RecordKey key, Runnable task, boolean individualReceipt) {
         if (individualReceipt) {
             var receipt = queue.queueBlockRecordWithExecutionReceipt(key, task);
-            return receipt == null ? null : new ScopedWriteSubmission(receipt.completion(), receipt);
+            return receipt == null ? null : new ScopedWriteSubmission(receipt.completion(), receipt, queue);
         }
-        return queue.queue(key, task) ? new ScopedWriteSubmission(queue.getCompletionFuture(), null) : null;
+        return queue.queue(key, task) ? new ScopedWriteSubmission(queue.getCompletionFuture(), null, queue) : null;
     }
 
     /**
@@ -1735,9 +1736,9 @@ public abstract class ADataController {
         }
         var result = new AtomicReference<T>();
         var confirmed = new CompletableFuture<T>();
-        BlockRecordWriteReceipt receipt;
+        ScopedWriteSubmission submission;
         try {
-            receipt = submitScopedWrite(
+            submission = submitScopedWrite(
                             scope,
                             key,
                             () -> {
@@ -1766,8 +1767,7 @@ public abstract class ADataController {
                             },
                             true,
                             true,
-                            fence)
-                    .receipt();
+                            fence);
         } catch (RuntimeException | Error failure) {
             synchronized (writeSubmissionLock) {
                 fence.inFlightStagedWrites--;
@@ -1779,7 +1779,19 @@ public abstract class ADataController {
             }
             throw failure;
         }
-        receipt.outcome().whenComplete((outcome, failure) -> {
+        var receipt = submission.receipt();
+        var completed = receipt.outcome();
+        if (fence.promotedReader != null) {
+            // A held claim or its suspension can immediately submit another
+            // transaction from a dependent callback. The per-entry outcome is
+            // published before onSuccess removes the queue. Wait for that exact
+            // queue to drain, including its failed path, without blocking a worker.
+            // Only the entry's own outcome determines execution and SQL custody.
+            completed = completed.thenCombine(
+                    submission.queue().getCompletionFuture().handle((unused, error) -> null),
+                    (outcome, unused) -> outcome);
+        }
+        completed.whenComplete((outcome, failure) -> {
             var commit = result.get();
             boolean verified;
             synchronized (writeSubmissionLock) {
