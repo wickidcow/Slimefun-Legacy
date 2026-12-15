@@ -49,6 +49,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.junit.jupiter.api.Test;
@@ -1093,6 +1094,83 @@ class ADataControllerExecutionReceiptTest {
         return new NetworkSettlementBatch(
                 original.fuel(), original.sourceChargeBase64(), original.actuallyProduced(), original.unallocated(),
                 List.of(lower, original.accounts().get(1)));
+    }
+
+    @Test
+    void networkFenceRefusesWholeChunkAndWorldRemovalBeforeAnyCacheOrSqlChanges() {
+        var controller = new BlockDataController();
+        var plan = networkPlan();
+        var world = mock(World.class);
+        when(world.getName()).thenReturn("world");
+        var sourceChunk = mock(Chunk.class);
+        when(sourceChunk.getWorld()).thenReturn(world);
+        when(sourceChunk.getX()).thenReturn(0);
+        when(sourceChunk.getZ()).thenReturn(0);
+        var receiverChunk = mock(Chunk.class);
+        when(receiverChunk.getWorld()).thenReturn(world);
+        when(receiverChunk.getX()).thenReturn(1);
+        when(receiverChunk.getZ()).thenReturn(0);
+
+        var fence = controller.tryFenceNetworkSettlementWrites(plan).orElseThrow();
+        try {
+            assertThrows(IllegalStateException.class, () -> controller.removeAllDataInChunk(sourceChunk));
+            assertThrows(IllegalStateException.class, () -> controller.removeAllDataInChunk(receiverChunk));
+            assertThrows(IllegalStateException.class, () -> controller.removeAllDataInWorld(world));
+            assertEquals(0, controller.getPendingWriteTaskCount());
+            assertTrue(controller.getAllLoadedChunkData().isEmpty());
+            assertTrue(controller.tryRunNetworkBulkRetirementPreparation(
+                    location -> location.startsWith("other;"), () -> {}));
+            assertFalse(controller.tryRunNetworkBulkRetirementPreparation(
+                    location -> location.startsWith("world;"), () -> {
+                        throw new AssertionError("Blocked world removal ran callbacks");
+                    }));
+        } finally {
+            fence.close();
+        }
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+    }
+
+    @Test
+    void networkBulkRetirementHoldsExactScopeThroughNestedAndFailedCallbacks() throws Exception {
+        var controller = new BlockDataController();
+        var plan = networkPlan();
+        String worldPrefix = "world;";
+        var sourceChunk = (java.util.function.Predicate<String>) location ->
+                location.startsWith(worldPrefix)
+                        && InventoryRecoveryLocations.isInChunk(location, worldPrefix, 0, 0);
+        var otherChunk = (java.util.function.Predicate<String>) location ->
+                location.startsWith(worldPrefix)
+                        && InventoryRecoveryLocations.isInChunk(location, worldPrefix, 8, 0);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var callbackFailure = new IllegalStateException("controlled bulk retirement failure");
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var inFlight = workers.submit(() ->
+                    assertSame(callbackFailure, assertThrows(IllegalStateException.class,
+                            () -> controller.tryRunNetworkBulkRetirementPreparation(sourceChunk, () -> {
+                                entered.countDown();
+                                await(release);
+                                assertTrue(controller.tryRunNetworkBulkRetirementPreparation(sourceChunk, () ->
+                                        assertTrue(controller.tryFenceNetworkSettlementWrites(plan).isEmpty())));
+                                throw callbackFailure;
+                            }))));
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var refused = workers.submit(() -> {
+                    var possible = controller.tryFenceNetworkSettlementWrites(plan);
+                    possible.ifPresent(ADataController.EndpointWriteFence::close);
+                    return possible.isEmpty();
+                });
+                assertTrue(refused.get(5, TimeUnit.SECONDS));
+            } finally {
+                release.countDown();
+            }
+            inFlight.get(5, TimeUnit.SECONDS);
+        }
+        controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close();
+        // A different chunk does not reserve the generator or either receiver.
+        assertTrue(controller.tryRunNetworkBulkRetirementPreparation(otherChunk, () ->
+                controller.tryFenceNetworkSettlementWrites(plan).orElseThrow().close()));
     }
 
     private static Object blockControllerField(BlockDataController controller, String name) throws Exception {

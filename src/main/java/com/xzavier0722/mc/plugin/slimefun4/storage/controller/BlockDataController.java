@@ -2031,22 +2031,36 @@ public class BlockDataController extends ADataController {
     public void removeAllDataInChunk(Chunk chunk) {
         checkDestroy();
         requireMutableScope(chunk.getWorld(), chunk);
-        var cKey = LocationUtils.getChunkKey(chunk);
-        var removalKeys = prepareChunkRemovalKeys(cKey, false);
-        var cache = loadedChunk.get(cKey);
+        // A settlement endpoint may be persisted but not currently in this
+        // chunk cache. Fence the entire scope before discovering/removing
+        // storage rows and before retiring any live owner or ticker.
+        var worldPrefix = chunk.getWorld().getName() + ";";
+        int x = chunk.getX();
+        int z = chunk.getZ();
+        boolean admitted = tryRunNetworkBulkRetirementPreparation(
+                location -> location.startsWith(worldPrefix)
+                        && InventoryRecoveryLocations.isInChunk(location, worldPrefix, x, z),
+                () -> {
+                    var cKey = LocationUtils.getChunkKey(chunk);
+                    var removalKeys = prepareChunkRemovalKeys(cKey, false);
+                    var cache = loadedChunk.get(cKey);
 
-        if (cache != null) {
-            retireChunkPersistence(cache);
-            var owners = cache.getAllBlockData();
-            // A partially loaded chunk can already contain real block owners.
-            // Retire them before dropping the cache, even when chunk loading is incomplete.
-            owners.forEach(this::retireBlockInventoryPersistence);
-            loadedChunk.remove(cKey, cache);
-            if (cache.isDataLoaded()) {
-                owners.forEach(this::clearBlockCacheAndTasks);
-            }
+                    if (cache != null) {
+                        retireChunkPersistence(cache);
+                        var owners = cache.getAllBlockData();
+                        // A partially loaded chunk can already contain real
+                        // owners. Retire before dropping the cache.
+                        owners.forEach(this::retireBlockInventoryPersistence);
+                        loadedChunk.remove(cKey, cache);
+                        if (cache.isDataLoaded()) {
+                            owners.forEach(this::clearBlockCacheAndTasks);
+                        }
+                    }
+                    removalKeys.forEach(this::deleteData);
+                });
+        if (!admitted) {
+            throw new IllegalStateException("Network settlement has reserved a block in this chunk");
         }
-        removalKeys.forEach(this::deleteData);
     }
 
     public void removeAllDataInChunkAsync(Chunk chunk, Runnable onFinishedCallback) {
@@ -2060,25 +2074,34 @@ public class BlockDataController extends ADataController {
         checkDestroy();
         requireMutableScope(world, null);
         var prefix = world.getName() + ";";
-        var removalKeys = prepareChunkRemovalKeys(prefix, true);
-        // 1. remove block cache
-        var loadedBlockData = new HashSet<SlimefunBlockData>();
-        for (var chunkData : getAllLoadedChunkData(world)) {
-            retireChunkPersistence(chunkData);
-            var owners = chunkData.getAllBlockData();
-            owners.forEach(this::retireBlockInventoryPersistence);
-            loadedBlockData.addAll(owners);
-            chunkData.removeAllCacheInternal();
+        // A whole-world deletion cannot infer safety from the loaded cache:
+        // guard even an unloaded settlement parent before dropping any rows.
+        boolean admitted = tryRunNetworkBulkRetirementPreparation(
+                location -> location.startsWith(prefix),
+                () -> {
+                    var removalKeys = prepareChunkRemovalKeys(prefix, true);
+                    // 1. remove block cache
+                    var loadedBlockData = new HashSet<SlimefunBlockData>();
+                    for (var chunkData : getAllLoadedChunkData(world)) {
+                        retireChunkPersistence(chunkData);
+                        var owners = chunkData.getAllBlockData();
+                        owners.forEach(this::retireBlockInventoryPersistence);
+                        loadedBlockData.addAll(owners);
+                        chunkData.removeAllCacheInternal();
+                    }
+
+                    // 2. remove ticker and delayed tasks
+                    loadedBlockData.forEach(this::clearBlockCacheAndTasks);
+
+                    // 3. remove from database
+                    removalKeys.forEach(this::deleteData);
+
+                    // 4. remove chunk cache
+                    loadedChunk.entrySet().removeIf(entry -> entry.getKey().startsWith(prefix));
+                });
+        if (!admitted) {
+            throw new IllegalStateException("Network settlement has reserved a block in this world");
         }
-
-        // 2. remove ticker and delayed tasks
-        loadedBlockData.forEach(this::clearBlockCacheAndTasks);
-
-        // 3. remove from database
-        removalKeys.forEach(this::deleteData);
-
-        // 4. remove chunk cache
-        loadedChunk.entrySet().removeIf(entry -> entry.getKey().startsWith(prefix));
     }
 
     public void removeAllDataInWorldAsync(World world, Runnable onFinishedCallback) {

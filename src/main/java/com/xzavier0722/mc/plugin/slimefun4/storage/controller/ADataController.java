@@ -70,6 +70,11 @@ public abstract class ADataController {
     // Exact ordinary inventory and metadata preparations, held through delayed/save-chain registration.
     // Guarded by writeSubmissionLock; never run owner callbacks while holding that monitor.
     private final Map<String, Integer> networkWritePreparations = new HashMap<>();
+    // Bulk retirement cannot be represented by a finite list of loaded
+    // locations: chunk/world deletion also removes persistently stored,
+    // currently unloaded owner records. Scope reservations are short-lived
+    // and cover all affected canonical location strings.
+    private final Set<BulkRetirementPreparation> networkBulkRetirementPreparations = new HashSet<>();
 
     private volatile IDataSourceAdapter<?> dataAdapter;
     /**
@@ -459,6 +464,68 @@ public abstract class ADataController {
         }
     }
 
+    /**
+     * All-or-none bulk retirement preparation, including unloaded database owners.
+     * The affected predicate must be pure, bounded and use only the previously
+     * known world/chunk identity. Never call Bukkit or acquire another lock
+     * under the admission monitor. The callback runs OUTSIDE that monitor and
+     * keeps settlement admission excluded through all cache and queue changes.
+     */
+    protected final boolean tryRunNetworkBulkRetirementPreparation(
+            Predicate<String> affected, Runnable retire) {
+        Objects.requireNonNull(affected, "affected");
+        Objects.requireNonNull(retire, "retire");
+        var preparation = new BulkRetirementPreparation(affected);
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            if (dataType != DataType.BLOCK_STORAGE) {
+                throw new IllegalStateException("Bulk network retirement requires ordinary block storage");
+            }
+            for (var fence : endpointWriteFences) {
+                if (fence.networkReservation != null && preparation.intersects(fence.endpoints)) {
+                    return false;
+                }
+            }
+            networkBulkRetirementPreparations.add(preparation);
+        }
+        try {
+            retire.run();
+            return true;
+        } finally {
+            synchronized (writeSubmissionLock) {
+                networkBulkRetirementPreparations.remove(preparation);
+            }
+        }
+    }
+
+    private static final class BulkRetirementPreparation {
+        private final Predicate<String> affected;
+
+        private BulkRetirementPreparation(Predicate<String> affected) {
+            this.affected = affected;
+        }
+
+        private boolean intersects(Set<String> endpoints) {
+            for (String endpoint : endpoints) {
+                if (affected.test(endpoint)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    // Called only under writeSubmissionLock. Bulk removal may affect an
+    // unloaded block even if no currently cached owner handle exists.
+    private boolean hasIntersectingBulkRetirement(Set<String> endpoints) {
+        for (var preparation : networkBulkRetirementPreparations) {
+            if (preparation.intersects(endpoints)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     protected final <T> T withNetworkRetirementPreparation(String location, java.util.function.Supplier<T> retire) {
         return withNetworkWritePreparation(location, retire, "retirement");
     }
@@ -506,7 +573,9 @@ public abstract class ADataController {
         synchronized (writeSubmissionLock) {
             checkDestroy();
             if ((fence.networkReservation != null
-                            && (hasNetworkWritePreparation(endpoints) || hasPendingNetworkPreQueueWork(endpoints)))
+                            && (hasNetworkWritePreparation(endpoints)
+                                    || hasIntersectingBulkRetirement(endpoints)
+                                    || hasPendingNetworkPreQueueWork(endpoints)))
                     || !genericWriteTasks.isEmpty()
                     || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), endpoints)
                     || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), endpoints)) {

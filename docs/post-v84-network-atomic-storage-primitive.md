@@ -292,3 +292,24 @@ explicit player-break callback: callback-driven type changes, later event
 priorities and vanilla application after event return, indirect physics,
 explosions and other bulk paths still require live ownership qualification.
 No live settlement caller is enabled.
+
+## Whole-chunk and world retirement exclusion (post-v84 isolated)
+
+The ordinary data removal paths `removeAllDataInChunk` and
+`removeAllDataInWorld` now reserve a **scope-wide bulk-retirement
+preparation** before enumerating, retiring, or deleting cached or persisted
+owners. The scope includes unloaded block records in that world/chunk, not
+only locations still represented by current Slimefun caches. Under the
+existing short database-admission monitor, a conflicting network settlement
+refuses bulk retirement without side effects; and network admission refuses
+a new scope intersection until the whole removal callback returns. The
+actual deletion callback never executes under the monitor, and nested or
+exceptional preparations clean up their exact identity. Unrelated world
+and chunk operations remain independent.
+
+This closes the known bulk-data-retirement preparation bypass, but is not
+a full live physical block, ticker or Cargo network lock. Existing world/
+chunk deletion semantics, cleanup ordering and asynchronous callbacks
+remain unchanged when no network settlement fence exists. A future live
+settlement coordinator still needs independent region and owner custody,
+two-JVM recovery and energy conservation tests.
