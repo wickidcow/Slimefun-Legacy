@@ -1,0 +1,91 @@
+name: Verify the 45 public v84 addon JARs
+
+on:
+  push:
+    branches: ['validation/v84-r161-public-inputs']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'wickidcow/Slimefun-Legacy' && github.ref == 'refs/heads/validation/v84-r161-public-inputs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the reviewed staging helper with revision 160 active
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: 8c0c81538f77b08bceae05ed9bc242a572c6d1bf
+          persist-credentials: false
+      - name: Require the reviewed helper and clean source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8c0c81538f77b08bceae05ed9bc242a572c6d1bf
+          test "$(git rev-parse HEAD^{tree})" = 01a2e55891ec2d9bc67b0c853e3f917b26769919
+          test -z "$(git status --porcelain)"
+          python3 --version
+      - name: Verify public tags, source trees, assets, actual JAR bytes and descriptors
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B -m scripts.prepare_v84_r161 --output "$RUNNER_TEMP/r161-public-inputs"
+      - name: Check the five outputs against the active revision and display their hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          python3 -B - "$RUNNER_TEMP/r161-public-inputs" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+          from scripts import prepare_v84_r161 as prep
+
+          root = Path(sys.argv[1])
+          archived = "scripts/fixtures/r160-addon-release-matrix.json"
+          lock = "compatibility/r161-official-addon-releases.json"
+          expected = {archived, lock, prep.MATRIX, prep.DISTRIBUTION, prep.NATIVE}
+          paths = list(root.rglob("*"))
+          if any(p.is_symlink() for p in paths) or {p.relative_to(root).as_posix() for p in paths if p.is_file()} != expected:
+              raise SystemExit("Unexpected staged file set")
+          files = prep.baseline()
+          if (root / archived).read_bytes() != files[prep.MATRIX]:
+              raise SystemExit("Historical source matrix changed")
+          old = json.loads(files[prep.LOCK])
+          current = json.loads((root / lock).read_bytes())
+          matrix = json.loads((root / prep.MATRIX).read_bytes())
+          if any(doc["bundle_revision"] != 161 or doc["pending_addon_updates"] != [] for doc in (current, matrix)):
+              raise SystemExit("Incomplete r161 records")
+          before = {r["repository"]: r for r in old["releases"]}
+          after = {r["repository"]: r for r in current["releases"]}
+          if (len(after) != 45 or len(current["releases"]) != 45 or before.keys() != after.keys()
+                  or {repo for repo, row in after.items() if row != before[repo]} != set(prep.QUALIFIED)):
+              raise SystemExit("Expected five successors and forty unchanged records")
+          wanted = json.loads(files[prep.MATRIX])
+          wanted["bundle_revision"] = 161
+          for source in wanted["addons"]:
+              source["source_commit"] = after[source["repository"]]["source_commit"]
+          if wanted != matrix:
+              raise SystemExit("Source matrix does not match official release identities")
+          for name in (prep.DISTRIBUTION, prep.NATIVE):
+              pair = json.loads(files[name])
+              pair["addons"]["networks"] = prep.storage_pin(after[prep.NETWORKS])
+              if json.loads((root / name).read_bytes()) != pair:
+                  raise SystemExit(f"Unexpected paired storage selection in {name}")
+          for row in current["releases"]:
+              print(row["repository"], row["tag"], row["source_commit"], row["source_tree"],
+                    row["release_id"], row["asset_id"], row["bytes"], row["sha256"])
+          for name in sorted(expected):
+              print(hashlib.sha256((root / name).read_bytes()).hexdigest(), name)
+          PY
+      - name: Retain only the five verified files for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: v84-r161-public-inputs
+          path: ${{ runner.temp }}/r161-public-inputs/
+          if-no-files-found: error
+          retention-days: 14
