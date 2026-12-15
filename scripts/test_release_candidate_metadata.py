@@ -49,8 +49,15 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
         self.assertIn("Textures updated in v4.1.84", notes.splitlines()[3])
         self.assertIn("/sf doctor rp sync scan", notes)
         self.assertIn("/sf doctor rp sync confirm", notes)
-        self.assertEqual("STAGING", manifest["status"])
-        self.assertIsNone(manifest["official_source"])
+        self.assertEqual("VERIFIED", manifest["status"])
+        self.assertEqual({
+            "repository": "wickidcow/SFL_RP_Official",
+            "release_tag": "v4.0.4",
+            "release_id": 483447474,
+            "source_commit": "fbd36540992e7ea725c8c9c2b6f5b67793e0a419",
+            "asset_ids": {"java": 885765811, "models": 885765812,
+                          "geyser": 885765815, "hosted_alias": 885765808},
+        }, manifest["official_source"])
         self.assertEqual({"java", "models", "geyser"}, set(manifest["assets"]))
         self.assertEqual("SlimefunLegacyRPv2.zip", manifest["assets"]["java"]["name"])
         self.assertEqual("SlimefunRP-item-models-yml.zip", manifest["assets"]["models"]["name"])

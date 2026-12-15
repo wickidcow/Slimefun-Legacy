@@ -4,9 +4,11 @@ Use [the existing integration PR](https://github.com/wickidcow/Slimefun-Legacy/p
 
 ## Resource packs
 
-[2a6765f6](https://github.com/wickidcow/Slimefun-Legacy/commit/2a6765f65c41e1ca629307c80d768110a12b4201) is a clean child of `8c0c8153` with the core verification changes only. It can be applied to that PR in the next coordinated update. Both Python modes passed 284 tests with 14 optional historical fixture skips each. The real pack regression used [the final staging artifact](https://github.com/wickidcow/SFL_RP_Official/actions/runs/49566723858) and rejected a false Bedrock client claim. See [the check record](../docs/release-candidates/v84-pack-verification.md).
+The [official v4.0.4 pack](https://github.com/wickidcow/SFL_RP_Official/releases/tag/v4.0.4) was published by [run 49576032950](https://github.com/wickidcow/SFL_RP_Official/actions/runs/49576032950). **Do not dispatch it again.** All four public downloads matched. The [check record](../docs/release-candidates/v84-pack-verification.md) describes the limits of the evidence. Connected Bedrock rendering remains deferred.
 
-The [manual pack publisher](https://github.com/wickidcow/SFL_RP_Official/actions/workflows/publish-v84-reviewed-pack-set.yml) expects main at `fbd36540992e7ea725c8c9c2b6f5b67793e0a419`, run `49566723858`, v4.0.4 and the approved default digests. Check for an existing run, release or draft first. Keep the core pack set at STAGING until the exact public source and downloads are verified. Check all four public asset IDs including the hosted alias.
+The second parent of this checkpoint contains the clean core series descending from `8c0c8153`. Use that series for the grouped update to #747. Keep validation workflows and the review directory off the integration branch. The pack preflight passed. Both Python modes passed 286 checks with 14 optional fixture skips each. A temporary five-file layout using the 8c0c8153 CI JAR, the same run's 45-addon r160 archive and the public downloads passed. Adding the hosted alias as a sixth file was rejected. Repeat on the final r161 pair.
+
+[Paper 26.4 build 64 drawer test](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/49574418796) used the exact integration JAR with Networks `95cd17f5` in three JVMs. The real sync command changed only the historical wire template. The placed and portable counts stayed at 2,147,483,654 and 32. The normal restart preserved the ledger and archived receipt. Artifact 16898780118 had SHA-256 `949735632ee4924b63bede2d9593f44288abb5f03719f3005c045150cc382aff`. The test used disposable drawers. Historical player-shop stock needs separate evidence.
 
 ## Addon revision 161
 
