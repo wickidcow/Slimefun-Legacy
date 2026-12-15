@@ -17,6 +17,9 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.networks.NetworkManager;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BlockListener;
@@ -39,11 +42,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Predicate;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
@@ -1295,7 +1298,13 @@ class InventoryLifecycleSafetyTest {
 
         controller.saveBlockInventoryAsync(data).join();
         controller.move(data, target);
-        assertEquals(23, controller.getBlockDataFromCache(target).getBlockMenu().getItemInSlot(8).getAmount());
+        assertEquals(
+                23,
+                controller
+                        .getBlockDataFromCache(target)
+                        .getBlockMenu()
+                        .getItemInSlot(8)
+                        .getAmount());
     }
 
     @ParameterizedTest
@@ -2019,6 +2028,124 @@ class InventoryLifecycleSafetyTest {
                 () -> assertEquals(deletes, controller.deleted.size()),
                 () -> assertEquals(metadata, controller.metadataSubmissions.size()),
                 () -> assertEquals(0, controller.getPendingDelayedWriteTaskCount()));
+    }
+
+    private SlimefunItem installMaintenanceFixture() throws Exception {
+        Slimefun.getRegistry().getMenuPresets().remove(data.getSfId());
+        var item = org.mockito.Mockito.mock(SlimefunItem.class);
+        var group = new ItemGroup(
+                new org.bukkit.NamespacedKey("networks", "networks_doctor_maintenance_only"),
+                new ItemStack(Material.BARRIER));
+        org.mockito.Mockito.when(item.getItemGroup()).thenReturn(group);
+        org.mockito.Mockito.when(item.getAddon()).thenReturn(Slimefun.instance());
+        org.mockito.Mockito.when(item.getState()).thenReturn(ItemState.ENABLED);
+        org.mockito.Mockito.when(item.isHidden()).thenReturn(true);
+        Slimefun.getRegistry().getSlimefunItemIds().put(data.getSfId(), item);
+        var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
+        assertFalse(doctor.isNetworksMaintenanceDefinition(item));
+        field(doctor.getClass(), "networksMenuOwner").set(doctor, Slimefun.instance());
+        assertTrue(doctor.isNetworksMaintenanceDefinition(item));
+        return item;
+    }
+
+    @ParameterizedTest
+    @EnumSource(StaleLoadEntry.class)
+    void maintenanceMenusRemainProtectedAndReportUnavailableUntilOrdinaryLoad(StaleLoadEntry entry) throws Exception {
+        byte[] original = validBytes();
+        store.put(original);
+        installMaintenanceFixture();
+        var reads = queueOldLoad(entry);
+        assertNull(drainOldLoad(reads));
+        assertEquals(0, successfulLoadCallbacks.get());
+        assertEquals(1, missingLoadCallbacks.get());
+        assertFalse(data.isDataLoaded());
+        assertNull(data.getBlockMenu());
+        assertTrue(controller.isMaintenanceMenuDeferred(data));
+        assertFalse(controller.isMaintenanceMenuDeferred(new SlimefunBlockData(location, data.getSfId())));
+        assertTrue(controller.isInventoryMutationBlocked(location));
+        assertThrows(IllegalStateException.class, () -> controller.removeBlock(location));
+        assertTrue(controller.saveBlockInventoryAsync(data).isCompletedExceptionally());
+        assertTrue(controller.writes.isEmpty());
+        assertTrue(controller.deleted.isEmpty());
+        assertArrayEquals(original, store.raw());
+        assertThrows(IllegalStateException.class, () -> controller.loadBlockData(data));
+        assertTrue(controller.isInventoryMutationBlocked(location));
+
+        // A real menu is restored only on an ordinary boot. Simulate the new registry here.
+        Slimefun.getRegistry().getSlimefunItemIds().remove(data.getSfId());
+        new BlockPreset();
+        controller.loadBlockData(data);
+        assertTrue(data.isDataLoaded());
+        assertNotNull(data.getBlockMenu());
+        assertFalse(controller.isInventoryMutationBlocked(location));
+        assertFalse(controller.isMaintenanceMenuDeferred(data));
+        assertArrayEquals(original, store.raw());
+        assertTrue(controller.writes.isEmpty());
+    }
+
+    @Test
+    void maintenanceLookupReleasesUtilityRequestAndDoesNotPollTheDatabase() throws Exception {
+        store.put(validBytes());
+        installMaintenanceFixture();
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        var loading = (Set<?>) field(StorageCacheUtils.class, "loadingData").get(null);
+        try {
+            StorageCacheUtils.requestLoad(data);
+            assertTrue(loading.contains(data));
+            assertNull(drainOldLoad(reads));
+            assertFalse(loading.contains(data));
+            StorageCacheUtils.requestLoad(data);
+            assertTrue(reads.queued.isEmpty());
+            assertFalse(loading.contains(data));
+            assertTrue(controller.isInventoryMutationBlocked(location));
+        } finally {
+            loading.remove(data);
+        }
+    }
+
+    @Test
+    void nestedMaintenanceReadCannotSuppressTheCallingOwnersFailure() throws Exception {
+        store.put(validBytes());
+        installMaintenanceFixture();
+        var parent = new SlimefunBlockData(location.clone().add(1, 0, 0), "OTHER_OWNER");
+        chunk.addBlockCacheInternal(parent, false);
+        controller.onRead = () -> controller.loadBlockData(data);
+        var reads = new HeldReadExecutor();
+        controller.readExecutor = reads;
+        callbackTasks = new HeldReadExecutor();
+        controller.callbackExecutor = callbackTasks;
+        controller.loadBlockDataAsync(parent, staleLoadCallback());
+        var failure = assertInstanceOf(IllegalStateException.class, drainOldLoad(reads));
+        assertTrue(failure.getMessage().contains("load did not complete"));
+        assertTrue(controller.isMaintenanceMenuDeferred(data));
+        assertFalse(controller.isMaintenanceMenuDeferred(parent));
+        assertTrue(controller.isInventoryMutationBlocked(parent.getLocation()));
+        assertEquals(0, missingLoadCallbacks.get());
+        assertEquals(0, successfulLoadCallbacks.get());
+        assertTrue(controller.writes.isEmpty());
+    }
+
+    @Test
+    void corruptRowsAndUnrelatedMissingPresetsStillFailDuringMaintenance() throws Exception {
+        var item = installMaintenanceFixture();
+        store.put(BAD);
+        assertInstanceOf(IllegalStateException.class, drainOldLoad(queueOldLoad(StaleLoadEntry.BLOCK)));
+        assertFalse(controller.isMaintenanceMenuDeferred(data));
+        assertTrue(controller.isInventoryMutationBlocked(location));
+        assertArrayEquals(BAD, store.raw());
+
+        store.put(validBytes());
+        org.mockito.Mockito.when(item.isHidden()).thenReturn(false);
+        var failure = assertInstanceOf(IllegalStateException.class, drainOldLoad(queueOldLoad(StaleLoadEntry.BLOCK)));
+        assertTrue(failure.getCause().getMessage().contains("inventory preset is unavailable for LIFECYCLE_BLOCK"));
+        assertFalse(controller.isMaintenanceMenuDeferred(data));
+        assertEquals(0, successfulLoadCallbacks.get());
+        assertEquals(0, missingLoadCallbacks.get());
+        assertTrue(controller.isInventoryMutationBlocked(location));
+        assertTrue(controller.writes.isEmpty());
     }
 
     @ParameterizedTest

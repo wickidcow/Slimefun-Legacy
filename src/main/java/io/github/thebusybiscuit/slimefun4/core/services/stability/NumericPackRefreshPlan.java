@@ -96,9 +96,14 @@ record NumericPackRefreshPlan(
             throw new IOException("No enabled numeric models in the loaded item-models.yml.");
         }
         StringBuilder entries = new StringBuilder();
-        enabled.forEach((id, value) ->
-                entries.append(id.length()).append(':').append(id).append('=').append(value).append('\n'));
-        String policy = "sync-v1:" + fingerprint + ":" + digest(entries.toString().getBytes(StandardCharsets.UTF_8));
+        enabled.forEach((id, value) -> entries.append(id.length())
+                .append(':')
+                .append(id)
+                .append('=')
+                .append(value)
+                .append('\n'));
+        String policy =
+                "sync-v1:" + fingerprint + ":" + digest(entries.toString().getBytes(StandardCharsets.UTF_8));
         return new NumericPackRefreshPlan(enabled, previous, policy, targets);
     }
 
@@ -113,6 +118,23 @@ record NumericPackRefreshPlan(
         };
     }
 
+    // Read-only startup classification. These four pre-release maps used sync-v1 and
+    // the same alias table. They must never satisfy referencesCurrentMap or matchesJournal.
+    static boolean isHistoricalSync(String saved) {
+        String[] parts = saved.split(":", -1);
+        if (parts.length != 4
+                || !parts[0].equals("sync-v1")
+                || !parts[2].equals("4ded13d775a897eb892b1191e872d393afff0bf432d2bed4b63d4540651fac8b")
+                || !parts[3].matches("[0-9a-f]{64}")) return false;
+        return switch (parts[1]) {
+            case COMMENT_CORRECTION_MAP,
+                    "78648fa6e35e4aa02e93d2eaf90179c2649975b08f13324abade4510a54bb30f",
+                    "cf392988d127240cb9dd8a2c72ec87f8c7f8a04523b44ce189f8ba2d1a164805",
+                    "f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c" -> true;
+            default -> false;
+        };
+    }
+
     boolean configuredOnly() {
         return !bundledSources.isEmpty();
     }
@@ -121,7 +143,9 @@ record NumericPackRefreshPlan(
     boolean replaceable(String id, float value) {
         int bundled = bundledSources.getOrDefault(id, 0);
         return targets.containsKey(id)
-                && (value == 0F || isPrevious(id, value) || (bundled > 0 && Float.compare(value, (float) bundled) == 0));
+                && (value == 0F
+                        || isPrevious(id, value)
+                        || (bundled > 0 && Float.compare(value, (float) bundled) == 0));
     }
 
     /**

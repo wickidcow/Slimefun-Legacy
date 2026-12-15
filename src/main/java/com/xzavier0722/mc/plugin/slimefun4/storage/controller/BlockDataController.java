@@ -37,6 +37,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
@@ -92,6 +93,11 @@ public class BlockDataController extends ADataController {
     private final Set<String> incompleteInventoryLoads = ConcurrentHashMap.newKeySet();
     /** Exact ordinary load attempts; an obsolete reader must not release a successor's recovery hold. */
     private final Map<String, Object> incompleteBlockInventoryLoads = new ConcurrentHashMap<>();
+    // Retain the generation token only, never a chunk, menu, world or inventory.
+    private record DeferredMenu(Object generation) {}
+
+    private final AtomicBoolean maintenanceNotice = new AtomicBoolean();
+
     /** Maps known universal positions while their UUID's inventory is incomplete; never loads chunks. */
     private final InventoryRecoveryLocations inventoryRecoveryLocations = new InventoryRecoveryLocations();
     /** Retains a destination UUID when commit acknowledgement or activation needs a retry. */
@@ -1066,8 +1072,7 @@ public class BlockDataController extends ADataController {
      * relocation journal, both-endpoint reservations and commit-aware publication.
      */
     private void requireIdleMoveWriteScopes(String sourceKey, String targetKey) {
-        if (!runIfWriteScopesIdle(
-                scope -> intersectsMoveWriteScope(scope, sourceKey, targetKey), () -> {})) {
+        if (!runIfWriteScopesIdle(scope -> intersectsMoveWriteScope(scope, sourceKey, targetKey), () -> {})) {
             throw new IllegalStateException(
                     "Cannot move Slimefun block data while database writes may still affect either endpoint: "
                             + sourceKey);
@@ -1123,7 +1128,8 @@ public class BlockDataController extends ADataController {
                 return;
             }
         }
-        if (baseline == null || !InvStorageUtils.getChangedSlots(baseline, contents).isEmpty()) {
+        if (baseline == null
+                || !InvStorageUtils.getChangedSlots(baseline, contents).isEmpty()) {
             throw new IllegalStateException(
                     "Cannot move Slimefun block data with unacknowledged source inventory: " + blockData.getKey());
         }
@@ -1425,7 +1431,13 @@ public class BlockDataController extends ADataController {
 
             var menuPreset = BlockMenuPreset.getPreset(blockData.getSfId());
             if (menuPreset == null && StoredInventoryReader.hasItems(inv)) {
-                throw StoredInventoryReader.refused(blockData.getKey(), "inventory preset is unavailable", null);
+                if (Slimefun.getItemDoctorService().getResourcePackDoctor().isNetworksMaintenanceDefinition(sfItem)) {
+                    // A real menu cannot exist for a Networks maintenance definition. Keep the same
+                    // recovery barrier as a failed load, but let async readers finish as unavailable.
+                    throw new MaintenanceMenuUnavailable(blockData, attempt);
+                }
+                throw StoredInventoryReader.refused(
+                        blockData.getKey(), "inventory preset is unavailable for " + blockData.getSfId(), null);
             }
             Map<String, String> decodedData = new HashMap<>();
             kvData.forEach(recordSet -> decodedData.putIfAbsent(
@@ -1486,6 +1498,18 @@ public class BlockDataController extends ADataController {
             if (menu != null) {
                 menu.lock();
             }
+            // A nested lookup must never disguise a failure in the calling block's own initializer.
+            if (failure instanceof MaintenanceMenuUnavailable deferred && deferred.attempt == attempt) {
+                if (incompleteBlockInventoryLoads.replace(
+                                blockData.getKey(), attempt, new DeferredMenu(blockData.inventoryPersistenceLock()))
+                        && maintenanceNotice.compareAndSet(false, true)) {
+                    logger.log(
+                            Level.INFO,
+                            deferred.getMessage()
+                                    + " Further maintenance menu deferrals will be counted by sf doctor storage recovery.");
+                }
+                throw deferred;
+            }
             throw StoredInventoryReader.refused("block " + blockData.getKey(), "load did not complete", failure);
         } finally {
             lock.unlock(key);
@@ -1511,8 +1535,35 @@ public class BlockDataController extends ADataController {
         return isCurrentBlockData(blockData) && incompleteBlockInventoryLoads.get(blockData.getKey()) == attempt;
     }
 
-    public void loadDataAsync(ASlimefunDataContainer container, IAsyncReadCallback<ASlimefunDataContainer> callback) {
+    /** A synchronous caller must never proceed with a partially loaded block. */
+    private static final class MaintenanceMenuUnavailable extends IllegalStateException {
+        private final transient Object attempt;
+
+        private MaintenanceMenuUnavailable(SlimefunBlockData data, Object attempt) {
+            super("Networks Doctor maintenance deferred " + data.getSfId() + " at " + data.getKey()
+                    + ". Stored items remain protected until a normal restart.");
+            this.attempt = attempt;
+        }
+    }
+
+    @ApiStatus.Internal
+    public boolean isMaintenanceMenuDeferred(SlimefunBlockData data) {
+        return incompleteBlockInventoryLoads.get(data.getKey()) instanceof DeferredMenu deferred
+                && deferred.generation() == data.inventoryPersistenceLock();
+    }
+
+    private <T> void scheduleInventoryRead(IAsyncReadCallback<T> callback, Runnable read) {
         scheduleReadTask(() -> {
+            try {
+                read.run();
+            } catch (MaintenanceMenuUnavailable deferred) {
+                invokeCallback(callback, null);
+            }
+        });
+    }
+
+    public void loadDataAsync(ASlimefunDataContainer container, IAsyncReadCallback<ASlimefunDataContainer> callback) {
+        scheduleInventoryRead(callback, () -> {
             if (container instanceof SlimefunBlockData blockData) {
                 var loaded = loadCurrentBlockData(blockData);
                 if (loaded instanceof SlimefunUniversalBlockData converted) {
@@ -1533,7 +1584,7 @@ public class BlockDataController extends ADataController {
     }
 
     public void loadBlockDataAsync(SlimefunBlockData blockData, IAsyncReadCallback<SlimefunBlockData> callback) {
-        scheduleReadTask(() -> {
+        scheduleInventoryRead(callback, () -> {
             loadBlockData(blockData);
             invokeCurrentBlockCallback(callback, blockData, () -> isCurrentBlockData(blockData));
         });
@@ -1544,7 +1595,7 @@ public class BlockDataController extends ADataController {
         // A caller editing its original list after submission cannot change which owners this
         // request loads or bypass the generation checks before its result is delivered.
         var requestedOwners = List.copyOf(blockDataList);
-        scheduleReadTask(() -> {
+        scheduleInventoryRead(callback, () -> {
             requestedOwners.forEach(this::loadBlockData);
             invokeCurrentBlockCallback(
                     callback,

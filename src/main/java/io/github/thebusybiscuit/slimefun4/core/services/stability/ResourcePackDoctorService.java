@@ -10,6 +10,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.ResourcePackOwnershipMod
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -52,8 +53,11 @@ public final class ResourcePackDoctorService {
     private volatile boolean stopping;
     private Path refreshRestartRequired;
     private volatile Path incompatibleCheckpoint;
+    private volatile String historicalSync;
     private volatile NumericPackRefreshPlan activeNumericPlan;
     private volatile NetworksDrawerSession.Registration drawerOwner;
+    // The one-shot writer retires before the sterile definitions do. This identity grants no writes.
+    private volatile Plugin networksMenuOwner;
     private volatile boolean drawersPending;
     private volatile boolean checkpointRead;
     private static final String CHECKPOINT_UNAVAILABLE =
@@ -73,6 +77,7 @@ public final class ResourcePackDoctorService {
         Bukkit.getPluginManager()
                 .registerEvents((Listener) new ResourcePackDoctorListener(this.plugin, this), (Plugin) this.plugin);
         checkpointRead = false;
+        historicalSync = null;
         try {
             drawersPending = drawerMarkerNotProvenAbsent(drawerMarker());
             Path state = this.stateFile();
@@ -118,8 +123,14 @@ public final class ResourcePackDoctorService {
             }
             this.job = new Job(operation, mode, phase, new ResourcePackDoctorBackup(backup));
             Job pending = this.job;
-            if (isNumeric(operation) && !checkpointReferencesCurrentMap(backup, operation)) {
+            String fingerprint = isNumeric(operation) ? readNumericJournal(backup) : "";
+            if (isNumeric(operation) && !NumericPackRefreshPlan.referencesCurrentMap(operation, fingerprint)) {
                 incompatibleCheckpoint = backup;
+                if (operation.equals("sync")
+                        && phase.equals("active")
+                        && NumericPackRefreshPlan.isHistoricalSync(fingerprint)) {
+                    historicalSync = fingerprint;
+                }
                 // The checkpoint was readable. A new preview can supersede an obsolete model map.
                 checkpointRead = true;
                 this.plugin.getLogger().warning(checkpointAdvice(pending));
@@ -141,13 +152,20 @@ public final class ResourcePackDoctorService {
     }
 
     static boolean checkpointReferencesCurrentMap(Path backup, String operation) {
+        return NumericPackRefreshPlan.referencesCurrentMap(operation, readNumericJournal(backup));
+    }
+
+    private static String readNumericJournal(Path backup) {
         Path file = backup.resolve("numeric-refresh.sha256");
         try {
-            return Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                    && Files.size(file) <= 256
-                    && NumericPackRefreshPlan.referencesCurrentMap(operation, Files.readString(file));
-        } catch (IOException | SecurityException failure) {
-            return false;
+            if (!Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return "";
+            try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                byte[] bytes = input.readNBytes(257);
+                return bytes.length > 256 ? "" : new String(bytes, StandardCharsets.US_ASCII);
+            }
+        } catch (IOException | SecurityException | UnsupportedOperationException failure) {
+            return "";
         }
     }
 
@@ -157,7 +175,12 @@ public final class ResourcePackDoctorService {
                 && current.backup().directory().equals(incompatibleCheckpoint);
     }
 
-    private static String checkpointAdvice(Job current) {
+    private String checkpointAdvice(Job current) {
+        if (historicalSync != null && requiresNewPreview(current)) {
+            return "Live upgrade repair OFF. The saved sync uses an earlier model map. "
+                    + "Backups were preserved. This sync cannot resume. "
+                    + "Check /sf doctor rp status before planning a new pass.";
+        }
         return "Live upgrade repair OFF. The saved " + current.operation()
                 + " checkpoint is missing or incompatible with this model map. Backups were preserved. "
                 + "If older items still need updating, review /sf doctor rp " + current.operation()
@@ -220,7 +243,7 @@ public final class ResourcePackDoctorService {
         if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
             return new BeginResult(false, "Unknown resource-pack operation.", null);
         }
-        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
+        if (this.stopping || catchup != null || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", null);
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -304,7 +327,7 @@ public final class ResourcePackDoctorService {
         if (requiresNewPreview(this.job)) {
             return new BeginResult(false, checkpointAdvice(this.job), backupPath());
         }
-        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
+        if (this.stopping || catchup != null || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", this.backupPath());
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -448,6 +471,7 @@ public final class ResourcePackDoctorService {
         Job current = this.job;
         return blocksLegacyChange(
                 !checkpointRead
+                        || catchup != null
                         || stopping
                         || isSweepActive()
                         || doctor.isServerRunActive()
@@ -468,6 +492,7 @@ public final class ResourcePackDoctorService {
                 && !stopping
                 && !hasPendingDrawerRecovery()
                 && !networksDrawerCoverageUnavailable()
+                && catchup == null
                 && !isSweepActive()
                 && !doctor.isServerRunActive();
     }
@@ -486,7 +511,7 @@ public final class ResourcePackDoctorService {
             return new BeginResult(false, CHECKPOINT_UNAVAILABLE, backupPath());
         }
         Job current = this.job;
-        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
+        if (this.stopping || catchup != null || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(
                     false, "Wait for the current pass to finish before enabling live repair.", backupPath());
         }
@@ -552,7 +577,12 @@ public final class ResourcePackDoctorService {
      * An inactive or replaced refresh cannot authorize this deferred work.
      */
     public void onBlockInventoryLoaded(SlimefunBlockData data) {
-        ResourcePackModelExecutor expected = deferredExecutor();
+        var window = catchup();
+        if (window != null) {
+            if (data.getBlockMenu() != null) window.menu(data);
+            return;
+        }
+        ResourcePackModelExecutor expected = packExecutor();
         if (expected == null || !expected.isNumericRefresh() || data.getBlockMenu() == null) return;
         Slimefun.getSchedulerService()
                 .runAtLater(
@@ -1121,6 +1151,176 @@ public final class ResourcePackDoctorService {
         return scan("cleanup", completion);
     }
 
+    private ServerItemUpdate pendingUpdate;
+    private volatile UpdateCatchup catchup;
+    private String lastCatchup;
+    private long catchupGeneration;
+
+    UpdateCatchup catchup() {
+        return stopping ? null : catchup;
+    }
+
+    private synchronized void endCatchup() {
+        catchupGeneration++;
+        var current = catchup;
+        catchup = null;
+        if (current != null) {
+            current.close();
+            lastCatchup = current.status();
+        }
+    }
+
+    private synchronized void startCatchup(ResourcePackModelExecutor executor, Consumer<String> send) {
+        if (isLegacyModelChangeBlocked() || deferredExecutor() != null) {
+            send.accept("Catch-up unavailable while another operation owns inventories.");
+            return;
+        }
+        var scheduler = Slimefun.getSchedulerService();
+        var window = new UpdateCatchup(
+                this,
+                scheduler,
+                executor,
+                () -> !scheduler.isFolia() && plugin.getServer().getAverageTickTime() >= 45.0);
+        if (!window.start()) {
+            send.accept("Catch-up scheduler unavailable.");
+            return;
+        }
+        catchup = window;
+        send.accept(
+                "Catch-up ON for returning players and naturally loaded storage until /sf doctor update off or restart. Journal "
+                        + executor.physicalBackup().directory());
+    }
+
+    public synchronized void serverUpdate(String[] args, Consumer<String> send) {
+        if (args.length == 3 && args[2].equalsIgnoreCase("off")) {
+            endCatchup();
+            send.accept("Item catch-up OFF. Existing repairs and journals are preserved.");
+            return;
+        }
+        if (args.length == 3 && args[2].equalsIgnoreCase("status")) {
+            send.accept(catchup == null ? "Item catch-up OFF" : "Item catch-up ON. Stop with /sf doctor update off.");
+            if (catchup != null) send.accept(catchup.status());
+            else if (lastCatchup != null) send.accept(lastCatchup);
+            var pass = activePass.get();
+            (pass == null ? lastPass : pass.running(System.nanoTime())).forEach(send);
+            send.accept(
+                    "Private drawer stock is excluded. For pack checkpoints and live repair use /sf doctor rp status.");
+            if (!checkpointRead) send.accept(CHECKPOINT_UNAVAILABLE);
+            if (hasPendingDrawerRecovery())
+                send.accept("Networks drawer recovery pending. Preserve the backup and receipts.");
+            if (pendingUpdate != null) send.accept("Pending update review " + pendingUpdate.review());
+            return;
+        }
+        boolean later = args.length == 3 && args[2].equalsIgnoreCase("catchup");
+        boolean combined = args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("catchup");
+        boolean automatic = combined || later || (args.length == 3 && args[2].equalsIgnoreCase("auto"));
+        boolean repair = automatic || (args.length == 4 && args[2].equalsIgnoreCase("confirm"));
+        if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
+            send.accept("Use /sf doctor update auto, catchup, off, status, scan or confirm <code>.");
+            return;
+        }
+        if (catchup != null) {
+            send.accept("Catch-up is already active. Use /sf doctor update off before another pass.");
+            return;
+        }
+        if (isLegacyModelChangeBlocked()
+                || deferredExecutor() != null
+                || !Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
+            send.accept("Update blocked. Check /sf doctor rp status for active work, recovery or live repair.");
+            return;
+        }
+        Path directory = plugin.getDataFolder().toPath();
+        try {
+            var plan = numericPlan("sync");
+            var update = automatic
+                    ? ServerItemUpdate.automatic(directory)
+                    : repair ? pendingUpdate : new ServerItemUpdate(directory.resolve("doctor-updates"));
+            if (repair && !automatic && (update == null || !update.authorize(args[3]))) {
+                send.accept(
+                        "No matching approved preview. Check the code and review file or run /sf doctor update scan.");
+                return;
+            }
+            pendingUpdate = null;
+            var models = new ItemModelEnableExecutor(repair, plan, update);
+            var journal = repair ? ResourcePackDoctorBackup.create(directory, "server-update") : null;
+            var executor = repair
+                    ? new ResourcePackModelExecutor(journal, models)
+                    : new ResourcePackModelExecutor(false, (id, item) -> {}, models);
+            if (later) {
+                startCatchup(executor, send);
+                return;
+            }
+            long requested = catchupGeneration;
+            if (!startSweep("update", repair, executor, result -> {
+                finishUpdate(update, result, repair, send);
+                if (combined) {
+                    synchronized (this) {
+                        if (requested == catchupGeneration
+                                && !result.storageBusy()
+                                && result.loaded().getFailures() == 0
+                                && result.persisted().getFailures() == 0) {
+                            startCatchup(executor, send);
+                        } else send.accept("Catch-up remains off after cancellation or an incomplete pass.");
+                    }
+                }
+            })) {
+                send.accept("Update could not start. Scan again when Doctor is idle.");
+                return;
+            }
+            if (combined)
+                send.accept(
+                        "Catch-up requested after the sweep. Use /sf doctor update off to cancel pending catch-up.");
+            send.accept("Started item update "
+                    + (repair ? "repair. Journal " + journal.directory() : "preview. No items will be written."));
+            send.accept(
+                    "Coverage excludes offline players, unloaded vanilla storage, managed shops and private addon storage.");
+        } catch (IOException | RuntimeException failure) {
+            plugin.getLogger().log(Level.WARNING, "Unable to prepare item update", failure);
+            send.accept("Could not prepare update. Check the server log and scan again.");
+        }
+    }
+
+    private synchronized void finishUpdate(
+            ServerItemUpdate update, SweepResult result, boolean repair, Consumer<String> send) {
+        var live = result.loaded();
+        var saved = result.persisted();
+        long failures = live.getFailures() + saved.getFailures();
+        long candidates = live.getItemModelCandidates() + saved.getItemModelCandidates();
+        send.accept("Item update " + (repair ? "repair" : "preview") + " | scanned "
+                + (live.getScannedStacks() + saved.getScannedStacks()) + " | candidates " + candidates + " | updated "
+                + (live.getItemModelRepairs() + saved.getItemModelRepairs()) + " | protected "
+                + (live.getItemModelConflicts() + saved.getItemModelConflicts()) + " | failures " + failures);
+        send.accept("Deferred encounters "
+                + (live.getItemModelReadinessDeferrals() + saved.getItemModelReadinessDeferrals()) + " | deferred rows "
+                + result.deferredRows() + " | cold cached rows " + result.coldCachedRows() + " | storage busy "
+                + result.storageBusy());
+        send.accept("Menu placeholders skipped " + (live.menuPlaceholders() + saved.menuPlaceholders())
+                + " | live/backpack updates " + live.getItemModelRepairs() + " | saved stack updates "
+                + saved.getItemModelRepairs() + " | rows saved " + result.rewrittenRows());
+        ServerItemUpdate.protectedCounts(live, saved).entrySet().stream()
+                .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(10)
+                .forEach(entry -> send.accept("Protected " + entry.getKey() + " x " + entry.getValue()));
+        if (repair && failures == 0 && !result.storageBusy()) {
+            send.accept(
+                    "One-time update finished. Protected and deferred storage was skipped. Check /sf doctor update status for catch-up.");
+        } else if (failures != 0 || result.storageBusy()) {
+            send.accept("Run /sf doctor update scan again to verify coverage after resolving any errors.");
+        } else if (candidates > 0) {
+            try {
+                String code = update.publish();
+                pendingUpdate = update;
+                send.accept("Review " + update.review()
+                        + ". Only YES lines apply. Verify renamed items and lore individually.");
+                send.accept("After a full backup, during maintenance run /sf doctor update confirm " + code
+                        + " within 30 minutes.");
+            } catch (IOException failure) {
+                plugin.getLogger().log(Level.WARNING, "Item update review unavailable", failure);
+                send.accept("Review could not be saved. No update authorized.");
+            }
+        }
+    }
+
     private synchronized boolean startSweep(
             String operation, boolean repair, ResourcePackModelExecutor executor, Consumer<SweepResult> completion) {
         return startSweep(operation, repair, executor, completion, null);
@@ -1132,7 +1332,7 @@ public final class ResourcePackDoctorService {
             ResourcePackModelExecutor executor,
             Consumer<SweepResult> completion,
             NumericPackRefreshPlan plan) {
-        if (executor == null || this.stopping || isSweepActive()) return false;
+        if (executor == null || catchup != null || this.stopping || isSweepActive()) return false;
         // Recheck after setup: addon disable/unregister must never silently
         // turn a confirmed numeric pass into a partial, successful core-only pass.
         if (repair && isNumeric(operation) && executor.isNumericRefresh() && networksDrawerCoverageUnavailable()) {
@@ -1317,7 +1517,9 @@ public final class ResourcePackDoctorService {
                             }
                         }
                         // Journal errors remain fatal for the batch, never a row-local skip.
-                        this.job.backup().row(record.identity(), record.storedValue());
+                        var journal = executor.physicalBackup();
+                        if (journal == null) journal = this.job.backup();
+                        journal.row(record.identity(), record.storedValue());
                         if (numeric) {
                             ownedRequests.add(
                                     new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));
@@ -1464,10 +1666,21 @@ public final class ResourcePackDoctorService {
             }
             var current = job;
             if (current != null && isNumeric(current.operation())) {
-                if (requiresNewPreview(current)
-                        || current.phase().equals("prepared")
+                if (current.phase().equals("prepared")
                         || current.backup().directory().equals(refreshRestartRequired)) {
                     return NetworksMaintenanceStatus.UNAVAILABLE;
+                }
+                // An idle sync never resumes at startup. Only the previously recognized, unchanged
+                // journal can coexist with ordinary startup. The old sync still cannot authorize repair.
+                if (requiresNewPreview(current)) {
+                    String saved = historicalSync;
+                    if (saved == null
+                            || !current.operation().equals("sync")
+                            || !current.phase().equals("active")
+                            || !saved.equals(readNumericJournal(current.backup().directory()))) {
+                        return NetworksMaintenanceStatus.UNAVAILABLE;
+                    }
+                    if (hasPendingDrawerRecovery()) return NetworksMaintenanceStatus.PENDING;
                 }
                 if (current.operation().equals("refresh") && current.phase().equals("awaiting-restart")) {
                     return NetworksMaintenanceStatus.PENDING;
@@ -1491,11 +1704,28 @@ public final class ResourcePackDoctorService {
                 || !NetworksDrawerSession.Registration.eligible(owner)
                 || callback.getClass().getClassLoader() != owner.getClass().getClassLoader()) return false;
         drawerOwner = new NetworksDrawerSession.Registration(owner, callback);
+        networksMenuOwner = owner;
         return true;
     }
 
     synchronized void unregisterNetworksDrawerMaintenance(Plugin owner) {
         if (drawerOwner != null && drawerOwner.owner() == owner) drawerOwner = null;
+        if (networksMenuOwner == owner) networksMenuOwner = null;
+    }
+
+    /** Read-only identity check for storage workers. Never rediscover plugins or issue grants here. */
+    public boolean isNetworksMaintenanceDefinition(SlimefunItem item) {
+        var owner = networksMenuOwner;
+        return owner != null
+                && !stopping
+                && item != null
+                && item.getClass().getClassLoader() == owner.getClass().getClassLoader()
+                && item.getState() == ItemState.ENABLED
+                && item.getAddon() == owner
+                && item.isHidden()
+                && !item.isTicking()
+                && "networks:networks_doctor_maintenance_only"
+                        .equals(item.getItemGroup().getKey().toString());
     }
 
     private boolean currentDrawerOwner(ResourcePackPassProgress pass) {
@@ -1748,7 +1978,8 @@ public final class ResourcePackDoctorService {
     }
 
     ItemDoctorReport numericPlayerReport() {
-        return numericPlayers;
+        var window = catchup();
+        return window == null ? numericPlayers : window.players;
     }
 
     ItemDoctorReport numericTileReport() {
@@ -1819,12 +2050,19 @@ public final class ResourcePackDoctorService {
     }
 
     ResourcePackModelExecutor deferredExecutor() {
+        var window = catchup();
+        return window == null ? packExecutor() : window.executor;
+    }
+
+    private ResourcePackModelExecutor packExecutor() {
         return this.stopping ? null : this.deferredExecutor;
     }
 
     synchronized void shutdown() {
         this.stopping = true;
+        endCatchup();
         this.drawerOwner = null;
+        this.networksMenuOwner = null;
         this.deferredExecutor = null;
         this.activeNumericPlan = null;
     }

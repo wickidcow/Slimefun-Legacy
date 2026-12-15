@@ -7,10 +7,19 @@ database, transaction, server restart or authenticated historical item test.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import subprocess
 from zipfile import ZipFile
+
+
+# Official GitHub release digests. Renaming a different build must not qualify it.
+RELEASE_SHA256 = {
+    "6.3.0.3": "eb65b63d803b2c61be6827f803572ba71f56bbad9f1cd5959b9b746df0669c3a",
+    "6.3.0.4": "ce1e36d4bd6081b1258a9943ed28416b3e26c3bf0bbca6ec69cf0a397e320b5d",
+    "6.3.0.5": "71426669cb38edd7dda09c2a969ae8288fc29790e859d972b4cb79b7f61e4294",
+}
 
 
 # The Doctor uses getMethod on Shop for inherited public API methods.
@@ -93,13 +102,13 @@ def main() -> None:
     parser.add_argument("--jar", type=Path, required=True)
     parser.add_argument("--javap", default="javap")
     args = parser.parse_args()
-    check_binary(args.jar, args.javap)
-    # Artifact identity is pinned by the caller's SHA-256 check; never
-    # describe a different installed QuickShop build as independently tested.
-    version = re.fullmatch(r"QuickShop-Hikari-(6\.3\.0\.[34])\.jar", args.jar.name)
-    if version is None:
+    version = args.jar.name.removeprefix("QuickShop-Hikari-").removesuffix(".jar")
+    if args.jar.name != f"QuickShop-Hikari-{version}.jar" or version not in RELEASE_SHA256:
         raise ValueError("Unrecognized QuickShop-Hikari release filename")
-    print("SFL_QUICKSHOP_HIKARI_" + version.group(1).replace(".", "_") + "_PUBLIC_ABI_PASS", flush=True)
+    if hashlib.sha256(args.jar.read_bytes()).hexdigest() != RELEASE_SHA256[version]:
+        raise ValueError("QuickShop-Hikari release SHA-256 mismatch")
+    check_binary(args.jar, args.javap)
+    print("SFL_QUICKSHOP_HIKARI_" + version.replace(".", "_") + "_PUBLIC_ABI_PASS", flush=True)
 
 
 if __name__ == "__main__":

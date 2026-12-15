@@ -149,7 +149,7 @@ require("doctor.startSchemaMigrationRun(executor" in command,
 reject("getValidationClaim()" in command or "getMigrationPayload()" in command,
        "schema operator command must never expose private claims or payloads")
 
-require('"execute", "schemas"' in tabs,
+require('"execute", "schemas"' in " ".join(tabs.split()),
         "Doctor migration tab completion must expose the same-ID schema command group")
 require("Same-ID schema fingerprints are private short-lived command state" in tabs,
         "schema tab completion must never suggest cached execution fingerprints")

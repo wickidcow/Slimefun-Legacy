@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -190,7 +191,9 @@ def main() -> int:
                     "io.papermc.paper.configuration.Configuration",
                     "io.papermc.paper.datacomponent.DataComponentType",
                 ):
-                    if implementation_name in text:
+                    # DataComponentTypes is the public constant catalog, distinct from
+                    # the singular DataComponentType identity used for platform probing.
+                    if re.search(re.escape(implementation_name) + r"\b", text):
                         failures.append(
                             f"Paper/Folia implementation identity remains outside detector: {relative}"
                         )
