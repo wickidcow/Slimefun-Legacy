@@ -13,7 +13,10 @@ final class QuickShopStockAdmission {
     private QuickShopStockAdmission() {}
 
     static Decision decide(
-            boolean marked, boolean pluginPresent, boolean sharedContainer, boolean qualifiedLookup,
+            boolean marked,
+            boolean pluginPresent,
+            boolean sharedContainer,
+            boolean qualifiedLookup,
             BooleanSupplier shopExists) {
         if (marked) {
             return Decision.MANAGED;
@@ -35,6 +38,7 @@ final class QuickShopStockAdmission {
     }
 
     static boolean reviewedVersion(String version) {
-        return "6.3.0.3".equals(version) || "6.3.0.4".equals(version);
+        // Only the direct getShop(location, true) lookup was reviewed. See docs/quickshop-direct-lookup.md.
+        return "6.3.0.3".equals(version) || "6.3.0.4".equals(version) || "6.3.0.5".equals(version);
     }
 }

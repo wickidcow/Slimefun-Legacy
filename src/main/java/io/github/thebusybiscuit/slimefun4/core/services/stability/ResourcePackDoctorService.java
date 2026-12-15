@@ -56,6 +56,8 @@ public final class ResourcePackDoctorService {
     private volatile String historicalSync;
     private volatile NumericPackRefreshPlan activeNumericPlan;
     private volatile NetworksDrawerSession.Registration drawerOwner;
+    // The one-shot writer retires before the sterile definitions do. This identity grants no writes.
+    private volatile Plugin networksMenuOwner;
     private volatile boolean drawersPending;
     private volatile boolean checkpointRead;
     private static final String CHECKPOINT_UNAVAILABLE =
@@ -1523,11 +1525,28 @@ public final class ResourcePackDoctorService {
                 || !NetworksDrawerSession.Registration.eligible(owner)
                 || callback.getClass().getClassLoader() != owner.getClass().getClassLoader()) return false;
         drawerOwner = new NetworksDrawerSession.Registration(owner, callback);
+        networksMenuOwner = owner;
         return true;
     }
 
     synchronized void unregisterNetworksDrawerMaintenance(Plugin owner) {
         if (drawerOwner != null && drawerOwner.owner() == owner) drawerOwner = null;
+        if (networksMenuOwner == owner) networksMenuOwner = null;
+    }
+
+    /** Read-only identity check for storage workers. Never rediscover plugins or issue grants here. */
+    public boolean isNetworksMaintenanceDefinition(SlimefunItem item) {
+        var owner = networksMenuOwner;
+        return owner != null
+                && !stopping
+                && item != null
+                && item.getClass().getClassLoader() == owner.getClass().getClassLoader()
+                && item.getState() == ItemState.ENABLED
+                && item.getAddon() == owner
+                && item.isHidden()
+                && !item.isTicking()
+                && "networks:networks_doctor_maintenance_only"
+                        .equals(item.getItemGroup().getKey().toString());
     }
 
     private boolean currentDrawerOwner(ResourcePackPassProgress pass) {
@@ -1857,6 +1876,7 @@ public final class ResourcePackDoctorService {
     synchronized void shutdown() {
         this.stopping = true;
         this.drawerOwner = null;
+        this.networksMenuOwner = null;
         this.deferredExecutor = null;
         this.activeNumericPlan = null;
     }

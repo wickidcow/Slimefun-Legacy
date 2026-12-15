@@ -57,6 +57,7 @@ import org.bukkit.inventory.ItemStack;
 public final class ItemDoctorService implements Listener {
 
     private static final int NUMERIC_DISPATCH_LIMIT = 4;
+    private static final String INVENTORY_RECOVERY_GUARD = "inventory recovery guard";
     private static final String JOIN_REPAIR = "stability.item-doctor.repair-player-on-join";
     private static final String OPEN_REPAIR = "stability.item-doctor.repair-opened-inventories";
     private static final String CHUNK_REPAIR = "stability.item-doctor.repair-chunks-on-load";
@@ -575,6 +576,16 @@ public final class ItemDoctorService implements Listener {
         }
     }
 
+    // A preview cannot open a cold menu and must never imply a repair is resumable.
+    // Preserve the existing strict failure barrier on install/uninstall writes and actual recovery holds.
+    static boolean recordModelDeferral(ItemDoctorReport report, boolean numeric, String reason) {
+        if (numeric || (!report.isRepairMode() && !INVENTORY_RECOVERY_GUARD.equals(reason))) {
+            return report.itemModelReadinessDeferred(reason) <= 8;
+        }
+        report.failure();
+        return report.getFailures() <= 8;
+    }
+
     private final class ServerRun {
         private final ItemDoctorReport report;
         private final Consumer<ItemDoctorReport> completion;
@@ -666,10 +677,12 @@ public final class ItemDoctorService implements Listener {
                                 || controller.isInventoryMutationBlocked(blockData.getLocation()))) {
                     String reason = blockData.isPendingRemove()
                             ? "block pending removal"
-                            : controller.isInventoryMutationBlocked(blockData.getLocation())
-                                    ? "inventory recovery guard"
-                                    : "block data not loaded";
-                    deferModelInventory("block " + blockData.getKey(), reason);
+                            : controller.isMaintenanceMenuDeferred(blockData)
+                                    ? "Networks menus offline for maintenance"
+                                    : controller.isInventoryMutationBlocked(blockData.getLocation())
+                                            ? INVENTORY_RECOVERY_GUARD
+                                            : "block data not loaded";
+                    deferModelInventory("block " + blockData.getKey() + " (" + blockData.getSfId() + ")", reason);
                     continue;
                 }
                 // Specialized item-only traversals must not perform placed-block presentation repair.
@@ -717,23 +730,13 @@ public final class ItemDoctorService implements Listener {
         }
 
         private void deferModelInventory(String identity, String reason) {
-            if (traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh()) {
-                long count = report.itemModelReadinessDeferred(reason);
-                // A large server can have thousands of cold cached block records.
-                // Keep the safety barrier and count every deferral, but bound log output.
-                if (count <= 8) {
-                    plugin.getLogger().warning("Numeric texture refresh deferred " + identity + ": " + reason);
-                }
-                return;
+            boolean numeric =
+                    traversalExecutor instanceof ResourcePackModelExecutor models && models.isNumericRefresh();
+            if (recordModelDeferral(report, numeric, reason)) {
+                plugin.getLogger()
+                        .warning("Resource-pack Doctor deferred " + identity + " (" + reason
+                                + "). Stored items remain protected.");
             }
-            // Preserve the existing install/uninstall compatibility contract.
-            this.report.failure();
-            ItemDoctorService.this
-                    .plugin
-                    .getLogger()
-                    .warning(
-                            "Resource-pack Doctor deferred " + identity
-                                    + "; its inventory is unfinished, pending removal, or has no safe maintenance owner. Use resume when ready.");
         }
 
         private void addInventory(

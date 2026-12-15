@@ -59,9 +59,17 @@ final class DoctorResourcePackCommand {
                     sender, service.resume(result -> DoctorResourcePackCommand.showResult(sender, result)));
             return;
         }
-        if (!action.equals("install") && !action.equals("uninstall") && !action.equals("refresh")
+        if (!action.equals("install")
+                && !action.equals("uninstall")
+                && !action.equals("refresh")
                 && !action.equals("sync")) {
             DoctorResourcePackCommand.usage(sender);
+            if (action.equals("scan") || action.equals("repair")) {
+                send(
+                        sender,
+                        "&eTo preview existing items against your loaded item-models.yml, use /sf doctor rp sync scan.");
+                send(sender, "&7This only scans. No items or settings were changed by this command.");
+            }
             return;
         }
         String string2 = mode = args.length > 3 ? args[3].toLowerCase(Locale.ROOT) : "scan";
@@ -134,7 +142,8 @@ final class DoctorResourcePackCommand {
                         .reversed()
                         .thenComparing(java.util.Map.Entry.comparingByKey()))
                 .limit(12)
-                .forEach(entry -> send(sender, "&7  Sync candidate: &f" + entry.getKey() + " &8x &e" + entry.getValue()));
+                .forEach(entry ->
+                        send(sender, "&7  Sync candidate: &f" + entry.getKey() + " &8x &e" + entry.getValue()));
         if (counts.size() > 12) {
             send(sender, "&7Additional candidate model IDs: " + (counts.size() - 12));
         }
@@ -177,9 +186,13 @@ final class DoctorResourcePackCommand {
                     sender,
                     "&eProtected saved rows: " + result.coldCachedRows() + " across " + result.coldCachedOwners()
                             + " cached owners not yet loaded.");
-            DoctorResourcePackCommand.send(
-                    sender,
-                    "&7These are stored rows. For confirmed upgrades, use /sf doctor rp resume after menus load.");
+            if (result.loaded().isRepairMode()) {
+                send(
+                        sender,
+                        "&7Check /sf doctor rp status before resuming. Networks menus stay offline during maintenance.");
+            } else {
+                send(sender, "&7A preview leaves these rows unchanged. Run another preview after the menus load.");
+            }
         }
         java.util.Map<String, Long> conflicts =
                 new java.util.HashMap<>(result.loaded().getItemModelConflictCounts());

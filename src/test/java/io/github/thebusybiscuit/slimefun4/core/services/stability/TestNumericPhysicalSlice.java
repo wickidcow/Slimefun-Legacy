@@ -606,7 +606,8 @@ class TestNumericPhysicalSlice {
         boolean save = executor.inspectInventory(virtual, report, identity);
         assertEquals(retirementSlot < 0, save);
         verify(virtual).getItem(20);
-        verify(virtual, times(retirementSlot < 0 || retirementSlot == 39 ? 1 : 0)).getItem(39);
+        verify(virtual, times(retirementSlot < 0 || retirementSlot == 39 ? 1 : 0))
+                .getItem(39);
         assertEquals(retirementSlot < 0 ? 0 : 1, report.getItemModelUnresolvedOwnerDeferrals());
         assertEquals(0, report.getFailures());
     }
@@ -625,11 +626,13 @@ class TestNumericPhysicalSlice {
         assertEquals(0, report.getFailures());
     }
 
-    @Test
-    void primaryThreadAloneCannotAuthorizeQuickShopOnFolia() {
+    @ParameterizedTest
+    @ValueSource(strings = {"6.3.0.3", "6.3.0.4", "6.3.0.5"})
+    void reviewedQuickShopRequiresAnEnabledProviderAndPrimaryThreadOutsideFolia(String version) {
         Plugin provider = mock(Plugin.class, RETURNS_DEEP_STUBS);
+        when(provider.getPluginMeta().getVersion()).thenReturn(version);
+        assertFalse(QuickShopNumericStockGuard.qualifiedLookup(provider));
         when(provider.isEnabled()).thenReturn(true);
-        when(provider.getPluginMeta().getVersion()).thenReturn("6.3.0.4");
         assertTrue(Bukkit.isPrimaryThread());
         assertTrue(QuickShopNumericStockGuard.qualifiedLookup(provider));
         when(scheduler.isFolia()).thenReturn(true);

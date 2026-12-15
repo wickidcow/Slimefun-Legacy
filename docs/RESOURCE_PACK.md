@@ -308,6 +308,25 @@ before confirming sync or refresh. A preview cannot verify private drawer stock.
 5. After both checks pass, stop normally, set `database.doctor-maintenance-only` back to `false`
    and restart. Check placed and portable drawer balances before admitting players. Keep `doctor-drawer-backups`.
 
+### If a menu is unavailable during maintenance
+
+Networks deliberately leaves gameplay menus offline. A request for a stored Networks inventory can
+therefore find an enabled item without a menu preset. The maintenance build keeps the saved rows
+locked and reports the deferral. Check `sf doctor storage recovery` for current holds. Unreadable
+items, missing ordinary presets and errors that persist on a normal boot need separate investigation.
+Keep the affected blocks and storage files intact.
+
+A preview makes no repair. If only a preview ran and there is no pending operation or receipt,
+stop normally, keep a backup, switch the maintenance setting off and restart to verify the
+inventories. Leave the Expansion setting unchanged. If a pass started, follow the verification
+and recovery steps above before returning to normal play. A historical sync that Doctor says
+cannot resume must remain inactive. Keep its backup.
+
+To check the numeric models in the loaded YAML, use `sf doctor rp sync scan`. The separate
+`install` preview targets the ID pack. Confirming that operation can reset numeric mappings.
+The preview counts each unready inventory and limits repeated warnings. A deferred target still
+needs review even when the scan reports zero failures.
+
 ## Sync existing inventories with item-models.yml
 
 Use this when new items already look right and saved stacks still show older models.

@@ -298,7 +298,8 @@ public class StorageCacheUtils {
     }
 
     public static void requestLoad(SlimefunBlockData data) {
-        if (data.isDataLoaded()) {
+        if (data.isDataLoaded()
+                || Slimefun.getDatabaseManager().getBlockDataController().isMaintenanceMenuDeferred(data)) {
             return;
         }
 
