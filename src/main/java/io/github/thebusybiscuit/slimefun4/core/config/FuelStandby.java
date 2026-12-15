@@ -129,9 +129,15 @@ final class FuelStandby {
         return enqueue(proof, hash, false);
     }
 
+    synchronized boolean canRenew(String previous, UUID current) {
+        if (closed || failed || !current.equals(epoch)) return false;
+        var proof = spent.get(key(previous));
+        return proof != null && current.equals(proof.origin());
+    }
+
     synchronized CompletableFuture<UUID> renew(String previous, String updated, UUID current) {
         if (closed || failed) throw new IllegalStateException("Fuel standby unavailable");
-        if (!current.equals(epoch) || previous.equals(updated)) return CompletableFuture.completedFuture(null);
+        if (previous.equals(updated) || !canRenew(previous, current)) return CompletableFuture.completedFuture(null);
         String hash = key(updated);
         if (claiming.containsKey(hash) || unused.containsKey(hash) || spent.containsKey(hash)) {
             throw new IllegalStateException("Repeated fuel checkpoint");

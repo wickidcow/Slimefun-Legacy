@@ -270,7 +270,9 @@ final class LiveFuelTracker {
         }
         operation = restored;
         progress = restored.getProgress();
-        if (!restored.isFinished() && charge() == 0L && origin.equals(Slimefun.getDatabaseManager().getFuelLineage())) {
+        // Same-session chunk snapshots also pass lineage validation. They have no spent
+        // slot, so do not schedule observations or write their fields during gameplay.
+        if (!restored.isFinished() && charge() == 0L && Slimefun.getDatabaseManager().canRenewFuelStandby(encoded)) {
             anchor = encoded;
         }
         changed = true;

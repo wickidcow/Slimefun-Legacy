@@ -149,4 +149,22 @@ class FuelStandbyTest {
         assertThrows(IllegalStateException.class, () -> server.claim("advanced", first));
         assertThrows(java.io.IOException.class, () -> server.finish(true, first));
     }
+
+    @Test
+    void matchingLineageAloneDoesNotMakeAnEvictionSnapshotRenewable() throws Exception {
+        var file = seed();
+        var server = FuelStandby.open(file, first);
+        assertEquals(first, server.claim("evicted", first).join());
+        assertFalse(server.canRenew("evicted", first));
+        assertFalse(server.canRenew("burn", first));
+        assertEquals(first, server.claim("burn", first).join());
+        assertTrue(server.canRenew("burn", first));
+        assertFalse(server.canRenew("burn", next));
+        assertEquals(first, server.renew("burn", "paid", first).join());
+        assertFalse(server.canRenew("burn", first));
+        assertFalse(server.canRenew("paid", first));
+        assertEquals(first, server.claim("paid", first).join());
+        assertTrue(server.canRenew("paid", first));
+        server.finish(false, first);
+    }
 }

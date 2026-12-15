@@ -44,6 +44,10 @@ public class SlimefunDatabaseManager {
         return fuelStandby.claim(encoded, fuelLineage);
     }
 
+    public boolean canRenewFuelStandby(String previous) {
+        return fuelStandby.canRenew(previous, fuelLineage);
+    }
+
     public java.util.concurrent.CompletableFuture<java.util.UUID> renewFuelStandby(
             com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData.QuietBurn receipt) {
         return fuelStandby.renew(receipt.previous, receipt.updated, fuelLineage);
