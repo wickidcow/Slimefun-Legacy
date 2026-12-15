@@ -323,6 +323,12 @@ class FuelCheckpointHandoffTest {
             generator.allow = true;
             assertEquals(0, generator.getGeneratedOutput(location, (ASlimefunDataContainer) owner));
             storage.verify(() -> StorageCacheUtils.getMenu(location));
+            var menu = mock(BlockMenu.class);
+            storage.when(() -> StorageCacheUtils.getMenu(location)).thenReturn(menu);
+            when(owner.allowsFuelDispatch()).thenReturn(false);
+            assertEquals(0, generator.getGeneratedOutput(location, (ASlimefunDataContainer) owner));
+            verify(owner).allowsFuelDispatch();
+            verifyNoInteractions(menu);
         }
     }
 

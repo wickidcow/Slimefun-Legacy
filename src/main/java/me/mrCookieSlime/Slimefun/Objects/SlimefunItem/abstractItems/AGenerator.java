@@ -170,12 +170,11 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
 
     @Override
     public int getGeneratedOutput(@Nonnull Location l, @Nonnull ASlimefunDataContainer data) {
-        if (!permitsNativeFuelTick(l, data)
-                || data instanceof SlimefunBlockData owner && !owner.allowsFuelDispatch()) {
+        if (!permitsNativeFuelTick(l, data)) {
             return 0;
         }
         BlockMenu inv = StorageCacheUtils.getMenu(l);
-        if (inv == null) {
+        if (inv == null || data instanceof SlimefunBlockData owner && !owner.allowsFuelDispatch()) {
             return 0;
         }
 

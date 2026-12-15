@@ -52,7 +52,7 @@ final class LiveFuelTracker {
 
     // A negative result excludes this owner (including its buffer) from the network pass.
     synchronized long supply(AGenerator current) {
-        if (held || saved || inFlight || current != generator || menu != block.getBlockMenu()
+        if (held || saved || inFlight || menu.locked() || current != generator || menu != block.getBlockMenu()
                 || rate != generator.getEnergyProduction() || generator.isDisabled()
                 || StorageCacheUtils.getBlock(location) != block || block.isPendingRemove()
                 || location.getBlock().getType() != generator.getItem().getType()) {
@@ -164,6 +164,10 @@ final class LiveFuelTracker {
                 new FuelOperation(actual.getIngredient(), actual.getResult(), actual.getTotalTicks()))) {
             throw new IllegalStateException("Fuel recipe has changed or is ambiguous");
         }
+    }
+
+    synchronized boolean busy() {
+        return inFlight || operation != null || held;
     }
 
     synchronized void save() {

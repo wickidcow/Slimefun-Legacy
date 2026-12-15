@@ -58,6 +58,12 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
                 && getData(LiveFuelTracker.BURN) == null && getData(LiveFuelTracker.PAYLOAD) == null);
     }
 
+    boolean hasBoundFuel() {
+        var tracker = liveFuel;
+        return (tracker != null && tracker.busy()) || isDataLoaded() && (getData(LiveFuelTracker.OWNER) != null
+                || getData(LiveFuelTracker.BURN) != null || getData(LiveFuelTracker.PAYLOAD) != null);
+    }
+
     void saveLiveFuel() {
         var tracker = liveFuel;
         if (tracker != null && !inventoryPersistenceRetired) tracker.save();

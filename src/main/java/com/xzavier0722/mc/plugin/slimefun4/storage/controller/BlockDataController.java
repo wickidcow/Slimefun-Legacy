@@ -964,6 +964,10 @@ public class BlockDataController extends ADataController {
                     "Cannot move Slimefun block data onto an occupied location: " + LocationUtils.getLocKey(target));
         }
 
+        if (blockData.hasBoundFuel()) {
+            throw new IllegalStateException("Cannot move a generator with location-bound fuel: " + blockData.getKey());
+        }
+
         // An inventory stage can still submit writes to its original location after a move.
         // Refuse known unsettled endpoints before changing tickers, menus or cache ownership.
         // This admission check is not a cross-owner write barrier.
