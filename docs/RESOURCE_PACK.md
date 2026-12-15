@@ -191,13 +191,27 @@ For numeric packs, match the client ZIP to the server’s `plugins/Slimefun/item
 
 Slimefun Legacy 4.1.83 provides the official Java pack as a **separate** `SlimefunLegacyRP.zip` asset beside the core JAR and addon archive.
 
-The v84 release plan pairs the player pack `SlimefunLegacyRPv2.zip` with the server configuration archive `SlimefunRP-item-models-yml.zip`. Existing senders keep the `SlimefunLegacyRP.zip` download name. Give players the Java resource pack. Keep the YAML on the server.
+For 4.1.84, choose the file for the system you are updating.
 
-The release workflow downloads the approved pack from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and resource namespaces, then uploads the verified bytes.
+| File | Where it belongs | What to do |
+| --- | --- | --- |
+| `SlimefunLegacyRPv2.zip` | Java client or server pack host | Give this file to players. At publication the official `SlimefunLegacyRP.zip` download must match this file byte for byte. |
+| `SlimefunRP-item-models-yml.zip` | Slimefun server | Read the included guide and [compare your existing mappings](#do-i-need-to-update-item-modelsyml) before changing anything. Keep a backup of your current YAML. |
+| `SlimefunLegacyRP_Geyser.zip` | Optional Geyser server | Install the matching mappings and mcpack together. Skip this archive if you only serve Java players. |
 
-The auxiliary resource-pack workflow only verifies and retains the pinned ZIP as a CI artifact. It never uploads to, deletes from, or replaces assets in an already-published Slimefun Legacy release. New versions include the pinned pack during their separately gated, immutable release creation.
+### Updating Geyser to pack 1.0.11
 
-The source selection is recorded in `compatibility/resource-pack-release.json`. Stable Slimefun releases deliberately ignore resource-pack prereleases unless that pin is reviewed and advanced. This mirror is for convenient versioned downloads; the default automatic sender can continue using the dedicated resource-pack repository's stable `releases/latest/download/SlimefunLegacyRP.zip` URL so the pack can be maintained independently of core releases.
+1. Stop Geyser and back up its packs and custom mappings. Move the previous Slimefun generation outside the active folders. Keep unrelated packs and mappings intact.
+2. Copy the matching files from the archive's `Geyser-Spigot` directory into the corresponding Geyser directories. Keep one Slimefun mcpack active. The old and new packs share a UUID.
+3. Restart Geyser fully. Check for duplicate registration or mapping errors. Reconnect a Bedrock client and inspect the armor icons. The standalone check confirms that Geyser loaded the files. Connected Bedrock rendering remains unverified.
+
+An artwork-only update needs no Doctor pass. The Geyser ZIP belongs on the server. Java players receive only the Java resource pack.
+
+### Release verification
+
+For 4.1.84 the release workflow uses `compatibility/v84-pack-set.json` and `compatibility/v84-texture-bundle.json`. It checks the stable official tag, all four source asset IDs, byte sizes and hashes, and compares the hosted Java alias with the v2 ZIP. The release carries the three files above alongside the core JAR and addon archive. The alias stays on the official pack repository.
+
+The auxiliary mirror workflow uses `compatibility/resource-pack-release.json` for its historical Java baseline. It retains that ZIP as a CI artifact and leaves published assets untouched. Existing senders can keep the official `releases/latest/download/SlimefunLegacyRP.zip` URL.
 
 On modern Paper/Minecraft, Slimefun Legacy stores the historical numeric model ID as the first float in Minecraft's CustomModelData component. Additional component floats, flags, strings, and colors supplied by other integrations are preserved.
 
