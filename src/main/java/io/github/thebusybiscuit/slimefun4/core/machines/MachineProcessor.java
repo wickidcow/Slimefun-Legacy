@@ -254,9 +254,9 @@ public class MachineProcessor<T extends MachineOperation> {
     }
 
     /**
-     * Discard the operation owned by a permanently retired storage generation.
-     * The caller supplies a previously captured position and operation reference.
-     * Never use this for temporary chunk unloads or as a completion callback.
+     * Discard an exact storage owner's operation after permanent removal or
+     * successful cache eviction with a drained fuel snapshot. A chunk unload
+     * request alone is insufficient. This does not signal recipe completion.
      */
     @ApiStatus.Internal
     public final boolean discardRetiredOperation(@Nonnull BlockPosition position, @Nonnull T expected) {

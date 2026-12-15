@@ -40,7 +40,9 @@ final class LiveFuelTracker {
     private boolean held;
     private boolean inFlight;
     private boolean dispatching;
-    private boolean saved;
+    private volatile boolean saved;
+    private volatile boolean preparedForEviction;
+    private String preparedCharge;
     private boolean changed;
 
     LiveFuelTracker(SlimefunBlockData block, AGenerator generator) {
@@ -69,6 +71,7 @@ final class LiveFuelTracker {
                 || location.getBlock().getType() != generator.getItem().getType()) {
             return -1;
         }
+        preparedForEviction = false;
         try {
             if (!initialized) {
                 resume();
@@ -196,14 +199,40 @@ final class LiveFuelTracker {
         return inFlight || operation != null || held;
     }
 
+    synchronized void prepareEviction() {
+        preparedForEviction = false;
+        snapshot();
+        preparedCharge = block.getData("energy-charge");
+        preparedForEviction = true;
+    }
+
+    // Only read the published snapshot under the controller's final I/O fence.
+    // Never enter the tick monitor while holding the delayed-write lock.
+    boolean readyForEviction() {
+        return preparedForEviction && !saved && !held && !block.isPendingRemove()
+                && block.isDataLoaded() && menu == block.getBlockMenu()
+                && java.util.Objects.equals(preparedCharge, block.getData("energy-charge"))
+                && processor.getOperation(position) == operation
+                && (operation == null || operation.getProgress() == progress);
+    }
+
+    void releaseEvictedOwner() {
+        saved = true;
+        discardRetiredBurn();
+    }
+
     synchronized void save() {
         saved = true;
+        snapshot();
+    }
+
+    private void snapshot() {
         if (inFlight || held && initialized) throw new IllegalStateException("Unsettled native generator");
         if (!changed) return;
         if (!block.canMutateData() || !block.isDataLoaded() || block.isPendingRemove()
                 || menu != block.getBlockMenu() || rate != generator.getEnergyProduction()
                 || processor.getOperation(position) != operation) {
-            throw new IllegalStateException("Fuel owner changed before shutdown");
+            throw new IllegalStateException("Fuel owner changed before snapshot");
         }
         if (operation == null) {
             block.writeLiveFuel(OWNER, null);

@@ -70,6 +70,21 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
                 || getData(LiveFuelTracker.BURN) != null || getData(LiveFuelTracker.PAYLOAD) != null);
     }
 
+    void prepareFuelEviction() {
+        var tracker = liveFuel;
+        if (tracker != null) tracker.prepareEviction();
+    }
+
+    boolean canEvictFuel(BlockDataController controller) {
+        var tracker = liveFuel;
+        return tracker == null || (tracker.readyForEviction() && controller.fuelWritesSettled(getKey()));
+    }
+
+    void releaseEvictedFuel() {
+        var tracker = liveFuel;
+        if (tracker != null) tracker.releaseEvictedOwner();
+    }
+
     void saveLiveFuel() {
         var tracker = liveFuel;
         if (tracker != null && !inventoryPersistenceRetired) tracker.save();

@@ -1195,6 +1195,12 @@ public class BlockDataController extends ADataController {
         return false;
     }
 
+    boolean fuelWritesSettled(String location) {
+        return !hasObservedWriteFailure() && !inventorySaveChains.containsKey("block:" + location)
+                && !uncertainInventoryBaselines.contains(location)
+                && !incompleteInventoryLoads.contains(location) && !incompleteBlockInventoryLoads.containsKey(location);
+    }
+
     private void requireSettledMoveInventory(String location) {
         var pending = inventorySaveChains.get("block:" + location);
         if ((pending != null && !pending.isDone()) || uncertainInventoryBaselines.contains(location)) {

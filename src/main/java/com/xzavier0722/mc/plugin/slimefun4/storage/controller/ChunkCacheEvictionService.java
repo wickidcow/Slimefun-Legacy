@@ -64,6 +64,11 @@ public final class ChunkCacheEvictionService {
             int chunkX = chunk.getX();
             int chunkZ = chunk.getZ();
 
+            // Stage once on the unloading region. Repeating this in finalCheck
+            // would enqueue a fresh metadata write on each drain attempt.
+            for (var owner : expectedCache.getAllCacheInternal()) {
+                owner.prepareFuelEviction();
+            }
             if (!prepareCurrentCache(controller, expectedCache, chunkKey)) {
                 finish(chunkKey);
                 return;
@@ -312,6 +317,9 @@ public final class ChunkCacheEvictionService {
         }
 
         var blocks = expectedCache.getAllCacheInternal();
+        for (var owner : blocks) {
+            if (!owner.canEvictFuel(controller)) return false;
+        }
         var detachedTickers = new ArrayList<Location>();
 
         try {
@@ -339,6 +347,9 @@ public final class ChunkCacheEvictionService {
         }
 
         for (SlimefunBlockData blockData : blocks) {
+            // A cancelled unload keeps its processor. Only a successful cache
+            // removal hands the saved burn to the next loaded generation.
+            blockData.releaseEvictedFuel();
             snapshots.remove(blockData.getKey());
         }
         return true;
