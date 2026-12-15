@@ -72,7 +72,13 @@ final class DoctorCommand extends SubCommand {
         String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "status";
         switch (action) {
             case "status" -> sendStatus(sender, service);
-            case "update" -> service.getResourcePackDoctor().serverUpdate(args, line -> send(sender, line));
+            case "update" -> {
+                if (args.length >= 3 && args[2].equalsIgnoreCase("networks") && sender != Bukkit.getConsoleSender()) {
+                    send(sender, "Run Networks drawer maintenance from the local server console.");
+                    return;
+                }
+                service.getResourcePackDoctor().serverUpdate(args, line -> send(sender, line));
+            }
             case "upgrade" -> UpgradeDiagnostics.send(plugin, sender);
             case "core", "lifecycle" -> sendCoreHealth(sender);
             case "registry" -> sendRegistryHealth(sender);

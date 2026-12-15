@@ -60,6 +60,7 @@ final class ResourcePackPassProgress {
     }
 
     List<String> running(long now) {
+        if (label.equals("networks repair")) return List.of(header("Running", "Private drawers", now), drawerStatus);
         Database db = database;
         String phase = db != null
                 ? db.phase()
@@ -97,6 +98,7 @@ final class ResourcePackPassProgress {
                 : loaded.getFailures() + saved.getFailures() > 0 ? "Finished with failures" : "Complete";
         var lines = new ArrayList<String>();
         lines.add(header("Last pass", outcome, now));
+        if (label.equals("networks repair")) return List.of(lines.get(0), drawerStatus);
         addLive(lines);
         lines.add("Database rows | visited " + result.persistedRows() + " | saved " + result.rewrittenRows()
                 + " | deferred " + result.deferredRows() + " | protected in cache " + result.coldCachedRows());

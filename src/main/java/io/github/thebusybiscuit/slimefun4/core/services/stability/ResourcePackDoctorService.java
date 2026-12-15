@@ -1191,7 +1191,86 @@ public final class ResourcePackDoctorService {
                         + executor.physicalBackup().directory());
     }
 
+    // This is a dedicated owner pass. Never run the live traversal or arm a join/load executor.
+    private void updateNetworks(boolean resume, Consumer<String> send) {
+        var registration = drawerOwner;
+        if (registration == null
+                || !registration.supportsItemUpdates()
+                || !NetworksDrawerSession.Registration.eligible(registration.owner())) {
+            send.accept(
+                    "No paired Networks drawer owner. Back up first, set database.doctor-maintenance-only to true and restart with both updated JARs on Paper.");
+            return;
+        }
+        if (!Bukkit.getOnlinePlayers().isEmpty()) {
+            send.accept("Keep all players offline during Networks maintenance.");
+            return;
+        }
+        if (blocksLegacyChange(
+                        !checkpointRead
+                                || stopping
+                                || catchup != null
+                                || isSweepActive()
+                                || doctor.isServerRunActive()
+                                || deferredExecutor() != null,
+                        isNumericStorageRefreshActive(),
+                        job == null ? null : job.phase())
+                || !Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
+            send.accept(
+                    "Networks update blocked. Wait for registration and check /sf doctor rp status for active work.");
+            return;
+        }
+        if (hasPendingDrawerRecovery() != resume) {
+            send.accept(
+                    resume
+                            ? "No Networks drawer checkpoint to resume."
+                            : "Preserve all receipts. For an interrupted item update use /sf doctor update networks resume. For a pack pass check /sf doctor rp status.");
+            return;
+        }
+        var configured = Slimefun.getItemTextureService().snapshotConfiguredModels();
+        String builds =
+                plugin.getPluginMeta().getVersion() + "/" + city.norain.slimefun4.utils.EnvUtil.getBuildCommitID() + "/"
+                        + registration.owner().getPluginMeta().getVersion();
+        Path directory = plugin.getDataFolder().toPath();
+        Path pending = drawerMarker();
+        var pass = new ResourcePackPassProgress("networks", true, System.nanoTime());
+        pass.drawerStatus = "Preparing Networks drawer checkpoint.";
+        var result = new SweepResult(pass.loaded, new ItemDoctorReport(true), 0, 0, 0, false);
+        Consumer<SweepResult> completion = ignored -> send.accept(pass.drawerStatus);
+        if (!activePass.compareAndSet(null, pass)) {
+            send.accept("Doctor is busy. Wait for the active pass to finish.");
+            return;
+        }
+        send.accept("Starting Networks drawer item update. Keep players offline and check /sf doctor update status.");
+        scheduleStep(pass, task -> Slimefun.getSchedulerService().runAsync(task), () -> {
+            try {
+                var plan = NumericPackRefreshPlan.load().forConfiguredModels(configured);
+                var items = new NetworksItemUpdate(directory, plan, builds);
+                Path backup = items.checkpoint(directory, pending, resume);
+                pass.drawers = new NetworksDrawerSession(registration, plan, backup, pending, items);
+                if (!currentDrawerOwner(pass)) throw new IOException("Networks owner changed before maintenance");
+                try {
+                    if (resume) pass.drawers.armRecovery();
+                    else pass.drawers.arm();
+                } finally {
+                    drawersPending = drawerMarkerNotProvenAbsent(pending);
+                }
+                pass.drawerStatus = "Waiting for Networks drawer verification. Checkpoint " + backup;
+                scheduleStep(
+                        pass,
+                        task -> Slimefun.getSchedulerService().run(task),
+                        () -> awaitDrawers(pass, result, completion));
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                deferDrawers(pass, result, completion, failure);
+            }
+        });
+    }
+
     public synchronized void serverUpdate(String[] args, Consumer<String> send) {
+        if ((args.length == 3 || args.length == 4 && args[3].equalsIgnoreCase("resume"))
+                && args[2].equalsIgnoreCase("networks")) {
+            updateNetworks(args.length == 4, send);
+            return;
+        }
         if (args.length == 3 && args[2].equalsIgnoreCase("off")) {
             endCatchup();
             send.accept("Item catch-up OFF. Existing repairs and journals are preserved.");
@@ -1204,7 +1283,10 @@ public final class ResourcePackDoctorService {
             var pass = activePass.get();
             (pass == null ? lastPass : pass.running(System.nanoTime())).forEach(send);
             send.accept(
-                    "Private drawer stock is excluded. For pack checkpoints and live repair use /sf doctor rp status.");
+                    "Automatic inventory updates exclude private drawers. For pack checkpoints use /sf doctor rp status.");
+            if (drawerOwner != null && drawerOwner.supportsItemUpdates())
+                send.accept(
+                        "Networks maintenance owner ready. Use the server console for /sf doctor update networks [resume].");
             if (!checkpointRead) send.accept(CHECKPOINT_UNAVAILABLE);
             if (hasPendingDrawerRecovery())
                 send.accept("Networks drawer recovery pending. Preserve the backup and receipts.");
@@ -1216,11 +1298,15 @@ public final class ResourcePackDoctorService {
         boolean automatic = combined || later || (args.length == 3 && args[2].equalsIgnoreCase("auto"));
         boolean repair = automatic || (args.length == 4 && args[2].equalsIgnoreCase("confirm"));
         if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
-            send.accept("Use /sf doctor update auto, catchup, off, status, scan or confirm <code>.");
+            send.accept("Use /sf doctor update auto, catchup, off, status, scan, confirm <code> or networks [resume].");
             return;
         }
         if (catchup != null) {
             send.accept("Catch-up is already active. Use /sf doctor update off before another pass.");
+            return;
+        }
+        if ((combined || later) && networksMenuOwner != null) {
+            send.accept("Start catch-up after restarting Networks in gameplay mode.");
             return;
         }
         if (isLegacyModelChangeBlocked()
@@ -1697,13 +1783,23 @@ public final class ResourcePackDoctorService {
     /** Register before starting a sweep. The callback must schedule rather than block on database work. */
     public synchronized boolean registerNetworksDrawerMaintenance(
             Plugin owner, Consumer<NetworksDrawerGrant> callback) {
+        return registerDrawerOwner(owner, callback, false);
+    }
+
+    /** Opt into explicit item updates as well as the existing numeric-only grants. */
+    public synchronized boolean registerNetworksItemUpdateMaintenance(
+            Plugin owner, Consumer<NetworksDrawerGrant> callback) {
+        return registerDrawerOwner(owner, callback, true);
+    }
+
+    private boolean registerDrawerOwner(Plugin owner, Consumer<NetworksDrawerGrant> callback, boolean itemUpdates) {
         if (stopping
                 || isSweepActive()
                 || drawerOwner != null
                 || callback == null
                 || !NetworksDrawerSession.Registration.eligible(owner)
                 || callback.getClass().getClassLoader() != owner.getClass().getClassLoader()) return false;
-        drawerOwner = new NetworksDrawerSession.Registration(owner, callback);
+        drawerOwner = new NetworksDrawerSession.Registration(owner, callback, itemUpdates);
         networksMenuOwner = owner;
         return true;
     }
@@ -1755,7 +1851,9 @@ public final class ResourcePackDoctorService {
                 || !NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())) {
             return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.UNAUTHORIZED);
         }
-        var result = classifyDrawerTemplate(pass.drawers.plan, before);
+        var result = pass.drawers.items == null
+                ? classifyDrawerTemplate(pass.drawers.plan, before)
+                : pass.drawers.items.classify(before, pass.drawers.plan, this);
         return grant.getAsBoolean()
                         && currentDrawerOwner(pass)
                         && NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())
@@ -1861,12 +1959,21 @@ public final class ResourcePackDoctorService {
     private void requireDrawerOwner(ResourcePackPassProgress pass) throws IOException {
         if (!currentDrawerOwner(pass)
                 || !NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())
+                || (pass.drawers.items != null
+                        && (!pass.drawers.registration.supportsItemUpdates()
+                                || !Bukkit.getOnlinePlayers().isEmpty()))
                 || !Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             throw new IOException("Networks drawer owner or registry unavailable");
         }
     }
 
     private void requireDrawerPolicy(NetworksDrawerSession session, NumericPackRefreshPlan bundled) throws IOException {
+        if (session.items != null) {
+            if (!session.plan.equals(
+                    bundled.forConfiguredModels(Slimefun.getItemTextureService().snapshotConfiguredModels())))
+                throw new IOException("Networks drawer item update policy changed");
+            return;
+        }
         var current = job;
         if (current == null
                 || !current.phase().equals("active")
@@ -1914,10 +2021,11 @@ public final class ResourcePackDoctorService {
 
     private void deferDrawers(
             ResourcePackPassProgress pass, SweepResult result, Consumer<SweepResult> completion, Throwable failure) {
-        var grant = pass.drawers.grant;
+        var grant = pass.drawers == null ? null : pass.drawers.grant;
         if (grant != null) grant.close();
         result.persisted().failure();
-        pass.drawerStatus = "Networks drawers unverified. Preserve receipts and resume after resolving the failure.";
+        pass.drawerStatus =
+                "Networks drawers unverified. Preserve all backups and receipts. Check the log before retrying.";
         plugin.getLogger().log(Level.WARNING, pass.drawerStatus, failure);
         completeSweep(pass, result, completion);
     }

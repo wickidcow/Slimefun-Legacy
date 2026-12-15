@@ -62,6 +62,10 @@ final class ServerItemUpdate {
         }
     }
 
+    String ruleIdentity() {
+        return String.join("\n", new java.util.TreeSet<>(automaticRules));
+    }
+
     // No general language detection or arbitrary lore replacement. Only the packaged
     // historical text pair, or the same FluffyMachines capacity with an English suffix.
     boolean eligible(String id, List<String> before, List<String> after) {

@@ -293,6 +293,8 @@ ItemsAdder installation, historical production-world data, or the Folia/Purpur/m
 
 ## Networks drawer maintenance
 
+For historical names, lore and stacking, use the [separate drawer item update](doctor-server-update.md#-networks-drawers) with the paired builds. The following pack commands affect only numeric models.
+
 **With Networks installed, use a matching maintenance build for numeric repairs.** Read the
 [Networks 1.0.71 instructions](https://github.com/wickidcow/SF_NetworksExp/blob/411416714c0d257a54193610f20f72067258bf09/docs/releases/1.0.71.md#before-updating-drawer-models)
 before confirming sync or refresh. A preview cannot verify private drawer stock.

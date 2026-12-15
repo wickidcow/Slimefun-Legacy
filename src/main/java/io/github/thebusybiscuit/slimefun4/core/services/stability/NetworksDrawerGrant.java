@@ -28,6 +28,7 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
     private long batches;
     private boolean progress;
     private final String authorization;
+    private final boolean itemUpdate;
     private final BooleanSupplier current;
     private final LongSupplier clock;
     private final long started;
@@ -35,6 +36,11 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
     private boolean retirementAcknowledged;
 
     NetworksDrawerGrant(String authorization, BooleanSupplier current, LongSupplier clock) {
+        this(authorization, current, clock, false);
+    }
+
+    NetworksDrawerGrant(String authorization, BooleanSupplier current, LongSupplier clock, boolean itemUpdate) {
+        this.itemUpdate = itemUpdate;
         this.authorization = authorization;
         this.current = current;
         this.clock = clock;
@@ -54,6 +60,11 @@ public final class NetworksDrawerGrant implements BooleanSupplier, AutoCloseable
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException("SHA-256 unavailable", failure);
         }
+    }
+
+    /** Only an explicit paired item-update pass may authorize presentation changes. */
+    public boolean isItemUpdate() {
+        return itemUpdate;
     }
 
     public String authorization() {

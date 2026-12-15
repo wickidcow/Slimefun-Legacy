@@ -178,7 +178,8 @@ class SlimefunTabCompleter implements TabCompleter {
                 }
                 return null;
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("update")) {
-                return createReturnList(List.of("auto", "catchup", "off", "scan", "confirm", "status"), args[2]);
+                return createReturnList(
+                        List.of("auto", "catchup", "off", "scan", "confirm", "status", "networks"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("upgrade")) {
                 return createReturnList(List.of("status", "scan", "plan", "providers"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("storage")) {
@@ -235,8 +236,8 @@ class SlimefunTabCompleter implements TabCompleter {
         } else if (args.length == 4
                 && args[0].equalsIgnoreCase("doctor")
                 && args[1].equalsIgnoreCase("update")
-                && args[2].equalsIgnoreCase("auto")) {
-            return createReturnList(List.of("catchup"), args[3]);
+                && args[2].equalsIgnoreCase("networks")) {
+            return createReturnList(List.of("resume"), args[3]);
         } else if (args.length == 4
                 && args[0].equalsIgnoreCase("doctor")
                 && isResourcePackDoctor(args[1])

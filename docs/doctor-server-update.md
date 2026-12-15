@@ -14,6 +14,24 @@ This immediately starts one guarded write pass. It needs no prior scan, review T
 
 The automatic pass accepts formatting changes with the same wording, known numeric model corrections, bundled exact historical text pairs and matching FluffyMachines buffer translations. The registered grant and recipe must agree. Unknown wording, owner-bound tomes, Flight Gems, extra plugin state, unknown models and mismatched recipes stay protected. Changed player names are skipped unless indistinguishable from recognized historical presentation. Menu controls with custom instructions are not converted to stock. Keep the before-image journal printed at startup. Writes are individually guarded and the whole pass is not atomic. Offline and deferred owners need a later visit when available. Never use a hand-edited approval to force machine controls or owner-bound items.
 
+## 🧰 Networks drawers
+
+Use the **paired core and Networks builds with drawer item updates** on a restored Paper server first. The original 4.1.84 RC2 pair supports numeric drawer sync only. This separate, one-time command operates on shared templates in an existing `plugins/Networks/CargoStorageUnits.db`. It covers placed and portable drawer stock without iterating through every item in a stack.
+
+1. **Stop and back up the whole server together**, including both plugin folders, worlds, databases and sidecar files. Keep players offline. Install both JARs and keep the intended language, addons and enabled model map in place.
+2. In `plugins/Networks/config.yml`, set `doctor-maintenance-only: true` inside the existing `database` section. Leave your Expansion setting alone. Start the server and wait for Networks to report maintenance mode.
+3. In the local server console run `sf doctor update networks` once. It writes eligible changes without a TXT review. Use `sf doctor update status` to check progress.
+4. Wait for **Networks private drawer item update Doctor verified** and successful core completion. The first count measures changed templates. `NOT_TARGET` counts templates excluded during the final check. If either verification is missing, keep gameplay closed.
+5. Stop normally, restore `doctor-maintenance-only: false` and restart. Check counts and test a withdrawal against a fresh item before allowing players back. Run `sf doctor update auto catchup` separately in normal mode if you also need ordinary inventories.
+
+Only the automatic rules above apply. Networks independently checks the proposed text and numeric model, the serialized metadata, drawer matches and the stock ledger. Ambiguous matches halt maintenance. Unknown items, sterile maintenance definitions, private state and unrecognized wording stay untouched. This command does not rewrite Quantum Storage, filters, machine menus, QuickShop listings or other plugins’ private storage.
+
+### Interrupted drawer update
+
+Keep both builds, settings, all SQLite files and receipts, `plugins/Networks/doctor-drawer-backups/` and `plugins/Slimefun/backups/resource-pack-doctor/`. Never delete a pending marker. A pass is batched and can commit some changes before stopping. A large database can reach the ten-minute grant limit.
+
+After fixing the cause, restart in maintenance mode and use **`sf doctor update networks resume`** in the local console for an interrupted drawer item update. Use `sf doctor rp status` for a resource-pack operation instead. If the original checkpoint cannot be verified, keep the server closed and restore the full consistent backup on a separate copy before retrying.
+
 ## Returning players and naturally loaded storage
 
 Use `sf doctor update auto catchup` to run the automatic pass and request a catch-up window after a successful sweep. Check that the console reports **Catch-up ON** before reopening player access. If the sweep already ran, `sf doctor update catchup` starts just the window. It is independent of resource-pack live repair, and does not require Networks drawer mode. A busy database or a failed sweep prevents automatic activation.
