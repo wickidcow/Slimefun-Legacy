@@ -28,6 +28,58 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
     // Per-container ownership, not a location-keyed lock retained after removal.
     private final Object inventoryPersistenceLock = new Object();
     private volatile boolean inventoryPersistenceRetired;
+    @ToString.Exclude
+    private volatile LiveFuelTracker liveFuel;
+
+    /** Called by EnergyNet only, after owner resolution and before snapshotting its buffer. */
+    public final long supplyNativeFuel(me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator generator) {
+        if (menu == null || inventoryPersistenceRetired || !isDataLoaded() || isPendingRemove()
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)) return -1;
+        var tracker = liveFuel;
+        if (tracker == null) {
+            synchronized (this) {
+                if (liveFuel == null) liveFuel = new LiveFuelTracker(this, generator);
+                tracker = liveFuel;
+            }
+        }
+        return tracker.supply(generator);
+    }
+
+    public final void confirmFuelDistribution() {
+        var tracker = liveFuel;
+        if (tracker != null) tracker.distributed();
+    }
+
+    // A persisted or active operation is exclusively advanced by the network.
+    public final boolean allowsFuelDispatch() {
+        var tracker = liveFuel;
+        if (tracker != null) return tracker.inProvider();
+        return !isDataLoaded() || (getData(LiveFuelTracker.OWNER) == null
+                && getData(LiveFuelTracker.BURN) == null && getData(LiveFuelTracker.PAYLOAD) == null);
+    }
+
+    void saveLiveFuel() {
+        var tracker = liveFuel;
+        if (tracker != null && !inventoryPersistenceRetired) tracker.save();
+    }
+
+    void writeLiveFuel(String key, @Nullable String value) {
+        if (value == null) super.removeData(key);
+        else super.setData(key, value);
+        if (!java.util.Objects.equals(value, getData(key))) throw new IllegalStateException("Fuel write refused");
+    }
+
+    @Override
+    public void setData(String key, String value) {
+        if (key.startsWith("live-fuel-")) throw new IllegalArgumentException("Reserved native fuel data");
+        super.setData(key, value);
+    }
+
+    @Override
+    public void removeData(String key) {
+        if (key.startsWith("live-fuel-")) throw new IllegalArgumentException("Reserved native fuel data");
+        super.removeData(key);
+    }
 
     Object inventoryPersistenceLock() {
         return inventoryPersistenceLock;

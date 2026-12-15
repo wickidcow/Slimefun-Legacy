@@ -12,6 +12,8 @@ import io.github.thebusybiscuit.slimefun4.core.attributes.EnergyNetProvider;
 import io.github.thebusybiscuit.slimefun4.core.attributes.HologramOwner;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.SlimefunItems;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelCheckpointHandoff;
+import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator;
 import io.github.thebusybiscuit.slimefun4.utils.NumberUtils;
 import java.util.Arrays;
 import java.util.Collections;
@@ -447,6 +449,9 @@ public class EnergyNet extends Network implements HologramOwner {
             if (stored != previousCharge) {
                 setSafeCharge(component, loc, data, resultingCharge, Math.max(capacity, previousRawCharge));
             }
+            if (component == cached && data instanceof SlimefunBlockData block) {
+                block.confirmFuelDistribution();
+            }
         }
     }
 
@@ -485,7 +490,14 @@ public class EnergyNet extends Network implements HologramOwner {
                     continue;
                 }
 
-                long energy = Math.max(0L, provider.getGeneratedOutputLong(loc, data));
+                long energy;
+                if (data instanceof SlimefunBlockData block && provider instanceof AGenerator generator
+                        && FuelCheckpointHandoff.isGuardedFixedRate(generator)) {
+                    energy = block.supplyNativeFuel(generator);
+                    if (energy < 0) continue;
+                } else {
+                    energy = Math.max(0L, provider.getGeneratedOutputLong(loc, data));
+                }
                 long storageCapacity = 0L;
                 long storedCharge = 0L;
                 long rawStoredCharge = 0L;

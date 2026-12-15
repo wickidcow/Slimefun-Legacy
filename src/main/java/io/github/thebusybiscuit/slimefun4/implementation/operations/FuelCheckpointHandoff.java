@@ -135,6 +135,25 @@ public final class FuelCheckpointHandoff {
     // This is only the initial ordinary fixed-rate subset. A subclass can report
     // the same configured rate and still override actual generation (e.g. a
     // weather or crystal bonus). Never infer payment semantics from that rate.
+    // Native admission is the opt-in boundary. Do not enroll unguarded legacy
+    // implementations, nor subclasses that intercept either provider bridge.
+    private static final ClassValue<Boolean> GUARDED_FIXED = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            if (!hasNativeFixedRatePath(type.asSubclass(AGenerator.class))) return false;
+            try {
+                return type.getDeclaredMethod("permitsNativeFuelTick", Location.class, ASlimefunDataContainer.class)
+                        .getReturnType() == boolean.class;
+            } catch (NoSuchMethodException | SecurityException unavailable) {
+                return false;
+            }
+        }
+    };
+
+    public static boolean isGuardedFixedRate(AGenerator generator) {
+        return GUARDED_FIXED.get(generator.getClass());
+    }
+
     static boolean hasNativeFixedRatePath(Class<? extends AGenerator> type) {
         try {
             return type.getMethod("getGeneratedOutput", Location.class, ASlimefunDataContainer.class)

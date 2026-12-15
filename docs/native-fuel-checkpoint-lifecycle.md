@@ -1,6 +1,14 @@
 # Native fuel checkpoint lifecycle — first bounded contract
 
-Consumer: UltimateGenerators 3.0.0 and ordinary native generators. The existing addon release gate remains closed until actual core integration and native conservation tests pass. This branch adds a detached codec only: **no runtime caller, database write, change to existing saved-world format, automatic resume or new fuel economics**.
+This document records the staged design for UltimateGenerators 3.0.0. Earlier sections describe historical experiments. The current runtime scope is below.
+
+## Guarded EnergyNet burns on clean restarts
+
+The native fixed-rate provider must declare the admission hook and inherit all native generation bridges. EnergyNet binds its processor instance to the loaded block, validates ignition and each progress-to-energy delta, and confirms distribution during the normal buffer pass. A finished operation with a full output stays pending in the native processor. The next network pass after a clean restart reattaches that exact remaining work. A successful restore neither consumes another input nor pays any historical joules. Ordinary charge distribution remains authoritative.
+
+At shutdown the block controller queues live-fuel-owner, live-fuel-burn and live-fuel-checkpoint in its usual drain, or removes all three for a completed operation. These are independent of the experimental native-fuel transaction namespace. The two paths cannot claim the same record. There is no per-tick item encoding, checkpoint write or world scan. Keep the whole storage directory together, including .fuel-lineage, the database and shutdown markers. Missing continuity invalidates old checkpoints across future sessions, even for unloaded chunks. A mismatched owner, rate, recipe, processor, charge or lineage holds the operation for inspection.
+
+This is a clean stop contract only. It does not provide transactional crash recovery, cross-server moves, downgrade safety, or a guarantee for custom providers, direct provider calls, or reactors. An unclean shutdown can strand fuel. Test on a copy of the complete server before deployment. The work remains isolated from the v84 release.
 
 ## Version 1 payload
 

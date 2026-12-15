@@ -1,6 +1,7 @@
 package me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.bakedlibs.dough.items.CustomItemStack;
 import io.github.bakedlibs.dough.protection.Interaction;
@@ -169,7 +170,8 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
 
     @Override
     public int getGeneratedOutput(@Nonnull Location l, @Nonnull ASlimefunDataContainer data) {
-        if (!permitsNativeFuelTick(l, data)) {
+        if (!permitsNativeFuelTick(l, data)
+                || data instanceof SlimefunBlockData owner && !owner.allowsFuelDispatch()) {
             return 0;
         }
         BlockMenu inv = StorageCacheUtils.getMenu(l);

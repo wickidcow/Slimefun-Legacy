@@ -36,6 +36,11 @@ public class SlimefunDatabaseManager {
     private final File cleanShutdownMarker;
     private final File storageInitializedMarker;
     private boolean previousShutdownClean = true;
+    private java.util.UUID fuelLineage;
+
+    public java.util.UUID getFuelLineage() {
+        return fuelLineage;
+    }
 
     public SlimefunDatabaseManager(Slimefun plugin) {
         this.plugin = plugin;
@@ -216,7 +221,7 @@ public class SlimefunDatabaseManager {
             ControllerHolder.clearControllers();
         }
 
-        if (clean) {
+        if (clean && fuelLineage != null) {
             writeCleanShutdownMarker();
         } else {
             plugin.getLogger()
@@ -241,9 +246,13 @@ public class SlimefunDatabaseManager {
 
         try {
             Files.writeString(storageInitializedMarker.toPath(), "initialized\n", StandardCharsets.UTF_8);
+            boolean continuity = Files.isRegularFile(cleanShutdownMarker.toPath())
+                    && Files.size(cleanShutdownMarker.toPath()) < 100
+                    && Files.readString(cleanShutdownMarker.toPath()).equals("Slimefun Legacy clean shutdown\n");
             Files.deleteIfExists(cleanShutdownMarker.toPath());
+            fuelLineage = FuelLineage.begin(storageDirectory.toPath().resolve(".fuel-lineage"), continuity);
         } catch (IOException ex) {
-            plugin.getLogger().log(Level.WARNING, "Could not clear the Slimefun clean-shutdown marker", ex);
+            plugin.getLogger().log(Level.WARNING, "Could not establish clean shutdown and fuel tracking state", ex);
         }
     }
 

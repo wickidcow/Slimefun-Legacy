@@ -1977,6 +1977,11 @@ public abstract class ADataController {
         return lastShutdownClean;
     }
 
+    final void recordCheckpointFailure() {
+        writeFailureObserved = true;
+        lastShutdownClean = false;
+    }
+
     boolean hasObservedWriteFailure() {
         return writeFailureObserved;
     }

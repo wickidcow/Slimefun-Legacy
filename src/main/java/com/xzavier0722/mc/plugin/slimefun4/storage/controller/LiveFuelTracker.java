@@ -1,0 +1,191 @@
+package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperation;
+import io.github.thebusybiscuit.slimefun4.implementation.operations.FuelOperationCheckpoint;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AGenerator;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Location;
+
+/**
+ * One transient owner per guarded, ordinary generator. Native code still owns the fuel,
+ * progress bar, container return and charge. Never replay energy to a receiver here.
+ */
+final class LiveFuelTracker {
+    static final String OWNER = "live-fuel-owner";
+    static final String BURN = "live-fuel-burn";
+    static final String PAYLOAD = "live-fuel-checkpoint";
+
+    private final SlimefunBlockData block;
+    private final AGenerator generator;
+    private final Location location;
+    private final BlockMenu menu;
+    private final int rate;
+    private UUID generation;
+    private UUID burn;
+    private FuelOperation operation;
+    private int progress;
+    private boolean initialized;
+    private boolean held;
+    private boolean inFlight;
+    private boolean dispatching;
+    private boolean saved;
+    private boolean changed;
+
+    LiveFuelTracker(SlimefunBlockData block, AGenerator generator) {
+        this.block = block;
+        this.generator = generator;
+        location = block.getLocation();
+        menu = block.getBlockMenu();
+        rate = generator.getEnergyProduction();
+    }
+
+    boolean inProvider() {
+        return Thread.holdsLock(this) && dispatching;
+    }
+
+    // A negative result excludes this owner (including its buffer) from the network pass.
+    synchronized long supply(AGenerator current) {
+        if (held || saved || inFlight || current != generator || menu != block.getBlockMenu()
+                || rate != generator.getEnergyProduction() || generator.isDisabled()
+                || StorageCacheUtils.getBlock(location) != block || block.isPendingRemove()
+                || location.getBlock().getType() != generator.getItem().getType()) {
+            return -1;
+        }
+        try {
+            if (!initialized) {
+                resume();
+                initialized = true;
+            }
+            var processor = generator.getMachineProcessor();
+            if (processor.getOperation(location) != operation
+                    || (operation != null && progress != operation.getProgress())) {
+                throw new IllegalStateException("Native processor ownership changed");
+            }
+            inFlight = true;
+            long output;
+            dispatching = true;
+            try {
+                output = generator.getGeneratedOutputLong(location, (ASlimefunDataContainer) block);
+            } finally {
+                dispatching = false;
+            }
+            var after = processor.getOperation(location);
+            if (after != operation) {
+                if (output != 0 || (operation != null && (!operation.isFinished() || after != null))) {
+                    throw new IllegalStateException("Unexpected fuel transition");
+                }
+                if (after != null) {
+                    if (after.getProgress() != 0) throw new IllegalStateException("Nonzero ignition");
+                    validateRecipe(after);
+                    if (generation == null) generation = UUID.randomUUID();
+                    burn = UUID.randomUUID();
+                }
+                operation = after;
+                progress = 0;
+                changed = true;
+            } else {
+                int next = after == null ? 0 : after.getProgress();
+                if (!(next == progress && output == 0
+                        || after != null && next == progress + 1 && next <= after.getTotalTicks() && output == rate)) {
+                    throw new IllegalStateException("Unexpected fuel or energy delta");
+                }
+                progress = next;
+            }
+            return output;
+        } catch (RuntimeException | LinkageError failure) {
+            held = true;
+            Logger.getLogger("Slimefun").log(Level.WARNING, "Holding native fuel at " + block.getKey(), failure);
+            return -1;
+        }
+    }
+
+    synchronized void distributed() {
+        if (!held) inFlight = false;
+    }
+
+    private void resume() {
+        if (rate <= 0 || !generator.getId().equals(block.getSfId())
+                || !generator.ownsNativeFuelPreset(menu.getPreset())
+                || SlimefunItem.getById(block.getSfId()) != generator
+                || Slimefun.getDatabaseManager().getFuelLineage() == null
+                || block.getDataKeys().stream().anyMatch(key -> key.startsWith("native-fuel-"))
+                || generator.getMachineProcessor().getOperation(location) != null) {
+            throw new IllegalStateException("Native fuel owner is unavailable or already claimed");
+        }
+        String encoded = block.getData(PAYLOAD);
+        String ownerId = block.getData(OWNER);
+        String operationId = block.getData(BURN);
+        if (encoded == null && ownerId == null && operationId == null) return;
+        generation = parse(ownerId);
+        burn = parse(operationId);
+        var restored = FuelOperationCheckpoint.restoreRated(identity(), charge(), encoded, rate);
+        validateRecipe(restored);
+        if (!generator.getMachineProcessor().startOperation(location, restored)) {
+            throw new IllegalStateException("Native processor already occupied");
+        }
+        operation = restored;
+        progress = restored.getProgress();
+        changed = true;
+    }
+
+    private static UUID parse(String value) {
+        if (value == null || value.length() != 36 || !UUID.fromString(value).toString().equals(value)) {
+            throw new IllegalStateException("Invalid native fuel identity");
+        }
+        return UUID.fromString(value);
+    }
+
+    private FuelOperationCheckpoint.Owner identity() {
+        var lineage = Slimefun.getDatabaseManager().getFuelLineage();
+        UUID scoped = UUID.nameUUIDFromBytes((lineage + "/" + generation).getBytes(StandardCharsets.UTF_8));
+        return new FuelOperationCheckpoint.Owner(location.getWorld().getUID(), location.getBlockX(),
+                location.getBlockY(), location.getBlockZ(), block.getSfId(), scoped, burn);
+    }
+
+    private long charge() {
+        String raw = block.getData("energy-charge");
+        if (raw == null) return 0L;
+        long value = Long.parseLong(raw);
+        if (!Long.toString(value).equals(raw) || value < 0 || value > generator.getCapacityLong()) {
+            throw new IllegalStateException("Invalid native fuel buffer");
+        }
+        return value;
+    }
+
+    private void validateRecipe(FuelOperation actual) {
+        if (actual.getClass() != FuelOperation.class || !generator.isRegisteredCheckpointRecipe(
+                new FuelOperation(actual.getIngredient(), actual.getResult(), actual.getTotalTicks()))) {
+            throw new IllegalStateException("Fuel recipe has changed or is ambiguous");
+        }
+    }
+
+    synchronized void save() {
+        saved = true;
+        if (inFlight || held && initialized) throw new IllegalStateException("Unsettled native generator");
+        if (!changed) return;
+        if (!block.canMutateData() || !block.isDataLoaded() || block.isPendingRemove()
+                || menu != block.getBlockMenu() || rate != generator.getEnergyProduction()
+                || generator.getMachineProcessor().getOperation(location) != operation) {
+            throw new IllegalStateException("Fuel owner changed before shutdown");
+        }
+        if (operation == null) {
+            block.writeLiveFuel(OWNER, null);
+            block.writeLiveFuel(BURN, null);
+            block.writeLiveFuel(PAYLOAD, null);
+            return;
+        }
+        if (operation.getProgress() != progress) throw new IllegalStateException("Fuel changed after distribution");
+        validateRecipe(operation);
+        String encoded = FuelOperationCheckpoint.captureRated(identity(), charge(), operation, rate);
+        block.writeLiveFuel(OWNER, generation.toString());
+        block.writeLiveFuel(BURN, burn.toString());
+        block.writeLiveFuel(PAYLOAD, encoded);
+    }
+}

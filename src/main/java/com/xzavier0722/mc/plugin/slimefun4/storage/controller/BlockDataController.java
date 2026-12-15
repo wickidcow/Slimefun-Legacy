@@ -3099,6 +3099,19 @@ public class BlockDataController extends ADataController {
 
     @Override
     public void shutdown() {
+        // Ticking has stopped. Register snapshots before draining either write lane.
+        // A failed snapshot must not prevent ordinary inventory/charge persistence.
+        for (var chunk : new HashSet<>(loadedChunk.values())) {
+            for (var block : chunk.getAllCacheInternal()) {
+                try {
+                    block.saveLiveFuel();
+                } catch (RuntimeException | LinkageError failure) {
+                    recordCheckpointFailure();
+                    java.util.logging.Logger.getLogger("Slimefun").log(java.util.logging.Level.SEVERE,
+                            "Cannot checkpoint fuel at " + block.getKey(), failure);
+                }
+            }
+        }
         saveAllBlockInventories();
         saveAllUniversalInventories();
         if (enableDelayedSaving) {
