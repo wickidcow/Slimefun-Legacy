@@ -14,8 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -28,10 +28,10 @@ import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.event.Listener;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.Plugin;
 
 /** Explicit, restart-resumable installation/removal of the ID pack and known Legacy model overrides. */
@@ -128,8 +128,9 @@ public final class ResourcePackDoctorService {
             if (resumeOnStartup(operation, phase)) {
                 Slimefun.getSchedulerService().runLater(() -> resumeAfterStartup(pending), 40L);
             } else {
-                this.plugin.getLogger().info(
-                        "Numeric upgrade is idle. Live repair is OFF. Use /sf doctor rp status to review.");
+                this.plugin
+                        .getLogger()
+                        .info("Numeric upgrade is idle. Live repair is OFF. Use /sf doctor rp status to review.");
             }
             checkpointRead = true;
         } catch (Exception | LinkageError failure) {
@@ -151,7 +152,8 @@ public final class ResourcePackDoctorService {
     }
 
     private boolean requiresNewPreview(Job current) {
-        return current != null && incompatibleCheckpoint != null
+        return current != null
+                && incompatibleCheckpoint != null
                 && current.backup().directory().equals(incompatibleCheckpoint);
     }
 
@@ -170,7 +172,8 @@ public final class ResourcePackDoctorService {
         var bundled = NumericPackRefreshPlan.load();
         return switch (operation) {
             case "refresh" -> bundled;
-            case "sync" -> bundled.forConfiguredModels(Slimefun.getItemTextureService().snapshotConfiguredModels());
+            case "sync" ->
+                bundled.forConfiguredModels(Slimefun.getItemTextureService().snapshotConfiguredModels());
             default -> throw new IOException("Unknown numeric model operation.");
         };
     }
@@ -223,8 +226,10 @@ public final class ResourcePackDoctorService {
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
             return new BeginResult(false, "Wait until Slimefun item registration has finished.", null);
         }
-        if (operation.equals("sync") && this.job != null
-                && !this.job.operation().equals("sync") && !this.job.phase().equals("active")) {
+        if (operation.equals("sync")
+                && this.job != null
+                && !this.job.operation().equals("sync")
+                && !this.job.phase().equals("active")) {
             return new BeginResult(false, "Finish the pending pack setup before syncing inventories.", backupPath());
         }
         if (hasPendingDrawerRecovery()) {
@@ -258,8 +263,8 @@ public final class ResourcePackDoctorService {
                     ? current
                     : (operation.equals("install") ? ResourcePackOwnershipMode.LEGACY : ResourcePackOwnershipMode.NONE);
             if (refresh != null) {
-                ResourcePackDoctorBackup.atomicWrite(backup.directory().resolve("numeric-refresh.sha256"),
-                        refresh.fingerprint());
+                ResourcePackDoctorBackup.atomicWrite(
+                        backup.directory().resolve("numeric-refresh.sha256"), refresh.fingerprint());
             }
             this.job = new Job(operation, target, "prepared", backup);
             this.saveState();
@@ -412,8 +417,11 @@ public final class ResourcePackDoctorService {
             this.refreshRestartRequired = directory;
             this.job = this.job.withPhase("awaiting-restart");
             this.saveState();
-            return new BeginResult(true, "Prepared " + changed + " numeric model mappings. "
-                    + "Stop normally and restart before item refresh. Pack delivery is unchanged.", directory);
+            return new BeginResult(
+                    true,
+                    "Prepared " + changed + " numeric model mappings. "
+                            + "Stop normally and restart before item refresh. Pack delivery is unchanged.",
+                    directory);
         }
         if (directory.equals(this.refreshRestartRequired)) {
             return new BeginResult(true, "Restart required before refreshing existing items.", directory);
@@ -465,7 +473,9 @@ public final class ResourcePackDoctorService {
     }
 
     private boolean hasLiveCheckpoint(Job current) {
-        return current != null && isNumeric(current.operation()) && !requiresNewPreview(current)
+        return current != null
+                && isNumeric(current.operation())
+                && !requiresNewPreview(current)
                 && current.phase().equals("active")
                 && !current.backup().directory().equals(this.refreshRestartRequired);
     }
@@ -477,7 +487,8 @@ public final class ResourcePackDoctorService {
         }
         Job current = this.job;
         if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
-            return new BeginResult(false, "Wait for the current pass to finish before enabling live repair.", backupPath());
+            return new BeginResult(
+                    false, "Wait for the current pass to finish before enabling live repair.", backupPath());
         }
         if (requiresNewPreview(current)) {
             return new BeginResult(false, checkpointAdvice(current), backupPath());
@@ -490,7 +501,8 @@ public final class ResourcePackDoctorService {
             return new BeginResult(false, NETWORKS_COVERAGE_UNAVAILABLE, backupPath());
         }
         if (!hasLiveCheckpoint(current)) {
-            return new BeginResult(false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
+            return new BeginResult(
+                    false, "Finish an inventory sync or a pack refresh before live repair.", backupPath());
         }
         if (isNumericStorageRefreshActive()) {
             return new BeginResult(true, liveStatus(), backupPath());
@@ -516,11 +528,14 @@ public final class ResourcePackDoctorService {
 
     public synchronized BeginResult disableLiveRefresh() {
         if (this.job != null && !isNumeric(this.job.operation())) {
-            return new BeginResult(false, "This switch controls numeric upgrades only. Pack delivery is unchanged.", backupPath());
+            return new BeginResult(
+                    false, "This switch controls numeric upgrades only. Pack delivery is unchanged.", backupPath());
         }
         this.deferredExecutor = null;
         this.activeNumericPlan = null;
-        return new BeginResult(true, "Live upgrade repair OFF. Existing changes, backups and one-time passes are preserved.",
+        return new BeginResult(
+                true,
+                "Live upgrade repair OFF. Existing changes, backups and one-time passes are preserved.",
                 backupPath());
     }
 
@@ -539,8 +554,9 @@ public final class ResourcePackDoctorService {
     public void onBlockInventoryLoaded(SlimefunBlockData data) {
         ResourcePackModelExecutor expected = deferredExecutor();
         if (expected == null || !expected.isNumericRefresh() || data.getBlockMenu() == null) return;
-        Slimefun.getSchedulerService().runAtLater(data.getLocation(),
-                () -> repairReadyNumericMenu(data, expected, numericPostLoadReport), 1L);
+        Slimefun.getSchedulerService()
+                .runAtLater(
+                        data.getLocation(), () -> repairReadyNumericMenu(data, expected, numericPostLoadReport), 1L);
     }
 
     /** Shared by completed-load, inventory-open and chunk continuation on the owner region. */
@@ -598,8 +614,12 @@ public final class ResourcePackDoctorService {
     /** Cheap authorization check for owning storage tickers. No item reads or world access. */
     public boolean isNumericStorageRefreshActive() {
         Job current = this.job;
-        return !this.stopping && current != null && isNumeric(current.operation())
-                && current.phase().equals("active") && this.deferredExecutor != null && this.activeNumericPlan != null;
+        return !this.stopping
+                && current != null
+                && isNumeric(current.operation())
+                && current.phase().equals("active")
+                && this.deferredExecutor != null
+                && this.activeNumericPlan != null;
     }
 
     /**
@@ -615,11 +635,17 @@ public final class ResourcePackDoctorService {
      */
     public synchronized ItemStack[] prepareIe2StorageTextureGroup(
             Location location, ItemStack[] before, ItemStack cached, int storedAmount) {
-        if (!isNumericStorageRefreshActive() || location == null || location.getWorld() == null
+        if (!isNumericStorageRefreshActive()
+                || location == null
+                || location.getWorld() == null
                 || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
                 || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                || before == null || before.length != IE2_TEXTURE_SLOTS.length || storedAmount <= 0
-                || cached == null || cached.getAmount() != 1 || cached.getType().isAir()) {
+                || before == null
+                || before.length != IE2_TEXTURE_SLOTS.length
+                || storedAmount <= 0
+                || cached == null
+                || cached.getAmount() != 1
+                || cached.getType().isAir()) {
             return null;
         }
         Job current = this.job;
@@ -627,15 +653,21 @@ public final class ResourcePackDoctorService {
         try {
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
             var data = controller.getBlockDataFromCache(location);
-            if (data == null || !data.isDataLoaded() || data.isPendingRemove()
+            if (data == null
+                    || !data.isDataLoaded()
+                    || data.isPendingRemove()
                     || controller.isInventoryMutationBlocked(location)
                     || !Integer.toString(storedAmount).equals(data.getData("stored_amount"))) {
                 return null;
             }
             SlimefunItem owner = SlimefunItem.getById(data.getSfId());
             var menu = data.getBlockMenu();
-            if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
-                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName()) || menu == null || menu.locked()
+            if (owner == null
+                    || owner.getState() != ItemState.ENABLED
+                    || !owner.getId().equals(data.getSfId())
+                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName())
+                    || menu == null
+                    || menu.locked()
                     || menu.toInventory().getSize() <= IE2_TEXTURE_SLOTS[2]) {
                 return null;
             }
@@ -645,12 +677,14 @@ public final class ResourcePackDoctorService {
                 if (!sameStorageSlot(before[i], menu.getItemInSlot(IE2_TEXTURE_SLOTS[i]))) return null;
             }
             ItemStack encoded = before[0];
-            if (encoded == null || encoded.getAmount() != 1 || !encoded.hasItemMeta()
+            if (encoded == null
+                    || encoded.getAmount() != 1
+                    || !encoded.hasItemMeta()
                     || encoded.getType() != cached.getType()) return null;
             ItemStack decoded = exactDetached(encoded);
             var meta = decoded.getItemMeta();
-            Byte marker = meta.getPersistentDataContainer().get(
-                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE);
+            Byte marker = meta.getPersistentDataContainer()
+                    .get(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE);
             if (marker == null) return null;
             meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY);
             if (!decoded.setItemMeta(meta) || !decoded.equals(cached)) return null;
@@ -660,10 +694,10 @@ public final class ResourcePackDoctorService {
             if (canonical == null) return null;
             ItemStack updatedEncoded = exactDetached(canonical);
             var updatedMeta = updatedEncoded.getItemMeta();
-            updatedMeta.getPersistentDataContainer().set(
-                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, marker);
-            if (!updatedEncoded.setItemMeta(updatedMeta)
-                    || !sameExceptFirstModel(encoded, updatedEncoded)) return null;
+            updatedMeta
+                    .getPersistentDataContainer()
+                    .set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, marker);
+            if (!updatedEncoded.setItemMeta(updatedMeta) || !sameExceptFirstModel(encoded, updatedEncoded)) return null;
 
             // An unrelated pending input is not storage balance. Preserve it
             // exactly if its model cannot be independently authorized.
@@ -693,9 +727,12 @@ public final class ResourcePackDoctorService {
             current.backup().items(originals);
             // Journal writes can be slow. Recheck ownership and every actual
             // slot after journaling; the caller checks again before publication.
-            if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
+            if (this.job != current
+                    || this.activeNumericPlan != plan
+                    || !isNumericStorageRefreshActive()
                     || controller.getBlockDataFromCache(location) != data
-                    || data.isPendingRemove() || !data.isDataLoaded()
+                    || data.isPendingRemove()
+                    || !data.isDataLoaded()
                     || controller.isInventoryMutationBlocked(location)
                     || !matchesIe2StorageSettings(data, menu, Integer.toString(storedAmount), voidExcess)) return null;
             for (int i = 0; i < before.length; i++) {
@@ -703,8 +740,9 @@ public final class ResourcePackDoctorService {
             }
             return new ItemStack[] {canonical, updatedEncoded, updatedInput, updatedOutput};
         } catch (IOException | RuntimeException | LinkageError failure) {
-            this.plugin.getLogger().log(Level.WARNING,
-                    "IE2 storage texture preparation preserved its original group.", failure);
+            this.plugin
+                    .getLogger()
+                    .log(Level.WARNING, "IE2 storage texture preparation preserved its original group.", failure);
             return null;
         }
     }
@@ -717,10 +755,13 @@ public final class ResourcePackDoctorService {
      */
     public synchronized ItemStack[] prepareIe2ZeroReserveTextureGroup(
             Location location, ItemStack[] before, @javax.annotation.Nullable ItemStack cached) {
-        if (!isNumericStorageRefreshActive() || location == null || location.getWorld() == null
+        if (!isNumericStorageRefreshActive()
+                || location == null
+                || location.getWorld() == null
                 || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
                 || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                || before == null || before.length != IE2_TEXTURE_SLOTS.length) {
+                || before == null
+                || before.length != IE2_TEXTURE_SLOTS.length) {
             return null;
         }
         Job current = this.job;
@@ -728,13 +769,19 @@ public final class ResourcePackDoctorService {
         try {
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
             var data = controller.getBlockDataFromCache(location);
-            if (data == null || !data.isDataLoaded() || data.isPendingRemove()
+            if (data == null
+                    || !data.isDataLoaded()
+                    || data.isPendingRemove()
                     || controller.isInventoryMutationBlocked(location)
                     || !"0".equals(data.getData("stored_amount"))) return null;
             SlimefunItem owner = SlimefunItem.getById(data.getSfId());
             var menu = data.getBlockMenu();
-            if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
-                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName()) || menu == null || menu.locked()
+            if (owner == null
+                    || owner.getState() != ItemState.ENABLED
+                    || !owner.getId().equals(data.getSfId())
+                    || !IE2_STORAGE_CLASS.equals(owner.getClass().getName())
+                    || menu == null
+                    || menu.locked()
                     || menu.toInventory().getSize() <= IE2_TEXTURE_SLOTS[2]) return null;
             String voidExcess = data.getData("void_excess");
             for (int i = 0; i < before.length; i++) {
@@ -746,16 +793,20 @@ public final class ResourcePackDoctorService {
             String prefix = "BLOCK_INVENTORY:" + data.getKey() + ":";
             for (int i = 0; i < before.length; i++) {
                 if (!sameStorageSlot(before[i], prepared[i + 1])) {
-                    if (before[i] == null || prepared[i + 1] == null
+                    if (before[i] == null
+                            || prepared[i + 1] == null
                             || !sameExceptFirstModel(before[i], prepared[i + 1])) return null;
                     originals.put(prefix + IE2_TEXTURE_SLOTS[i], exactDetached(before[i]));
                 }
             }
             if (originals.isEmpty()) return null;
             current.backup().items(originals);
-            if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
+            if (this.job != current
+                    || this.activeNumericPlan != plan
+                    || !isNumericStorageRefreshActive()
                     || controller.getBlockDataFromCache(location) != data
-                    || data.isPendingRemove() || !data.isDataLoaded()
+                    || data.isPendingRemove()
+                    || !data.isDataLoaded()
                     || controller.isInventoryMutationBlocked(location)
                     || !matchesIe2StorageSettings(data, menu, "0", voidExcess)) return null;
             for (int i = 0; i < before.length; i++) {
@@ -763,8 +814,9 @@ public final class ResourcePackDoctorService {
             }
             return prepared;
         } catch (IOException | RuntimeException | LinkageError failure) {
-            this.plugin.getLogger().log(Level.WARNING,
-                    "IE2 zero-reserve texture preparation preserved its original group.", failure);
+            this.plugin
+                    .getLogger()
+                    .log(Level.WARNING, "IE2 zero-reserve texture preparation preserved its original group.", failure);
             return null;
         }
     }
@@ -786,7 +838,8 @@ public final class ResourcePackDoctorService {
     /** Prepare detached slots; the public wrapper must establish owner and zero-ledger authority first. */
     static ItemStack[] prepareIe2ZeroReserveSlots(
             ItemStack[] before, ItemStack cached, ItemModelEnableExecutor models) {
-        if (before == null || before.length != IE2_TEXTURE_SLOTS.length
+        if (before == null
+                || before.length != IE2_TEXTURE_SLOTS.length
                 || (isEmptySlot(before[1]) && isEmptySlot(before[2]))) return null;
         if (cached != null && (cached.getType().isAir() || cached.getAmount() != 1)) return null;
         ItemStack encoded = before[0];
@@ -796,12 +849,15 @@ public final class ResourcePackDoctorService {
         // A viewer may have cleared the private icon while the zero cache still
         // remembers an old identity. Preserve both unless the exact marker and
         // decoded template agree; never manufacture a private template.
-        if (cached != null && !isEmptySlot(encoded) && encoded.getAmount() == 1
-                && encoded.getType() != org.bukkit.Material.BARRIER && encoded.hasItemMeta()) {
+        if (cached != null
+                && !isEmptySlot(encoded)
+                && encoded.getAmount() == 1
+                && encoded.getType() != org.bukkit.Material.BARRIER
+                && encoded.hasItemMeta()) {
             ItemStack decoded = exactDetached(encoded);
             var meta = decoded.getItemMeta();
-            Byte marker = meta.getPersistentDataContainer().get(
-                    ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE);
+            Byte marker = meta.getPersistentDataContainer()
+                    .get(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE);
             if (marker != null) {
                 meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY);
                 if (!decoded.setItemMeta(meta)) return null;
@@ -810,8 +866,9 @@ public final class ResourcePackDoctorService {
                     if (candidate != null) {
                         ItemStack candidateEncoded = exactDetached(candidate);
                         var candidateMeta = candidateEncoded.getItemMeta();
-                        candidateMeta.getPersistentDataContainer().set(
-                                ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, marker);
+                        candidateMeta
+                                .getPersistentDataContainer()
+                                .set(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, PersistentDataType.BYTE, marker);
                         if (!candidateEncoded.setItemMeta(candidateMeta)
                                 || !sameExceptFirstModel(encoded, candidateEncoded)) return null;
                         canonical = candidate;
@@ -852,10 +909,14 @@ public final class ResourcePackDoctorService {
      */
     public synchronized ItemStack[] prepareFluffyBarrelTextureGroup(
             Location location, ItemStack[] before, int storedAmount) {
-        if (!isNumericStorageRefreshActive() || location == null || location.getWorld() == null
+        if (!isNumericStorageRefreshActive()
+                || location == null
+                || location.getWorld() == null
                 || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
                 || !location.getWorld().isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)
-                || before == null || before.length != FLUFFY_TEXTURE_SLOTS.length || storedAmount < 0) {
+                || before == null
+                || before.length != FLUFFY_TEXTURE_SLOTS.length
+                || storedAmount < 0) {
             return null;
         }
         Job current = this.job;
@@ -863,15 +924,21 @@ public final class ResourcePackDoctorService {
         try {
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
             var data = controller.getBlockDataFromCache(location);
-            if (data == null || !data.isDataLoaded() || data.isPendingRemove()
+            if (data == null
+                    || !data.isDataLoaded()
+                    || data.isPendingRemove()
                     || controller.isInventoryMutationBlocked(location)
                     || !Integer.toString(storedAmount).equals(data.getData("stored"))) return null;
             SlimefunItem owner = SlimefunItem.getById(data.getSfId());
             var menu = data.getBlockMenu();
-            if (owner == null || owner.getState() != ItemState.ENABLED || !owner.getId().equals(data.getSfId())
+            if (owner == null
+                    || owner.getState() != ItemState.ENABLED
+                    || !owner.getId().equals(data.getSfId())
                     || !(FLUFFY_BARREL_CLASS.equals(owner.getClass().getName())
                             || FLUFFY_MINI_CLASS.equals(owner.getClass().getName()))
-                    || menu == null || menu.locked() || menu.toInventory().getSize() <= FLUFFY_TEXTURE_SLOTS[0]) {
+                    || menu == null
+                    || menu.locked()
+                    || menu.toInventory().getSize() <= FLUFFY_TEXTURE_SLOTS[0]) {
                 return null;
             }
             String trash = data.getData("trash");
@@ -880,8 +947,7 @@ public final class ResourcePackDoctorService {
             for (int i = 0; i < before.length; i++) {
                 if (!sameStorageSlot(before[i], menu.getItemInSlot(FLUFFY_TEXTURE_SLOTS[i]))) return null;
             }
-            ItemStack[] after = prepareFluffySlots(before, storedAmount,
-                    new ItemModelEnableExecutor(true, plan));
+            ItemStack[] after = prepareFluffySlots(before, storedAmount, new ItemModelEnableExecutor(true, plan));
             if (after == null) return null;
             Map<String, ItemStack> originals = new LinkedHashMap<>();
             String prefix = "BLOCK_INVENTORY:" + data.getKey() + ":";
@@ -895,9 +961,14 @@ public final class ResourcePackDoctorService {
             }
             if (originals.isEmpty()) return null;
             current.backup().items(originals);
-            if (this.job != current || this.activeNumericPlan != plan || !isNumericStorageRefreshActive()
-                    || controller.getBlockDataFromCache(location) != data || data.getBlockMenu() != menu
-                    || data.isPendingRemove() || !data.isDataLoaded() || menu.locked()
+            if (this.job != current
+                    || this.activeNumericPlan != plan
+                    || !isNumericStorageRefreshActive()
+                    || controller.getBlockDataFromCache(location) != data
+                    || data.getBlockMenu() != menu
+                    || data.isPendingRemove()
+                    || !data.isDataLoaded()
+                    || menu.locked()
                     || controller.isInventoryMutationBlocked(location)
                     || !Integer.toString(storedAmount).equals(data.getData("stored"))
                     || !Objects.equals(trash, data.getData("trash"))
@@ -908,8 +979,9 @@ public final class ResourcePackDoctorService {
             }
             return after;
         } catch (IOException | RuntimeException | LinkageError failure) {
-            this.plugin.getLogger().log(Level.WARNING,
-                    "Fluffy Barrel texture preparation preserved its original group.", failure);
+            this.plugin
+                    .getLogger()
+                    .log(Level.WARNING, "Fluffy Barrel texture preparation preserved its original group.", failure);
             return null;
         }
     }
@@ -919,15 +991,19 @@ public final class ResourcePackDoctorService {
      * because the same material or display name appears in its outputs.
      */
     static ItemStack[] prepareFluffySlots(ItemStack[] before, int storedAmount, ItemModelEnableExecutor models) {
-        if (before == null || before.length != FLUFFY_TEXTURE_SLOTS.length || storedAmount < 0
+        if (before == null
+                || before.length != FLUFFY_TEXTURE_SLOTS.length
+                || storedAmount < 0
                 || (storedAmount == 0 && isEmptySlot(before[3]) && isEmptySlot(before[4]))) return null;
         ItemStack encoded = before[0];
-        if (isEmptySlot(encoded) || encoded.getType() == Material.BARRIER || encoded.getAmount() != 1
+        if (isEmptySlot(encoded)
+                || encoded.getType() == Material.BARRIER
+                || encoded.getAmount() != 1
                 || !encoded.hasItemMeta()) return null;
         ItemStack decoded = exactDetached(encoded);
         var meta = decoded.getItemMeta();
-        Integer marker = meta.getPersistentDataContainer().get(
-                ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER);
+        Integer marker = meta.getPersistentDataContainer()
+                .get(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER);
         if (!Integer.valueOf(1).equals(marker)) return null;
         meta.getPersistentDataContainer().remove(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY);
         if (!decoded.setItemMeta(meta)) return null;
@@ -936,8 +1012,9 @@ public final class ResourcePackDoctorService {
         if (canonical == null) return null;
         ItemStack updatedEncoded = exactDetached(canonical);
         var updatedMeta = updatedEncoded.getItemMeta();
-        updatedMeta.getPersistentDataContainer().set(
-                ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, marker);
+        updatedMeta
+                .getPersistentDataContainer()
+                .set(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY, PersistentDataType.INTEGER, marker);
         if (!updatedEncoded.setItemMeta(updatedMeta) || !sameExceptFirstModel(encoded, updatedEncoded)) return null;
 
         ItemStack[] after = before.clone();
@@ -956,8 +1033,7 @@ public final class ResourcePackDoctorService {
             } else {
                 // Pending input has independent ownership; preserve an
                 // unknown or incompatible item rather than coerce its model.
-                after[i] = candidate != null && candidate.isSimilar(canonical)
-                        ? candidate : exactDetached(original);
+                after[i] = candidate != null && candidate.isSimilar(canonical) ? candidate : exactDetached(original);
             }
         }
         return after;
@@ -983,7 +1059,8 @@ public final class ResourcePackDoctorService {
         ItemStack candidate = exactDetached(source);
         ItemDoctorReport report = new ItemDoctorReport(true);
         models.inspectItem(candidate, report);
-        if (report.getFailures() != 0 || report.getItemModelConflicts() != 0
+        if (report.getFailures() != 0
+                || report.getItemModelConflicts() != 0
                 || !sameExceptFirstModel(source, candidate)) return null;
         return candidate;
     }
@@ -992,17 +1069,22 @@ public final class ResourcePackDoctorService {
     // Comparing only the first float or a Slimefun ID would be insufficient.
     private static boolean sameExceptFirstModel(ItemStack original, ItemStack candidate) {
         if (original.equals(candidate)) return true;
-        if (original.getType() != candidate.getType() || original.getAmount() != candidate.getAmount()
-                || !original.hasItemMeta() || !candidate.hasItemMeta()) return false;
+        if (original.getType() != candidate.getType()
+                || original.getAmount() != candidate.getAmount()
+                || !original.hasItemMeta()
+                || !candidate.hasItemMeta()) return false;
         var first = original.getItemMeta();
         var second = candidate.getItemMeta();
         var oldModel = first.getCustomModelDataComponent();
         var newModel = second.getCustomModelDataComponent();
         var oldFloats = oldModel.getFloats();
         var newFloats = newModel.getFloats();
-        if (newFloats.isEmpty() || !Float.isFinite(newFloats.getFirst()) || newFloats.getFirst() <= 0
+        if (newFloats.isEmpty()
+                || !Float.isFinite(newFloats.getFirst())
+                || newFloats.getFirst() <= 0
                 || (!oldFloats.isEmpty() && Objects.equals(oldFloats.getFirst(), newFloats.getFirst()))
-                || !oldFloats.subList(Math.min(1, oldFloats.size()), oldFloats.size())
+                || !oldFloats
+                        .subList(Math.min(1, oldFloats.size()), oldFloats.size())
                         .equals(newFloats.subList(1, newFloats.size()))
                 || !oldModel.getFlags().equals(newModel.getFlags())
                 || !oldModel.getStrings().equals(newModel.getStrings())
@@ -1024,8 +1106,11 @@ public final class ResourcePackDoctorService {
         }
         try {
             NumericPackRefreshPlan plan = numericPlan(operation);
-            return this.startSweep(operation, false, new ResourcePackModelExecutor(false, (id, item) -> {},
-                    new ItemModelEnableExecutor(false, plan)), completion);
+            return this.startSweep(
+                    operation,
+                    false,
+                    new ResourcePackModelExecutor(false, (id, item) -> {}, new ItemModelEnableExecutor(false, plan)),
+                    completion);
         } catch (IOException | RuntimeException failure) {
             this.plugin.getLogger().log(Level.WARNING, "Numeric pack scan unavailable", failure);
             return false;
@@ -1050,8 +1135,7 @@ public final class ResourcePackDoctorService {
         if (executor == null || this.stopping || isSweepActive()) return false;
         // Recheck after setup: addon disable/unregister must never silently
         // turn a confirmed numeric pass into a partial, successful core-only pass.
-        if (repair && isNumeric(operation) && executor.isNumericRefresh()
-                && networksDrawerCoverageUnavailable()) {
+        if (repair && isNumeric(operation) && executor.isNumericRefresh() && networksDrawerCoverageUnavailable()) {
             plugin.getLogger().warning(NETWORKS_COVERAGE_UNAVAILABLE);
             return false;
         }
@@ -1198,8 +1282,11 @@ public final class ResourcePackDoctorService {
                             }
                             if (!changed || !repair) continue;
                             ++pendingNumericRows;
-                            if (preparedReports.putIfAbsent(record.identity(), new PreparedRepairCounts(
-                                    staged.getItemModelRepairs(), staged.getRepairedStacks())) != null) {
+                            if (preparedReports.putIfAbsent(
+                                            record.identity(),
+                                            new PreparedRepairCounts(
+                                                    staged.getItemModelRepairs(), staged.getRepairedStacks()))
+                                    != null) {
                                 throw new IOException("Duplicate prepared persisted inventory row");
                             }
                         } else if (!executor.inspectItem(item, persisted, record.identity()) || !repair) {
@@ -1232,7 +1319,8 @@ public final class ResourcePackDoctorService {
                         // Journal errors remain fatal for the batch, never a row-local skip.
                         this.job.backup().row(record.identity(), record.storedValue());
                         if (numeric) {
-                            ownedRequests.add(new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));
+                            ownedRequests.add(
+                                    new PersistedItemStorageMaintenance.OwnedRewriteRequest(owned, replacement));
                         } else {
                             requests.add(new PersistedItemStorageMaintenance.RewriteRequest(record, replacement));
                         }
@@ -1266,7 +1354,9 @@ public final class ResourcePackDoctorService {
             }
             if (busy && attempt < 3 && !this.stopping) {
                 database.retrying = true;
-                scheduleStep(pass, task -> Slimefun.getSchedulerService().runLater(task, 20L),
+                scheduleStep(
+                        pass,
+                        task -> Slimefun.getSchedulerService().runLater(task, 20L),
                         () -> scanPersisted(executor, pass, completion, attempt + 1));
                 return;
             }
@@ -1321,8 +1411,7 @@ public final class ResourcePackDoctorService {
         return requiresNetworksDrawerCoverage(networks, drawerOwner);
     }
 
-    static boolean requiresNetworksDrawerCoverage(
-            Plugin installed, NetworksDrawerSession.Registration registration) {
+    static boolean requiresNetworksDrawerCoverage(Plugin installed, NetworksDrawerSession.Registration registration) {
         return installed != null
                 && "Networks".equals(installed.getName())
                 && (registration == null
@@ -1370,10 +1459,7 @@ public final class ResourcePackDoctorService {
             if (hasPendingDrawerRecovery()) {
                 return NetworksMaintenanceStatus.PENDING;
             }
-            if (!checkpointRead
-                    || isSweepActive()
-                    || doctor.isServerRunActive()
-                    || isNumericStorageRefreshActive()) {
+            if (!checkpointRead || isSweepActive() || doctor.isServerRunActive() || isNumericStorageRefreshActive()) {
                 return NetworksMaintenanceStatus.UNAVAILABLE;
             }
             var current = job;
@@ -1440,7 +1526,8 @@ public final class ResourcePackDoctorService {
             return NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.UNAUTHORIZED);
         }
         var result = classifyDrawerTemplate(pass.drawers.plan, before);
-        return grant.getAsBoolean() && currentDrawerOwner(pass)
+        return grant.getAsBoolean()
+                        && currentDrawerOwner(pass)
                         && NetworksDrawerSession.Registration.eligible(pass.drawers.registration.owner())
                 ? result
                 : NetworksDrawerPreparation.withoutReplacement(NetworksDrawerPreparation.Disposition.UNAUTHORIZED);
@@ -1613,8 +1700,12 @@ public final class ResourcePackDoctorService {
     }
 
     private void logNumericRowFailure(String identity, Throwable failure) {
-        this.plugin.getLogger().log(Level.WARNING,
-                "Numeric texture refresh preserved unreadable or unencodable row " + identity, failure);
+        this.plugin
+                .getLogger()
+                .log(
+                        Level.WARNING,
+                        "Numeric texture refresh preserved unreadable or unencodable row " + identity,
+                        failure);
     }
 
     // Only detached codec work is isolated. Journal, write and receipt errors
@@ -1637,8 +1728,8 @@ public final class ResourcePackDoctorService {
 
     record PreparedRepairCounts(long models, long stacks) {}
 
-    static void accountVerifiedPersistedRepairs(ItemDoctorReport report,
-            Map<String, PreparedRepairCounts> prepared, java.util.Set<String> verified) {
+    static void accountVerifiedPersistedRepairs(
+            ItemDoctorReport report, Map<String, PreparedRepairCounts> prepared, java.util.Set<String> verified) {
         if (!prepared.keySet().containsAll(verified)) {
             throw new IllegalStateException("Persisted write receipt contains an unknown row");
         }
@@ -1777,8 +1868,13 @@ public final class ResourcePackDoctorService {
             boolean storageBusy,
             long coldCachedRows,
             long coldCachedOwners) {
-        public SweepResult(ItemDoctorReport loaded, ItemDoctorReport persisted, long persistedRows,
-                long rewrittenRows, long deferredRows, boolean storageBusy) {
+        public SweepResult(
+                ItemDoctorReport loaded,
+                ItemDoctorReport persisted,
+                long persistedRows,
+                long rewrittenRows,
+                long deferredRows,
+                boolean storageBusy) {
             this(loaded, persisted, persistedRows, rewrittenRows, deferredRows, storageBusy, 0L, 0L);
         }
 
@@ -1788,7 +1884,8 @@ public final class ResourcePackDoctorService {
                     + " unloaded inventory rows scanned, " + this.rewrittenRows + " rows saved, " + this.deferredRows
                     + " rows deferred; " + this.loaded.getItemModelReadinessDeferrals()
                     + " live targets deferred for readiness; "
-                    + this.coldCachedRows + " saved rows across " + this.coldCachedOwners + " cold cached owners protected; "
+                    + this.coldCachedRows + " saved rows across " + this.coldCachedOwners
+                    + " cold cached owners protected; "
                     + (this.loaded.getFailures() + this.persisted.getFailures()) + " failures.";
         }
     }
