@@ -43,18 +43,50 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
                   "/core/services/stability/NumericPackRefreshPlan.java").read_text(encoding="utf-8")
         self.assertIn(f'static final String V84_MAP_SHA256 = "{expected}";', source)
 
-    def test_v84_draft_notes_and_five_asset_contract(self):
+    def test_v84_public_notes_and_five_asset_contract(self):
         notes = (ROOT / "docs/releases/4.1.84.md").read_text(encoding="utf-8")
         manifest = json.loads((ROOT / "compatibility/v84-pack-set.json").read_text(encoding="utf-8"))
         self.assertIn("Textures updated in v4.1.84", notes.splitlines()[3])
         self.assertIn("/sf doctor rp sync scan", notes)
         self.assertIn("/sf doctor rp sync confirm", notes)
-        self.assertEqual("STAGING", manifest["status"])
-        self.assertIsNone(manifest["official_source"])
+        for phrase in ("Slimefun-Legacy4.1.84.jar", "SF_Addons_1.21.11-26.3.zip",
+                       "SlimefunLegacyRPv2.zip", "SlimefunRP-item-models-yml.zip",
+                       "SlimefunLegacyRP_Geyser.zip", "Dexter_4", "Only on servers without Networks",
+                       "Doctor defers managed QuickShop stock", "Minecraft 26.4 is experimental",
+                       "Rendering on a connected Bedrock client remains unverified"):
+            self.assertIn(phrase, notes)
+        for stale in ("Development draft", "Release acceptance (pending)"):
+            self.assertNotIn(stale, notes)
+        self.assertEqual("VERIFIED", manifest["status"])
+        self.assertEqual({
+            "repository": "wickidcow/SFL_RP_Official",
+            "release_tag": "v4.0.4",
+            "release_id": 483447474,
+            "source_commit": "fbd36540992e7ea725c8c9c2b6f5b67793e0a419",
+            "asset_ids": {"java": 885765811, "models": 885765812,
+                          "geyser": 885765815, "hosted_alias": 885765808},
+        }, manifest["official_source"])
         self.assertEqual({"java", "models", "geyser"}, set(manifest["assets"]))
         self.assertEqual("SlimefunLegacyRPv2.zip", manifest["assets"]["java"]["name"])
         self.assertEqual("SlimefunRP-item-models-yml.zip", manifest["assets"]["models"]["name"])
 
+
+    def test_v84_addon_table_matches_shipped_development_and_current_release_locks(self):
+        notes = (ROOT / "docs/releases/4.1.84.md").read_text(encoding="utf-8")
+        versions = []
+        for revision in (158, 160, 161):
+            path = ROOT / f"compatibility/r{revision}-official-addon-releases.json"
+            versions.append({row["repository"]: row["plugin_version"]
+                             for row in json.loads(path.read_bytes())["releases"]})
+        shipped, development, current = versions
+        changes = {repo for repo in current if current[repo] != shipped[repo]}
+        self.assertEqual(7, len(changes))
+        self.assertEqual(5, sum(current[repo] != development[repo] for repo in current))
+        for repo in changes:
+            name = repo.removeprefix("wickidcow/SF_")
+            if name == "NetworksExp":
+                name = "Networks"
+            self.assertIn(f"| {name} | {shipped[repo]} | {development[repo]} | {current[repo]} |", notes)
 
     def test_unreleased_v84_is_explicitly_distinguished_from_published_v83(self):
         self.assertIn("Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily against Paper 26.3", self.readme)

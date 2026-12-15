@@ -34,7 +34,10 @@ SOURCE_PATHS = (
     "scripts/full_stack_runtime_smoke.sh",
     "gradle.properties",
     "compatibility/sfl-addon-release-matrix.json",
-    "compatibility/r160-official-addon-releases.json",
+    "compatibility/r161-official-addon-releases.json",
+    "scripts/prepare_v84_r161.py",
+    "scripts/r158_official_addons.py",
+    "scripts/verify_addon_bytecode.py",
 )
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC

@@ -71,6 +71,37 @@ QUALIFIED = {
 }
 
 
+# Default-branch commits and GitHub release/asset IDs checked after publication.
+# Keep the original PR identities above for offline staging regressions.
+RELEASED_MERGES = {
+    NETWORKS: ("411416714c0d257a54193610f20f72067258bf09", 483478459, 885859534),
+    MAGIC: ("9ce15aa334de195ef2f26bda3f762cb4faf682d8", 483468822, 885829859),
+}
+
+
+def published_source(repo: str) -> str:
+    """Resolve the published commit from the checked-in lock independently of the tested bundle."""
+    pin = QUALIFIED[repo]
+    lock = json.loads(official.lock_path(161).read_bytes())
+    matrix = (official.MATRIX if official.CURRENT_REVISION == 161
+              else ROOT / "scripts/fixtures/r161-addon-release-matrix.json")
+    rows = official.validate_local(json.loads(matrix.read_bytes()), lock, require_complete=True)
+    row = next((r for r in rows if r["repository"] == repo), None)
+    if row is None:
+        raise ValueError(f"Missing r161 release: {repo}")
+    source = row["source_commit"]
+    identity = RELEASED_MERGES.get(repo)
+    if identity is None:
+        identity = (pin.source, *pin.published_ids)
+    if ((source, row["release_id"], row["asset_id"]) != identity
+            or lock["bundle_revision"] != 161 or row["plugin_version"] != pin.version
+            or row["release_target"] != source or row["source_tree"] != pin.tree
+            or row["bytes"] != pin.size or row["sha256"] != pin.digest
+            or row["asset"] != row["jar"]):
+        raise ValueError(f"Unexpected r161 release source or asset: {repo}")
+    return source
+
+
 def baseline() -> dict[str, bytes]:
     files = {}
     for name, digest in BASELINE.items():

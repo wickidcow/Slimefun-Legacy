@@ -1,9 +1,17 @@
 # Slimefun Legacy 4.1.84 addon qualification before revision 161
 
-**Hold Networks 1.0.71 and MagicExpansion 1.1.24 for the coordinated core release.**
-Both repositories publish automatically from their default branches. Keep [Networks #157](https://github.com/wickidcow/SF_NetworksExp/pull/157) and [MagicExpansion #64](https://github.com/wickidcow/SF_MagicExpansion/pull/64) open until the coordinated release window. Revision 160 remains active.
+## Coordinated publications on December 15
 
-## Tested inputs
+[Networks #157](https://github.com/wickidcow/SF_NetworksExp/pull/157) and [MagicExpansion #64](https://github.com/wickidcow/SF_MagicExpansion/pull/64) merged together in the v4.1.84 release window. Each official tag points to a merge commit with the tested tree. Both public JARs match the corresponding CI JAR sizes and SHA-256 digests below.
+
+| Addon | Merge commit | Release ID | Asset ID | Publisher |
+| --- | --- | ---: | ---: | --- |
+| [Networks 1.0.71](https://github.com/wickidcow/SF_NetworksExp/releases/tag/v1.0.71) | `411416714c0d257a54193610f20f72067258bf09` | 483478459 | 885859534 | [Run 49578559053](https://github.com/wickidcow/SF_NetworksExp/actions/runs/49578559053) |
+| [MagicExpansion 1.1.24](https://github.com/wickidcow/SF_MagicExpansion/releases/tag/v1.1.24) | `9ce15aa334de195ef2f26bda3f762cb4faf682d8` | 483468822 | 885829859 | [Run 49579193569](https://github.com/wickidcow/SF_MagicExpansion/actions/runs/49579193569) |
+
+[Public input verification](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/49580856915) checked the tags, commits, source trees, release and asset identities, downloaded bytes, Java bytecode and plugin descriptors of all 45 official JARs. The [r161 lock](../../compatibility/r161-official-addon-releases.json) changes five entries relative to r160. The other 40 stay identical. Both storage selectors use the same Networks release with InfinityExpansion2 2.0.24. The [upgrade notes](../releases/4.1.84.md) compare this bundle with the seven changes since v4.1.83.
+
+## Earlier qualification inputs
 
 These results cover [core #747](https://github.com/wickidcow/Slimefun-Legacy/pull/747) at `3cb1302d8965ab8142cd633b852faf8c93bfdbee`. Its CI merge `f4898309dc09da438c4d385c77259a923257399e` has the same source tree. The later Doctor status and guide changes need qualification in the final group.
 
@@ -40,14 +48,14 @@ The seed and baseline used public [core v4.1.83](https://github.com/wickidcow/Sl
 
 The style test reconstructs legacy name and lore setters on registered templates. Doctor declined 46 Networks and 12 IE2 cases on each platform. Retain these refusals. The test checks eligibility, strict replacement identity and backup matching without writing to a player inventory. It cannot certify historical player items, Folia ownership, crash recovery, client visuals or live throughput. Keep [the shutdown investigation](https://github.com/wickidcow/Slimefun-Legacy/issues/695) open.
 
-## Preparing the coordinated release
+## Reproducing the pre-activation check
 
-Use the staging helper from this review commit against its r160 baseline. It is a one-time preparation tool. Keep it separate from the subsequent activation change.
+Use the exact [r160 checkout](https://github.com/wickidcow/Slimefun-Legacy/tree/8c0c81538f77b08bceae05ed9bc242a572c6d1bf) for these historical steps. The helper intentionally refuses to regenerate inputs from an activated revision.
 
 1. For offline checks run `python3 -m unittest scripts.test_prepare_v84_r161` and repeat with `python3 -O -m unittest scripts.test_prepare_v84_r161`. The tests simulate future release IDs in memory only.
-2. After both default-branch publishers finish in the coordinated window, run `python3 -m scripts.prepare_v84_r161 --output /new/review-directory` under an existing parent outside the checkout. Use an authenticated GitHub environment for the metadata requests. Missing publications stop staging before jar downloads. Each new tag may point at a merge commit only with the tested Git tree and identical raw bytes. Requalify any change.
+2. Run `python3 -m scripts.prepare_v84_r161 --output /new/review-directory` under an existing parent outside the checkout. Use an authenticated GitHub environment for the metadata requests. Missing publications stop staging before jar downloads. Each new tag may point at a merge commit only with the tested Git tree and identical raw bytes. Requalify any change.
 3. Review the five files together. They archive the exact r160 source matrix, propose a new matrix and official release lock, and update Networks in both published storage locks. Preserve the r160 release lock, historic fixture and JEG compile dependency. The helper changes no active selector.
-4. Before a single grouped integration, update revision selection, workflow filters, native source checks, release verification and their tests. Run the final paired storage, complete bundle and core checks against the actual release inputs. Keep the separate resource pack, historical data and client acceptance requirements in [#689](https://github.com/wickidcow/Slimefun-Legacy/issues/689). The PR jars cannot be shipped in the official bundle.
+4. Run the final paired storage, complete bundle and core checks against the actual release inputs. Keep the separate resource pack, historical data and client acceptance requirements in [#689](https://github.com/wickidcow/Slimefun-Legacy/issues/689). The PR jars cannot be shipped in the official bundle.
 
 ## Evidence archive hashes
 

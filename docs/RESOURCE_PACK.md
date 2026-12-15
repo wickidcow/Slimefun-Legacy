@@ -19,7 +19,7 @@ limits, see [resource-pack Doctor validation](resource-pack-doctor-validation.md
    | ItemsAdder, Oraxen or another pack manager | Set `ownership-mode: external` and `enabled: false`. Merge the matching assets and model definitions into the combined pack, rebuild it and distribute it through that manager. |
 
 3. Restart normally, reconnect and accept the pack. [Check a new item and an existing copy](#do-i-need-to-update-item-modelsyml). Fresh servers and artwork-only updates need no server-wide repair.
-4. If existing stacks need new model numbers, choose [sync](#sync-existing-inventories-with-item-modelsyml-v84-development) or [refresh](#v84-numeric-texture-refresh-pending-release-qualification). Use only one workflow for the v84 numeric pack. Skip older `item-models enable-pack` instructions in saved configuration comments. The `rp install` command is for the separate identity-based pack.
+4. If existing stacks need new model numbers, choose [sync](#sync-existing-inventories-with-item-modelsyml) or [refresh](#v84-numeric-texture-refresh). Use only one workflow for the v84 numeric pack. Skip older `item-models enable-pack` instructions in saved configuration comments. The `rp install` command is for the separate identity-based pack.
 
 ## Default behavior
 
@@ -62,12 +62,12 @@ Resource packs can instead match an item's existing `slimefun:slimefun_item` ide
 **Only change the file if an enabled model number is missing or differs from the number your pack expects.** Compare a newly crafted Slimefun item with an older copy of the same item using the updated pack.
 
 - **Both look correct.** Keep the file and skip Doctor. Artwork changes with unchanged numbers only require distributing the updated pack.
-- **Only the old copy looks wrong.** Keep the file. For a server-wide repair, [sync existing inventories](#sync-existing-inventories-with-item-modelsyml-v84-development).
+- **Only the old copy looks wrong.** Keep the file. For a server-wide repair, [sync existing inventories](#sync-existing-inventories-with-item-modelsyml).
 - **The new copy looks wrong too.** Check that the client loaded the intended pack, including any combined ItemsAdder pack. Compare the affected entry in `plugins/Slimefun/item-models.yml` with the pack's assignment. Doctor cannot supply missing artwork.
 
 For the official v84 pack, the matching map is inside `SlimefunRP-item-models-yml.zip`. A custom pack can use different numbers. Back up your file and merge only the assignments you intend to change. Preserve deliberate zeros. Restart normally after editing the YAML, then check a new item again before running a server-wide sync.
 
-If you want Doctor to prepare the official v84 mappings for you, keep the original file and follow [numeric refresh](#v84-numeric-texture-refresh-pending-release-qualification). Refresh can enable zero mappings. Choose this path only when adopting the paired pack.
+If you want Doctor to prepare the official v84 mappings for you, keep the original file and follow [numeric refresh](#v84-numeric-texture-refresh). Refresh can enable zero mappings. Choose this path only when adopting the paired pack.
 
 ## Versioned config safety notes
 
@@ -191,13 +191,27 @@ For numeric packs, match the client ZIP to the server’s `plugins/Slimefun/item
 
 Slimefun Legacy 4.1.83 provides the official Java pack as a **separate** `SlimefunLegacyRP.zip` asset beside the core JAR and addon archive.
 
-The v84 release plan pairs the player pack `SlimefunLegacyRPv2.zip` with the server configuration archive `SlimefunRP-item-models-yml.zip`. Existing senders keep the `SlimefunLegacyRP.zip` download name. Give players the Java resource pack. Keep the YAML on the server.
+For 4.1.84, choose the file for the system you are updating.
 
-The release workflow downloads the approved pack from `wickidcow/SFL_RP_Official`, verifies the pinned GitHub asset metadata, byte size, SHA-256, ZIP integrity, `pack.mcmeta`, `pack.png`, and resource namespaces, then uploads the verified bytes.
+| File | Where it belongs | What to do |
+| --- | --- | --- |
+| `SlimefunLegacyRPv2.zip` | Java client or server pack host | Give this file to players. At publication the official `SlimefunLegacyRP.zip` download must match this file byte for byte. |
+| `SlimefunRP-item-models-yml.zip` | Slimefun server | Read the included guide and [compare your existing mappings](#do-i-need-to-update-item-modelsyml) before changing anything. Keep a backup of your current YAML. |
+| `SlimefunLegacyRP_Geyser.zip` | Optional Geyser server | Install the matching mappings and mcpack together. Skip this archive if you only serve Java players. |
 
-The auxiliary resource-pack workflow only verifies and retains the pinned ZIP as a CI artifact. It never uploads to, deletes from, or replaces assets in an already-published Slimefun Legacy release. New versions include the pinned pack during their separately gated, immutable release creation.
+### Updating Geyser to pack 1.0.11
 
-The source selection is recorded in `compatibility/resource-pack-release.json`. Stable Slimefun releases deliberately ignore resource-pack prereleases unless that pin is reviewed and advanced. This mirror is for convenient versioned downloads; the default automatic sender can continue using the dedicated resource-pack repository's stable `releases/latest/download/SlimefunLegacyRP.zip` URL so the pack can be maintained independently of core releases.
+1. Stop Geyser and back up its packs and custom mappings. Move the previous Slimefun generation outside the active folders. Keep unrelated packs and mappings intact.
+2. Copy the matching files from the archive's `Geyser-Spigot` directory into the corresponding Geyser directories. Keep one Slimefun mcpack active. The old and new packs share a UUID.
+3. Restart Geyser fully. Check for duplicate registration or mapping errors. Reconnect a Bedrock client and inspect the armor icons. The standalone check confirms that Geyser loaded the files. Connected Bedrock rendering remains unverified.
+
+An artwork-only update needs no Doctor pass. The Geyser ZIP belongs on the server. Java players receive only the Java resource pack.
+
+### Release verification
+
+For 4.1.84 the release workflow uses `compatibility/v84-pack-set.json` and `compatibility/v84-texture-bundle.json`. It checks the stable official tag, all four source asset IDs, byte sizes and hashes, and compares the hosted Java alias with the v2 ZIP. The release carries the three files above alongside the core JAR and addon archive. The alias stays on the official pack repository.
+
+The auxiliary mirror workflow uses `compatibility/resource-pack-release.json` for its historical Java baseline. It retains that ZIP as a CI artifact and leaves published assets untouched. Existing senders can keep the official `releases/latest/download/SlimefunLegacyRP.zip` URL.
 
 On modern Paper/Minecraft, Slimefun Legacy stores the historical numeric model ID as the first float in Minecraft's CustomModelData component. Additional component floats, flags, strings, and colors supplied by other integrations are preserved.
 
@@ -280,7 +294,7 @@ ItemsAdder installation, historical production-world data, or the Folia/Purpur/m
 ## Networks drawer maintenance
 
 **With Networks installed, use a matching maintenance build for numeric repairs.** Read the
-[Networks 1.0.71 candidate instructions](https://github.com/wickidcow/SF_NetworksExp/blob/95cd17f501789accbb220de0167e5bdf90c6aeeb/docs/releases/1.0.71.md#before-updating-drawer-models)
+[Networks 1.0.71 instructions](https://github.com/wickidcow/SF_NetworksExp/blob/411416714c0d257a54193610f20f72067258bf09/docs/releases/1.0.71.md#before-updating-drawer-models)
 before confirming sync or refresh. A preview cannot verify private drawer stock.
 
 1. Stop the whole server. Back up worlds, plugins, databases, sidecar files and model settings together.
@@ -294,7 +308,7 @@ before confirming sync or refresh. A preview cannot verify private drawer stock.
 5. After both checks pass, stop normally, set `database.doctor-maintenance-only` back to `false`
    and restart. Check placed and portable drawer balances before admitting players. Keep `doctor-drawer-backups`.
 
-## Sync existing inventories with item-models.yml (v84 development)
+## Sync existing inventories with item-models.yml
 
 Use this when new items already look right and saved stacks still show older models.
 Doctor uses the **loaded** mappings. If you edited the YAML, restart normally so the registered
@@ -322,10 +336,10 @@ preview the operation you need before confirming again.
 
 Confirmation creates a new checkpoint. `/sf doctor rp resume` repeats that authorized pass.
 Changes to the loaded positive mappings require a new scan and confirmation. Sync stays idle on
-restart. For offline players or owner-managed storage, see the temporary live repair option below.
+restart. On servers without Networks, see the temporary live repair option below for returning players.
 The same ownership checks, coverage limits and tick budget apply to sync and refresh.
 
-## v84 numeric texture refresh (pending release qualification)
+## v84 numeric texture refresh
 
 On a new server, leave live repair off. Slimefun assigns supported numeric models when it creates items.
 If you only changed the artwork, update the pack and reconnect before considering a repair.
@@ -357,7 +371,7 @@ model repairs separately. Deferrals count encounters and may include repeated vi
 
 ### Temporary live repair
 
-**With Networks installed, skip live repair.** Drawer maintenance ends after one verified pass.
+**With Networks installed, skip live repair.** Follow [Networks drawer maintenance](#networks-drawer-maintenance) with players offline.
 
 When players or chunks return after the upgrade, `/sf doctor rp live confirm` enables eligible join,
 open, pickup, chunk, frame and supported storage callbacks for this server session. Wait for the first
@@ -409,8 +423,7 @@ pass or live repair window. Unsupported private storage, unresolved IDs and cust
 review. Changes to numeric mappings or historical aliases invalidate saved authorization. The corrected
 pack checksum comment preserves the same 2,596 rows and recognizes only the exact preceding map digest
 paired with the same aliases.
-The final v84 release must ship the matching numeric pack and map and pass native migration tests
-before these directions are promoted to production instructions.
+Use the Java pack and model map from the same release. Test migrations on a restored copy first.
 
 IE2 crafted mob cards retain their generic Slimefun ID and exact mob-data PDC. Numeric refresh resolves
 only an exact registered per-mob template with a matching carrier and PDC. The generic inventory scan
@@ -419,7 +432,7 @@ commit the encoded slot and in-memory template together, leaving the balance and
 The owner preparation API returns a detached candidate only after the actual encoded slot is journaled.
 Unknown variants, custom model values, old carriers and unqualified adapters remain reported conflicts.
 
-The explicit resource-pack traversal also visits ordinary and glow item frames on their owning entity thread, including deferred chunk loads. It journals the contained item before changing its model metadata; frame placement, rotation, flags and entity data are not rewritten. Native frame persistence and repair tests must pass before release.
+The explicit resource-pack traversal also visits ordinary and glow item frames on their owning entity thread, including deferred chunk loads. It journals the contained item before changing its model metadata and preserves frame placement, rotation, flags and entity data. Test custom frame protections and authorized access on a restored copy before using them on a live server.
 
 The dedicated numeric-refresh native workflow reuses the exact same compiled core JAR as the existing
 resource-pack Doctor migration workflow. Separate disposable Paper 26.3 and Folia 26.3 worlds exercise

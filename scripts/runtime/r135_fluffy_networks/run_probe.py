@@ -101,6 +101,16 @@ NETWORK_VERSIONS = {
 }
 
 
+def network_release(revision: int) -> tuple[str, str]:
+    if revision != 161:
+        return NETWORK_VERSIONS[revision]
+    root = str(Path(__file__).resolve().parents[3])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from scripts import prepare_v84_r161 as r161
+    return "SF_Networks1.0.71.jar", r161.published_source(r161.NETWORKS)
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -125,19 +135,19 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
     with zipfile.ZipFile(bundle) as archive:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
-    if type(revision) is not int or revision not in NETWORK_VERSIONS:
-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160; found bundle revision {revision!r}")
+    if type(revision) is not int or (revision != 161 and revision not in NETWORK_VERSIONS):
+        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161; found bundle revision {revision!r}")
     expected_versions = dict(EXPECTED_VERSIONS)
-    if revision in (153, 154, 155, 156, 157, 158, 159, 160):
+    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
         expected_versions["wickidcow/SF_FluffyMachines"] = (
-            FLUFFY_R159 if revision in (159, 160)
+            FLUFFY_R159 if revision in (159, 160, 161)
             else FLUFFY_R158 if revision == 158
             else FLUFFY_R157 if revision == 157
             else FLUFFY_R156 if revision == 156
             else FLUFFY_R154 if revision in (154, 155)
             else FLUFFY_R153
         )
-    expected_versions["wickidcow/SF_NetworksExp"] = NETWORK_VERSIONS[revision]
+    expected_versions["wickidcow/SF_NetworksExp"] = network_release(revision)
 
     workspace = (Path.cwd() / "build").resolve()
     if not work.is_relative_to(workspace) or work.name != "full-stack-26.3":
@@ -230,7 +240,7 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
     result_file = work / "plugins" / "R135FluffyNetworksProbe" / "result.txt"
     if result_file.exists():
         raise RuntimeError("Stale probe evidence is forbidden")
-    version = NETWORK_VERSIONS[evidence["bundle_revision"]][0].removeprefix("SF_Networks").removesuffix(".jar")
+    version = network_release(evidence["bundle_revision"])[0].removeprefix("SF_Networks").removesuffix(".jar")
     fluffy_jar = evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["jar"]
     fluffy_match = (
         re.fullmatch(r"SF_FluffyMachines([0-9]+\.[0-9]+\.[0-9]+)\.jar", fluffy_jar)

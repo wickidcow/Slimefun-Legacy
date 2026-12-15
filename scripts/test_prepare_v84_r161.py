@@ -20,6 +20,23 @@ class PrepareR161Test(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.directory = Path(tmp.name).resolve()
         self.out = self.directory / "review"
+        # The one-time staging command still requires a pristine r160 checkout.
+        # Rebuild that exact isolated baseline from history for these offline tests.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        archived = stage.ROOT / "scripts/fixtures/r160-addon-release-matrix.json"
+        lock = (stage.ROOT / stage.LOCK).read_bytes()
+        released = {r["repository"]: r for r in json.loads(lock)["releases"]}
+        files = {stage.MATRIX: archived.read_bytes(), stage.LOCK: lock}
+        for name in (stage.DISTRIBUTION, stage.NATIVE):
+            storage = json.loads((stage.ROOT / name).read_bytes())
+            storage["addons"]["networks"] = stage.storage_pin(released[stage.NETWORKS])
+            files[name] = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()
+        for name, data in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(data)
+        self.start_patch(patch.object(stage, "ROOT", root))
         self.originals = stage.baseline()
         self.matrix = json.loads(self.originals[stage.MATRIX])
         self.rows = json.loads(self.originals[stage.LOCK])["releases"]
@@ -81,8 +98,8 @@ class PrepareR161Test(unittest.TestCase):
         self.assertEqual(45, self.binary.call_count)
         self.assertEqual(45, len(set(self.downloads)))
         self.assertEqual(self.originals, stage.baseline())
-        self.assertEqual(160, official.CURRENT_REVISION)
-        self.assertNotIn(161, official.REVIEWED_REVISIONS)
+        self.assertEqual(161, official.CURRENT_REVISION)
+        self.assertIn(161, official.REVIEWED_REVISIONS)
         paths = {p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file()}
         archive = "scripts/fixtures/r160-addon-release-matrix.json"
         lock = "compatibility/r161-official-addon-releases.json"

@@ -251,11 +251,11 @@ Review the preview before confirming during maintenance. **Choose one path.**
 | Keep the loaded server mappings | `/sf doctor rp sync scan` | `/sf doctor rp sync confirm` starts one pass immediately. |
 | Adopt the official v84 mappings, including eligible zero entries | `/sf doctor rp refresh scan` | `/sf doctor rp refresh confirm` prepares the file. Stop normally and restart for one pass. |
 
-Wait for `/sf doctor rp status` to show the completed repair. If needed, run `/sf doctor rp live confirm` and revisit builds and player shops. Eligible items can update as players join, containers open and regular or glow item frames load. Verify each shop’s listing and stock together. Doctor defers managed QuickShop stock and uncertain ownership.
+Wait for `/sf doctor rp status` to show the completed repair. **With Networks installed**, keep players offline during [drawer maintenance](docs/RESOURCE_PACK.md#networks-drawer-maintenance) and skip live repair. On servers without Networks, use `/sf doctor rp live confirm` if needed as players return. Eligible items can update as players join, containers open and regular or glow item frames load. Verify each shop’s listing and stock together. Doctor defers managed QuickShop stock and uncertain ownership.
 
 Use `/sf doctor rp off` or restart to end live repair. Use `/sf doctor rp resume` only to repeat the saved operation with unchanged mappings.
 
-See the [server-owner checklist](docs/RESOURCE_PACK.md#do-i-need-to-update-item-modelsyml) and [coverage limits](docs/RESOURCE_PACK.md#v84-numeric-texture-refresh-pending-release-qualification).
+See the [server-owner checklist](docs/RESOURCE_PACK.md#do-i-need-to-update-item-modelsyml) and [coverage limits](docs/RESOURCE_PACK.md#v84-numeric-texture-refresh).
 
 Automatic English name and lore repair is separate. Its four event options default to off in new configurations. Upgrades preserve saved options.
 

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "release": "4.1.84",
-  "status": "STAGING",
+  "status": "VERIFIED",
   "assets": {
     "java": {
       "name": "SlimefunLegacyRPv2.zip",
@@ -10,13 +10,13 @@
     },
     "models": {
       "name": "SlimefunRP-item-models-yml.zip",
-      "size": 21385,
-      "sha256": "fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4"
+      "size": 21343,
+      "sha256": "0fc0b458c1bde09d22dbf5f21f5449a524c0c9bd8dad1e308f718466dfdd8107"
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 1284070,
-      "sha256": "80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69"
+      "size": 1297018,
+      "sha256": "7415cb935b7079719688797e1e1a0c0f39aac3c6018cd730f3cc8bf52554c3c9"
     }
   },
   "model_map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
@@ -26,8 +26,255 @@
     "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack",
     "sha256": "98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f"
   },
-  "official_source": null,
-  "review_evidence": {},
-  "geyser_member_review": null,
-  "notes": "STAGING ONLY: 127 source-confirmed armor inventory routes added, including all 36 Supreme pieces and missing core metal, armor and flight gear routes. The original 2,607 mapping rows, Java ZIP, canonical item IDs and model-map bytes are unchanged. Four top-tier Supreme icons use static original frame zero. The 1.0.11 companion has 2,734 mappings, 3,178 atlas entries and 2,401 IDs with a mapped number; this is not complete carrier or client coverage. Actual Geyser/Bedrock client acceptance and final official distribution review remain pending."
+  "official_source": {
+    "repository": "wickidcow/SFL_RP_Official",
+    "release_tag": "v4.0.4",
+    "release_id": 483447474,
+    "source_commit": "fbd36540992e7ea725c8c9c2b6f5b67793e0a419",
+    "asset_ids": {
+      "java": 885765811,
+      "models": 885765812,
+      "geyser": 885765815,
+      "hosted_alias": 885765808
+    }
+  },
+  "review_evidence": {
+    "bedrock_client": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-bedrock-visual-deferral.md",
+    "distribution_rights": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md",
+    "geyser_runtime": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49565619450",
+    "java_client": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-java-visual-acceptance.md",
+    "official_source": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49460754253"
+  },
+  "geyser_member_review": {
+    "schema": 1,
+    "archive_sha256": "7415cb935b7079719688797e1e1a0c0f39aac3c6018cd730f3cc8bf52554c3c9",
+    "primary": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack",
+    "members": {
+      "AUDIT/SOURCE-CREDITS.json": {
+        "sha256": "d549f0c747ba6ffa5446a4a265f5b52e212edfcd4c064f45b5100bd058b44306",
+        "size": 785,
+        "role": "documentation",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/review/v84-geyser-finalization.json"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Androids.json": {
+        "sha256": "74f40357fb81f1f521a28faf898d3a722de368a878ea387291805cdc414e740b",
+        "size": 4082,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Armors.json": {
+        "sha256": "adf77c1e7ab43fc0e44d530bff81a90f269d39017afc2a1e9bdd475d23cad08a",
+        "size": 6981,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Basic_Machines.json": {
+        "sha256": "9f9eeca23c7f95173ed3542844eb826b211d1510bcf75463798c4bc7666765e7",
+        "size": 9661,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Cargo.json": {
+        "sha256": "bfbdbb0ae8c9df3f8d5077e1450fd40b891e1d8ec8197d10f39b54e36adbd699",
+        "size": 3604,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-EG-Drinks.json": {
+        "sha256": "d75f118fb6c0c09692131bb05ab5db925ef028ab14175ff3095006f81f83a4d3",
+        "size": 11056,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-EG-Food.json": {
+        "sha256": "2d86f45ccbce5d3a6a6b866c29643d4cfb887f5d675e34d9da3fbed9ddcd0c0e",
+        "size": 29149,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Energy&Electricity.json": {
+        "sha256": "f49668b1910d191adb067b2673c19f4f2c91a35d52766de431fe1e1414ac5058",
+        "size": 12649,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Food.json": {
+        "sha256": "56697541a204b780b7ace7f7a3246265c56dc5d0564c872b91f4b09dd2c7bced",
+        "size": 4989,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Gps.json": {
+        "sha256": "c4106fe578313b71db1b26c6a2104d70b370c70e26d71be41f0c83508a6df5f2",
+        "size": 4512,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Gui.json": {
+        "sha256": "0786e0ea91d570f729d892ad4ad8a7ddb5711def6beddee3113414bc80130175",
+        "size": 3368,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Items.json": {
+        "sha256": "63970b9176150527b1073a3f34c181e9f63a1d7c6543b66e08636aa21bc7cfda",
+        "size": 4216,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Magical_Gadgets.json": {
+        "sha256": "085a62a993d63267ee90ad1c51ef886a88c765e76f43116b658dafad9517c834",
+        "size": 6081,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Magical_Items.json": {
+        "sha256": "26168e70226259fbf88b20bef1eaec71e4ef2b99d19e0f3b57737a50b001b855",
+        "size": 7371,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Resources.json": {
+        "sha256": "8f2a1c1e83c98880038ba09057c7f0752ea98b2c4393e17b58a2fccdda1adbb3",
+        "size": 18622,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Talisman-I.json": {
+        "sha256": "5b303b5c417b18612be39414922832b70d5fa03be149d4d0f612e667afd7146f",
+        "size": 4700,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Talisman-II.json": {
+        "sha256": "6d0e882f7a782daf269a2034aa5866ffb1fff4bdc0e9dab86a0afd35bce04b8f",
+        "size": 5163,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Technical_Components.json": {
+        "sha256": "bfa4407c83e58cd0acf16c9752ef05675f54d326fbf3eda9e3fef8f4beda09a8",
+        "size": 4969,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Tools.json": {
+        "sha256": "96dab9f650a6c452cadcb7fc3cf4c01b416241cf135fa363c27e614f5f78badb",
+        "size": 5252,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SF-Weapons.json": {
+        "sha256": "6eb59cad901257632aac752d3073eebdc22f05ba4f3b9e17764408cbf21f1f69",
+        "size": 1926,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SlimefunItems.json": {
+        "sha256": "92c8e1087a23ec5df5abff2750a490df981662693d38eff86f2184f31e3c43f9",
+        "size": 12357,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SlimefunLegacy-Skulls.json": {
+        "sha256": "040e18bfe560eb2ee0d498cf6234845a93cdb038f2ecc4df0d7691c8ade6a537",
+        "size": 6600,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/custom_mappings/SlimefunLegacy-v84-additions.json": {
+        "sha256": "dec1268339eca891b9324d1e0891fac565acdff60d5f98b0772d3a3f18ed9494",
+        "size": 600507,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack": {
+        "sha256": "98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f",
+        "size": 1941360,
+        "role": "primary-pack",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "README.txt": {
+        "sha256": "d0f3d10bb4c65f2287a3a73c2659d618dc0464354dc7a4fa93ff76b89ade46ea",
+        "size": 3084,
+        "role": "documentation",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/review/v84-geyser-finalization.json"
+      },
+      "SHA256SUMS.txt": {
+        "sha256": "19565ed4363722500e6b0424175a313ea2da5055912afa663a587a8837bcf2d4",
+        "size": 3428,
+        "role": "checksum-manifest",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49566723858"
+      },
+      "AUDIT/RESTORED-MAPPINGS-VERIFICATION.json": {
+        "sha256": "5f8429007f4c7ab0d6b658b06a67126f73d06100ecb0885e557d37fac25b3e6e",
+        "size": 4192,
+        "role": "documentation",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/review/v84-geyser-finalization.json"
+      },
+      "AUDIT/provenance.json": {
+        "sha256": "d474b6879abbf96ac2edd6cd711364864b5309cfd8f4c6cb0a99e66d41d651e4",
+        "size": 1761,
+        "role": "documentation",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/review/v84-geyser-finalization.json"
+      },
+      "AUDIT/ARMOR-ICON-VERIFICATION.json": {
+        "sha256": "fac1134964dfdbb42afaaa788f60a93d5ce056a5b45dd3ef940632d9ce047bac",
+        "size": 110798,
+        "role": "documentation",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/review/v84-geyser-finalization.json"
+      },
+      "Geyser-Spigot/custom_mappings/SlimefunLegacy-v84-Armor-Icons.json": {
+        "sha256": "86f8c687de29ea0426fbd9a9205b3fa4ab2c8ebde27d11dbd4ec4de3ebb41485",
+        "size": 54967,
+        "role": "mapping",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md"
+      },
+      "AUDIT/FINALIZATION-EVIDENCE.json": {
+        "sha256": "8fe1b325ae8b0d79d798c2b05b56a11d6ee18b2e52ed2caa478585b9d3ec9ed0",
+        "size": 1795,
+        "role": "documentation",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/review/v84-geyser-finalization.json"
+      },
+      "LICENSE.txt": {
+        "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "size": 35149,
+        "role": "distribution-license",
+        "decision": "approved-for-general-distribution",
+        "evidence": "https://github.com/wickidcow/SFL_RP_Official/blob/fbd36540992e7ea725c8c9c2b6f5b67793e0a419/LICENSE"
+      }
+    }
+  },
+  "notes": "Official v4.0.4 and its hosted Java alias matched the four downloads, final staging run 49566723858 and the reviewed model map. The standalone Geyser boot used no clients. The owner deferred connected Bedrock visuals for this exact 1.0.11 runtime. Java acceptance was owner-reported without a receiving digest or exact client version. Verify the final core and addon archive together."
 }

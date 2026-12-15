@@ -2,7 +2,7 @@
 """Read-only download and exact five-asset validation for an authorized v84 pack set.
 
 Never publish to GitHub, mutate an existing release, or substitute old pack bytes.
-The committed acceptance records must already contain actual client and source evidence.
+The committed records must identify the approved source and the scope of client review.
 """
 from __future__ import annotations
 
@@ -47,24 +47,28 @@ def approved_source(manifest):
 
 
 def verify_remote(manifest, source, release, tag_commit):
-    require(release.get("id") == source["release_id"] and release.get("tag_name") == source["release_tag"]
+    require(type(release.get("id")) is int and release["id"] == source["release_id"]
+            and release.get("tag_name") == source["release_tag"]
             and release.get("draft") is False and release.get("prerelease") is False,
             "Official pack release identity or stability differs")
     require(tag_commit.get("sha") == source["source_commit"], "Official pack tag source differs")
     assets = release.get("assets")
-    require(isinstance(assets, list), "Missing official assets")
+    require(isinstance(assets, list) and all(isinstance(asset, dict) for asset in assets),
+            "Missing or malformed official assets")
     selected = {}
     for key, name in SOURCE_ASSETS.items():
         matches = [asset for asset in assets if asset.get("name") == name]
         require(len(matches) == 1, "Missing or duplicate official asset: " + name)
         row = matches[0]
         pin = manifest["assets"]["java" if key == "hosted_alias" else key]
-        require(row.get("id") == source["asset_ids"][key] and row.get("state") == "uploaded"
-                and row.get("size") == pin["size"] and row.get("digest") == "sha256:" + pin["sha256"],
+        require(type(row.get("id")) is int and row["id"] == source["asset_ids"][key]
+                and row.get("state") == "uploaded" and type(row.get("size")) is int
+                and row["size"] == pin["size"] and row.get("digest") == "sha256:" + pin["sha256"],
                 "Official pack asset identity differs: " + name)
         require(sum(asset.get("id") == row["id"] for asset in assets) == 1,
                 "Duplicate official asset ID")
         selected[key] = {field: row[field] for field in ("id", "name", "state", "size", "digest")}
+    require(len(assets) == len(SOURCE_ASSETS), "Unexpected additional official pack asset")
     return selected
 
 
