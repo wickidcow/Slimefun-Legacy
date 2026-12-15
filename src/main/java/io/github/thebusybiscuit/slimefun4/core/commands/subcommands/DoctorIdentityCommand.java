@@ -100,6 +100,12 @@ final class DoctorIdentityCommand {
             send(
                     sender,
                     "&7Non-presentation native metadata (count ignored): " + flag(historical.nonPresentationSame()));
+            if (!historical.nonPresentationSame()) {
+                send(
+                        sender,
+                        "&7Redacted native difference groups: &e"
+                                + DoctorNativeNbtEvidence.nonPresentationGroups(main, off));
+            }
             send(
                     sender,
                     historical.candidate()

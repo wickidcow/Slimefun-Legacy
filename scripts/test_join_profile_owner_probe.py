@@ -249,11 +249,35 @@ class NativeReceiptContracts(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             PROBE.inspect_log(text.replace("[12:00:01 INFO]", "[ERROR]: Unexpected database write failure\n[12:00:01 INFO]"), data)
 
+    def test_disconnect_waits_for_both_server_markers_and_exact_wire_login(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp)
+            ready, gate = proof / "disconnect-ready.json", proof / "disconnect-gate.json"
+            log = proof / "clients.log"
+            login = "JOIN_PROFILE_CLIENT_LOGIN JoinQuitProbe\n"
+            log.write_text(login)
+            for marker in (ready, gate):
+                marker.touch()
+                self.assertFalse(PROBE.disconnect_ready(proof, log))
+                marker.unlink()
+            ready.touch()
+            gate.touch()
+            earlier = "JOIN_PROFILE_CLIENT_LOGIN JoinWarmProbe\nJOIN_PROFILE_CLIENT_LOGIN JoinColdProbe\n"
+            for extra in ("", "JOIN_PROFILE_CLIENT_END JoinQuitProbe\n", login.rstrip() + "Other\n", login * 2):
+                log.write_text(earlier + extra)
+                self.assertFalse(PROBE.disconnect_ready(proof, log))
+            log.write_text(earlier + login)
+            self.assertTrue(PROBE.disconnect_ready(proof, log))
+
     def test_client_receipts_require_all_three_actual_logins_and_normal_closes(self):
         text = "JOIN_PROFILE_CLIENT_READY 26.1 minecraft-protocol=1.68.0\n" + "\n".join(
             "JOIN_PROFILE_CLIENT_" + event + " " + name for name in PROBE.PLAYERS.values() for event in ("LOGIN", "END"))
         PROBE.validate_clients(text, "26.1")
         for changed in (text.replace("LOGIN JoinColdProbe", "FAKE JoinColdProbe"),
+                        text.replace("LOGIN JoinQuitProbe", "LOGIN JoinQuitProbeOther"),
+                        text.replace("END JoinColdProbe", "END JoinColdProbeOther"),
+                        text.replace("LOGIN JoinQuitProbe\nJOIN_PROFILE_CLIENT_END JoinQuitProbe",
+                                     "END JoinQuitProbe\nJOIN_PROFILE_CLIENT_LOGIN JoinQuitProbe"),
                         text + "\nJOIN_PROFILE_CLIENT_KICK JoinColdProbe",
                         text + "\nJOIN_PROFILE_CLIENT_LOGIN JoinColdProbe"):
             with self.assertRaises(RuntimeError):

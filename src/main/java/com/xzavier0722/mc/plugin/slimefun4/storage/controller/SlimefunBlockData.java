@@ -25,22 +25,52 @@ import org.bukkit.inventory.ItemStack;
 public class SlimefunBlockData extends ASlimefunDataContainer {
     private final Location location;
     private volatile BlockMenu menu;
+    // Per-container ownership, not a location-keyed lock retained after removal.
+    private final Object inventoryPersistenceLock = new Object();
+    private volatile boolean inventoryPersistenceRetired;
+
+    Object inventoryPersistenceLock() {
+        return inventoryPersistenceLock;
+    }
+
+    boolean isInventoryPersistenceRetired() {
+        return inventoryPersistenceRetired;
+    }
+
+    void retireInventoryPersistence() {
+        synchronized (inventoryPersistenceLock) {
+            inventoryPersistenceRetired = true;
+        }
+    }
 
     @ParametersAreNonnullByDefault
     SlimefunBlockData(Location location, String sfId) {
         super(LocationUtils.getLocKey(location), sfId);
-        this.location = location;
+        this.location = location.clone();
     }
 
     @ParametersAreNonnullByDefault
     SlimefunBlockData(Location location, SlimefunBlockData other) {
-        super(LocationUtils.getLocKey(location), other, other.getSfId());
-        this.location = location;
+        // The caller holds the source monitor through this copy and cache ownership transfer.
+        // A retained source handle must never share the destination's mutable metadata map.
+        super(LocationUtils.getLocKey(location), other, other.getSfId(), true);
+        this.location = location.clone();
     }
 
+    @Override
+    protected boolean canMutateData() {
+        return !inventoryPersistenceRetired
+                && Slimefun.getDatabaseManager().getBlockDataController().isCurrentBlockData(this);
+    }
+
+    /** Returns a snapshot; callers must not change the persisted owner through a Location alias. */
     @Nonnull
     public Location getLocation() {
-        return location;
+        return location.clone();
+    }
+
+    String getOwnerChunkKey() {
+        return LocationUtils.getChunkKey(location);
     }
 
     @Nonnull

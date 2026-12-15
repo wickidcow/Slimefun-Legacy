@@ -14,18 +14,22 @@ on:
       - 'gradle/**'
       - 'scripts/**'
       - '.github/workflows/paper-26.3-full-stack.yml'
+      - '.github/workflows/folia-26.3-addon-admission.yml'
+      - 'docs/compatibility/FOLIA_26_3_ADDONS.md'
       - 'docs/releases/**'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
       - 'compatibility/r159-official-addon-releases.json'
       - 'compatibility/r160-official-addon-releases.json'
+      - 'compatibility/r161-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
       - 'scripts/fixtures/r157-addon-release-matrix.json'
       - 'scripts/fixtures/r158-addon-release-matrix.json'
       - 'scripts/fixtures/r159-addon-release-matrix.json'
+      - 'scripts/fixtures/r160-addon-release-matrix.json'
       - 'compatibility/r156-official-addon-releases.json'
       - 'compatibility/r157-infernal-expansion-release.json'
       - 'scripts/stage_r157_infernal_release.py'
@@ -38,6 +42,7 @@ on:
       - 'scripts/stage_r156_official_addons.py'
       - 'scripts/test_stage_r156_official_addons.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/install_maven_3_10.sh'
       - 'scripts/paper_candidate_versions.py'
       - 'scripts/test_paper_candidate_versions.py'
@@ -47,8 +52,20 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
   pull_request:
     paths:
+      - '.github/workflows/paper-26.4-integrated-rc2.yml'
+      - 'compatibility/paper-26.4-integrated-rc2.json'
+      - 'compatibility/paper-26.4-experimental-runtime.json'
+      - 'compatibility/paper-26.4-final-build53.json'
+      - 'compatibility/paper-26.4-final-build58.json'
+      - 'compatibility/paper-26.4-final-build59.json'
+      - 'compatibility/paper-26.4-final-build61.json'
+      - 'compatibility/paper-26.4-final-build63.json'
+      - 'compatibility/paper-26.4-final-build64.json'
+      - 'compatibility/resource-pack-doctor-runtimes.json'
       - '.github/workflows/native-live-identity-monitor.yml'
       - 'scripts/test_compile_addon_paper_26_3.py'
       - 'scripts/test_release_candidate_metadata.py'
@@ -59,18 +76,22 @@ on:
       - 'gradle/**'
       - 'scripts/**'
       - '.github/workflows/paper-26.3-full-stack.yml'
+      - '.github/workflows/folia-26.3-addon-admission.yml'
+      - 'docs/compatibility/FOLIA_26_3_ADDONS.md'
       - 'docs/releases/**'
       - '.github/workflows/build-sfl-addons-compat-bundle.yml'
       - 'compatibility/sfl-addon-release-matrix.json'
       - 'compatibility/r158-official-addon-releases.json'
       - 'compatibility/r159-official-addon-releases.json'
       - 'compatibility/r160-official-addon-releases.json'
+      - 'compatibility/r161-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
       - 'scripts/fixtures/r157-addon-release-matrix.json'
       - 'scripts/fixtures/r158-addon-release-matrix.json'
       - 'scripts/fixtures/r159-addon-release-matrix.json'
+      - 'scripts/fixtures/r160-addon-release-matrix.json'
       - 'compatibility/r156-official-addon-releases.json'
       - 'compatibility/r157-infernal-expansion-release.json'
       - 'scripts/stage_r157_infernal_release.py'
@@ -83,6 +104,7 @@ on:
       - 'scripts/stage_r156_official_addons.py'
       - 'scripts/test_stage_r156_official_addons.py'
       - 'scripts/compile_addon_paper_26_3.py'
+      - 'scripts/run_gradle_with_repository_retry.py'
       - 'scripts/install_maven_3_10.sh'
       - 'scripts/paper_candidate_versions.py'
       - 'scripts/test_paper_candidate_versions.py'
@@ -92,6 +114,8 @@ on:
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
+      - 'compatibility/v84-texture-bundle.json'
+      - 'compatibility/v84-pack-set.json'
   workflow_dispatch:
   schedule:
     - cron: '17 6 * * 0'
@@ -99,9 +123,14 @@ on:
 permissions:
   contents: read
 
+# A new PR head supersedes the previous bundle on that PR's merge ref.
+# Keep retries and non-PR events from interrupting an active build.
 concurrency:
   group: sf-addons-1.21.11-26.3-bundle-v2-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' &&
+        github.event.action == 'synchronize' &&
+        github.run_attempt == '1' }}
 
 env:
   BUNDLE_NAME: SF_Addons_1.21.11-26.3.zip
@@ -116,9 +145,21 @@ jobs:
       paper_api: ${{ steps.paper.outputs.paper_api }}
     steps:
       - uses: actions/checkout@v6
+      - name: Fail fast on stale release metadata before expensive builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_core_platform_phase1d.py
+          if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then
+            python3 -m unittest scripts.test_release_candidate_metadata -v
+          fi
       - name: Verify published and unpublished pair staging rejection controls
         run: |
           python3 -m unittest scripts/test_stage_published_pair.py scripts/test_stage_unpublished_pair_candidate.py -v
+      - name: Validate isolated Maven bootstrap artifact controls
+        run: |
+          python3 -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
+          python3 -O -m unittest scripts.test_prime_maven_install_plugin scripts.test_maven_jacoco_seed scripts.test_install_maven_3_10 -v
       - name: Validate retired addon exclusion
         run: python3 scripts/test_retired_addon_exclusion.py
       - name: Guard low-noise CI triggers without weakening release evidence
@@ -246,7 +287,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew clean shadowJar -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}' --no-daemon --no-build-cache --no-configuration-cache
+          python3 -B scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/bundle-core-retry.log" -- ./gradlew clean shadowJar -PpaperApiVersion='${{ needs.prepare.outputs.paper_api }}' --no-daemon --no-build-cache --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -n "$JAR"
           test -s "$JAR"
@@ -260,6 +301,25 @@ jobs:
           path: candidate-core/Slimefun-Legacy-candidate.jar
           if-no-files-found: error
 
+      - name: Install checksum-pinned Maven for dependency bootstrap
+        run: bash scripts/install_maven_3_10.sh
+      - name: Prime pinned Maven install plugin once from Central
+        run: python3 scripts/prime_maven_install_plugin.py prepare "$RUNNER_TEMP/sfl-maven-install-seed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sfl-maven-install-seed
+          path: |
+            ${{ runner.temp }}/sfl-maven-install-seed/repository/
+            ${{ runner.temp }}/sfl-maven-install-seed/manifest.json
+          if-no-files-found: error
+      - name: Retain Maven bootstrap logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sfl-maven-install-bootstrap-logs
+          path: ${{ runner.temp }}/sfl-maven-install-seed/*.log
+          if-no-files-found: warn
+
   compile-addons:
     name: Verify ${{ matrix.repository }}
     needs: [prepare, core]
@@ -267,9 +327,10 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Avoid a burst of simultaneous Maven Central plugin downloads (HTTP 429).
+      # Bound concurrent source builds to reduce repository 429 responses.
       # Keep all 45 exact-source addon compiles mandatory and fail-fast disabled.
-      max-parallel: 4
+      # This may lengthen a clean matrix; dependency reuse and fewer failed attempts are the goal.
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - name: Check out compatibility tooling
@@ -290,6 +351,12 @@ jobs:
         with:
           name: sfl-26.3-candidate-core
           path: candidate-core
+      - uses: actions/download-artifact@v8
+        with:
+          name: sfl-maven-install-seed
+          path: ${{ runner.temp }}/sfl-maven-install-seed
+      - name: Verify and restore same-run Maven plugin dependencies
+        run: python3 tools/scripts/prime_maven_install_plugin.py restore "$RUNNER_TEMP/sfl-maven-install-seed" "$HOME/.m2/repository"
       - name: Clone maintained addon
         env:
           ADDON_REPOSITORY: ${{ matrix.repository }}
@@ -343,6 +410,25 @@ jobs:
           if bad:
               raise SystemExit('CJK text remains in MobCapturer release source: ' + ', '.join(bad))
           PY
+      # Never initialize Gradle caching for Maven-only addons. Detect using the
+      # same on-disk build file condition as the audited addon compiler.
+      - name: Detect Gradle addon before dependency cache restoration
+        id: addon-build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f addon/build.gradle || -f addon/build.gradle.kts ]]; then
+            echo 'uses_gradle=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'uses_gradle=false' >> "$GITHUB_OUTPUT"
+          fi
+      # DracFun uses its existing pinned Gradle 9.9.2 setup above; every
+      # other Gradle addon can now restore previously published dependencies.
+      - name: Restore Gradle cache for supported addon build
+        if: steps.addon-build.outputs.uses_gradle == 'true' && matrix.slug != 'dracfunreborn'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Compile against Paper 26.3 candidate
         if: matrix.slug != 'dracfunreborn'
         env:

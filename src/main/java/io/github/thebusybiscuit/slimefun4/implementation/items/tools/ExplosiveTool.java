@@ -22,9 +22,14 @@ import io.github.thebusybiscuit.slimefun4.utils.tags.SlimefunTag;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Bukkit;
@@ -85,22 +90,24 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
             Bukkit.getServer().getPluginManager().callEvent(blockExplodeEvent);
 
             if (!blockExplodeEvent.isCancelled()) {
-                for (Block block : blockExplodeEvent.blockList()) {
-                    if (canBreak(p, block)) {
-                        blocksToDestroy.add(block);
-                    }
-                }
+                blocksToDestroy.addAll(selectAdditionalBlocks(
+                        b, blockExplodeEvent.blockList(), block -> canBreakAdditionalBlock(p, b, block)));
             }
         } else {
-            for (Block block : blocks) {
-                if (canBreak(p, block)) {
-                    blocksToDestroy.add(block);
-                }
-            }
+            blocksToDestroy.addAll(
+                    selectAdditionalBlocks(b, blocks, block -> canBreakAdditionalBlock(p, b, block)));
         }
 
         ExplosiveToolBreakBlocksEvent event = new ExplosiveToolBreakBlocksEvent(p, b, blocksToDestroy, item, this);
         Bukkit.getServer().getPluginManager().callEvent(event);
+        if (event.isCancelled()) {
+            return;
+        }
+
+        // Event listeners can add, duplicate or replace candidates. Revalidate before reading
+        // their block state for sorting, and detach the iteration from the mutable event list.
+        List<Block> admitted = selectAdditionalBlocks(
+                b, blocksToDestroy, block -> canBreakAdditionalBlock(p, b, block));
 
         /*
          * 修复: https://github.com/SlimefunGuguProject/Slimefun4/issues/853
@@ -108,21 +115,103 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
          * 为了修复该问题应该对该列表进行排序，确保头颅先被处理，具体为什么可以看下方 breakBlock 方法。
          */
         if (Bukkit.getPluginManager().isPluginEnabled("ExoticGarden")) {
-            blocksToDestroy.sort((block1, block2) -> Boolean.compare(
+            admitted.sort((block1, block2) -> Boolean.compare(
                     block2.getType().equals(Material.PLAYER_HEAD),
                     block1.getType().equals(Material.PLAYER_HEAD)));
         }
 
-        if (!event.isCancelled()) {
-            for (Block block : blocksToDestroy) {
-                if (Slimefun.getIntegrations().isCustomBlock(block)) {
-                    drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());
-                    CustomBlock.remove(block.getLocation());
-                }
+        for (Block block : admitted) {
+            // An earlier block's handler may have changed this block or its admission state.
+            if (!canBreakAdditionalBlock(p, b, block)) {
+                continue;
+            }
 
-                breakBlock(e, p, item, block, drops);
+            if (Slimefun.getIntegrations().isCustomBlock(block)) {
+                CustomBlock placed = CustomBlock.byAlreadyPlaced(block);
+                if (placed == null
+                        || !collectRemovedCustomBlockDrops(
+                                drops, placed.getLoot(), () -> CustomBlock.remove(block.getLocation()))) {
+                    // ItemsAdder may refuse a removal or the owner may have disappeared.
+                    // Neither failure authorizes drops or the subsequent vanilla break.
+                    continue;
+                }
+            }
+
+            breakBlock(e, p, item, block, drops);
+        }
+    }
+
+    static List<Block> selectAdditionalBlocks(Block center, Collection<Block> candidates, Predicate<Block> admission) {
+        List<Block> selected = new ArrayList<>();
+        visitAdditionalBlocks(center, candidates, admission, selected::add);
+        return selected;
+    }
+
+    /**
+     * Visit only currently eligible neighbors while handling the mutable event.
+     * The event is still being dispatched, so the later break loop has not checked its list yet.
+     */
+    @ParametersAreNonnullByDefault
+    public static void visitAdditionalBlocks(ExplosiveToolBreakBlocksEvent event, Consumer<Block> visitor) {
+        if (event.isCancelled()) {
+            return;
+        }
+        Block center = event.getPrimaryBlock();
+        ExplosiveTool tool = event.getExplosiveTool();
+        visitAdditionalBlocks(
+                center,
+                event.getAdditionalBlocks(),
+                block -> !event.isCancelled() && tool.canBreakAdditionalBlock(event.getPlayer(), center, block),
+                visitor);
+    }
+
+    static void visitAdditionalBlocks(
+            Block center, Collection<Block> candidates, Predicate<Block> admission, Consumer<Block> visitor) {
+        // Take the snapshot before invoking any plugin code. Check each block immediately
+        // before visiting it because a previous handler can change a later block's owner.
+        Set<Block> seen = new HashSet<>();
+        for (Block block : new ArrayList<>(candidates)) {
+            if (block != null && !block.equals(center) && seen.add(block) && admission.test(block)) {
+                visitor.accept(block);
             }
         }
+    }
+
+    private boolean canBreakAdditionalBlock(Player player, Block center, Block block) {
+        // Keep these constraints independent of overridable material/tool filters.
+        Location location = block.getLocation();
+        var world = block.getWorld();
+        if (!world.equals(center.getWorld())
+                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(location)
+                || block.getY() < world.getMinHeight()
+                || block.getY() >= world.getMaxHeight()
+                || !world.isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
+            return false;
+        }
+        if (isInventoryMutationBlocked(block)
+                || block.isEmpty()
+                || block.isLiquid()
+                || SlimefunTag.UNBREAKABLE_MATERIALS.isTagged(block.getType())
+                || !world.getWorldBorder().isInside(location)
+                || !Slimefun.getProtectionManager().hasPermission(player, location, Interaction.BREAK_BLOCK)) {
+            return false;
+        }
+
+        var owner = StorageCacheUtils.getDataContainer(location);
+        if (owner != null) {
+            if (owner.isPendingRemove()) {
+                return false;
+            }
+            if (!owner.isDataLoaded()) {
+                StorageCacheUtils.requestLoad(owner);
+                return false;
+            }
+            if (SlimefunItem.getById(owner.getSfId()) == null) {
+                // Do not fall through to vanilla breaking for an unavailable addon.
+                return false;
+            }
+        }
+        return canBreak(player, block);
     }
 
     @Nonnull
@@ -151,7 +240,7 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
     }
 
     protected boolean canBreak(@Nonnull Player p, @Nonnull Block b) {
-        if (b.isEmpty() || b.isLiquid()) {
+        if (isInventoryMutationBlocked(b) || b.isEmpty() || b.isLiquid()) {
             return false;
         } else if (SlimefunTag.UNBREAKABLE_MATERIALS.isTagged(b.getType())) {
             return false;
@@ -159,6 +248,40 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
             return false;
         } else {
             return Slimefun.getProtectionManager().hasPermission(p, b.getLocation(), Interaction.BREAK_BLOCK);
+        }
+    }
+
+    private boolean isInventoryMutationBlocked(Block block) {
+        return Slimefun.getDatabaseManager()
+                .getBlockDataController()
+                .isInventoryMutationBlocked(block.getLocation());
+    }
+
+    @ParametersAreNonnullByDefault
+    static boolean collectRemovedCustomBlockDrops(
+            List<ItemStack> drops, Collection<ItemStack> loot, BooleanSupplier remove) {
+        List<ItemStack> staged = new ArrayList<>(loot);
+        if (!remove.getAsBoolean()) {
+            return false;
+        }
+        drops.addAll(staged);
+        return true;
+    }
+
+    @ParametersAreNonnullByDefault
+    static void collectAcceptedBlockDrops(
+            BlockBreakEvent event,
+            List<ItemStack> drops,
+            Consumer<List<ItemStack>> handler,
+            Consumer<List<ItemStack>> accepted) {
+        // Keep tentative drops private until this individual block has been accepted.
+        List<ItemStack> blockDrops = new ArrayList<>();
+        handler.accept(blockDrops);
+        if (!event.isCancelled()) {
+            accepted.accept(blockDrops);
+            if (!event.isCancelled()) {
+                drops.addAll(blockDrops);
+            }
         }
     }
 
@@ -184,6 +307,15 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                      * 此前将 blocks 进行排序，以确保头颅为最先处理的对象，检查头颅的 Y - 1 方块是否为叶子，
                      * 若为叶子则尝试获取该处的 SlimefunItem，若能获取得到则此处应为异域花园植物，将叶子处直接设置为 AIR 并移除该处 Slimefun 方块数据。
                      */
+                    var owner = StorageCacheUtils.getDataContainer(blockLocation);
+                    if (owner == null || owner.isPendingRemove()) {
+                        return;
+                    }
+                    if (!owner.isDataLoaded()) {
+                        StorageCacheUtils.requestLoad(owner);
+                        return;
+                    }
+
                     if (Bukkit.getPluginManager().isPluginEnabled("ExoticGarden")
                             && block.getType().equals(Material.PLAYER_HEAD)) {
                         Location leavesLocation = blockLocation.clone();
@@ -193,6 +325,9 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                         Material leaveBlockType = leaveBlock.getType();
 
                         if (Tag.LEAVES.isTagged(leaveBlockType)) {
+                            if (isInventoryMutationBlocked(leaveBlock)) {
+                                return;
+                            }
                             Optional<SlimefunItem> optionalLeavesBlockSfItem =
                                     Optional.ofNullable(StorageCacheUtils.getSlimefunItem(leavesLocation));
 
@@ -230,17 +365,34 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                          * Fixes #3036 and handling in general.
                          * Call the BlockBreakHandler if the block has one to allow for proper handling.
                          */
-                        sfItem.callItemHandler(
-                                BlockBreakHandler.class, handler -> handler.onPlayerBreak(dummyEvent, item, drops));
-
-                        // Make sure the event wasn't cancelled by the BlockBreakHandler.
-                        if (!dummyEvent.isCancelled()) {
-                            drops.addAll(sfItem.getDrops(player));
-                            block.setType(Material.AIR);
-                            Slimefun.getDatabaseManager()
-                                    .getBlockDataController()
-                                    .removeBlock(blockLocation);
-                        }
+                        collectAcceptedBlockDrops(
+                                dummyEvent,
+                                drops,
+                                blockDrops -> sfItem.callItemHandler(
+                                        BlockBreakHandler.class,
+                                        handler -> {
+                                            try {
+                                                handler.onPlayerBreak(dummyEvent, item, blockDrops);
+                                            } catch (RuntimeException | LinkageError failure) {
+                                                dummyEvent.setCancelled(true);
+                                                throw failure;
+                                            }
+                                        }),
+                                blockDrops -> {
+                                    blockDrops.addAll(sfItem.getDrops(player));
+                                    if (dummyEvent.isCancelled()
+                                            || isInventoryMutationBlocked(block)
+                                            || StorageCacheUtils.getDataContainer(blockLocation) != owner
+                                            || owner.isPendingRemove()
+                                            || !owner.isDataLoaded()) {
+                                        dummyEvent.setCancelled(true);
+                                        return;
+                                    }
+                                    block.setType(Material.AIR);
+                                    Slimefun.getDatabaseManager()
+                                            .getBlockDataController()
+                                            .removeBlock(blockLocation);
+                                });
                     }
                 },
                 () -> block.breakNaturally(item));

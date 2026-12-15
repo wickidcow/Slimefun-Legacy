@@ -26,6 +26,7 @@ CONTRACT = {
     ),
     "com.ghostchu.quickshop.api.shop.ShopManager": (
         ("getShop", "(Lorg/bukkit/Location;)Lcom/ghostchu/quickshop/api/shop/Shop;"),
+        ("getShop", "(Lorg/bukkit/Location;Z)Lcom/ghostchu/quickshop/api/shop/Shop;"),
     ),
     "com.ghostchu.quickshop.api.shop.Shop": (
         ("saveToInfoStorage", "()Lcom/ghostchu/quickshop/api/shop/ShopInfoStorage;"),

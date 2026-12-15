@@ -3,6 +3,8 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
@@ -12,18 +14,29 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
+import com.xzavier0722.mc.plugin.slimefun4.storage.task.BlockRecordWriteReceipt;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.DatabaseThreadFactory;
 import com.xzavier0722.mc.plugin.slimefun4.storage.task.QueuedWriteTask;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -41,8 +54,16 @@ import lombok.extern.slf4j.Slf4j;
 public abstract class ADataController {
     private final DataType dataType;
     private final Map<ScopeKey, QueuedWriteTask> scheduledWriteTasks;
+    // An aborted queue may still own a claimed database write. Keep its exact scope
+    // visible to completion snapshots and admission until the body actually settles.
+    private final Map<ScopeKey, QueuedWriteTask> abortingWriteTasks;
+    /** Generic and direct bodies have unknown mutation scope and remain tracked through actual execution. */
+    private final Set<GenericWriteTask> genericWriteTasks;
+
     private final ScopedLock lock;
     private final Object writeSubmissionLock;
+    // Held under writeSubmissionLock: a reserved endpoint is closed to new external scoped/generic writers.
+    private final Set<EndpointWriteFence> endpointWriteFences = new HashSet<>();
 
     private volatile IDataSourceAdapter<?> dataAdapter;
     /**
@@ -83,6 +104,8 @@ public abstract class ADataController {
     protected ADataController(DataType dataType) {
         this.dataType = dataType;
         scheduledWriteTasks = new ConcurrentHashMap<>();
+        abortingWriteTasks = new ConcurrentHashMap<>();
+        genericWriteTasks = ConcurrentHashMap.newKeySet();
         lock = new ScopedLock();
         writeSubmissionLock = new Object();
         logger = Logger.getLogger("SF-" + dataType.name() + "-Controller");
@@ -144,15 +167,17 @@ public abstract class ADataController {
      */
     @OverridingMethodsMustInvokeSuper
     public void shutdown() {
-        if (destroyed || shuttingDown) {
-            return;
+        synchronized (writeSubmissionLock) {
+            if (destroyed || shuttingDown) {
+                return;
+            }
+            shuttingDown = true;
         }
-        shuttingDown = true;
         readExecutor.shutdownNow();
         callbackExecutor.shutdownNow();
 
         try {
-            int totalTask = scheduledWriteTasks.size();
+            int totalTask = getPendingWriteTaskCount();
             int pendingTask = totalTask;
             var stalledTimer = new TaskTimer();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
@@ -163,7 +188,7 @@ public abstract class ADataController {
                     pendingTask, String.format("%.1f", completedPercent)
                 });
                 TimeUnit.SECONDS.sleep(1);
-                int currentTask = scheduledWriteTasks.size();
+                int currentTask = getPendingWriteTaskCount();
 
                 if (pendingTask == currentTask && stalledTimer.peek() / 1000 > 10) {
                     Slimefun.logger().warning("Detected a long-running save task. Thread dump follows:");
@@ -176,12 +201,12 @@ public abstract class ADataController {
                 pendingTask = currentTask;
             }
 
-            lastShutdownClean = scheduledWriteTasks.isEmpty() && !writeFailureObserved;
+            lastShutdownClean = getPendingWriteTaskCount() == 0 && !writeFailureObserved;
             if (lastShutdownClean) {
                 logger.info("Data save completed.");
-            } else if (!scheduledWriteTasks.isEmpty()) {
+            } else if (getPendingWriteTaskCount() != 0) {
                 logger.log(
-                        Level.SEVERE, "Timed out with {0} pending database write task(s).", scheduledWriteTasks.size());
+                        Level.SEVERE, "Timed out with {0} pending database write task(s).", getPendingWriteTaskCount());
             } else {
                 logger.severe("One or more database write tasks failed; shutdown is not clean.");
             }
@@ -190,6 +215,9 @@ public abstract class ADataController {
             Thread.currentThread().interrupt();
             logger.log(Level.WARNING, "Interrupted while saving data", e);
         }
+        if (getPendingWriteTaskCount() != 0) {
+            abortUnclaimedWrites();
+        }
         writeExecutor.shutdown();
         if (serialWriteExecutor != null) {
             serialWriteExecutor.shutdown();
@@ -197,10 +225,12 @@ public abstract class ADataController {
         try {
             if (!writeExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
                 lastShutdownClean = false;
+                abortUnclaimedWrites();
                 writeExecutor.shutdownNow();
             }
             if (serialWriteExecutor != null && !serialWriteExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
                 lastShutdownClean = false;
+                abortUnclaimedWrites();
                 serialWriteExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
@@ -208,6 +238,13 @@ public abstract class ADataController {
             Thread.currentThread().interrupt();
             logger.log(Level.WARNING, "Interrupted while waiting for database writers to stop", e);
         } finally {
+            // An accepted executor task may never have reached its body. Retire
+            // unclaimed generic bodies and scoped entries before adapter teardown.
+            // An already claimed write keeps its actual execution receipt.
+            abortUnclaimedWrites();
+            if (getPendingWriteTaskCount() != 0 || writeFailureObserved) {
+                lastShutdownClean = false;
+            }
             dataAdapter = null;
             destroyed = true;
         }
@@ -230,7 +267,7 @@ public abstract class ADataController {
                 scopeKey,
                 key,
                 () -> {
-                    dataAdapter.deleteData(key);
+                    executeRecordDelete(key);
                 },
                 forceScopeKey);
     }
@@ -241,7 +278,7 @@ public abstract class ADataController {
 
     protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(
             ScopeKey scopeKey, RecordKey key, RecordSet data, boolean forceScopeKey) {
-        return scheduleWriteTaskWithCompletion(scopeKey, key, () -> dataAdapter.setData(key, data), forceScopeKey);
+        return scheduleWriteTaskWithCompletion(scopeKey, key, () -> executeRecordWrite(key, data), forceScopeKey);
     }
 
     protected void scheduleWriteTask(ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey) {
@@ -260,9 +297,177 @@ public abstract class ADataController {
      */
     protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(
             ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey) {
-        checkDestroy();
+        return submitScopedWrite(scopeKey, key, task, forceScopeKey, false).completion();
+    }
+
+    /**
+     * Queues an uncompacted block parent write and reports the outcome of that exact runnable.
+     *
+     * <p>The existing queue-wide completion methods also report failures from other writes in the same queue. This
+     * receipt is independent of those failures and settles only when its own write returns, throws, or is aborted
+     * before execution. A thrown database error does not by itself prove that a transaction rolled back; callers
+     * must retain their operation's recovery rules for ambiguous outcomes. This method does not reserve another
+     * location, freeze a live owner, or authorize cache publication.
+     */
+    protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
+            ScopeKey scopeKey, RecordKey key, Runnable task) {
+        return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, task).completion();
+    }
+
+    /**
+     * Queues one block-parent write and exposes whether that entry was claimed for execution.
+     *
+     * <p>The receipt distinguishes positive cancellation before claim from a claimed body that throws, including one
+     * that throws a cancellation exception itself. A returned body is an execution outcome, not independent proof of
+     * database commit, world publication, or a recoverable relocation. Observers cannot cancel execution by altering
+     * the receipt's dependent futures.
+     */
+    protected BlockRecordWriteReceipt scheduleBlockRecordWriteWithExecutionReceipt(
+            ScopeKey scopeKey, RecordKey key, Runnable task) {
+        if (key.getScope() != DataScope.BLOCK_RECORD) {
+            throw new IllegalArgumentException("Individual write receipts require a block parent record");
+        }
+        return submitScopedWrite(scopeKey, key, task, true, true).receipt();
+    }
+
+    protected CompletableFuture<Void> scheduleBlockRecordWriteWithReceipt(
+            ScopeKey scopeKey, RecordKey key, RecordSet data) {
+        return scheduleBlockRecordWriteWithReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
+    }
+
+    protected BlockRecordWriteReceipt scheduleBlockRecordWriteWithExecutionReceipt(
+            ScopeKey scopeKey, RecordKey key, RecordSet data) {
+        return scheduleBlockRecordWriteWithExecutionReceipt(scopeKey, key, () -> executeRecordWrite(key, data));
+    }
+
+    /**
+     * Attempts an all-or-none, non-blocking admission fence for two exact block locations.
+     * Existing queued, aborting and unknown-scope writes must have completely retired first.
+     * The caller is responsible for holding this through durable SQL resolution and the final
+     * cache/world publication. This gate does not fence block loaders or physical world events.
+     */
+    protected final Optional<EndpointWriteFence> tryFenceOrdinaryWriteEndpoints(String source, String target) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(target, "target");
+        if (source.isBlank() || target.isBlank() || source.equals(target)) {
+            throw new IllegalArgumentException("A write fence requires two distinct nonempty endpoints");
+        }
+        var endpoints = Set.of(source, target);
         synchronized (writeSubmissionLock) {
             checkDestroy();
+            if (!genericWriteTasks.isEmpty()
+                    || hasIntersectingQueuedWork(scheduledWriteTasks.keySet(), endpoints)
+                    || hasIntersectingQueuedWork(abortingWriteTasks.keySet(), endpoints)) {
+                return Optional.empty();
+            }
+            for (var held : endpointWriteFences) {
+                if (!java.util.Collections.disjoint(held.endpoints, endpoints)) {
+                    return Optional.empty();
+                }
+            }
+            var fence = new EndpointWriteFence(source, target);
+            endpointWriteFences.add(fence);
+            return Optional.of(fence);
+        }
+    }
+
+    // Unknown-scope work may touch any endpoint; it cannot be ignored when establishing custody.
+    private static boolean hasIntersectingQueuedWork(Set<ScopeKey> scopes, Set<String> endpoints) {
+        for (var scope : scopes) {
+            if (!(scope instanceof LocationKey location) || endpoints.contains(location.getLocationKey())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A non-transferable admission token; release refuses unresolved or in-flight writes. */
+    protected final class EndpointWriteFence implements AutoCloseable {
+        private final String source;
+        private final String target;
+        private final Set<String> endpoints;
+        private boolean submitted;
+        private int inFlightStagedWrites;
+        private boolean uncertain;
+        private boolean closed;
+
+        private EndpointWriteFence(String source, String target) {
+            this.source = source;
+            this.target = target;
+            this.endpoints = Set.of(source, target);
+        }
+
+        private void requireFor(OrdinaryRelocationJournal.PreparedIntent prepared) {
+            if (closed
+                    || !endpointWriteFences.contains(this)
+                    || !source.equals(prepared.intent().source())
+                    || !target.equals(prepared.intent().target())) {
+                throw new IllegalStateException("Relocation write fence does not own both exact endpoints");
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (writeSubmissionLock) {
+                if (closed) {
+                    return;
+                }
+                if (inFlightStagedWrites != 0 || uncertain) {
+                    throw new IllegalStateException("Relocation write fence still has unsettled database custody");
+                }
+                if (!endpointWriteFences.remove(this)) {
+                    throw new IllegalStateException("Relocation write fence ownership changed");
+                }
+                closed = true;
+            }
+        }
+    }
+
+    // Checked only inside the same monitor used by ordinary, generic and direct write admission.
+    private void requireWriteFenceAdmission(ScopeKey scopeKey, EndpointWriteFence admitted) {
+        if (admitted != null) {
+            if (admitted.closed
+                    || !endpointWriteFences.contains(admitted)
+                    || !(scopeKey instanceof LocationKey location)
+                    || !admitted.endpoints.contains(location.getLocationKey())) {
+                throw new IllegalStateException("Staged relocation writer lacks an owned endpoint fence");
+            }
+        }
+        for (var held : endpointWriteFences) {
+            if (held == admitted) {
+                continue;
+            }
+            if (!(scopeKey instanceof LocationKey location) || held.endpoints.contains(location.getLocationKey())) {
+                throw new IllegalStateException("An ordinary relocation has reserved this database write scope");
+            }
+        }
+    }
+
+    private void requireNoActiveWriteFences() {
+        if (!endpointWriteFences.isEmpty()) {
+            throw new IllegalStateException("An ordinary relocation has reserved unknown-scope database writes");
+        }
+    }
+
+    private record ScopedWriteSubmission(CompletableFuture<Void> completion, BlockRecordWriteReceipt receipt) {}
+
+    private ScopedWriteSubmission submitScopedWrite(
+            ScopeKey scopeKey, RecordKey key, Runnable task, boolean forceScopeKey, boolean individualReceipt) {
+        return submitScopedWrite(scopeKey, key, task, forceScopeKey, individualReceipt, null);
+    }
+
+    private ScopedWriteSubmission submitScopedWrite(
+            ScopeKey scopeKey,
+            RecordKey key,
+            Runnable task,
+            boolean forceScopeKey,
+            boolean individualReceipt,
+            EndpointWriteFence admitted) {
+        checkDestroy();
+        validateLiteralRecordKey(key);
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            requireWriteFenceAdmission(scopeKey, admitted);
             lock.lock(scopeKey);
 
             // log.info("schedule write scope [{}], key [{}]", scopeKey, key);
@@ -270,19 +475,29 @@ public abstract class ADataController {
             try {
                 checkDestroy();
                 var scopeToUse = forceScopeKey ? scopeKey : key;
+                if (abortingWriteTasks.containsKey(scopeKey) || abortingWriteTasks.containsKey(scopeToUse)) {
+                    throw new IllegalStateException("Previous database write scope is still settling after abort");
+                }
                 var queuedTask = scheduledWriteTasks.get(scopeKey);
                 if (queuedTask == null && scopeKey != scopeToUse) {
                     queuedTask = scheduledWriteTasks.get(scopeToUse);
                 }
 
-                if (queuedTask != null && queuedTask.queue(key, task)) {
-                    return queuedTask.getCompletionFuture();
+                if (queuedTask != null) {
+                    var accepted = enqueueWrite(queuedTask, key, task, individualReceipt);
+                    if (accepted != null) {
+                        return accepted;
+                    }
                 }
 
                 queuedTask = new QueuedWriteTask() {
                     @Override
                     protected void onSuccess() {
-                        scheduledWriteTasks.remove(scopeToUse, this);
+                        // Abort retirement owns cleanup through aggregate completion.
+                        // The worker may have exited before discarded receipts settle.
+                        if (!isAborted()) {
+                            scheduledWriteTasks.remove(scopeToUse, this);
+                        }
                     }
 
                     @Override
@@ -297,14 +512,23 @@ public abstract class ADataController {
                                         e);
                     }
                 };
-                queuedTask.queue(key, task);
+                ScopedWriteSubmission completion = enqueueWrite(queuedTask, key, task, individualReceipt);
                 scheduledWriteTasks.put(scopeToUse, queuedTask);
-                CompletableFuture<Void> completion = queuedTask.getCompletionFuture();
 
-                if (serialWriteExecutor != null && key.getScope().isSerial()) {
-                    serialWriteExecutor.submit(queuedTask);
-                } else {
-                    writeExecutor.submit(queuedTask);
+                try {
+                    if (serialWriteExecutor != null && key.getScope().isSerial()) {
+                        serialWriteExecutor.submit(queuedTask);
+                    } else {
+                        writeExecutor.submit(queuedTask);
+                    }
+                } catch (RejectedExecutionException failure) {
+                    // Registration precedes executor admission. A rejected queue has no worker
+                    // to drain it, so leaving it registered would trap every later save/retry.
+                    scheduledWriteTasks.remove(scopeToUse, queuedTask);
+                    queuedTask.abort();
+                    writeFailureObserved = true;
+                    lastShutdownClean = false;
+                    throw failure;
                 }
 
                 return completion;
@@ -314,48 +538,87 @@ public abstract class ADataController {
         }
     }
 
+    private static ScopedWriteSubmission enqueueWrite(
+            QueuedWriteTask queue, RecordKey key, Runnable task, boolean individualReceipt) {
+        if (individualReceipt) {
+            var receipt = queue.queueBlockRecordWithExecutionReceipt(key, task);
+            return receipt == null ? null : new ScopedWriteSubmission(receipt.completion(), receipt);
+        }
+        return queue.queue(key, task) ? new ScopedWriteSubmission(queue.getCompletionFuture(), null) : null;
+    }
+
     /**
-     * Returns the completion state for the write queue currently registered to the supplied scope.
+     * Returns the completion state for the supplied scoped queue and every currently registered generic write.
      *
      * <p>This is a snapshot, not a permanent barrier: writes scheduled after this method releases the scope lock are
-     * represented by a later queue and must be checked again before destructive cache eviction.
+     * represented by a later queue and must be checked again before destructive cache eviction. Generic bodies have
+     * unknown mutation scope and therefore intersect every location. A body may submit later scoped work; this snapshot
+     * does not include that future work transitively.
      *
      * @param scopeKey the write scope to inspect
-     * @return a future that completes when the currently registered queue drains
+     * @return a future that completes when the currently registered scoped queue and generic bodies finish
      */
     protected CompletableFuture<Void> getCurrentWriteCompletion(ScopeKey scopeKey) {
         checkDestroy();
-        lock.lock(scopeKey);
-        try {
-            var task = scheduledWriteTasks.get(scopeKey);
-            return task == null ? CompletableFuture.completedFuture(null) : task.getCompletionFuture();
-        } finally {
-            lock.unlock(scopeKey);
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            lock.lock(scopeKey);
+            try {
+                var completions = genericWriteCompletions();
+                var task = scheduledWriteTasks.get(scopeKey);
+                if (task != null) {
+                    completions.add(task.getCompletionFuture());
+                }
+                var aborting = abortingWriteTasks.get(scopeKey);
+                if (aborting != null && aborting != task) {
+                    completions.add(aborting.getCompletionFuture());
+                }
+                return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
+            } finally {
+                lock.unlock(scopeKey);
+            }
         }
     }
 
     /**
-     * Returns a completion snapshot for all currently registered write queues whose scope matches the supplied filter.
+     * Returns a completion snapshot for matching scoped queues and every currently registered generic write.
      *
      * <p>The returned future represents only queues visible during this snapshot. Callers performing destructive cache
-     * work must rescan before eviction so a write queued concurrently after this snapshot cannot be missed.
+     * work must rescan before eviction so a write queued concurrently after this snapshot cannot be missed. Generic
+     * scope is unknown and intersects every filter, including a filter that selects no scoped queue. Work submitted by
+     * a generic body after this snapshot is not included transitively.
      *
      * @param scopeFilter selects write scopes to include in the snapshot
-     * @return a future that completes after all matching queues from this snapshot have drained
+     * @return a future that completes after all matching scoped queues and generic bodies from this snapshot finish
      */
     protected CompletableFuture<Void> getCurrentWriteCompletion(Predicate<ScopeKey> scopeFilter) {
         checkDestroy();
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            var completions = genericWriteCompletions();
+            scheduledWriteTasks.forEach((scope, task) -> {
+                if (scopeFilter.test(scope)) {
+                    completions.add(task.getCompletionFuture());
+                }
+            });
+            abortingWriteTasks.forEach((scope, task) -> {
+                if (scopeFilter.test(scope)) {
+                    completions.add(task.getCompletionFuture());
+                }
+            });
+            return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
+        }
+    }
+
+    // Called only while the same monitor that admits and retires generic work is held.
+    private ArrayList<CompletableFuture<Void>> genericWriteCompletions() {
         var completions = new ArrayList<CompletableFuture<Void>>();
-        scheduledWriteTasks.forEach((scope, task) -> {
-            if (scopeFilter.test(scope)) {
-                completions.add(task.getCompletionFuture());
-            }
-        });
-        return CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new));
+        genericWriteTasks.forEach(task -> completions.add(task.completion()));
+        return completions;
     }
 
     /**
-     * Runs a short critical section only if no currently registered write queue matches the supplied scope filter.
+     * Runs a short critical section only if no matching scoped queue or unknown-scope generic body is registered.
      * New write registration is held until the action returns.
      *
      * @param scopeFilter selects write scopes that would make the action unsafe
@@ -365,7 +628,11 @@ public abstract class ADataController {
     protected boolean runIfWriteScopesIdle(Predicate<ScopeKey> scopeFilter, Runnable action) {
         checkDestroy();
         synchronized (writeSubmissionLock) {
-            if (scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
+            checkDestroy();
+            if (!endpointWriteFences.isEmpty()
+                    || !genericWriteTasks.isEmpty()
+                    || scheduledWriteTasks.keySet().stream().anyMatch(scopeFilter)
+                    || abortingWriteTasks.keySet().stream().anyMatch(scopeFilter)) {
                 return false;
             }
             action.run();
@@ -386,7 +653,11 @@ public abstract class ADataController {
     protected boolean runIfAllWriteWorkIdle(Runnable action) {
         checkDestroy();
         synchronized (writeSubmissionLock) {
-            if (!scheduledWriteTasks.isEmpty()
+            checkDestroy();
+            if (!endpointWriteFences.isEmpty()
+                    || !genericWriteTasks.isEmpty()
+                    || !scheduledWriteTasks.isEmpty()
+                    || !abortingWriteTasks.isEmpty()
                     || !isExecutorIdle(writeExecutor)
                     || !isExecutorIdle(serialWriteExecutor)) {
                 return false;
@@ -466,11 +737,196 @@ public abstract class ADataController {
     }
 
     protected void scheduleWriteTask(Runnable run) {
+        scheduleWriteTaskWithCompletion(run);
+    }
+
+    /**
+     * Admits a generic background write and returns a defensive receipt for that body's actual outcome.
+     *
+     * <p>The unknown mutation scope is registered before executor admission, including when the configured executor
+     * uses a fallback thread. Executor admission and body execution happen outside the submission monitor, so an inline
+     * executor cannot run database work or completion callbacks while holding it. Sequential callers still submit each
+     * task before that call returns; this does not impose a global order on concurrent callers. Idle-gate actions retain
+     * their existing no-write contract and must not call this method.
+     *
+     * <p>Completing or cancelling the returned future cannot cancel the body or retire its registration. A thrown
+     * executor admission failure is preserved for legacy void callers. If the executor already claimed the body before
+     * throwing, the retained receipt still reports its actual eventual result. Existing controller checks inside the
+     * body remain in force during shutdown. This is not a transaction, scope reservation or transitive write barrier.
+     */
+    protected CompletableFuture<Void> scheduleWriteTaskWithCompletion(Runnable run) {
         checkDestroy();
+        var task = new GenericWriteTask(Objects.requireNonNull(run, "Write task cannot be null"));
         synchronized (writeSubmissionLock) {
             checkDestroy();
-            writeExecutor.submit(run);
+            requireNoActiveWriteFences();
+            genericWriteTasks.add(task);
         }
+        try {
+            writeExecutor.execute(task);
+        } catch (RuntimeException | Error failure) {
+            // An executor is permitted to have dispatched before reporting failure.
+            // Only an unclaimed body can be safely aborted here.
+            if (!task.abortBeforeClaim(failure)) {
+                writeFailureObserved = true;
+                lastShutdownClean = false;
+            }
+            throw failure;
+        }
+        return task.completion();
+    }
+
+    private void abortUnclaimedWrites() {
+        abortUnclaimedGenericWrites();
+
+        Map<ScopeKey, QueuedWriteTask> pending;
+        synchronized (writeSubmissionLock) {
+            pending = new HashMap<>(scheduledWriteTasks);
+            pending.putAll(abortingWriteTasks);
+        }
+        for (var entry : pending.entrySet()) {
+            var scope = entry.getKey();
+            var task = entry.getValue();
+            var completion = task.getCompletionFuture();
+            // A queue aborted before run() has no onSuccess callback to remove
+            // its registration. A claimed entry must remain tracked until its
+            // actual body returns, even if shutdown has cancelled the queued tail.
+            // Conditional removal cannot detach a later queue for the same scope.
+            completion.whenComplete((unused, failure) -> {
+                scheduledWriteTasks.remove(scope, task);
+                abortingWriteTasks.remove(scope, task);
+            });
+            if (!completion.isDone()) {
+                writeFailureObserved = true;
+                lastShutdownClean = false;
+                // QueuedWriteTask aborts only entries not claimed by next(). Its
+                // receipt callbacks run outside both the admission and queue locks.
+                task.abort();
+            }
+        }
+    }
+
+    private void abortUnclaimedGenericWrites() {
+        List<GenericWriteTask> pending;
+        synchronized (writeSubmissionLock) {
+            pending = List.copyOf(genericWriteTasks);
+        }
+        // Completing a receipt can invoke caller continuations. Keep those
+        // callbacks outside the admission monitor, including during shutdown.
+        for (var task : pending) {
+            task.abortBeforeClaim(
+                    new CancellationException("Generic write was aborted before execution during shutdown"));
+        }
+    }
+
+    /**
+     * Direct adapter writes have unknown mutation scope just like generic queued bodies.
+     * Register an already-claimed body before releasing admission, then execute on the
+     * original caller thread. Shutdown must not cancel it as unstarted work.
+     */
+    private void runTrackedDirectWrite(Runnable body) {
+        var task = new GenericWriteTask(Objects.requireNonNull(body, "Write task cannot be null"));
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            requireNoActiveWriteFences();
+            task.state.set(GenericWriteState.CLAIMED);
+            genericWriteTasks.add(task);
+        }
+        task.runClaimedDirect();
+    }
+
+    private enum GenericWriteState {
+        QUEUED,
+        CLAIMED,
+        SETTLED
+    }
+
+    private final class GenericWriteTask implements Runnable {
+        private final Runnable body;
+        private final AtomicReference<GenericWriteState> state = new AtomicReference<>(GenericWriteState.QUEUED);
+        private final CompletableFuture<Void> receipt = new CompletableFuture<>();
+
+        private GenericWriteTask(Runnable body) {
+            this.body = body;
+        }
+
+        private CompletableFuture<Void> completion() {
+            return receipt.copy();
+        }
+
+        @Override
+        public void run() {
+            if (!state.compareAndSet(GenericWriteState.QUEUED, GenericWriteState.CLAIMED)) {
+                return;
+            }
+            Throwable failure = null;
+            try {
+                body.run();
+            } catch (Throwable thrown) {
+                // The old ExecutorService.submit path captured Throwable in its
+                // FutureTask. Keep that body-outcome behavior and report it here.
+                failure = thrown;
+            } finally {
+                state.set(GenericWriteState.SETTLED);
+                settle(failure);
+            }
+            if (failure != null) {
+                logger.log(Level.SEVERE, "Exception thrown while executing generic database write task", failure);
+            }
+        }
+
+        private void runClaimedDirect() {
+            Throwable failure = null;
+            try {
+                body.run();
+            } catch (Throwable thrown) {
+                failure = thrown;
+                // Preserve the exact synchronous caller-visible failure.
+                throw thrown;
+            } finally {
+                state.set(GenericWriteState.SETTLED);
+                settle(failure);
+            }
+        }
+
+        private boolean abortBeforeClaim(Throwable failure) {
+            if (!state.compareAndSet(GenericWriteState.QUEUED, GenericWriteState.SETTLED)) {
+                return false;
+            }
+            settle(failure);
+            return true;
+        }
+
+        private void settle(Throwable failure) {
+            synchronized (writeSubmissionLock) {
+                if (failure != null) {
+                    writeFailureObserved = true;
+                    lastShutdownClean = false;
+                }
+                genericWriteTasks.remove(this);
+            }
+            if (failure == null) {
+                receipt.complete(null);
+            } else {
+                receipt.completeExceptionally(failure);
+            }
+        }
+    }
+
+    /** Keep the historical projection for adapters without inventory-specific reads. */
+    final List<RecordSet> readInventoryParents(DataScope recordScope) {
+        if (dataAdapter instanceof InventoryParentReader reader) {
+            return reader.readInventoryParents(recordScope);
+        }
+        RecordKey key = new RecordKey(recordScope);
+        key.addField(
+                switch (recordScope) {
+                    case BLOCK_RECORD -> FieldKey.LOCATION;
+                    case UNIVERSAL_RECORD -> FieldKey.UNIVERSAL_UUID;
+                    default -> throw new IllegalArgumentException("Unsupported inventory parent scope: " + recordScope);
+                });
+        key.addField(FieldKey.SLIMEFUN_ID);
+        return getData(key);
     }
 
     protected List<RecordSet> getData(RecordKey key) {
@@ -478,7 +934,101 @@ public abstract class ADataController {
     }
 
     protected List<RecordSet> getData(RecordKey key, boolean distinct) {
+        validateLiteralRecordKey(key);
         return dataAdapter.getData(key, distinct);
+    }
+
+    protected void validateRecordKey(RecordKey key) {
+        dataAdapter.validateRecordKey(key);
+    }
+
+    private void validateLiteralRecordKey(RecordKey key) {
+        if (key.hasLiteralConditions()) {
+            validateRecordKey(key);
+        }
+    }
+
+    /**
+     * Check capability before reserving or changing a live owner. The caller must
+     * still fence both endpoints and use tracked background work for this store.
+     */
+    protected OrdinaryRelocationStore requireOrdinaryRelocationStore() {
+        checkDestroy();
+        if (dataAdapter instanceof OrdinaryRelocationStore store) {
+            return store;
+        }
+        throw new UnsupportedOperationException("This storage adapter does not support verified ordinary relocation");
+    }
+
+    /**
+     * Submit a durable intent as an uncompacted parent operation. This is only
+     * valid after the controller has fenced both endpoints, drained their writers
+     * and persisted the intent; this method does not establish those preconditions.
+     */
+    protected BlockRecordWriteReceipt submitStagedOrdinaryRelocation(
+            OrdinaryRelocationJournal.PreparedIntent prepared, EndpointWriteFence fence) {
+        Objects.requireNonNull(prepared, "prepared");
+        Objects.requireNonNull(fence, "fence");
+        requireOrdinaryRelocationStore();
+        var intent = prepared.intent();
+        var scope = new LocationKey(DataScope.NONE, intent.source());
+        var key = new RecordKey(DataScope.BLOCK_RECORD);
+        key.addCondition(FieldKey.LOCATION, intent.source());
+        synchronized (writeSubmissionLock) {
+            checkDestroy();
+            // Check this controller's ownership before invoking methods on an inner-class token.
+            // A foreign token's methods inspect its own controller, not this submission monitor.
+            if (!endpointWriteFences.contains(fence)) {
+                throw new IllegalStateException("Relocation write fence belongs to another or retired controller");
+            }
+            fence.requireFor(prepared);
+            // One fence authorizes one directed relocation attempt, not a retry or another intent.
+            // Even a returned or unclaimed outcome needs a new admission and journal reconciliation.
+            if (fence.submitted) {
+                throw new IllegalStateException("Relocation write fence has already admitted an intent");
+            }
+            fence.submitted = true;
+            fence.inFlightStagedWrites++;
+        }
+        BlockRecordWriteReceipt receipt;
+        try {
+            receipt = submitScopedWrite(
+                            scope,
+                            key,
+                            () -> {
+                                // The same fence cannot be closed while the exact claimed body executes.
+                                synchronized (writeSubmissionLock) {
+                                    fence.requireFor(prepared);
+                                }
+                                try {
+                                    prepared.requireStillPresent();
+                                } catch (IOException failure) {
+                                    throw new UncheckedIOException("Verified relocation journal unavailable", failure);
+                                }
+                                requireOrdinaryRelocationStore().relocateOrdinaryBlock(intent);
+                            },
+                            true,
+                            true,
+                            fence)
+                    .receipt();
+        } catch (RuntimeException | Error failure) {
+            // A dispatch may have claimed the entry before reporting rejection.
+            // Preserve both endpoint holds instead of guessing that nothing ran.
+            synchronized (writeSubmissionLock) {
+                fence.inFlightStagedWrites--;
+                fence.uncertain = true;
+            }
+            throw failure;
+        }
+        receipt.outcome().whenComplete((outcome, failure) -> {
+            synchronized (writeSubmissionLock) {
+                fence.inFlightStagedWrites--;
+                if (failure != null || outcome == null || outcome.state() == BlockRecordWriteReceipt.State.FAILED) {
+                    fence.uncertain = true;
+                }
+            }
+        });
+        return receipt;
     }
 
     /** Executes only inside a tracked writer task; the adapter must provide the atomic contract. */
@@ -488,22 +1038,50 @@ public abstract class ADataController {
     }
 
     protected void setData(RecordKey key, RecordSet data) {
+        runTrackedDirectWrite(() -> executeRecordWrite(key, data));
+    }
+
+    private void executeRecordWrite(RecordKey key, RecordSet data) {
+        validateLiteralRecordKey(key);
         dataAdapter.setData(key, data);
     }
 
     protected void deleteData(RecordKey key) {
+        runTrackedDirectWrite(() -> executeRecordDelete(key));
+    }
+
+    private void executeRecordDelete(RecordKey key) {
+        validateLiteralRecordKey(key);
         dataAdapter.deleteData(key);
     }
 
     protected void abortScopeTask(ScopeKey key) {
-        var task = scheduledWriteTasks.remove(key);
-        if (task != null) {
-            task.abort();
+        QueuedWriteTask task;
+        synchronized (writeSubmissionLock) {
+            task = scheduledWriteTasks.get(key);
+            if (task == null) {
+                return;
+            }
+            // Transfer under the same monitor used by scoped admission and idle
+            // gates. Publish the hold before detaching the ordinary registration.
+            abortingWriteTasks.put(key, task);
+            scheduledWriteTasks.remove(key, task);
         }
+        // Aborting may complete individual receipts inline. Never invoke their
+        // continuations under the admission monitor. A late completion cannot
+        // remove a different queue registered for the same scope.
+        task.getCompletionFuture().whenComplete((unused, failure) -> abortingWriteTasks.remove(key, task));
+        task.abort();
     }
 
     public int getPendingWriteTaskCount() {
-        return scheduledWriteTasks.size();
+        // A held write fence is unsettled custody even if its scoped queue is currently empty.
+        synchronized (writeSubmissionLock) {
+            return scheduledWriteTasks.size()
+                    + abortingWriteTasks.size()
+                    + genericWriteTasks.size()
+                    + endpointWriteFences.size();
+        }
     }
 
     public boolean isShuttingDown() {

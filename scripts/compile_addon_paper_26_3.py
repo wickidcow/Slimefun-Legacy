@@ -249,6 +249,57 @@ def stream_maven_command(
     return last_code
 
 
+def is_transient_gradle_resolution_failure(text: str) -> bool:
+    """Retry only repository resolution failures, not source/test failures.
+
+    A warning or an incidental number in a compiler error is not sufficient.
+    Require a failed dependency/download operation and a network error in the
+    same attempt. Never discard the original output or change dependency pins.
+    """
+    lowered = text.lower()
+    if any(marker in lowered for marker in (
+        "compilation failed", "compilation error", "compilationerror",
+        "cannot find symbol", "unresolved reference", "tests failed",
+        "there were failing tests", "compilation exception",
+    )):
+        return False
+    resolution = any(marker in lowered for marker in (
+        "could not resolve all artifacts", "could not resolve all files",
+        "could not get resource", "could not download", "could not get '",
+    ))
+    return resolution and is_transient_repository_failure(lowered)
+
+
+def stream_gradle_command(
+    command: list[str], *, cwd: Path, env: dict[str, str], log: TextIO,
+    max_attempts: int = 3,
+) -> int:
+    import time
+
+    if not 1 <= max_attempts <= 3:
+        raise ValueError("Gradle resolution attempts must be bounded")
+    for attempt in range(1, max_attempts + 1):
+        log.flush()
+        path = Path(log.name)
+        offset = path.stat().st_size if path.exists() else 0
+        code = stream_command(list(command), cwd=cwd, env=env, log=log)
+        if code == 0 or attempt == max_attempts:
+            return code
+        log.flush()
+        with path.open("rb") as current:
+            current.seek(offset)
+            text = current.read().decode("utf-8", errors="replace")
+        if not is_transient_gradle_resolution_failure(text):
+            return code
+        delay = 30 * attempt
+        message = f"\nTransient Gradle repository resolution failure; retrying exact command in {delay}s.\n"
+        print(message, end="")
+        log.write(message)
+        log.flush()
+        time.sleep(delay)
+    raise RuntimeError("Unreachable Gradle retry state")
+
+
 def maven_properties(root: ET.Element) -> dict[str, str]:
     properties: dict[str, str] = {}
     for child in root:
@@ -768,7 +819,7 @@ def build_project(
         else:
             if jeg_jar is not None:
                 command.append(f"-PjegJar={jeg_jar}")
-            exit_code = stream_command(command, cwd=project, env=env, log=log)
+            exit_code = stream_gradle_command(command, cwd=project, env=env, log=log)
         status = PASS if exit_code == 0 else COMPILE_FAILED
         return BuildResult(
             status,

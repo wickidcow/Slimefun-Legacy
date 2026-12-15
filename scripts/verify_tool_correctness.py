@@ -39,12 +39,24 @@ def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 
     explosive = read(root, "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/tools/ExplosiveTool.java")
-    event_boundary = "if (!event.isCancelled()) {"
-    custom_remove = "CustomBlock.remove(block.getLocation());"
-    custom_loot = "drops.addAll(CustomBlock.byAlreadyPlaced(block).getLoot());"
+    event_boundary = "if (event.isCancelled()) {\n            return;\n        }"
+    custom_remove = "CustomBlock.remove(block.getLocation())"
+    custom_loot = "placed.getLoot()"
+    custom_lookup = "CustomBlock placed = CustomBlock.byAlreadyPlaced(block);"
 
     require(explosive, "ExplosiveToolBreakBlocksEvent event = new ExplosiveToolBreakBlocksEvent", "explosive-tool cancellable event")
+    require_after(explosive, event_boundary, "callEvent(event);", "post-dispatch cancellation guard")
+    require_after(explosive, "collectRemovedCustomBlockDrops(", event_boundary, "custom loot staging")
+    require(explosive, "static boolean collectRemovedCustomBlockDrops(", "custom loot staging helper")
+    helper = explosive.split("static boolean collectRemovedCustomBlockDrops(", 1)[1].split("\n    }", 1)[0]
+    require(helper, "new ArrayList<>(loot)", "detached custom loot")
+    require(explosive, "|| !collectRemovedCustomBlockDrops(", "refused ItemsAdder removal skips breaking")
+    require(helper, "if (!remove.getAsBoolean()) {", "check ItemsAdder removal success")
+    require(helper, "return false;", "refuse unsuccessful ItemsAdder removal")
+    require_after(helper, "drops.addAll(staged);", "if (!remove.getAsBoolean()) {", "custom loot publication")
     forbid_before(explosive, custom_remove, event_boundary, "ItemsAdder custom-block removal")
+    require_after(explosive, custom_lookup, event_boundary, "post-cancellation placed block lookup")
+    require_after(explosive, "if (placed == null", custom_lookup, "missing placed block refused")
     forbid_before(explosive, custom_loot, event_boundary, "ItemsAdder custom-block loot mutation")
     require_after(explosive, custom_remove, event_boundary, "ItemsAdder custom-block removal")
     require_after(explosive, custom_loot, event_boundary, "ItemsAdder custom-block loot capture")

@@ -441,7 +441,7 @@ class ReleaseDispatchControls(unittest.TestCase):
 
     @staticmethod
     def allows(condition, *, event="workflow_dispatch", publish="", outcome="success",
-               ref="refs/heads/master"):
+               ref="refs/heads/master", version="4.1.83"):
         """Evaluate only explicit, known release-guard comparisons; reject unknown syntax."""
         if not condition:
             return True
@@ -450,6 +450,7 @@ class ReleaseDispatchControls(unittest.TestCase):
             "github.ref": ref,
             "inputs.publish": publish,
             "steps.runtime_evidence.outcome": outcome,
+            "env.LEGACY_ARTIFACT_VERSION": version,
         }
         tokens = []
         offset = 0
@@ -602,13 +603,43 @@ class ReleaseDispatchControls(unittest.TestCase):
             "Require exact-source validated canonical addon bundle",
             "Await exact-source native and full-stack runtime results",
             "Require runtime evidence for the exact release files",
-            "Require pinned official resource pack",
         ]
-        for publish in ("", False, True):
-            for name in checks:
-                with self.subTest(step=name, publish=publish):
-                    self.assertTrue(self.allows(self.condition(name), publish=publish))
-                    self.assertNotRegex(self.steps[name], r"(?m)^        continue-on-error: true$")
+        legacy = [
+            "Require pinned official resource pack",
+            "Require coordinated v4.1.84 texture coverage",
+            "Carry unchanged optional server-side resource ZIP",
+        ]
+        v84 = [
+            "Refuse unqualified v84 pack acceptance before expensive release builds",
+            "Require qualified v84 pack set from exact official source",
+        ]
+        for version in ("4.1.78", "4.1.83", "4.1.84"):
+            for publish in ("", False, True):
+                for name in checks + legacy + v84:
+                    with self.subTest(step=name, publish=publish, version=version):
+                        expected = (name in checks or (name in v84 if version == "4.1.84" else name in legacy))
+                        self.assertEqual(expected, self.allows(
+                            self.condition(name), publish=publish, version=version))
+                        self.assertNotRegex(self.steps[name], r"(?m)^        continue-on-error: true$")
+        self.assertIn("scripts/stage_v84_pack_set.py --root . --preflight", self.steps[v84[0]])
+        self.assertIn("scripts/stage_v84_pack_set.py --root . --dist dist", self.steps[v84[1]])
+        staging = self.steps[v84[1]]
+        publishing = self.steps["Publish exact validated Java-only core release"]
+        pair = "python3 scripts/verify_v84_staged_receipt.py"
+        for step, files in ((staging, '--core "dist/${OUTPUT_NAME}" --bundle "dist/${CANONICAL_ADDON_BUNDLE}"'),
+                            (publishing, '--core "$JAR" --bundle "$BUNDLE"')):
+            self.assertLess(step.index("scripts/stage_v84_pack_set.py"), step.index(pair))
+            self.assertIn("--runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json", step)
+            self.assertIn('--source "$GITHUB_SHA" ' + files, step)
+        self.assertLess(publishing.index(pair), publishing.index('gh release create "$TAG"'))
+        self.assertLess(self.workflow.index("      - name: " + v84[1]),
+                        self.workflow.index("      - name: Upload raw reproducible JAR artifact"))
+        self.assertLess(self.workflow.index("      - name: " + v84[0]),
+                        self.workflow.index("      - name: First clean release build"))
+        self.assertLess(self.workflow.index("      - name: Require runtime evidence for the exact release files"),
+                        self.workflow.index("      - name: " + v84[1]))
+        self.assertLess(self.workflow.index("      - name: " + v84[1]),
+                        self.workflow.index("      - name: Publish exact validated Java-only core release"))
         runtime = self.steps["Require runtime evidence for the exact release files"]
         for argument in ("scripts/collect_release_runtime_evidence.py", '--source "$GITHUB_SHA"',
                          '--bundle-run "$RELEASE_BUNDLE_RUN_ID"', '--core "dist/${OUTPUT_NAME}"',

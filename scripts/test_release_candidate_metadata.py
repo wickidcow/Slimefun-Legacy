@@ -1,4 +1,4 @@
-"""Exact candidate metadata regressions for distinct Slimefun Legacy 4.1.83."""
+"""Exact candidate metadata regressions for distinct Slimefun Legacy 4.1.84."""
 import json
 import io
 import zipfile
@@ -25,13 +25,87 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
     def test_candidate_version_matches_both_release_registries(self):
         match = re.search(r"^projectVersion=(\d+\.\d+\.\d+)$", self.properties, re.M)
         self.assertIsNotNone(match)
-        self.assertEqual("4.1.83", match.group(1))
+        self.assertEqual("4.1.84", match.group(1))
         self.assertEqual(match.group(1), self.support["release"])
         self.assertEqual(match.group(1), self.baselines["candidate"]["version"])
         for name in ("addon-compatibility-matrix.json", "cross-fork-api-matrix.json", "core-api-registry.json"):
             with self.subTest(registry=name):
                 data = json.loads((ROOT / "compatibility" / name).read_text(encoding="utf-8"))
                 self.assertEqual(match.group(1), data["release"])
+
+    def test_v84_runtime_numeric_plan_pins_exact_bundled_map(self):
+        import hashlib
+        mapping = (ROOT / "src/main/resources/item-models.yml").read_bytes()
+        expected = hashlib.sha256(mapping).hexdigest()
+        manifest = json.loads((ROOT / "compatibility/v84-pack-set.json").read_text(encoding="utf-8"))
+        self.assertEqual(expected, manifest["model_map_sha256"])
+        source = (ROOT / "src/main/java/io/github/thebusybiscuit/slimefun4"
+                  "/core/services/stability/NumericPackRefreshPlan.java").read_text(encoding="utf-8")
+        self.assertIn(f'static final String V84_MAP_SHA256 = "{expected}";', source)
+
+    def test_v84_public_notes_and_five_asset_contract(self):
+        notes = (ROOT / "docs/releases/4.1.84.md").read_text(encoding="utf-8")
+        manifest = json.loads((ROOT / "compatibility/v84-pack-set.json").read_text(encoding="utf-8"))
+        self.assertIn("Textures updated in v4.1.84", notes.splitlines()[3])
+        self.assertIn("/sf doctor rp sync scan", notes)
+        self.assertIn("/sf doctor rp sync confirm", notes)
+        for phrase in ("Slimefun-Legacy4.1.84.jar", "SF_Addons_1.21.11-26.3.zip",
+                       "SlimefunLegacyRPv2.zip", "SlimefunRP-item-models-yml.zip",
+                       "SlimefunLegacyRP_Geyser.zip", "Dexter_4", "Only on servers without Networks",
+                       "Doctor defers managed QuickShop stock", "Minecraft 26.4 is experimental",
+                       "Rendering on a connected Bedrock client remains unverified"):
+            self.assertIn(phrase, notes)
+        for stale in ("Development draft", "Release acceptance (pending)"):
+            self.assertNotIn(stale, notes)
+        self.assertEqual("VERIFIED", manifest["status"])
+        self.assertEqual({
+            "repository": "wickidcow/SFL_RP_Official",
+            "release_tag": "v4.0.4",
+            "release_id": 483447474,
+            "source_commit": "fbd36540992e7ea725c8c9c2b6f5b67793e0a419",
+            "asset_ids": {"java": 885765811, "models": 885765812,
+                          "geyser": 885765815, "hosted_alias": 885765808},
+        }, manifest["official_source"])
+        self.assertEqual({"java", "models", "geyser"}, set(manifest["assets"]))
+        self.assertEqual("SlimefunLegacyRPv2.zip", manifest["assets"]["java"]["name"])
+        self.assertEqual("SlimefunRP-item-models-yml.zip", manifest["assets"]["models"]["name"])
+
+
+    def test_v84_addon_table_matches_shipped_development_and_current_release_locks(self):
+        notes = (ROOT / "docs/releases/4.1.84.md").read_text(encoding="utf-8")
+        versions = []
+        for revision in (158, 160, 161):
+            path = ROOT / f"compatibility/r{revision}-official-addon-releases.json"
+            versions.append({row["repository"]: row["plugin_version"]
+                             for row in json.loads(path.read_bytes())["releases"]})
+        shipped, development, current = versions
+        changes = {repo for repo in current if current[repo] != shipped[repo]}
+        self.assertEqual(7, len(changes))
+        self.assertEqual(5, sum(current[repo] != development[repo] for repo in current))
+        for repo in changes:
+            name = repo.removeprefix("wickidcow/SF_")
+            if name == "NetworksExp":
+                name = "Networks"
+            self.assertIn(f"| {name} | {shipped[repo]} | {development[repo]} | {current[repo]} |", notes)
+
+    def test_unreleased_v84_is_explicitly_distinguished_from_published_v83(self):
+        self.assertIn("Slimefun Legacy 4.1.84 is undergoing exact-source validation primarily against Paper 26.3", self.readme)
+        self.assertIn("unpublished draft", self.readme)
+        published = next(line for line in self.readme.splitlines() if line.startswith("**Latest published release:**"))
+        self.assertIn("Slimefun Legacy 4.1.83", published)
+        self.assertNotIn("4.1.84", published)
+
+    def test_paused_ultimategenerators_does_not_enter_v84_bundle_or_untracked_coverage(self):
+        exclusions = json.loads((ROOT / "compatibility/addon-compatibility-exclusions.json").read_text(encoding="utf-8"))
+        reasons = [entry["reason"] for entry in exclusions["exclusions"]
+                   if entry["repository"] == "wickidcow/SF_UltimateGen"]
+        self.assertEqual(1, len(reasons))
+        self.assertIn("owner hold", reasons[0])
+        self.assertIn("4.1.84", reasons[0])
+        matrix = json.loads((ROOT / "compatibility/sfl-addon-release-matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual(45, len(matrix["addons"]))
+        self.assertNotIn("wickidcow/SF_UltimateGen",
+                         [entry["repository"] for entry in matrix["addons"]])
 
     def test_release_jar_requires_crafting_restrictions_and_identity_diagnostics(self):
         def check(omitted=None, empty=None):
@@ -85,11 +159,11 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
                 self.assertIn("is undergoing exact-source validation primarily", source)
                 self.assertIn("was published on", source)
 
-    def test_previous_stable_is_exact_published_v4182_source(self):
+    def test_previous_stable_is_exact_published_v4183_source(self):
         previous = self.baselines["previous_stable"]
-        self.assertEqual("4.1.82", previous["version"])
+        self.assertEqual("4.1.83", previous["version"])
         self.assertEqual("git-ref", previous["source"]["mode"])
-        self.assertEqual(PUBLISHED_V4182_SOURCE, previous["source"]["ref"])
+        self.assertEqual(PUBLISHED_V4183_SOURCE, previous["source"]["ref"])
         self.assertIs(True, previous["release_blocking"])
         self.assertEqual("4.1.15", self.baselines["legacy_floor"]["version"])
         self.assertIs(False, self.baselines["legacy_floor"]["release_blocking"])

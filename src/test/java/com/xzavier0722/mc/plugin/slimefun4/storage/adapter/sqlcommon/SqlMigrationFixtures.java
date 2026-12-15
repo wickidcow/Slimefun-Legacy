@@ -51,6 +51,10 @@ final class SqlMigrationFixtures {
     }
 
     static void create(Connection connection, String prefix) throws SQLException {
+        create(connection, prefix, false);
+    }
+
+    static void create(Connection connection, String prefix, boolean updateCascade) throws SQLException {
         String product = connection.getMetaData().getDatabaseProductName();
         String binary = product.equalsIgnoreCase("PostgreSQL") ? "BYTEA" : "BLOB";
         String engine =
@@ -62,13 +66,14 @@ final class SqlMigrationFixtures {
                 statement.execute("PRAGMA busy_timeout=5000");
             }
         }
+        String blockCascade = updateCascade ? " ON UPDATE CASCADE ON DELETE CASCADE)" : " ON DELETE CASCADE)";
         List<String> ddl = List.of(
                 "block_record (loc VARCHAR(255) PRIMARY KEY, chunk VARCHAR(255) NOT NULL, sf_id VARCHAR(255) NOT NULL)",
                 "block_data (loc VARCHAR(255), data_key VARCHAR(100), data_val TEXT NOT NULL, PRIMARY KEY(loc,data_key), FOREIGN KEY(loc) REFERENCES "
-                        + prefix + "block_record(loc) ON DELETE CASCADE)",
+                        + prefix + "block_record(loc)" + blockCascade,
                 "block_inventory (loc VARCHAR(255), i_slot INTEGER, i_item " + binary
                         + " NOT NULL, PRIMARY KEY(loc,i_slot), FOREIGN KEY(loc) REFERENCES " + prefix
-                        + "block_record(loc) ON DELETE CASCADE)",
+                        + "block_record(loc)" + blockCascade,
                 "universal_record (universal_uuid VARCHAR(36) PRIMARY KEY, sf_id VARCHAR(255) NOT NULL, universal_traits VARCHAR(100) NOT NULL)",
                 "universal_data (universal_uuid VARCHAR(36), data_key VARCHAR(100), data_val TEXT NOT NULL, PRIMARY KEY(universal_uuid,data_key), FOREIGN KEY(universal_uuid) REFERENCES "
                         + prefix + "universal_record(universal_uuid) ON DELETE CASCADE)",

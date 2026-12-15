@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 160,
+  "bundle_revision": 161,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -60,7 +60,7 @@
     {
       "repository": "wickidcow/SF_AlchimiaVitae",
       "slug": "alchimiavitae",
-      "source_commit": "c3165e2a8a08f8ca65d1e2e3662973a60faab3fe"
+      "source_commit": "4ef4a5e8bc5d3e15dd3eda8e84e3266104f60705"
     },
     {
       "repository": "wickidcow/SF_BetterChests",
@@ -147,7 +147,7 @@
     {
       "repository": "wickidcow/SF_Galactifun",
       "slug": "galactifun",
-      "source_commit": "62029a120f4c5088067d04d06a052f861c56f608"
+      "source_commit": "e06bc9efc2f3c069c47f90a5c706d086d47c6de7"
     },
     {
       "repository": "wickidcow/SF_Gastronomicon",
@@ -194,12 +194,12 @@
       "repository": "wickidcow/SF_JustEnoughGuide",
       "slug": "justenoughguide",
       "artifact_base": "JustEnoughGuide",
-      "source_commit": "9ef9b22d821e2bd34654691bf0db31e8f91bdfe5"
+      "source_commit": "fe45eaab3d4be604c29c4cc448516c7e9358ba50"
     },
     {
       "repository": "wickidcow/SF_MagicExpansion",
       "slug": "magicexpansion",
-      "source_commit": "015fe33d409f873fb1d31f0a09734f89277edf31"
+      "source_commit": "9ce15aa334de195ef2f26bda3f762cb4faf682d8"
     },
     {
       "repository": "wickidcow/SF_MilitaryArsenal",
@@ -220,7 +220,7 @@
       "repository": "wickidcow/SF_NetworksExp",
       "slug": "networksexp",
       "artifact_base": "Networks",
-      "source_commit": "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51"
+      "source_commit": "411416714c0d257a54193610f20f72067258bf09"
     },
     {
       "repository": "wickidcow/SF_RelicsOfCthonia",

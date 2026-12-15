@@ -29,6 +29,13 @@ BAD_LOG = re.compile(
     r"Thread failed main thread check|Cannot (?:read world|access entity state) asynchronously|"
     r"Could not pass event\b|generated an exception|Exception in thread|"
     r"(?:^|\s)(?:[\w$]+\.)*[\w$]*(?:Exception|Error|Throwable)(?::|$)", re.MULTILINE)
+EXPECTED_TICKET_EVENTS = [
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET ADD true chunk=256,256",
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256",
+    "[R135FluffyNetworksProbe] R135_INTEGRATION_RESULT PASS",
+    "Stopping server",
+    "[R135FluffyNetworksProbe] R135_CHUNK_TICKET DISABLED_AFTER_RELEASE",
+]
 EXPECTED_VERSIONS = {
     "wickidcow/SF_FluffyMachines": ("SF_FluffyMachines26.2.16.jar", "3d5286877e2307b4b9bc48be886d14d75e6889c6"),
 }
@@ -94,6 +101,16 @@ NETWORK_VERSIONS = {
 }
 
 
+def network_release(revision: int) -> tuple[str, str]:
+    if revision != 161:
+        return NETWORK_VERSIONS[revision]
+    root = str(Path(__file__).resolve().parents[3])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from scripts import prepare_v84_r161 as r161
+    return "SF_Networks1.0.71.jar", r161.published_source(r161.NETWORKS)
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -118,19 +135,19 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
     with zipfile.ZipFile(bundle) as archive:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
-    if type(revision) is not int or revision not in NETWORK_VERSIONS:
-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160; found bundle revision {revision!r}")
+    if type(revision) is not int or (revision != 161 and revision not in NETWORK_VERSIONS):
+        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161; found bundle revision {revision!r}")
     expected_versions = dict(EXPECTED_VERSIONS)
-    if revision in (153, 154, 155, 156, 157, 158, 159, 160):
+    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
         expected_versions["wickidcow/SF_FluffyMachines"] = (
-            FLUFFY_R159 if revision in (159, 160)
+            FLUFFY_R159 if revision in (159, 160, 161)
             else FLUFFY_R158 if revision == 158
             else FLUFFY_R157 if revision == 157
             else FLUFFY_R156 if revision == 156
             else FLUFFY_R154 if revision in (154, 155)
             else FLUFFY_R153
         )
-    expected_versions["wickidcow/SF_NetworksExp"] = NETWORK_VERSIONS[revision]
+    expected_versions["wickidcow/SF_NetworksExp"] = network_release(revision)
 
     workspace = (Path.cwd() / "build").resolve()
     if not work.is_relative_to(workspace) or work.name != "full-stack-26.3":
@@ -223,7 +240,7 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
     result_file = work / "plugins" / "R135FluffyNetworksProbe" / "result.txt"
     if result_file.exists():
         raise RuntimeError("Stale probe evidence is forbidden")
-    version = NETWORK_VERSIONS[evidence["bundle_revision"]][0].removeprefix("SF_Networks").removesuffix(".jar")
+    version = network_release(evidence["bundle_revision"])[0].removeprefix("SF_Networks").removesuffix(".jar")
     fluffy_jar = evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["jar"]
     fluffy_match = (
         re.fullmatch(r"SF_FluffyMachines([0-9]+\.[0-9]+\.[0-9]+)\.jar", fluffy_jar)
@@ -278,7 +295,8 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
                     time.sleep(1)
                 if not result_file.is_file():
                     raise RuntimeError("R135 native integration command did not produce evidence")
-                result = result_file.read_text(encoding="utf-8").splitlines()
+                result_text = result_file.read_text(encoding="utf-8")
+                result = result_text.splitlines()
                 evidence["result"] = result[0] if result else "FAIL"
                 evidence["detail"] = result[1] if len(result) > 1 else "no reason reported"
             except Exception:
@@ -326,12 +344,28 @@ def run(work: Path, java: Path, evidence: dict, timeout: int, verify_paxel: bool
 
     evidence["stage"] = "COMPLETED_LOG_VALIDATION"
     completed_log = log_file.read_text(encoding="utf-8", errors="replace")
+    # Keep the actual receipts even when a later runtime error takes precedence.
+    evidence["ticket_events"] = ticket_events(completed_log)
     validate_completed_log(completed_log)
     evidence["stage"] = "NATIVE_RECEIPT_VALIDATION"
     record_paxel_receipts(completed_log, evidence, verify_paxel)
     if proc.returncode != 0 or evidence.get("result") != "PASS":
         raise RuntimeError(f"Native Networks-Fluffy integration failed: {evidence.get('detail', 'unknown')}; see {log_file}")
+    if len(result) != 2 or not result[1].strip() or not result_text.endswith("\n"):
+        raise RuntimeError("Incomplete or malformed R135 native integration result")
+    if evidence["ticket_events"] != EXPECTED_TICKET_EVENTS:
+        raise RuntimeError("Missing, failed, duplicate or out-of-order R135 ticket receipts; "
+                           "inspect native-r135.console.log")
     evidence["stage"] = "COMPLETE"
+
+
+def ticket_events(log: str) -> list[str]:
+    """Preserve order, plugin identity and exact boolean outcomes from the stopped console."""
+    events = []
+    for line in log.splitlines():
+        if "R135_CHUNK_TICKET" in line or "R135_INTEGRATION_RESULT" in line or line.endswith("Stopping server"):
+            events.append(re.sub(r"^\[[^\]]+[ /]INFO\]: ", "", line))
+    return events
 
 
 def validate_completed_log(log: str) -> None:

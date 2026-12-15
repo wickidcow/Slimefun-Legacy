@@ -20,6 +20,10 @@
     {
       "repository": "wickidcow/SF_BetterStructuresLink",
       "reason": "Optional multi-provider BetterStructures bridge with no Slimefun compile dependency; maintained and tested in its own repository, not a standalone addon in the45-addon release bundle. Full project verification is recorded in the4.1.63 release source audit."
+    },
+    {
+      "repository": "wickidcow/SF_UltimateGen",
+      "reason": "Explicit owner hold until Slimefun Legacy v4.1.84 is published and verified. This unfinished UltimateGenerators 3.0.0 addon is not part of the maintained 45-addon v84 release or active core-compatibility test roster. Preserve its draft PR and resume separate compatibility testing after the v84 release; remove this temporary exclusion when the hold ends."
     }
   ]
 }

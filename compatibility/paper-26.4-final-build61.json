@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "software": "Paper",
+  "minecraft": "26.4",
+  "build": 61,
+  "channel": "experimental",
+  "metadata_channel": "ALPHA",
+  "java": 25,
+  "launcher_bytes": 55665232,
+  "sha256": "ae9a84805ba27d1febfffcefd620c997ec725e7da206c19e3544b8b62647a200",
+  "url": "https://fill-data.papermc.io/v1/objects/ae9a84805ba27d1febfffcefd620c997ec725e7da206c19e3544b8b62647a200/paper-26.4-61.jar",
+  "api_coordinate": "26.4.build.61-alpha",
+  "scope": "FINAL_MINECRAFT_EXPERIMENTAL_CORE_ONLY"
+}

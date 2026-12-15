@@ -12,6 +12,8 @@ on:
       - 'gradle.properties'
       - 'compatibility/**'
       - 'scripts/paper_runtime_smoke.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/test_runtime_smoke_bounded_retry.py'
       - 'scripts/verify_core_platform_phase1l_part4.py'
       - 'scripts/verify_legacy.py'
       - '.github/workflows/runtime-smoke.yml'
@@ -50,15 +52,20 @@ jobs:
       - name: Verify Slimefun Legacy invariants
         run: python3 scripts/verify_legacy.py .
 
+      - name: Validate bounded Gradle retry and exact smoke commands
+        run: python3 -m unittest scripts.test_runtime_smoke_bounded_retry -v
+
       - name: Build production Slimefun JAR
         run: |
+          set -euo pipefail
           chmod +x gradlew scripts/paper_runtime_smoke.sh
-          ./gradlew spotlessApply --no-daemon
+          mkdir -p build-retry-logs
+          python3 scripts/run_gradle_with_repository_retry.py --log build-retry-logs/paper262-format.log -- ./gradlew spotlessApply --no-daemon
           # Runtime smoke intentionally builds the production artifact without the
           # MockBukkit unit-test task. The normal Build workflow remains the strict
           # unit-test gate; this job answers the separate question of whether the
           # candidate itself can start and stop on a real supported Paper server.
-          ./gradlew clean shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log build-retry-logs/paper262-build.log -- ./gradlew clean shadowJar --no-daemon
 
       - name: Locate candidate JAR
         id: candidate
@@ -102,6 +109,7 @@ jobs:
         with:
           name: paper-26.2-runtime-smoke
           path: |
+            build-retry-logs/*.log
             build/paper-runtime-smoke/*.console.log
             build/paper-runtime-smoke/paper-build.txt
             build/paper-runtime-smoke/smoke-result.txt

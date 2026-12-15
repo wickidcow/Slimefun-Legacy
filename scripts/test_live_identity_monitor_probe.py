@@ -299,6 +299,7 @@ class NativeLiveMonitorServerConfigTest(unittest.TestCase):
             settings = dict(line.split("=", 1) for line in (work / "server.properties").read_text().splitlines())
             # Both pending connections are counted again during native configuration.
             self.assertGreater(int(settings["max-players"]), len(probe.PLAYERS))
+            self.assertEqual(settings["difficulty"], "peaceful")
             self.assertEqual(settings["server-ip"], "127.0.0.1")
             self.assertEqual(settings["server-port"], "25591")
             self.assertEqual(settings["white-list"], "true")

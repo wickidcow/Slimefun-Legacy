@@ -30,7 +30,16 @@ def main() -> int:
     require("humanizeItemId(itemId)" in doctor, "registered-item English name fallback is missing")
     require("sfItem.getAddon() instanceof Slimefun" in doctor, "core authoritative lore path is missing")
     require("loreStillUnresolved" in doctor, "partial repair must retain unresolved-lore diagnostics")
-    require("repair-picked-up-items: true" in config, "pickup repair must remain enabled by default")
+    defaults = (root / "src/main/java/io/github/thebusybiscuit/slimefun4/core/config/SlimefunConfigManager.java").read_text(encoding="utf-8")
+    section = config.split("  item-doctor:\n", 1)[-1].split("    live-identity-monitor:", 1)[0].splitlines()
+    require("    enabled: true" in section and
+            'pluginConfig.setDefaultValue("stability.item-doctor.enabled", true);' in defaults,
+            "manual Doctor commands must remain enabled by default")
+    for key in ("repair-player-on-join", "repair-opened-inventories", "repair-chunks-on-load", "repair-picked-up-items"):
+        require(f"    {key}: false" in section and f"    {key}: true" not in section,
+                f"automatic {key} must require opt-in on fresh servers")
+        require(f'pluginConfig.setDefaultValue("stability.item-doctor.{key}", false);' in defaults,
+                f"missing {key} must default off without replacing explicit settings")
     require("repair-orphaned-item-names: true" in config, "orphaned name recovery must remain enabled by default")
     require("canonicalizesStaticNumericLoreInsteadOfTreatingNumbersAsSavedState" in tests, "static numeric lore regression test is missing")
     require("conservativelyRepairsAddonLoreButLeavesAmbiguousStateLinesUntouched" in tests, "addon state-preservation regression test is missing")

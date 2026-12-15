@@ -18,6 +18,14 @@ assert SPEC is not None and SPEC.loader is not None
 probe = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(probe)
 
+ADD = "[03:45:52 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET ADD true chunk=256,256\n"
+REMOVE = "[03:45:52 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET REMOVE true chunk=256,256\n"
+PASS = "[03:45:52 INFO]: [R135FluffyNetworksProbe] R135_INTEGRATION_RESULT PASS\n"
+DISABLED = "[03:45:54 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET DISABLED_AFTER_RELEASE\n"
+CLEANUP = "[03:45:54 INFO]: [R135FluffyNetworksProbe] R135_CHUNK_TICKET CLEANUP true chunk=256,256\n"
+COMPLETE = ADD + REMOVE + PASS
+RESULT = "PASS\nall native conservation cases passed\n"
+
 # Exact shutdown excerpt from PR #692 Paper 273 native-r135.console.log:
 # SHA-256 debaeb3d831dd6e8d97d7a303cf6fc650d21604f379c2627c697211f94d6231e.
 # The original probe reported PASS before these lines and exited normally.
@@ -111,9 +119,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
     def populate(self, revision):
         self.manifest["bundle_revision"] = revision
         expected = dict(probe.EXPECTED_VERSIONS)
-        if revision in (153, 154, 155, 156, 157, 158, 159, 160):
+        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
             expected["wickidcow/SF_FluffyMachines"] = (
-                probe.FLUFFY_R159 if revision in (159, 160)
+                probe.FLUFFY_R159 if revision in (159, 160, 161)
                 else probe.FLUFFY_R158 if revision == 158
                 else probe.FLUFFY_R157 if revision == 157
                 else probe.FLUFFY_R156 if revision == 156
@@ -134,6 +142,8 @@ class NativeStorageProbeContracts(unittest.TestCase):
             if revision in (158, 159) else
             ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
             if revision == 160 else
+            ("SF_Networks1.0.71.jar", probe.network_release(161)[1])
+            if revision == 161 else
             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
             if revision == 157 else
             ("SF_Networks1.0.65.jar", "8853a85c99acdb22c8d05d93f010272889922c9d")
@@ -327,14 +337,14 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.reject("addon source mismatch")
 
     def test_unknown_revision_is_rejected_instead_of_skipped(self):
-        self.manifest["bundle_revision"] = 161
-        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
+        self.manifest["bundle_revision"] = 162
+        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
 
     def test_non_integer_revisions_are_rejected(self):
-        for value in (141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", True, None):
+        for value in (141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", True, None):
             with self.subTest(value=value):
                 self.manifest["bundle_revision"] = value
-                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160")
+                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
 
     def test_r141_requires_networks_1_0_59_and_its_exact_source(self):
         self.populate(141)
@@ -638,7 +648,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.assertEqual("NOT_TESTED", evidence["paxel_input_consumption"])
         self.assertEqual("NOT_TESTED", evidence["paxel_recipe_selection"])
 
-    def completed_process(self, shutdown_log):
+    def completed_process(self, shutdown_log, *, command_log=COMPLETE, disable_log=DISABLED, result_text=RESULT):
         """Model late child output without launching Java or waiting on a timer."""
         process = Mock()
         process.pid = 12345
@@ -656,9 +666,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
 
         def command(value):
             if value == "r135probe run\n":
-                result_file.parent.mkdir()
-                result_file.write_text("PASS\nall native conservation cases passed\n", encoding="utf-8")
-                output.write("R135 native conservation PASS\n")
+                result_file.parent.mkdir(exist_ok=True)
+                result_file.write_text(result_text, encoding="utf-8")
+                output.write(command_log)
             elif value == "stop\n":
                 output.write("[03:45:53 INFO]: Stopping server\n")
             else:
@@ -667,6 +677,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
 
         def wait(*, timeout):
             process.stdin.write.assert_called_with("stop\n")
+            output.write(disable_log)
             output.write(shutdown_log)
             output.write("[03:46:03 INFO]: Closing Server\n")
             output.flush()
@@ -690,8 +701,12 @@ class NativeStorageProbeContracts(unittest.TestCase):
         log_file = self.work / "native-r135.console.log"
         self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
         log = log_file.read_text(encoding="utf-8")
-        self.assertLess(log.index("conservation PASS"), log.index("Stopping server"))
-        self.assertLess(log.index("Stopping server"), log.index("Accessing poi chunk off-main"))
+        self.assertEqual(probe.EXPECTED_TICKET_EVENTS, evidence["ticket_events"])
+        self.assertLess(log.index(ADD), log.index(REMOVE))
+        self.assertLess(log.index(REMOVE), log.index(PASS))
+        self.assertLess(log.index(PASS), log.index("Stopping server"))
+        self.assertLess(log.index("Stopping server"), log.index(DISABLED))
+        self.assertLess(log.index(DISABLED), log.index("Accessing poi chunk off-main"))
         self.assertLess(log.index("Accessing poi chunk off-main"), log.index("Closing Server"))
 
     def test_clean_post_stop_pass_preserves_complete_log_provenance(self):
@@ -702,10 +717,116 @@ class NativeStorageProbeContracts(unittest.TestCase):
         process.wait.assert_called_once_with(timeout=90)
         process.kill.assert_not_called()
         self.assertEqual("PASS", evidence["result"])
+        self.assertEqual(probe.EXPECTED_TICKET_EVENTS, evidence["ticket_events"])
         self.assertEqual(0, evidence["process_exit_code"])
         log_file = self.work / "native-r135.console.log"
         self.assertIn("Closing Server", log_file.read_text(encoding="utf-8"))
         self.assertEqual(probe.sha256(log_file), evidence["server_log_sha256"])
+
+    def test_ticket_release_must_precede_pass_and_disable_must_follow_stop_even_on_exit_zero(self):
+        baseline = self.prepare()
+        cases = {
+            "missing add": (REMOVE + PASS, DISABLED),
+            "missing removal": (ADD + PASS, DISABLED),
+            "missing pass": (ADD + REMOVE, DISABLED),
+            "missing disable": (COMPLETE, ""),
+            "refused": (ADD.replace("true", "false") + REMOVE + PASS, DISABLED),
+            "failed removal": (ADD + REMOVE.replace("true", "false") + PASS, DISABLED),
+            "duplicate removal": (ADD + REMOVE + REMOVE + PASS, DISABLED),
+            "duplicate stop": (COMPLETE + "[03:45:53 INFO]: Stopping server\n", DISABLED),
+            "duplicate disable": (COMPLETE, DISABLED + DISABLED),
+            "contradiction": (ADD + REMOVE.replace("true", "false") + REMOVE + PASS, DISABLED),
+            "wrong owner": (ADD.replace("R135FluffyNetworksProbe", "Other") + REMOVE + PASS, DISABLED),
+            "wrong chunk": (ADD + REMOVE.replace("256,256", "256,257") + PASS, DISABLED),
+            "late add": (REMOVE + ADD + PASS, DISABLED),
+            "late removal": (ADD + PASS + REMOVE, DISABLED),
+            "control lifetime": (ADD + PASS, REMOVE),
+            "late pass": (ADD + REMOVE, PASS + DISABLED),
+            "early disable": (COMPLETE + DISABLED, ""),
+            "unexpected cleanup": (COMPLETE, CLEANUP + DISABLED),
+            "cleanup instead of release": (ADD + PASS, CLEANUP),
+        }
+        for reason, (command, disable) in cases.items():
+            with self.subTest(reason=reason):
+                evidence = baseline.copy()
+                process = self.completed_process("", command_log=command, disable_log=disable)
+                with self.assertRaisesRegex(RuntimeError, "ticket receipts"):
+                    probe.run(self.work, self.java, evidence, 1)
+                self.assertEqual("NATIVE_RECEIPT_VALIDATION", evidence["stage"])
+                self.assertTrue(evidence["process"]["log_closed"])
+                self.assertEqual(0, evidence["process_exit_code"])
+                self.assertNotEqual(probe.EXPECTED_TICKET_EVENTS, evidence["ticket_events"])
+                process.wait.assert_called_once_with(timeout=90)
+                (self.plugins / "R135FluffyNetworksProbe/result.txt").unlink()
+
+    def test_failed_removal_overrides_command_pass_in_final_receipt(self):
+        evidence = self.prepare()
+        self.completed_process("", command_log=ADD + REMOVE.replace("true", "false") + PASS,
+                               disable_log=CLEANUP)
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "ticket receipts"):
+            probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, False)
+        final = json.loads((self.work / "native-r135-result.json").read_text())
+        self.assertEqual("FAIL", final["result"])
+        self.assertEqual("PASS", final["probe_reported_result"])
+        self.assertEqual(0, final["process_exit_code"])
+        self.assertEqual("NATIVE_RECEIPT_VALIDATION", final["failure_stage"])
+        self.assertIn("REMOVE false", final["ticket_events"][1])
+        self.assertIn("CLEANUP true", final["ticket_events"][-1])
+
+    def test_failed_release_and_disable_cleanup_are_retained_separately(self):
+        baseline = self.prepare()
+        for outcome in ("false chunk=256,256", "THREW"):
+            for cleanup in (CLEANUP, CLEANUP.replace("true", "false")):
+                with self.subTest(outcome=outcome, cleanup=cleanup):
+                    evidence = baseline.copy()
+                    failure = ADD + REMOVE.replace("true chunk=256,256", outcome)
+                    failure += "[03:45:52 ERROR]: [R135FluffyNetworksProbe] R135_INTEGRATION_RESULT FAIL\n"
+                    self.completed_process("", command_log=failure, disable_log=cleanup, result_text="FAIL\nrelease\n")
+                    with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "runtime failure"):
+                        probe.execute_probe(self.work, self.java, self.bundle, evidence, 1, False)
+                    self.assertEqual("FAIL", evidence["result"])
+                    self.assertEqual("FAIL", evidence["probe_reported_result"])
+                    self.assertIn("REMOVE " + outcome, evidence["ticket_events"][1])
+                    self.assertIn(evidence["ticket_events"][-1], cleanup)
+                    self.assertNotIn("DISABLED_AFTER_RELEASE", str(evidence["ticket_events"]))
+                    (self.plugins / "R135FluffyNetworksProbe/result.txt").unlink()
+
+    def test_partial_pass_file_cannot_satisfy_a_clean_run(self):
+        baseline = self.prepare()
+        for result in ("PASS", "PASS\n", "PASS\n\n", "PASS\npartial", RESULT + "FAIL\n"):
+            with self.subTest(result=result):
+                evidence = baseline.copy()
+                self.completed_process("", result_text=result)
+                with self.assertRaisesRegex(RuntimeError, "malformed R135"):
+                    probe.run(self.work, self.java, evidence, 1)
+                self.assertTrue(evidence["process"]["log_closed"])
+                (self.plugins / "R135FluffyNetworksProbe/result.txt").unlink()
+
+    def test_java_publishes_only_by_atomic_move_and_holds_only_a_successful_ticket(self):
+        java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
+        self.assertIn('Files.createTempFile(path, "result-", ".tmp")', java)
+        self.assertLess(java.index("Files.writeString(temporary,"),
+                        java.index('Files.move(temporary, path.resolve("result.txt"), StandardCopyOption.ATOMIC_MOVE)'))
+        self.assertNotIn('Files.writeString(path.resolve("result.txt")', java)
+        self.assertIn("boolean added = chunk.addPluginChunkTicket(this);", java)
+        self.assertRegex(java, r"if \(added\) \{\s+heldChunk = chunk;")
+        self.assertLess(java.index("check(added,"), java.index("blocks.getChunkData(heldChunk)"))
+
+    def test_java_releases_the_acquired_chunk_before_publishing_and_only_cleans_up_if_held(self):
+        java = (SOURCE.parent / "R135FluffyNetworksProbe.java").read_text(encoding="utf-8")
+        start = java.index("runNativeCase();")
+        release = java.index('releasedInCommand = releaseTicket("REMOVE");')
+        self.assertLess(start, release)
+        self.assertLess(release, java.index("check(releasedInCommand,"))
+        self.assertLess(java.index("check(releasedInCommand,"), java.index('publish("PASS",'))
+        self.assertEqual(1, java.count(".removePluginChunkTicket("))
+        self.assertIn("Chunk chunk = heldChunk;", java)
+        self.assertIn("removed = chunk.removePluginChunkTicket(this);", java)
+        self.assertRegex(java, r"if \(removed\) \{\s*(?://[^\n]*\n\s*)?heldChunk = null;")
+        self.assertLess(java.index("heldChunk = null;"), java.index("recordTicket(action, chunk, removed);"))
+        disable = java.split("public void onDisable()", 1)[1].split("private boolean releaseTicket", 1)[0]
+        self.assertLess(disable.index("if (heldChunk != null)"), disable.index('releaseTicket("CLEANUP")'))
+        self.assertLess(disable.index("else if (releasedInCommand)"), disable.index("DISABLED_AFTER_RELEASE"))
 
     def retention_fixture(self, shutdown_log=POI_SHUTDOWN_FAILURE):
         evidence = self.prepare()
@@ -969,6 +1090,30 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.populate(159)
         self.compile.reset_mock()
         self.manifest["addons"][1]["commit"] = probe.NETWORK_VERSIONS[160][1]
+        self.reject("addon source mismatch")
+
+    def test_r161_requires_the_published_networks_successor_and_retains_fluffy(self):
+        self.populate(161)
+        evidence = self.prepare()
+        networks = evidence["tested_addons"]["wickidcow/SF_NetworksExp"]
+        self.assertEqual("SF_Networks1.0.71.jar", networks["jar"])
+        distribution = json.loads((SOURCE.parents[3] / "scripts/published_storage_pair_lock.json").read_bytes())
+        self.assertEqual(distribution["addons"]["networks"]["source"], networks["commit"])
+        self.assertEqual(probe.FLUFFY_R159[1], evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["commit"])
+        with self.assertRaisesRegex(AssertionError, "No server may run"):
+            probe.run(self.work, self.java, evidence, 1)
+        command = self.launch.call_args.args[0]
+        self.assertIn("-Dalbion.probe.fluffy.version=26.2.26", command)
+        self.assertIn("-Dalbion.probe.networks.version=1.0.71", command)
+        self.launch.reset_mock()
+        self.compile.reset_mock()
+        for key, wrong in (("jar", probe.NETWORK_VERSIONS[160][0]),
+                           ("commit", probe.NETWORK_VERSIONS[160][1])):
+            self.populate(161)
+            self.manifest["addons"][1][key] = wrong
+            self.reject("addon source mismatch")
+        self.populate(160)
+        self.manifest["addons"][1]["commit"] = networks["commit"]
         self.reject("addon source mismatch")
 
     def test_invalid_fluffy_jar_version_is_refused_before_server_launch(self):

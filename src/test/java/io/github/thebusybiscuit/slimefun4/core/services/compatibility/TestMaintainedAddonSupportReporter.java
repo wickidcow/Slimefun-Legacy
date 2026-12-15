@@ -31,13 +31,16 @@ class TestMaintainedAddonSupportReporter {
     @Test
     void generatedCatalogueReportsOnlySourceMatchedOfficialAddonsThroughTheirOwnLogger() throws IOException {
         var reporter = MaintainedAddonSupportReporter.load(getClass().getClassLoader(), Logger.getAnonymousLogger());
-        var releases = JsonParser.parseString(
-                        Files.readString(Path.of("compatibility/r160-official-addon-releases.json")))
-                .getAsJsonObject()
-                .getAsJsonArray("releases");
-        var sources = JsonParser.parseString(Files.readString(Path.of("compatibility/sfl-addon-release-matrix.json")))
-                .getAsJsonObject()
-                .getAsJsonArray("addons");
+        var matrix = JsonParser.parseString(Files.readString(Path.of("compatibility/sfl-addon-release-matrix.json")))
+                .getAsJsonObject();
+        int revision = matrix.get("bundle_revision").getAsInt();
+        var lock = JsonParser.parseString(
+                        Files.readString(Path.of("compatibility/r" + revision + "-official-addon-releases.json")))
+                .getAsJsonObject();
+        assertEquals(revision, lock.get("bundle_revision").getAsInt());
+        var releases = lock.getAsJsonArray("releases");
+        var sources = matrix.getAsJsonArray("addons");
+        assertEquals(sources.size(), releases.size());
         var sourceByRepository = new HashMap<String, String>();
         for (var value : sources) {
             var row = value.getAsJsonObject();
@@ -53,14 +56,12 @@ class TestMaintainedAddonSupportReporter {
                     row.get("plugin_version").getAsString());
             reporter.report(List.of(fixture.plugin));
             String repository = row.get("repository").getAsString();
-            if (row.get("source_commit").getAsString().equals(sourceByRepository.get(repository))) {
-                assertEquals(
-                        List.of("Slimefun Legacy addon support: https://github.com/" + repository + "/issues"),
-                        fixture.messages);
-            } else {
-                assertTrue(fixture.messages.isEmpty());
-            }
+            assertEquals(row.get("source_commit").getAsString(), sourceByRepository.remove(repository), repository);
+            assertEquals(
+                    List.of("Slimefun Legacy addon support: https://github.com/" + repository + "/issues"),
+                    fixture.messages);
         }
+        assertTrue(sourceByRepository.isEmpty());
     }
 
     @Test

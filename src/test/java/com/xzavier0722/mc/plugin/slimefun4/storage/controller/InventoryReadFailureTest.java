@@ -22,6 +22,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -174,7 +175,7 @@ class InventoryReadFailureTest {
     }
 
     @Test
-    void collectionCallbackRunsOnlyAfterAllLoadsAndNeverAfterFailure() {
+    void collectionCallbackRunsOnlyAfterAllLoadsAndNeverAfterFailure() throws Exception {
         List<Runnable> queued = new ArrayList<>();
         AtomicInteger loads = new AtomicInteger();
         AtomicInteger callbacks = new AtomicInteger();
@@ -188,6 +189,7 @@ class InventoryReadFailureTest {
             public void loadBlockData(SlimefunBlockData data) {
                 loads.incrementAndGet();
                 if (data.getSfId().equals("BROKEN")) throw new IllegalStateException("fixture read failure");
+                data.setIsDataLoaded(true);
             }
 
             @Override
@@ -196,13 +198,15 @@ class InventoryReadFailureTest {
             }
         };
         var healthy = new SlimefunBlockData(location(), "READ_BLOCK");
-        controller.loadBlockDataAsync(List.of(healthy, healthy), null);
+        var broken = new SlimefunBlockData(location().add(1, 0, 0), "BROKEN");
+        registerCurrentBlocks(controller, healthy, broken);
+        controller.loadBlockDataAsync(List.of(healthy, healthy), new IAsyncReadCallback<>() {});
         assertEquals(0, callbacks.get());
         assertEquals(0, loads.get());
         queued.removeFirst().run();
         assertEquals(2, loads.get());
         assertEquals(1, callbacks.get());
-        controller.loadBlockDataAsync(List.of(healthy, new SlimefunBlockData(location(), "BROKEN")), null);
+        controller.loadBlockDataAsync(List.of(healthy, broken), new IAsyncReadCallback<>() {});
         assertEquals(1, callbacks.get());
         assertThrows(IllegalStateException.class, () -> queued.removeFirst().run());
         assertEquals(1, callbacks.get());
@@ -210,6 +214,21 @@ class InventoryReadFailureTest {
 
     private Location location() {
         return new Location(server.getWorld("old_world"), 10, 64, -20);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void registerCurrentBlocks(BlockDataController controller, SlimefunBlockData... owners)
+            throws ReflectiveOperationException {
+        var field = BlockDataController.class.getDeclaredField("loadedChunk");
+        field.setAccessible(true);
+        var loaded = (Map<String, SlimefunChunkData>) field.get(controller);
+        for (var owner : owners) {
+            var candidate = new SlimefunChunkData(owner.getLocation().getChunk());
+            var chunk = loaded.computeIfAbsent(candidate.getKey(), ignored -> candidate);
+            chunk.setIsDataLoaded(true);
+            chunk.addBlockCacheInternal(owner, false);
+            assertSame(owner, controller.getBlockDataFromCache(owner.getLocation()));
+        }
     }
 
     private final class Harness implements AutoCloseable {
@@ -229,6 +248,11 @@ class InventoryReadFailureTest {
             blocks = new TestBlocks(store, writes);
             profiles = new TestProfiles(store, writes);
             block = new SlimefunBlockData(location(), "READ_BLOCK");
+            if (kind == Kind.BLOCK) {
+                // Ordinary loaders require the exact current cached generation, as a real parent lookup provides.
+                blocks.registerCurrentBlock(block);
+                assertSame(block, blocks.getBlockDataFromCache(location()));
+            }
             universal = new SlimefunUniversalData(UUID.randomUUID(), "READ_UNIVERSAL");
             universal.addTrait(UniversalDataTrait.INVENTORY);
         }
@@ -304,6 +328,10 @@ class InventoryReadFailureTest {
         TestBlocks(Store store, AtomicInteger writes) {
             this.store = store;
             this.writes = writes;
+        }
+
+        void registerCurrentBlock(SlimefunBlockData block) throws ReflectiveOperationException {
+            registerCurrentBlocks(this, block);
         }
 
         @Override

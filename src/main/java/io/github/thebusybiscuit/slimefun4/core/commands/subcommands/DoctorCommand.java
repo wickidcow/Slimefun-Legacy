@@ -124,7 +124,7 @@ final class DoctorCommand extends SubCommand {
                         + Slimefun.getExternalIntegrationService().getActiveFailureCount()
                         + " &8| &7Observed: &e"
                         + Slimefun.getExternalIntegrationService().getObservedFailureCount());
-        send(sender, "&7Automatic item repair: " + (service.isEnabled() ? "&aEnabled" : "&cDisabled"));
+        send(sender, "&7Automatic English repair: " + (service.isAutomaticRepairEnabled() ? "&aOn" : "&cOff"));
         AddonDoctorService addonDoctors = new AddonDoctorService(plugin);
         send(
                 sender,
@@ -133,6 +133,12 @@ final class DoctorCommand extends SubCommand {
         ItemDoctorReport automatic = service.getAutomaticReport();
         send(sender, "&7Automatic repairs completed: &e" + automatic.getRepairedStacks());
 
+        // The pack pass can still be reading or saving rows after the inventory traversal completes.
+        var pack = service.getResourcePackDoctor();
+        if (pack.isSweepActive()) {
+            DoctorResourcePackCommand.showProgress(sender, pack);
+            return;
+        }
         ItemDoctorReport current = service.getCurrentReport();
         if (current != null) {
             send(sender, "&7Server-wide " + current.getModeName() + ": &eRunning");
@@ -330,7 +336,7 @@ final class DoctorCommand extends SubCommand {
         if (args.length > 2) {
             target = Bukkit.getPlayerExact(args[2]);
             if (target == null) {
-                send(sender, "&cThat player is not online. Offline inventories repair automatically on next join.");
+                send(sender, "&cThat player is offline. Run the inventory repair when they are online.");
                 return;
             }
         } else if (sender instanceof Player player) {
@@ -360,7 +366,7 @@ final class DoctorCommand extends SubCommand {
             int enableCandidates = Slimefun.getItemTextureService().getHostedPackEnableCandidateCount();
             if (enableCandidates > 0) {
                 send(sender, "&7Bundled resource-pack mappings available but disabled: &e" + enableCandidates);
-                send(sender, "&7Safe adoption audit: &6/sf doctor item-models enable-pack scan");
+                send(sender, "&7To adopt the bundled pack, preview &6/sf doctor rp refresh scan&7.");
             }
             int removalCandidates = Slimefun.getItemTextureService().getHostedPackRemovalCandidateCount();
             if (removalCandidates > 0) {
@@ -375,6 +381,25 @@ final class DoctorCommand extends SubCommand {
             return;
         }
 
+        if (args.length >= 4 && args[3].equalsIgnoreCase("confirm") && !action.equals("scan")) {
+            // The old adoption path writes the YAML before starting its traversal. Hold the same
+            // monitor as pack setup through both operations, including the rollback aliases.
+            var pack = service.getResourcePackDoctor();
+            synchronized (pack) {
+                if (pack.isLegacyModelChangeBlocked()) {
+                    send(sender, "&eItem models are busy. Check /sf doctor rp status and /sf doctor status.");
+                    send(sender, "&7Finish pending setup or scans first. End live repair with /sf doctor rp off.");
+                    return;
+                }
+                dispatchItemModelAction(sender, args, service, action);
+            }
+            return;
+        }
+        dispatchItemModelAction(sender, args, service, action);
+    }
+
+    private void dispatchItemModelAction(
+            CommandSender sender, String[] args, ItemDoctorService service, String action) {
         if (action.equals("remove-resourcepack-texture-ids")
                 || action.equals("rollback-v52")
                 || action.equals("recover-v52")
@@ -498,6 +523,24 @@ final class DoctorCommand extends SubCommand {
                 "&7Items with a different existing first model float are reported as conflicts and never overwritten.");
     }
 
+    private boolean sendModelDeferrals(CommandSender sender, ItemDoctorReport report) {
+        if (report.getItemModelReadinessDeferrals() != 0L) {
+            send(
+                    sender,
+                    "&eInventory readiness deferrals: " + report.getItemModelReadinessDeferrals() + " | "
+                            + report.getItemModelReadinessDeferralCounts());
+        }
+        long managed = report.getItemModelManagedOwnerDeferrals();
+        long unresolved = report.getItemModelUnresolvedOwnerDeferrals();
+        if (managed != 0L || unresolved != 0L) {
+            send(
+                    sender,
+                    "&eModel migration owner deferrals: managed " + managed + " | unresolved " + unresolved
+                            + " (inventory/row encounters, not item counts)");
+        }
+        return managed != 0L || unresolved != 0L || report.getItemModelReadinessDeferrals() != 0L;
+    }
+
     private void sendHostedPackProgress(CommandSender sender, ItemDoctorReport report) {
         send(sender, "&7Inventories: &e" + report.getInventories() + " &8| &7Backpacks: &e" + report.getBackpacks());
         send(
@@ -524,7 +567,11 @@ final class DoctorCommand extends SubCommand {
             send(sender, "&8... " + omitted + " more conflicting item ID(s)");
         }
 
-        if (report.getItemModelCandidates() == 0 && report.getItemModelConflicts() == 0) {
+        boolean deferred = sendModelDeferrals(sender, report);
+        if (!deferred
+                && report.getFailures() == 0
+                && report.getItemModelCandidates() == 0
+                && report.getItemModelConflicts() == 0) {
             send(sender, "&aNo stored Slimefun ItemStacks need hosted-pack adoption in the reachable traversal.");
         }
         if (report.getItemModelConflicts() > 0) {
@@ -603,7 +650,8 @@ final class DoctorCommand extends SubCommand {
             send(sender, "&8... " + omitted + " more candidate item ID(s)");
         }
 
-        if (report.getItemModelCandidates() == 0) {
+        boolean deferred = sendModelDeferrals(sender, report);
+        if (!deferred && report.getFailures() == 0 && report.getItemModelCandidates() == 0) {
             send(sender, "&7No eligible stale Slimefun bundled model values were found.");
             send(sender, "&8IDs still configured to a non-zero item model are intentionally ignored.");
         }
@@ -1453,9 +1501,16 @@ final class DoctorCommand extends SubCommand {
                     "&7Item-model candidates: &e" + report.getItemModelCandidates() + " &8| &7Model repairs: &a"
                             + report.getItemModelRepairs());
             if (!report.isRepairMode() && report.getItemModelCandidates() > 0) {
-                send(sender, "&eReview with /sf doctor item-models scan, then repair with");
-                send(sender, "&6/sf doctor item-models repair confirm&e after a backup.");
+                send(sender, "&7Candidates from the last traversal are not completed repairs.");
+                send(sender, "&7For the loaded item-models.yml, use /sf doctor rp sync scan.");
+                send(sender, "&7See /sf doctor rp status for the full pass, including stored rows.");
+                send(sender, "&7Only to remove stale bundled model values: /sf doctor item-models scan.");
             }
+        }
+        sendModelDeferrals(sender, report);
+        if (report.getFailures() > 0) {
+            send(sender, "&eScan failures are failed operations, not a count of corrupted items.");
+            send(sender, "&7Review /sf doctor report and the console exceptions before confirming repair.");
         }
         if (!report.getUnknownIdSamples().isEmpty()) {
             send(sender, "&7Unknown ID samples: &e" + String.join(", ", report.getUnknownIdSamples()));

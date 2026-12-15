@@ -6,6 +6,27 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+if __package__:
+    from .verify_inventory_persistence_correctness import scoped_write_code, source_block
+else:
+    from verify_inventory_persistence_correctness import scoped_write_code, source_block
+
+
+def verify_pending_writer_accounting(controller_source: str) -> None:
+    """Demand one source-locked shutdown count of every owned write/custody class."""
+    code = scoped_write_code(controller_source)
+    body = source_block(code, "public int getPendingWriteTaskCount()")
+    expected = (
+        "synchronized (writeSubmissionLock) { return scheduledWriteTasks.size() "
+        "+ abortingWriteTasks.size() + genericWriteTasks.size() "
+        "+ endpointWriteFences.size(); }"
+    )
+    if body != expected:
+        raise SystemExit(
+            "Enchantment restart-safety verification failed: shutdown must account for "
+            "scoped, aborting, generic and held-relocation-fence work under one writer monitor"
+        )
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -144,10 +165,18 @@ def main() -> int:
         "src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/controller/ADataController.java",
     )
     require(controller, "while (pendingTask > 0", "database shutdown write drain")
+    verify_pending_writer_accounting(controller)
     require(
         controller,
-        "lastShutdownClean = scheduledWriteTasks.isEmpty() && !writeFailureObserved;",
+        "lastShutdownClean = getPendingWriteTaskCount() == 0 && !writeFailureObserved;",
         "clean write-drain and failure verification",
+    )
+    require(
+        controller,
+        "if (getPendingWriteTaskCount() != 0 || writeFailureObserved) {\n"
+        "                lastShutdownClean = false;\n"
+        "            }",
+        "pending work and failures rechecked before adapter retirement",
     )
     require(controller, "writeFailureObserved = true;", "failed database write accounting")
 
@@ -157,6 +186,7 @@ def main() -> int:
     print("- exact inputs commit only after output capacity is available")
     print("- block break relies on real inventory items instead of snapshot refunds")
     print("- normal shutdown saves inventories and drains delayed database writes")
+    print("- scoped, aborting, generic and held relocation fences remain in shutdown custody")
     return 0
 
 

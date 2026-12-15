@@ -76,6 +76,11 @@ def validate_result(data: dict, *, source: str, version: str, software: str,
             and data.get("server_version", "").startswith(f"{minecraft}-{build}-")
             and data.get("folia") is (software == "Folia"), "Native platform mismatch")
     require(data.get("scope") == "native_shared_rune_output_transaction", "Native proof scope mismatch")
+    ticket = data.get("chunk_ticket")
+    require(isinstance(ticket, dict) and ticket.get("world") == "rune-output-probe-world"
+            and all(type(ticket.get(axis)) is int and ticket[axis] == 0 for axis in ("x", "z"))
+            and ticket.get("acquired") is True and ticket.get("released_before_result") is True,
+            "Native rune chunk ticket acquisition or release missing")
     cases = data.get("cases", {})
     require(isinstance(cases, dict) and set(cases) == set(CASES), "Missing or unexpected native case")
     identities = set()

@@ -347,7 +347,7 @@ def write_server_config(work: Path, port: int) -> None:
     settings = {"server-ip": "127.0.0.1", "server-port": port, "online-mode": "false",
                 "level-name": "live-identity-probe-world", "level-type": "minecraft:flat",
                 "generator-settings": '{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains","structures":{}}',
-                "view-distance": 2, "simulation-distance": 2, "spawn-protection": 0,
+                "view-distance": 2, "simulation-distance": 2, "spawn-protection": 0, "difficulty": "peaceful",
                 "enable-rcon": "false", "enable-query": "false", "max-players": 4,
                 "pause-when-empty-seconds": -1, "enforce-secure-profile": "false", "white-list": "true"}
     (work / "server.properties").write_text("".join(f"{key}={value}\n" for key, value in settings.items()))

@@ -92,13 +92,30 @@ jobs:
 
   build-baseline-slimefun:
     name: Build previous stable ${{ needs.prepare-release-baselines.outputs.previous_version }}
-    needs: prepare-release-baselines
+    # The comparison cannot proceed until the candidate builds; avoid a
+    # redundant historical dependency download when its prerequisite fails.
+    needs: [prepare-release-baselines, build-slimefun]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: baseline-source
     steps:
+      - name: Check out candidate retry tooling only
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: compatibility-tools
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/run_gradle_with_repository_retry.py
+            scripts/compile_addon_paper_26_3.py
+          sparse-checkout-cone-mode: false
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.prepare-release-baselines.outputs.previous_ref }}
+          path: baseline-source
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -107,7 +124,9 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
       - name: Build previous stable baseline JAR
+        shell: bash
         run: |
+          set -euo pipefail
           # Keep historical source untouched while isolating Paper metadata
           # from unrelated Maven mirrors that may return transient 5xx errors.
           BASELINE_INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
@@ -126,15 +145,23 @@ jobs:
           }
           GRADLE
           echo "Building Slimefun Legacy ${{ needs.prepare-release-baselines.outputs.previous_version }} as the release-blocking baseline"
-          ./gradlew spotlessApply --no-daemon
-          ./gradlew clean build --no-daemon
+          RETRY_TOOL="$GITHUB_WORKSPACE/compatibility-tools/scripts/run_gradle_with_repository_retry.py"
+          python3 -B "$RETRY_TOOL" --log "$RUNNER_TEMP/legacy-baseline-retry/spotless.log" -- ./gradlew spotlessApply --no-daemon
+          python3 -B "$RETRY_TOOL" --log "$RUNNER_TEMP/legacy-baseline-retry/build.log" -- ./gradlew clean build --no-daemon
       - uses: actions/upload-artifact@v7
         with:
           name: slimefun-baseline-jar
           path: |
-            build/libs/Slimefun-*.jar
-            !build/libs/*-sources.jar
+            baseline-source/build/libs/Slimefun-*.jar
+            !baseline-source/build/libs/*-sources.jar
           if-no-files-found: error
+      - name: Retain baseline resolution diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compatibility-baseline-retry-logs
+          path: ${{ runner.temp }}/legacy-baseline-retry/*.log
+          if-no-files-found: warn
 
   build-legacy-floor-slimefun:
     name: Build legacy floor ${{ needs.prepare-release-baselines.outputs.floor_version }}
@@ -192,9 +219,10 @@ jobs:
           # Keep diagnostics outside build/: Gradle clean removes that directory
           # while tee is writing, leaving no file for upload-artifact.
           mkdir -p ci-logs/paper-26.1.2
-          ./gradlew clean compileJava -PpaperApiVersion=26.1.2.build.74-stable \
-            --no-daemon --no-configuration-cache \
-            2>&1 | tee ci-logs/paper-26.1.2/compile.log
+          python3 -B scripts/run_gradle_with_repository_retry.py \
+            --log ci-logs/paper-26.1.2/compile.log -- \
+            ./gradlew clean compileJava -PpaperApiVersion=26.1.2.build.74-stable \
+            --no-daemon --no-configuration-cache
       - name: Retain warnings and failure diagnostics
         if: always()
         uses: actions/upload-artifact@v7

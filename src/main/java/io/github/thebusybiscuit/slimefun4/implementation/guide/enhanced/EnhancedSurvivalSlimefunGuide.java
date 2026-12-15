@@ -408,7 +408,7 @@ public class EnhancedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
     }
 
     private ItemStack decorateItem(Player player, SlimefunItem item, boolean bookmarked) {
-        return new CustomItemStack(item.getItem(), meta -> {
+        return new CustomItemStack(refreshRecipeDisplayStack(item.getItem()), meta -> {
             List<Component> currentLore = meta.lore();
             List<Component> lore = currentLore == null ? new ArrayList<>() : new ArrayList<>(currentLore);
             lore.add(Component.empty());

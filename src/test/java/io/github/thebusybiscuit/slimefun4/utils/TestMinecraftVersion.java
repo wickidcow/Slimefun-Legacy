@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.utils;
 
 import io.github.thebusybiscuit.slimefun4.api.MinecraftVersion;
+import io.github.thebusybiscuit.slimefun4.api.platform.MinecraftVersionNumber;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,22 @@ class TestMinecraftVersion {
         Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_1.isMinecraftVersion(26, 2, 0));
         Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_2.isMinecraftVersion(26, 3, 0));
         Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_3.isMinecraftVersion(26, 2, 99));
+    }
+
+    @Test
+    @DisplayName("Experimental 26.4 recognition must not widen adjacent version families")
+    void testExperimentalTwentySixFour() {
+        Assertions.assertTrue(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 4, 0));
+        Assertions.assertTrue(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 4, 99));
+        Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_3.isMinecraftVersion(26, 4, 0));
+        Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 3, 99));
+        Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 5, 0));
+        Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_3.isMinecraftVersion(26, 4));
+        Assertions.assertTrue(MinecraftVersion.MINECRAFT_26_4.isAtLeast(MinecraftVersion.MINECRAFT_26_3));
+        Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_3.isAtLeast(MinecraftVersion.MINECRAFT_26_4));
+        Assertions.assertEquals(
+                new MinecraftVersionNumber(26, 4, 0),
+                MinecraftVersionNumber.parse("26.4-rc-1").orElseThrow());
     }
 
     @Test

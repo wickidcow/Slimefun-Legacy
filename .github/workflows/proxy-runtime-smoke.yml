@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/**'
       - 'scripts/proxy_runtime_smoke.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/proxy_identity_client.js'
       - '.github/workflows/proxy-runtime-smoke.yml'
       - 'build.gradle.kts'
@@ -15,6 +17,8 @@ on:
     paths:
       - 'src/**'
       - 'scripts/proxy_runtime_smoke.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/proxy_identity_client.js'
       - '.github/workflows/proxy-runtime-smoke.yml'
       - 'build.gradle.kts'
@@ -57,8 +61,10 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew spotlessApply --no-daemon
-          ./gradlew clean shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py \
+            --log "$RUNNER_TEMP/proxy-format.log" -- ./gradlew spotlessApply --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py \
+            --log "$RUNNER_TEMP/proxy-build.log" -- ./gradlew clean shadowJar --no-daemon
           JAR="$(find build/libs -maxdepth 1 -type f -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           test -s "$JAR"
           mkdir -p candidate

@@ -329,6 +329,7 @@ def build_project(
     project: Path,
     jar: Path,
     report_dir: Path,
+    gradle_runner=stream_command,
 ) -> BuildResult:
     build_system = detect_build_system(project)
     env = dict(os.environ)
@@ -420,7 +421,7 @@ def build_project(
 
         if jeg_jar is not None:
             command.append(f"-PjegJar={jeg_jar}")
-        exit_code = stream_command(command, cwd=project, env=env, log=log)
+        exit_code = gradle_runner(command, cwd=project, env=env, log=log)
         output_jar = find_built_addon_jar(project) if exit_code == 0 else None
         return BuildResult(
             label,
