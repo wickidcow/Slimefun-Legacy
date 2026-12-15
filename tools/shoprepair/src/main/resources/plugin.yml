@@ -1,0 +1,15 @@
+name: ShopRepair
+version: '0.2.0-rc1'
+main: dev.shoprepair.Repair
+api-version: '1.21'
+depend: [Slimefun, QuickShop-Hikari]
+description: Compare Slimefun listings and direct QuickShop chest stock with the local registry.
+commands:
+  qsrepair:
+    description: Server console shop maintenance
+    permission: shoprepair.admin
+    usage: qsrepair help
+permissions:
+  shoprepair.admin:
+    default: op
+    description: Access the local console maintenance commands

@@ -1,0 +1,8 @@
+build/
+*.jar
+plugins/
+logs/
+*.db
+*.json
+*.sha256
+review-*/
