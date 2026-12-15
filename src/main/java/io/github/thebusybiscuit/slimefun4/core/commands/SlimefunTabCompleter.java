@@ -178,7 +178,7 @@ class SlimefunTabCompleter implements TabCompleter {
                 }
                 return null;
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("update")) {
-                return createReturnList(List.of("auto", "scan", "confirm", "status"), args[2]);
+                return createReturnList(List.of("auto", "catchup", "off", "scan", "confirm", "status"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("upgrade")) {
                 return createReturnList(List.of("status", "scan", "plan", "providers"), args[2]);
             } else if (args[0].equalsIgnoreCase("doctor") && args[1].equalsIgnoreCase("storage")) {
@@ -223,10 +223,20 @@ class SlimefunTabCompleter implements TabCompleter {
             return createReturnList(List.of("scan", "quarantine"), args[3]);
         } else if (args.length == 4
                 && args[0].equalsIgnoreCase("doctor")
+                && args[1].equalsIgnoreCase("update")
+                && args[2].equalsIgnoreCase("auto")) {
+            return createReturnList(List.of("catchup"), args[3]);
+        } else if (args.length == 4
+                && args[0].equalsIgnoreCase("doctor")
                 && isResourcePackDoctor(args[1])
                 && args[2].equalsIgnoreCase("live")) {
             // Require the operator to type the live upgrade confirmation explicitly.
             return Collections.emptyList();
+        } else if (args.length == 4
+                && args[0].equalsIgnoreCase("doctor")
+                && args[1].equalsIgnoreCase("update")
+                && args[2].equalsIgnoreCase("auto")) {
+            return createReturnList(List.of("catchup"), args[3]);
         } else if (args.length == 4
                 && args[0].equalsIgnoreCase("doctor")
                 && isResourcePackDoctor(args[1])

@@ -88,16 +88,20 @@ final class ServerItemUpdate {
         };
     }
 
-    private static boolean bufferOnly(List<String> before, List<String> after) {
+    private boolean bufferOnly(List<String> before, List<String> after) {
         if (before.size() != after.size()) return false;
         boolean seen = false;
         for (int i = 0; i < before.size(); i++) {
             String old = before.get(i);
             if (old.equals(after.get(i))) continue;
-            if (i < 2
-                    || seen
-                    || !old.matches("\"⇨ ⚡ [0-9,.]+ J 可存储\"")
-                    || !old.replace("可存储", "Buffer").equals(after.get(i))) return false;
+            String current = after.get(i);
+            if (i < 2 || seen || !current.matches("\"⇨ ⚡ [0-9,.]+ J Buffer\"")) return false;
+            String prefix = current.substring(0, current.length() - "Buffer\"".length());
+            if (!old.startsWith(prefix)
+                    || !old.endsWith("\"")
+                    || old.length() <= prefix.length() + 1
+                    || !automaticRules.contains(
+                            "FLUFFY_BUFFER_SUFFIX " + old.substring(prefix.length(), old.length() - 1))) return false;
             seen = true;
         }
         return seen;

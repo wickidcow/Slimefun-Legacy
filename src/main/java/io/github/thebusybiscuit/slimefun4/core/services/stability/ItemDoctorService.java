@@ -254,6 +254,7 @@ public final class ItemDoctorService implements Listener {
         // Reserve the shared traversal under the pack lock so another server run cannot slip
         // between a legacy mapping write and its scan. Also guard direct repair API callers.
         synchronized (resourcePackDoctor) {
+            if (resourcePackDoctor.catchup() != null) return false;
             if (repair
                     && (traversalExecutor instanceof ItemModelRepairExecutor
                             || traversalExecutor instanceof ItemModelEnableExecutor)

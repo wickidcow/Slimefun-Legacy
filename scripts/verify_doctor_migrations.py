@@ -186,7 +186,7 @@ reject("setItemData(" in catalog, "historical diagnostic catalog must never rewr
 
 require("new DoctorRouterCommand(plugin, cmd)" in subcommands, "Doctor migration router is not registered")
 require('"migrations"' in tabs, "Doctor migrations tab completion is missing")
-require('"providers", "scan", "execute"' in tabs, "migration provider actions are missing from tab completion")
+require('"providers", "scan", "execute"' in " ".join(tabs.split()), "migration provider actions are missing from tab completion")
 require("getRegistrations(LegacyItemMigrationProvider.class)" in tabs, "provider plugin tab completion must use live service registrations")
 require("Execution fingerprints are short-lived" in tabs, "migration fingerprint tab completion safety notice is missing")
 

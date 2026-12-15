@@ -1529,7 +1529,7 @@ final class DoctorCommand extends SubCommand {
     private void sendUsage(CommandSender sender) {
         send(
                 sender,
-                "&eUsage: /slimefun doctor [status|update|upgrade|core|registry|chunks|storage|report|hand|identity|inventory [player]|scan|repair confirm|item-models|resource-pack|addons]");
+                "&eUsage: /slimefun doctor [status|upgrade|core|registry|chunks|storage|report|hand|identity|inventory [player]|scan|repair confirm|item-models|resource-pack|update|addons]");
         send(
                 sender,
                 "&e       /slimefun doctor [compatibility [api <plugin>]|dependencies [plugin]|runtime [retry [all]]]");

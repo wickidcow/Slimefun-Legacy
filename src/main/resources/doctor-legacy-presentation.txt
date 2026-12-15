@@ -106,3 +106,4 @@ VANILLA_AUTO_CRAFTER ["Auto Crafter  (Vanilla)", =, "", " Place the machine on a
 VITAMINS ["维他命", =, "", "3级医疗供给", "", "恢复4点血量", "可以熄灭身上的火", "治愈中毒/凋零/辐射的负面效果", "", "右键 使用"] -> ["Vitamins", =, "", "Level III - Medical Supply", "", "Restores 4 Hearts", "Extinguishes Fire", "Cures Poison/Wither/Radiation", "", "Right Click to use"]
 WITHER_PROOF_OBSIDIAN ["防凋灵黑曜石", =, "", "可以抵抗爆炸和", "凋灵的攻击"] -> ["Wither-Proof Obsidian", =, "", "Withstands Explosions", "Withstands Wither Bosses"]
 ZINC_DUST ["锌粉", =, =] -> ["Zinc Dust", =, =]
+FLUFFY_BUFFER_SUFFIX 可存储

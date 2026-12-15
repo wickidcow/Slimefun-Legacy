@@ -47,6 +47,11 @@ final class ResourcePackDoctorListener implements Listener {
         this.players = new NumericPlayerVisits(service, liveJournal);
     }
 
+    private ResourcePackModelExecutor packExecutor() {
+        var expected = service.deferredExecutor();
+        return service.catchup() == null ? expected : null;
+    }
+
     @EventHandler(priority = EventPriority.MONITOR)
     public void onDisable(PluginDisableEvent event) {
         service.unregisterNetworksDrawerMaintenance(event.getPlugin());
@@ -54,7 +59,13 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
-        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        var window = service.catchup();
+        if (window != null) {
+            var joining = event.getPlayer();
+            Slimefun.getSchedulerService().runForLater(joining, () -> window.join(joining), 20L);
+            return;
+        }
+        ResourcePackModelExecutor expected = packExecutor();
         if (expected == null) {
             return;
         }
@@ -82,7 +93,21 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onOpen(InventoryOpenEvent event) {
-        ResourcePackModelExecutor executor = this.service.deferredExecutor();
+        var window = service.catchup();
+        if (window != null) {
+            var opened = event.getInventory();
+            if (opened instanceof org.bukkit.inventory.DoubleChestInventory) return;
+            var target = DoctorOpenedInventoryAccess.capture(event.getPlayer(), opened, Slimefun.getSchedulerService());
+            if (target == null || target.location() == null) return;
+            if (target.holder() instanceof Container) window.tile(target.location());
+            else if (target.holder() instanceof BlockMenu menu) {
+                var controller = Slimefun.getDatabaseManager().getBlockDataController();
+                var data = controller.getBlockDataFromCache(menu.getLocation());
+                if (data != null && data.getBlockMenu() == menu) window.menu(data);
+            }
+            return;
+        }
+        ResourcePackModelExecutor executor = packExecutor();
         if (executor == null) {
             return;
         }
@@ -253,7 +278,7 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPickup(EntityPickupItemEvent event) {
-        ResourcePackModelExecutor executor = this.service.deferredExecutor();
+        ResourcePackModelExecutor executor = packExecutor();
         if (executor == null || !(event.getEntity() instanceof Player)) {
             return;
         }
@@ -273,7 +298,12 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onChunkLoad(ChunkLoadEvent event) {
-        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        var window = service.catchup();
+        if (window != null) {
+            if (!event.isNewChunk()) window.chunk(event.getChunk());
+            return;
+        }
+        ResourcePackModelExecutor expected = packExecutor();
         if (expected == null) {
             return;
         }
@@ -408,7 +438,7 @@ final class ResourcePackDoctorListener implements Listener {
     // never force-load a chunk or mutate it on the event's foreign thread.
     @EventHandler(priority = EventPriority.MONITOR)
     public void onEntitiesLoad(EntitiesLoadEvent event) {
-        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        ResourcePackModelExecutor expected = packExecutor();
         if (expected == null) {
             return;
         }
@@ -421,7 +451,7 @@ final class ResourcePackDoctorListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onSlimefunChunkLoad(SlimefunChunkDataLoadEvent event) {
-        ResourcePackModelExecutor expected = this.service.deferredExecutor();
+        ResourcePackModelExecutor expected = packExecutor();
         if (expected != null) {
             this.repairMenus(event.getChunkData(), 20, expected);
         }

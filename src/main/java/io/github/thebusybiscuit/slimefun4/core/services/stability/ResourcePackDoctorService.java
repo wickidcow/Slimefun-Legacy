@@ -243,7 +243,7 @@ public final class ResourcePackDoctorService {
         if (!operation.equals("install") && !operation.equals("uninstall") && !isNumeric(operation)) {
             return new BeginResult(false, "Unknown resource-pack operation.", null);
         }
-        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
+        if (this.stopping || catchup != null || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", null);
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -327,7 +327,7 @@ public final class ResourcePackDoctorService {
         if (requiresNewPreview(this.job)) {
             return new BeginResult(false, checkpointAdvice(this.job), backupPath());
         }
-        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
+        if (this.stopping || catchup != null || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(false, "A Doctor run is active or the server is stopping.", this.backupPath());
         }
         if (!Slimefun.getRegistryRuntimeService().getSnapshot().isInitialRegistrationFinalized()) {
@@ -471,6 +471,7 @@ public final class ResourcePackDoctorService {
         Job current = this.job;
         return blocksLegacyChange(
                 !checkpointRead
+                        || catchup != null
                         || stopping
                         || isSweepActive()
                         || doctor.isServerRunActive()
@@ -491,6 +492,7 @@ public final class ResourcePackDoctorService {
                 && !stopping
                 && !hasPendingDrawerRecovery()
                 && !networksDrawerCoverageUnavailable()
+                && catchup == null
                 && !isSweepActive()
                 && !doctor.isServerRunActive();
     }
@@ -509,7 +511,7 @@ public final class ResourcePackDoctorService {
             return new BeginResult(false, CHECKPOINT_UNAVAILABLE, backupPath());
         }
         Job current = this.job;
-        if (this.stopping || this.isSweepActive() || this.doctor.isServerRunActive()) {
+        if (this.stopping || catchup != null || this.isSweepActive() || this.doctor.isServerRunActive()) {
             return new BeginResult(
                     false, "Wait for the current pass to finish before enabling live repair.", backupPath());
         }
@@ -575,7 +577,12 @@ public final class ResourcePackDoctorService {
      * An inactive or replaced refresh cannot authorize this deferred work.
      */
     public void onBlockInventoryLoaded(SlimefunBlockData data) {
-        ResourcePackModelExecutor expected = deferredExecutor();
+        var window = catchup();
+        if (window != null) {
+            if (data.getBlockMenu() != null) window.menu(data);
+            return;
+        }
+        ResourcePackModelExecutor expected = packExecutor();
         if (expected == null || !expected.isNumericRefresh() || data.getBlockMenu() == null) return;
         Slimefun.getSchedulerService()
                 .runAtLater(
@@ -1145,9 +1152,55 @@ public final class ResourcePackDoctorService {
     }
 
     private ServerItemUpdate pendingUpdate;
+    private volatile UpdateCatchup catchup;
+    private String lastCatchup;
+    private long catchupGeneration;
+
+    UpdateCatchup catchup() {
+        return stopping ? null : catchup;
+    }
+
+    private synchronized void endCatchup() {
+        catchupGeneration++;
+        var current = catchup;
+        catchup = null;
+        if (current != null) {
+            current.close();
+            lastCatchup = current.status();
+        }
+    }
+
+    private synchronized void startCatchup(ResourcePackModelExecutor executor, Consumer<String> send) {
+        if (isLegacyModelChangeBlocked() || deferredExecutor() != null) {
+            send.accept("Catch-up unavailable while another operation owns inventories.");
+            return;
+        }
+        var scheduler = Slimefun.getSchedulerService();
+        var window = new UpdateCatchup(
+                this,
+                scheduler,
+                executor,
+                () -> !scheduler.isFolia() && plugin.getServer().getAverageTickTime() >= 45.0);
+        if (!window.start()) {
+            send.accept("Catch-up scheduler unavailable.");
+            return;
+        }
+        catchup = window;
+        send.accept(
+                "Catch-up ON for returning players and naturally loaded storage until /sf doctor update off or restart. Journal "
+                        + executor.physicalBackup().directory());
+    }
 
     public synchronized void serverUpdate(String[] args, Consumer<String> send) {
+        if (args.length == 3 && args[2].equalsIgnoreCase("off")) {
+            endCatchup();
+            send.accept("Item catch-up OFF. Existing repairs and journals are preserved.");
+            return;
+        }
         if (args.length == 3 && args[2].equalsIgnoreCase("status")) {
+            send.accept(catchup == null ? "Item catch-up OFF" : "Item catch-up ON. Stop with /sf doctor update off.");
+            if (catchup != null) send.accept(catchup.status());
+            else if (lastCatchup != null) send.accept(lastCatchup);
             var pass = activePass.get();
             (pass == null ? lastPass : pass.running(System.nanoTime())).forEach(send);
             send.accept(
@@ -1158,10 +1211,16 @@ public final class ResourcePackDoctorService {
             if (pendingUpdate != null) send.accept("Pending update review " + pendingUpdate.review());
             return;
         }
-        boolean automatic = args.length == 3 && args[2].equalsIgnoreCase("auto");
+        boolean later = args.length == 3 && args[2].equalsIgnoreCase("catchup");
+        boolean combined = args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("catchup");
+        boolean automatic = combined || later || (args.length == 3 && args[2].equalsIgnoreCase("auto"));
         boolean repair = automatic || (args.length == 4 && args[2].equalsIgnoreCase("confirm"));
         if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
-            send.accept("Use /sf doctor update auto for one repair, scan for a preview, status or confirm <code>.");
+            send.accept("Use /sf doctor update auto, catchup, off, status, scan or confirm <code>.");
+            return;
+        }
+        if (catchup != null) {
+            send.accept("Catch-up is already active. Use /sf doctor update off before another pass.");
             return;
         }
         if (isLegacyModelChangeBlocked()
@@ -1187,10 +1246,30 @@ public final class ResourcePackDoctorService {
             var executor = repair
                     ? new ResourcePackModelExecutor(journal, models)
                     : new ResourcePackModelExecutor(false, (id, item) -> {}, models);
-            if (!startSweep("update", repair, executor, result -> finishUpdate(update, result, repair, send))) {
+            if (later) {
+                startCatchup(executor, send);
+                return;
+            }
+            long requested = catchupGeneration;
+            if (!startSweep("update", repair, executor, result -> {
+                finishUpdate(update, result, repair, send);
+                if (combined) {
+                    synchronized (this) {
+                        if (requested == catchupGeneration
+                                && !result.storageBusy()
+                                && result.loaded().getFailures() == 0
+                                && result.persisted().getFailures() == 0) {
+                            startCatchup(executor, send);
+                        } else send.accept("Catch-up remains off after cancellation or an incomplete pass.");
+                    }
+                }
+            })) {
                 send.accept("Update could not start. Scan again when Doctor is idle.");
                 return;
             }
+            if (combined)
+                send.accept(
+                        "Catch-up requested after the sweep. Use /sf doctor update off to cancel pending catch-up.");
             send.accept("Started item update "
                     + (repair ? "repair. Journal " + journal.directory() : "preview. No items will be written."));
             send.accept(
@@ -1224,7 +1303,7 @@ public final class ResourcePackDoctorService {
                 .forEach(entry -> send.accept("Protected " + entry.getKey() + " x " + entry.getValue()));
         if (repair && failures == 0 && !result.storageBusy()) {
             send.accept(
-                    "One-time update finished. Protected and deferred storage was skipped. No live repair enabled by this pass.");
+                    "One-time update finished. Protected and deferred storage was skipped. Check /sf doctor update status for catch-up.");
         } else if (failures != 0 || result.storageBusy()) {
             send.accept("Run /sf doctor update scan again to verify coverage after resolving any errors.");
         } else if (candidates > 0) {
@@ -1253,7 +1332,7 @@ public final class ResourcePackDoctorService {
             ResourcePackModelExecutor executor,
             Consumer<SweepResult> completion,
             NumericPackRefreshPlan plan) {
-        if (executor == null || this.stopping || isSweepActive()) return false;
+        if (executor == null || catchup != null || this.stopping || isSweepActive()) return false;
         // Recheck after setup: addon disable/unregister must never silently
         // turn a confirmed numeric pass into a partial, successful core-only pass.
         if (repair && isNumeric(operation) && executor.isNumericRefresh() && networksDrawerCoverageUnavailable()) {
@@ -1899,7 +1978,8 @@ public final class ResourcePackDoctorService {
     }
 
     ItemDoctorReport numericPlayerReport() {
-        return numericPlayers;
+        var window = catchup();
+        return window == null ? numericPlayers : window.players;
     }
 
     ItemDoctorReport numericTileReport() {
@@ -1970,11 +2050,17 @@ public final class ResourcePackDoctorService {
     }
 
     ResourcePackModelExecutor deferredExecutor() {
+        var window = catchup();
+        return window == null ? packExecutor() : window.executor;
+    }
+
+    private ResourcePackModelExecutor packExecutor() {
         return this.stopping ? null : this.deferredExecutor;
     }
 
     synchronized void shutdown() {
         this.stopping = true;
+        endCatchup();
         this.drawerOwner = null;
         this.networksMenuOwner = null;
         this.deferredExecutor = null;
