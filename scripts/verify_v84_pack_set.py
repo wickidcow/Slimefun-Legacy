@@ -23,6 +23,7 @@ if __package__:
     from . import verify_v84_companion_metadata as metadata
     from . import verify_v84_geyser_coverage as coverage_gate
     from . import verify_v84_geyser_member_review as member_review
+    from . import verify_v84_supreme_armor as armor
     from .verify_v84_operator_guide import operator_guide_problems
     from .verify_v84_model_gui_light import verify_model_gui_light
 else:
@@ -36,6 +37,7 @@ else:
     import verify_v84_companion_metadata as metadata
     import verify_v84_geyser_coverage as coverage_gate
     import verify_v84_geyser_member_review as member_review
+    import verify_v84_supreme_armor as armor
     from verify_v84_operator_guide import operator_guide_problems
     from verify_v84_model_gui_light import verify_model_gui_light
 
@@ -229,6 +231,7 @@ def verify(manifest, source, paths, release_dir=None):
     if release_dir is not None or len(models) == 2596:
         companion_issues.extend(coverage_gate.problems(provenance, coverage))
     ie2_pair_count = None
+    armor_routes_checked = None
     reviewed_geyser_members = None
     if release_dir is not None:
         metadata.approved_source(manifest, NAMES, REVIEW, LEGACY_GEYSER)
@@ -260,12 +263,20 @@ def verify(manifest, source, paths, release_dir=None):
         # this uses the exact nested bytes already verified above.
         with zipfile.ZipFile(io.BytesIO(primary_raw)) as nested:
             ie2_art_review = ie2_art.verify(ie2_routes.canonical_ids(models), pairs, atlas, nested)
+        # Armor definitions may sit behind Java trim selectors. Require the
+        # source-confirmed carrier routes and their exact inventory artwork,
+        # including the Supreme and core chestpieces missing from 1.0.10.
+        with zipfile.ZipFile(io.BytesIO(raws["java"])) as java_archive, \
+                zipfile.ZipFile(io.BytesIO(raws["geyser"])) as geyser_archive, \
+                zipfile.ZipFile(io.BytesIO(primary_raw)) as nested:
+            armor_routes_checked = len(armor.verify(java_archive, models, geyser_archive, nested))
     return {"model_ids": len(models), "slimefun_geyser_mappings": len(pairs),
             "gui_light_models_checked": gui_light_models,
             "bedrock_pack_identities": pack_identities,
             "bedrock_mapping_identities": mapping_identities,
             "ie2_exact_pairs_per_layer": ie2_pair_count,
             "ie2_inventory_art_review": ie2_art_review,
+            "armor_inventory_routes_checked": armor_routes_checked,
             "bedrock_numeric_coverage": coverage,
             "reviewed_geyser_members": reviewed_geyser_members,
             "unresolved_companion_metadata": companion_issues,

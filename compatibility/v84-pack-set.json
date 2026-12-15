@@ -15,19 +15,19 @@
     },
     "geyser": {
       "name": "SlimefunLegacyRP_Geyser.zip",
-      "size": 1238138,
-      "sha256": "0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9"
+      "size": 1284070,
+      "sha256": "80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69"
     }
   },
   "model_map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
   "mapping_count": 2596,
-  "geyser_mapping_count": 2607,
+  "geyser_mapping_count": 2734,
   "slimefun_mcpack": {
-    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.10.mcpack",
-    "sha256": "8ba8ab1025f2257dd238115e7136e6adba8364bce6a9c54ee5f4b60fa65d86cb"
+    "path": "Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack",
+    "sha256": "98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f"
   },
   "official_source": null,
   "review_evidence": {},
   "geyser_member_review": null,
-  "notes": "STAGING ONLY: Gold Sword references synchronized across YAML header/Java/Bedrock provenance, canonical item IDs unchanged; official source rights and native/client evidence still missing."
+  "notes": "STAGING ONLY: 127 source-confirmed armor inventory routes added, including all 36 Supreme pieces and missing core metal, armor and flight gear routes. The original 2,607 mapping rows, Java ZIP, canonical item IDs and model-map bytes are unchanged. Four top-tier Supreme icons use static original frame zero. The 1.0.11 companion has 2,734 mappings, 3,178 atlas entries and 2,401 IDs with a mapped number; this is not complete carrier or client coverage. Actual Geyser/Bedrock client acceptance and final official distribution review remain pending."
 }

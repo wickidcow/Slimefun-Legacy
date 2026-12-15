@@ -162,6 +162,7 @@ class PackSetTests(unittest.TestCase):
     def test_structural_pass_is_not_publication_approval(self):
         receipt = self.verify()
         self.assertEqual(15, receipt["model_ids"])
+        self.assertIsNone(receipt["armor_inventory_routes_checked"])
         self.assertEqual(3, len(receipt["unresolved_companion_metadata"]))
         self.assertTrue(receipt["unresolved_operator_directions"])
         with self.assertRaisesRegex(ValueError, "not qualified"):
@@ -180,18 +181,25 @@ class PackSetTests(unittest.TestCase):
         artwork = {"count": 458, "sha256": "a" * 64}
         with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as routes, patch.object(
                 gate.ie2_routes, "canonical_ids", return_value={2302210: "IE_INFINITY_SWORD"}) as ids, patch.object(
-                gate.ie2_art, "verify", return_value=artwork) as art:
+                gate.ie2_art, "verify", return_value=artwork) as art, patch.object(
+                gate.armor, "verify", return_value=[{}] * 127) as armor:
             receipt = self.verify()
             self.assertEqual(458, receipt["ie2_exact_pairs_per_layer"])
             self.assertEqual(artwork, receipt["ie2_inventory_art_review"])
+            self.assertEqual(127, receipt["armor_inventory_routes_checked"])
             self.assertEqual(2596, receipt["bedrock_numeric_coverage"]["assigned_slimefun_ids"])
             self.assertIn("Geyser provenance coverage counts missing",
                           receipt["unresolved_companion_metadata"])
             routes.assert_called_once()
             ids.assert_called_once()
             art.assert_called_once()
+            armor.assert_called_once()
             art.side_effect = ValueError("IE2 inventory artwork differs")
             with self.assertRaisesRegex(ValueError, "IE2 inventory artwork differs"):
+                self.verify()
+            art.side_effect = None
+            armor.side_effect = ValueError("Armor inventory artwork differs")
+            with self.assertRaisesRegex(ValueError, "Armor inventory artwork differs"):
                 self.verify()
 
     def test_small_synthetic_fixture_is_not_full_ie2_evidence(self):
@@ -465,15 +473,22 @@ class PackSetTests(unittest.TestCase):
         artwork = {"count": 458, "sha256": "a" * 64}
         with patch.object(gate.ie2_routes, "verify_current_pairs", return_value=458) as ie2, patch.object(
                 gate.ie2_routes, "canonical_ids", return_value={2302210: "IE_INFINITY_SWORD"}), patch.object(
-                gate.ie2_art, "verify", return_value=artwork) as art:
+                gate.ie2_art, "verify", return_value=artwork) as art, patch.object(
+                gate.armor, "verify", return_value=[{}] * 127) as armor:
             result = self.verify(self.root)
             self.assertEqual(458, result["ie2_exact_pairs_per_layer"])
             self.assertEqual(artwork, result["ie2_inventory_art_review"])
+            self.assertEqual(127, result["armor_inventory_routes_checked"])
             self.assertEqual(3, result["reviewed_geyser_members"])
             ie2.assert_called_once()
             art.assert_called_once()
+            armor.assert_called_once()
             art.side_effect = ValueError("IE2 inventory artwork differs")
             with self.assertRaisesRegex(ValueError, "IE2 inventory artwork differs"):
+                self.verify(self.root)
+            art.side_effect = None
+            armor.side_effect = ValueError("Armor inventory artwork differs")
+            with self.assertRaisesRegex(ValueError, "Armor inventory artwork differs"):
                 self.verify(self.root)
         source = self.manifest.pop("official_source")
         with self.assertRaisesRegex(ValueError, "Missing exact official"):
