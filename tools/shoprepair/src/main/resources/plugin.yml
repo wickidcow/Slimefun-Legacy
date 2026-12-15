@@ -1,5 +1,5 @@
 name: ShopRepair
-version: '0.2.0-rc1'
+version: '0.2.0-rc2'
 main: dev.shoprepair.Repair
 api-version: '1.21'
 depend: [Slimefun, QuickShop-Hikari]

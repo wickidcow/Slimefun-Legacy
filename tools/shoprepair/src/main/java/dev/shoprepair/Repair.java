@@ -24,6 +24,59 @@ import java.util.*;
 public final class Repair extends JavaPlugin {
     static final NamespacedKey KEY = NamespacedKey.fromString("slimefun:slimefun_item");
     static final Gson JSON = new Gson();
+    // Match published historical display variants, never a shop, server, owner or location.
+    private static final Gson DISPLAY_JSON =
+            new com.google.gson.GsonBuilder().disableHtmlEscaping().create();
+    final Map<String, Set<String>> history = new HashMap<>();
+    final List<String> manual = new ArrayList<>();
+    int knownText;
+    boolean includesText;
+
+    @Override
+    public void onEnable() {
+        try (var source =
+                new BufferedReader(
+                        new InputStreamReader(
+                                Objects.requireNonNull(getResource("legacy-v84.tsv")),
+                                java.nio.charset.StandardCharsets.UTF_8))) {
+            for (String line : source.lines().toList()) {
+                var fields = line.split("\t");
+                check(
+                        fields.length == 2
+                                && fields[0].matches("[A-Z0-9_]+")
+                                && fields[1].matches("[a-f0-9]{64}"),
+                        "Invalid legacy rule");
+                check(
+                        history.computeIfAbsent(fields[0], k -> new HashSet<>()).add(fields[1]),
+                        "Duplicate legacy rule");
+            }
+            check(
+                    history.size() == 66
+                            && history.values().stream().mapToInt(Set::size).sum() == 68,
+                    "Incomplete legacy rules");
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String displayDigest(String key, String before, String after) {
+        try {
+            String transition = key + "\n" + before + "\n" + after;
+            return HexFormat.of()
+                    .formatHex(
+                            java.security.MessageDigest.getInstance("SHA-256")
+                                    .digest(
+                                            transition.getBytes(
+                                                    java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    boolean localScan() {
+        return mode.equals("scan") || mode.equals("autofix");
+    }
+
     boolean stopping;
     int total;
     int runeCount;
@@ -99,14 +152,18 @@ public final class Repair extends JavaPlugin {
                         && n.getPersistentDataContainer().getKeys().equals(Set.of(KEY)),
                 "extra state");
         var plain = PlainTextComponentSerializer.plainText();
-        check(
-                m.displayName() != null
-                        && n.displayName() != null
-                        && (reviewed
-                                || plain.serialize(m.displayName())
-                                        .equals(plain.serialize(n.displayName()))),
-                "name differs");
-        check(reviewed || lines(m).equals(lines(n)), "lore text differs");
+        check(m.displayName() != null && n.displayName() != null, "missing display name");
+        boolean renamed =
+                !plain.serialize(m.displayName()).equals(plain.serialize(n.displayName()));
+        if (!reviewed && (renamed || !lines(m).equals(lines(n)))) {
+            String key = id(old);
+            check(
+                    history.containsKey(key)
+                            && history.get(key)
+                                    .contains(displayDigest(key, describe(old), describe(fresh))),
+                    renamed ? "name differs" : "lore text differs");
+            includesText = true;
+        }
         var model = m.getCustomModelDataComponent();
         check(
                 model.getFloats().size() <= 1
@@ -219,7 +276,7 @@ public final class Repair extends JavaPlugin {
 
     static String describe(ItemStack i) {
         var m = i.getItemMeta();
-        return JSON.toJson(
+        return DISPLAY_JSON.toJson(
                 Arrays.asList(
                         m.displayName() == null
                                 ? ""
@@ -280,13 +337,22 @@ public final class Repair extends JavaPlugin {
                 preview.resolve(s.getShopId() + ".sha256"),
                 fingerprint(p),
                 StandardOpenOption.CREATE_NEW);
+        manual.add(
+                "Optional review "
+                        + key
+                        + " (shop "
+                        + s.getShopId()
+                        + ") after checking text: qsrepair reviewed "
+                        + dir.getFileName()
+                        + " "
+                        + s.getShopId());
         pending++;
     }
 
     // Only complete scans can authorize writes. Recompute every plan immediately before journaling.
     boolean prepare(CommandSender sender, String[] args) throws IOException {
         String action = args[0];
-        boolean scan = action.equals("scan") && args.length == 1;
+        boolean scan = (action.equals("scan") || action.equals("autofix")) && args.length == 1;
         boolean standard = action.equals("apply");
         boolean review = action.equals("reviewed");
         boolean restore = action.equals("undo") || action.equals("verify");
@@ -298,8 +364,8 @@ public final class Repair extends JavaPlugin {
                                 || (review && ids)
                                 || (restore && args.length == 2)))) {
             sender.sendMessage(
-                    "qsrepair scan | apply <scan> [id,id] | reviewed <scan> <id,id> | verify <run>"
-                        + " | undo <run> | status | stop");
+                    "qsrepair scan | autofix | apply <scan> [id,id] | reviewed <scan> <id,id> |"
+                        + " verify <run> | undo <run> | status | stop");
             return false;
         }
         mode = action;
@@ -310,9 +376,12 @@ public final class Repair extends JavaPlugin {
         queue.clear();
         queue.addAll(api.getShopManager().getAllShops());
         planned.clear();
+        manual.clear();
+        knownText = 0;
         pending = 0;
         stopping = false;
         if (scan) {
+            if (mode.equals("autofix")) Files.createDirectory(dir);
             preview = root.resolve("review-" + dir.getFileName());
             Files.createDirectory(preview);
             Files.writeString(
@@ -374,8 +443,14 @@ public final class Repair extends JavaPlugin {
         }
         if (args.length == 1 && "help".equals(args[0])) {
             sender.sendMessage(
-                    "qsrepair status | scan | apply <scan> [id,id] | reviewed <scan> <id,id> |"
-                        + " verify <run> | undo <run> | stop");
+                    "qsrepair status | scan | autofix | apply <scan> [id,id] | reviewed <scan>"
+                        + " <id,id> | verify <run> | undo <run> | stop");
+            return true;
+        }
+        if (args.length == 1 && args[0].equals("help-auto")) {
+            sender.sendMessage(
+                    "qsrepair autofix updates eligible shops immediately. Unknown changes stay"
+                        + " untouched.");
             return true;
         }
         var qs = Bukkit.getPluginManager().getPlugin("QuickShop-Hikari");
@@ -425,7 +500,8 @@ public final class Repair extends JavaPlugin {
                             + " | local console | primary thread");
             for (String reason : reasons) sender.sendMessage("Blocked. " + reason);
             if (reasons.isEmpty())
-                sender.sendMessage("Ready for qsrepair scan. No repair started.");
+                sender.sendMessage(
+                        "Preview: qsrepair scan | Repair eligible shops now: qsrepair autofix");
             return true;
         }
         try {
@@ -513,7 +589,10 @@ public final class Repair extends JavaPlugin {
                                                                 () -> {
                                                                     try {
                                                                         acquire(
-                                                                                s, world, x, z,
+                                                                                s,
+                                                                                world,
+                                                                                x,
+                                                                                z,
                                                                                 attempt + 1);
                                                                     } catch (Exception e) {
                                                                         skip(s, e);
@@ -550,7 +629,7 @@ public final class Repair extends JavaPlugin {
                                     + reused
                                     + " retries="
                                     + retries);
-            if (mode.equals("scan")) {
+            if (localScan()) {
                 if (s == null && !stopping)
                     try {
                         Files.createFile(preview.resolve("complete"));
@@ -564,8 +643,18 @@ public final class Repair extends JavaPlugin {
                                         + pending
                                         + " report="
                                         + report());
+                if (s == null && !stopping) {
+                    if (mode.equals("scan") && done > 0)
+                        getLogger()
+                                .info(
+                                        "Run the previewed repairs: qsrepair apply "
+                                                + dir.getFileName());
+                    manual.forEach(line -> getLogger().info(line));
+                }
+                getLogger().info("Recognized legacy text shops=" + knownText);
             }
-            if ((mode.equals("apply") || mode.equals("reviewed")) && done > 0)
+            if ((mode.equals("autofix") || mode.equals("apply") || mode.equals("reviewed"))
+                    && done > 0)
                 getLogger()
                         .info(
                                 "Runes="
@@ -594,7 +683,7 @@ public final class Repair extends JavaPlugin {
             return;
         }
         try {
-            if (mode.equals("scan") && id(s.getItem()) == null) {
+            if (localScan() && id(s.getItem()) == null) {
                 other++;
                 later(this::next);
                 return;
@@ -627,7 +716,7 @@ public final class Repair extends JavaPlugin {
                         : e.getClass().getSimpleName(),
                 1,
                 Integer::sum);
-        if (mode.equals("scan"))
+        if (localScan())
             try {
                 Files.writeString(
                         preview.resolve("deferred.txt"),
@@ -680,14 +769,15 @@ public final class Repair extends JavaPlugin {
                 target = mode.equals("undo") ? p.before : p.after;
                 if (mode.equals("verify")) confirmImage(plan(a, false).after, a);
             } else {
+                includesText = false;
                 Plan p;
                 try {
                     p = plan(a, mode.equals("reviewed"));
                 } catch (IllegalStateException ex) {
-                    if (mode.equals("scan")) preview(s, a, ex);
+                    if (localScan()) preview(s, a, ex);
                     throw ex;
                 }
-                if (!mode.equals("scan"))
+                if (!localScan())
                     check(
                             fingerprint(p).equals(planned.get(s.getShopId())),
                             "changed since scan, skipped");
@@ -722,6 +812,7 @@ public final class Repair extends JavaPlugin {
                             preview.resolve(s.getShopId() + ".standard"),
                             fingerprint(p),
                             StandardOpenOption.CREATE_NEW);
+                    if (includesText) knownText++;
                     done++;
                     later(this::next);
                     return;
@@ -850,6 +941,8 @@ public final class Repair extends JavaPlugin {
                                                                             row.getCurrency(),
                                                                             s.getCurrency()),
                                                             "database or stock readback");
+                                                    if (includesText && mode.equals("autofix"))
+                                                        knownText++;
                                                     if (runeIds.contains(id(sale))) runeCount++;
                                                     done++;
                                                     next();
