@@ -41,6 +41,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -232,6 +233,207 @@ class InventoryReadFailureTest {
         assertEquals(1, callbacks.get());
         assertThrows(IllegalStateException.class, () -> queued.removeFirst().run());
         assertEquals(1, callbacks.get());
+    }
+
+    @Test
+    void fuelCoordinatorSuspendsWithoutPayingOrPublishingAndRejectsOldRevisions() throws Exception {
+        for (boolean lava : new boolean[] {false, true}) {
+            for (boolean finished : new boolean[] {false, true}) {
+                try (var h = new Harness(Kind.BLOCK)) {
+                    var sample = seedHeldFuel(h, lava, finished, lava, !finished);
+                    var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+                    var expected = expectedFuel(sample);
+                    var tasks = new LinkedBlockingQueue<Runnable>();
+                    var result = NativeFuelRecovery.start(
+                            h.blocks, h.block, generator, sample.recipe(), expected, lava, tasks::add);
+                    sample.recipe().getIngredient().setAmount(2);
+                    runOwner(tasks);
+                    runOwner(tasks);
+                    var receipt = result.get(5, TimeUnit.SECONDS);
+                    drainFuelWriter(h);
+                    var observed = receipt.observed();
+                    assertEquals(finished ? 0 : lava ? 54 : 27, observed.remainingTicks());
+                    assertEquals(finished ? (lava ? 80 : 40) : (lava ? 26 : 13), observed.progress());
+                    assertEquals(lava ? 54 : 45, observed.menuSize());
+                    assertEquals(lava ? Material.BUCKET : Material.GLASS_BOTTLE, observed.result());
+                    assertEquals(1, observed.amount());
+                    assertEquals(finished, observed.blocked());
+                    assertNotEquals(expected.revision(), receipt.revision());
+                    var stored = readFuel(h);
+                    var fields = new java.util.HashMap<>(sample.saved().data());
+                    String revision = receipt.revision().toString();
+                    fields.put(FuelCheckpointBatch.REVISION, lava ? java.util.Base64.getEncoder()
+                            .encodeToString(revision.getBytes(java.nio.charset.StandardCharsets.UTF_8)) : revision);
+                    assertTrue(stored.matches(fields, sample.saved().inventory()));
+                    assertFalse(stored.isRestoreClaimed());
+                    assertNull(generator.getMachineProcessor().getOperation(location()));
+                    assertThrows(IllegalStateException.class, () -> h.blocks.readNativeFuel(h.block, expected, lava));
+                    var next = new NativeFuelRecovery.Expected(
+                            expected.generation(), receipt.revision(), expected.operation(), 73L);
+                    try (var held = h.blocks.readNativeFuel(h.block, next, lava)) {
+                        assertNotNull(held);
+                    }
+                    assertTrue(tasks.isEmpty());
+                    assertHeld(h, sample);
+                }
+            }
+        }
+    }
+
+    @Test
+    void fuelCoordinatorRejectsIndependentIdentityAndChargeMismatchBeforeSql() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, false, true);
+            var e = expectedFuel(sample);
+            for (var changed : List.of(
+                    new NativeFuelRecovery.Expected(UUID.randomUUID(), e.revision(), e.operation(), 73),
+                    new NativeFuelRecovery.Expected(e.generation(), UUID.randomUUID(), e.operation(), 73),
+                    new NativeFuelRecovery.Expected(e.generation(), e.revision(), UUID.randomUUID(), 73),
+                    new NativeFuelRecovery.Expected(e.generation(), e.revision(), e.operation(), 0))) {
+                assertThrows(IllegalStateException.class, () -> h.blocks.readNativeFuel(h.block, changed, false));
+                assertTrue(readFuel(h).matches(sample.saved().data(), sample.saved().inventory()));
+            }
+            assertThrows(IllegalStateException.class, () -> h.blocks.readNativeFuel(h.block, e, true));
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelCoordinatorRetainsCustodyThroughSecondQueuedWrite() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, false, true);
+            var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+            var tasks = new LinkedBlockingQueue<Runnable>();
+            var result = NativeFuelRecovery.start(
+                    h.blocks, h.block, generator, sample.recipe(), expectedFuel(sample), true, tasks::add);
+            runOwner(tasks);
+            var next = tasks.poll(5, TimeUnit.SECONDS);
+            assertNotNull(next);
+            var release = new CountDownLatch(1);
+            try {
+                occupyFuelWriter(h, release);
+                next.run();
+                next.run();
+                assertFalse(result.isDone());
+                assertTrue(readFuel(h).isRestoreClaimed());
+                assertFalse(h.blocks.tryRunNetworkRetirementPreparation(h.block.getKey(), () -> {}));
+                assertThrows(IllegalStateException.class, () -> h.blocks.readHeldFuel(h.block));
+                assertNull(generator.getMachineProcessor().getOperation(location()));
+                assertTrue(h.save().isCompletedExceptionally());
+                assertTrue(result.cancel(false));
+            } finally {
+                release.countDown();
+            }
+            drainFuelWriter(h);
+            assertFalse(readFuel(h).isRestoreClaimed());
+            assertHeld(h, sample);
+        }
+    }
+
+    @Test
+    void fuelCoordinatorRejectsLostOwnerHopsAndDoesNotUnlockTheClaim() throws Exception {
+        for (int rejected : new int[] {1, 2}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, false);
+                var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+                var tasks = new LinkedBlockingQueue<Runnable>();
+                var sequence = new AtomicInteger();
+                var result = NativeFuelRecovery.start(
+                        h.blocks, h.block, generator, sample.recipe(), expectedFuel(sample), false, work -> {
+                            if (sequence.incrementAndGet() == rejected) throw new RejectedExecutionException();
+                            tasks.add(work);
+                        });
+                if (rejected == 2) runOwner(tasks);
+                assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+                drainFuelWriter(h);
+                assertEquals(rejected == 2, readFuel(h).isRestoreClaimed());
+                assertNull(generator.getMachineProcessor().getOperation(location()));
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelCoordinatorKeepsForeignOperationAndRefusesSameCoordinateReplacement() throws Exception {
+        for (boolean replace : new boolean[] {false, true}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, true);
+                var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+                var tasks = new LinkedBlockingQueue<Runnable>();
+                var result = NativeFuelRecovery.start(
+                        h.blocks, h.block, generator, sample.recipe(), expectedFuel(sample), false, tasks::add);
+                runOwner(tasks);
+                var prepared = tasks.poll(5, TimeUnit.SECONDS);
+                assertNotNull(prepared);
+                if (replace) {
+                    var successor = new SlimefunBlockData(location(), h.id());
+                    h.blocks.getAllLoadedChunkData().iterator().next().addBlockCacheInternal(successor, true);
+                } else {
+                    assertTrue(generator.getMachineProcessor().startOperation(location(), sample.recipe()));
+                }
+                prepared.run();
+                assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+                drainFuelWriter(h);
+                assertTrue(readFuel(h).isRestoreClaimed());
+                assertSame(replace ? null : sample.recipe(), generator.getMachineProcessor().getOperation(location()));
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelCoordinatorReconcilesLostSuspensionReadbackWithoutAnotherAdmission() throws Exception {
+        try (var h = new Harness(Kind.BLOCK)) {
+            var sample = seedHeldFuel(h, true, true, true);
+            var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+            var tasks = new LinkedBlockingQueue<Runnable>();
+            var adapter = mock(IDataSourceAdapter.class);
+            var reads = new AtomicInteger();
+            List<FuelCheckpointBatch> plans = new ArrayList<>();
+            when(adapter.readFuelCheckpoint(h.block.getKey(), h.block.getOwnerChunkKey(), h.block.getSfId()))
+                    .thenAnswer(call -> {
+                        if (reads.incrementAndGet() == 3) throw new IllegalStateException("lost suspension reply");
+                        return readFuel(h);
+                    });
+            when(adapter.commitFuelCheckpoint(any(FuelCheckpointBatch.class))).thenAnswer(call -> {
+                FuelCheckpointBatch plan = call.getArgument(0);
+                plans.add(plan);
+                return h.adapter.commitFuelCheckpoint(plan);
+            });
+            var field = ADataController.class.getDeclaredField("dataAdapter");
+            field.setAccessible(true);
+            field.set(h.blocks, adapter);
+            var result = NativeFuelRecovery.start(
+                    h.blocks, h.block, generator, sample.recipe(), expectedFuel(sample), true, tasks::add);
+            runOwner(tasks);
+            runOwner(tasks);
+            assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+            drainFuelWriter(h);
+            assertEquals(3, plans.size());
+            assertSame(plans.get(1), plans.get(2));
+            assertTrue(tasks.isEmpty());
+            var stored = readFuel(h);
+            assertTrue(stored.matches(plans.get(1).after().data(), sample.saved().inventory()));
+            assertFalse(stored.isRestoreClaimed());
+            assertNull(generator.getMachineProcessor().getOperation(location()));
+            assertHeld(h, sample);
+        }
+    }
+
+    private static void runOwner(LinkedBlockingQueue<Runnable> tasks) throws InterruptedException {
+        var task = tasks.poll(5, TimeUnit.SECONDS);
+        assertNotNull(task);
+        task.run();
+        task.run();
+    }
+
+    private static NativeFuelRecovery.Expected expectedFuel(HeldSample sample) {
+        var data = sample.saved().data();
+        java.util.function.Function<String, UUID> id = key -> UUID.fromString(sample.machine().base64Values()
+                ? new String(java.util.Base64.getDecoder().decode(data.get(key)), java.nio.charset.StandardCharsets.UTF_8)
+                : data.get(key));
+        return new NativeFuelRecovery.Expected(sample.machine().generationId(), id.apply(FuelCheckpointBatch.REVISION),
+                id.apply(FuelCheckpointBatch.OPERATION), 73L);
     }
 
     @Test
@@ -781,6 +983,11 @@ class InventoryReadFailureTest {
     }
 
     private HeldSample seedHeldFuel(Harness h, boolean lava, boolean finished, boolean expanded) throws Exception {
+        return seedHeldFuel(h, lava, finished, expanded, false);
+    }
+
+    private HeldSample seedHeldFuel(Harness h, boolean lava, boolean finished, boolean expanded, boolean lazy)
+            throws Exception {
         var loc = h.block.getLocation();
         loc.getWorld().loadChunk(loc.getBlockX() >> 4, loc.getBlockZ() >> 4);
         var machine = new FuelCheckpointPlanner.Machine(
@@ -839,9 +1046,12 @@ class InventoryReadFailureTest {
         field.setAccessible(true);
         field.set(h.blocks, h.adapter);
         h.blocks.writeExecutor = Executors.newSingleThreadExecutor();
-        assertThrows(IllegalStateException.class, h::load);
+        h.blocks.readExecutor = Executors.newSingleThreadExecutor();
         var sample = new HeldSample(machine, recipe, saved);
-        assertHeld(h, sample);
+        if (!lazy) {
+            assertThrows(IllegalStateException.class, h::load);
+            assertHeld(h, sample);
+        }
         return sample;
     }
 
@@ -1054,6 +1264,10 @@ class InventoryReadFailureTest {
             var field = ProfileDataController.class.getDeclaredField("backpackCache");
             field.setAccessible(true);
             ((BackpackCache) field.get(profiles)).clean();
+            if (blocks.readExecutor != null) {
+                blocks.readExecutor.shutdownNow();
+                assertTrue(blocks.readExecutor.awaitTermination(5, TimeUnit.SECONDS));
+            }
             if (blocks.writeExecutor != null) {
                 blocks.writeExecutor.shutdownNow();
                 assertTrue(blocks.writeExecutor.awaitTermination(5, TimeUnit.SECONDS));

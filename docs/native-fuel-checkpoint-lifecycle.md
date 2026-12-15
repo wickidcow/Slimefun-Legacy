@@ -244,3 +244,27 @@ The isolated SQLite fixture uses a mock generator registration, real menu and
 machine processor, 45-slot and 54-slot layouts, and both partial and blocked
 finished burns. The separate Paper guard diagnostic on the preceding core
 revision tested dispatch and ordinary gameplay only.
+
+## Recovering an enrolled generator with no available network
+
+NativeFuelRecovery.restoreAndSuspend is the controlled owner-region path for
+a tracked generator when normal network settlement cannot yet begin. Supply
+independent generation, revision, operation and charge evidence plus the current
+registered recipe. The initial worker acquires an existing recovery hold or
+takes a lazy, unloaded owner through the same metadata and reserved-row checks.
+An untracked or already published owner is never eligible.
+
+A fresh claim allows one owner task to prepare a locked native menu, install
+the exact saved operation in the registered processor, verify its identity and
+progress and immediately detach that same instance. The controller keeps the
+original write fence across a second, verified transaction. The new suspended
+revision preserves the exact encoded checkpoint, charge and inventory bytes.
+The old revision no longer grants admission. Keep the returned revision with
+the independent ownership evidence. A lost reply can reconcile the identical
+SQL plan but cannot authorize a second installation or report a fresh success.
+
+Neither transaction runs on a game thread. The caller receives a defensive
+future. Dropped owner tasks expire before they can run late, while submitted
+writes keep custody until they settle. On any ambiguous failure keep the
+owner offline. This path never enables a ticker or pays energy. It does not
+automatically enroll ordinary active burns or rejoin a live network.

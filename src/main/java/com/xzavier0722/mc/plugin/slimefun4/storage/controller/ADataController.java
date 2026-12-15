@@ -1357,7 +1357,12 @@ public abstract class ADataController {
         private final Object recoveryHold;
         private Thread consumer;
         private FuelCheckpointBatch claim;
+        private FuelCheckpointBatch suspension;
         private FuelCheckpointWriteReceipt pending;
+
+        private FuelCheckpointBatch activePlan() {
+            return suspension == null ? claim : suspension;
+        }
         private boolean abandoned;
         // Monotonic across identical retries. A pre-SQL rejection must not
         // release a reservation that already had an uncertain SQL attempt.
@@ -1478,7 +1483,7 @@ public abstract class ADataController {
                 consumer = Thread.currentThread();
             }
             try {
-                pending = submitFencedFuelCheckpoint(claim, fence);
+                pending = submitFencedFuelCheckpoint(activePlan(), fence);
                 return pending.confirmation();
             } finally {
                 synchronized (writeSubmissionLock) {
@@ -1488,6 +1493,26 @@ public abstract class ADataController {
         }
 
         boolean consumeClaim(BiFunction<FuelCheckpointBatch, BooleanSupplier, Boolean> admit) {
+            return consumeClaim(admit, false, false);
+        }
+
+        // Only rotate an unchanged suspension. No caller-supplied next plan,
+        // energy payment or second admission is possible on this path.
+        CompletableFuture<FuelCheckpointBatch> suspendClaim(
+                BiFunction<FuelCheckpointBatch, BooleanSupplier, Boolean> visit, boolean base64) {
+            if (!consumeClaim(visit, true, base64)) {
+                throw new IllegalStateException("No current native fuel suspension");
+            }
+            return pending.confirmation().thenApply(result -> {
+                if (result != FuelCheckpointBatch.CommitResult.COMMITTED) {
+                    throw new IllegalStateException("Native suspension requires a fresh durable acknowledgement");
+                }
+                return suspension;
+            });
+        }
+
+        private boolean consumeClaim(
+                BiFunction<FuelCheckpointBatch, BooleanSupplier, Boolean> admit, boolean suspend, boolean base64) {
             synchronized (writeSubmissionLock) {
                 if (consumer != null || abandoned || pending == null || !current()
                         || !tryConsumeRestoreClaim(claim, fence, pending)) {
@@ -1495,12 +1520,35 @@ public abstract class ADataController {
                 }
                 consumer = Thread.currentThread();
             }
+            boolean submitted = false;
             try {
-                return admit.apply(claim, this::held);
+                if (!admit.apply(claim, this::held)) {
+                    return false;
+                }
+                if (suspend) {
+                    var next = claim.suspendRestore(java.util.UUID.randomUUID(), base64);
+                    synchronized (writeSubmissionLock) {
+                        if (!current() || abandoned || fence.checkpointPlan != claim || suspension != null
+                                || fence.uncertain || fence.inFlightStagedWrites != 0 || fence.restoreReceipt != null) {
+                            throw new IllegalStateException("Fuel owner changed before suspension");
+                        }
+                        // Keep the original reservation and adapter with no
+                        // unfenced gap between admission and suspension.
+                        suspension = next;
+                        fence.checkpointPlan = next;
+                        fence.checkpointRetryAllowed = true;
+                        sqlEntered = false;
+                    }
+                    pending = submitFencedFuelCheckpoint(next, fence);
+                    submitted = true;
+                }
+                return true;
             } finally {
                 synchronized (writeSubmissionLock) {
                     consumer = null;
-                    fence.close();
+                    if (!submitted && !fence.uncertain && fence.inFlightStagedWrites == 0) {
+                        fence.close();
+                    }
                 }
             }
         }
@@ -1647,7 +1695,7 @@ public abstract class ADataController {
     // receipt consumption. The held read exception is specific to one plan.
     private boolean hasCheckpointConflict(EndpointWriteFence fence, Object batch) {
         if (fence.promotedReader != null) {
-            return fence.promotedReader.claim != batch || !fence.promotedReader.current();
+            return fence.promotedReader.activePlan() != batch || !fence.promotedReader.current();
         }
         return hasNetworkWritePreparation(fence.endpoints) || hasIntersectingBulkRetirement(fence.endpoints)
                 || hasPendingNetworkPreQueueWork(fence.endpoints);

@@ -135,6 +135,24 @@ public final class FuelCheckpointBatch {
         return new FuelCheckpointBatch(location, chunk, slimefunId, after, next.after, Transition.SETTLE);
     }
 
+    /**
+     * Suspend a recovered operation which has not progressed. Keep every
+     * original checkpoint, charge and item byte and rotate only the revision.
+     */
+    public FuelCheckpointBatch suspendRestore(UUID revision, boolean base64Values) {
+        if (!after.isRestoreClaimed() || before.isRestoreClaimed()) {
+            throw new IllegalStateException("Expected the original restore claim");
+        }
+        var fields = new HashMap<>(before.data());
+        String next = encode(Objects.requireNonNull(revision).toString(), base64Values);
+        if (fields.containsValue(next) || next.equals(after.data().get(REVISION))) {
+            throw new IllegalStateException("Restore suspension requires a fresh revision");
+        }
+        fields.put(REVISION, next);
+        var suspended = new State(fields, before.inventory());
+        return settleRestore(new FuelCheckpointBatch(location, chunk, slimefunId, before, suspended));
+    }
+
     private static long decodeCharge(String rawCharge, boolean base64Values) {
         String decoded = base64Values
                 ? new String(Base64.getDecoder().decode(rawCharge), StandardCharsets.UTF_8)

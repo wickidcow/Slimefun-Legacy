@@ -1643,6 +1643,12 @@ public class BlockDataController extends ADataController {
         private final String chunkKey;
         private final Map<String, String> reserved;
 
+        private FuelLoadHold(FuelLoadHold previous, Map<String, String> verified) {
+            owner = previous.owner;
+            chunkKey = previous.chunkKey;
+            reserved = Map.copyOf(verified);
+        }
+
         private FuelLoadHold(SlimefunBlockData block, List<RecordSet> rows) {
             owner = new WeakReference<>(block);
             chunkKey = block.getOwnerChunkKey();
@@ -1690,6 +1696,47 @@ public class BlockDataController extends ADataController {
         }
     }
 
+    // Explicit recovery also handles a lazily loaded block whose normal KV
+    // load has not run yet. Never trigger ordinary hydration to discover whether
+    // this is tracked. The database reader shares the normal per-record lock.
+    final HeldFuelRestore readNativeFuel(SlimefunBlockData owner, NativeFuelRecovery.Expected expected, boolean base64) {
+        var key = new RecordKey(DataScope.BLOCK_DATA);
+        key.addCondition(FieldKey.LOCATION, owner.getKey());
+        key.addField(FieldKey.DATA_KEY);
+        key.addField(FieldKey.DATA_VALUE);
+        lock.lock(key);
+        try {
+            Object attempt = incompleteBlockInventoryLoads.get(owner.getKey());
+            if (attempt == null) {
+                var rows = getData(key);
+                if (!hasTrackedFuel(rows)) {
+                    throw new IllegalStateException("No active native fuel checkpoint");
+                }
+                var observed = new FuelLoadHold(owner, rows);
+                synchronized (owner.inventoryPersistenceLock()) {
+                    if (!isCurrentBlockData(owner) || owner.isPendingRemove() || owner.isDataLoaded()
+                            || owner.getBlockMenu() != null || incompleteInventoryLoads.contains(owner.getKey())
+                            || incompleteBlockInventoryLoads.putIfAbsent(owner.getKey(), observed) != null) {
+                        throw new IllegalStateException("Native fuel owner unavailable");
+                    }
+                    attempt = observed;
+                }
+            }
+            if (!(attempt instanceof FuelLoadHold held) || !ownsFuelLoad(owner, held)) {
+                throw new IllegalStateException("Native fuel hold changed");
+            }
+            expected.require(held.reserved, base64);
+            var request = readHeldFuel(owner);
+            if (request.hold != held) {
+                request.close();
+                throw new IllegalStateException("Native fuel attempt changed during reservation");
+            }
+            return request;
+        } finally {
+            lock.unlock(key);
+        }
+    }
+
     @FunctionalInterface
     interface FuelHydration {
         void stage(FuelCheckpointBatch.State snapshot, @Nullable FuelOperation operation, ItemStack[] items,
@@ -1714,6 +1761,7 @@ public class BlockDataController extends ADataController {
         private FuelOperation plannedRecipe;
         private BooleanSupplier liveReservation;
         private BlockMenuPreset plannedPreset;
+        private AGenerator plannedGenerator;
         private BooleanSupplier plannedRegistration = () -> true;
 
         private HeldFuelRestore(SlimefunBlockData owner, FuelLoadHold hold, FuelRestoreTicket ticket) {
@@ -1790,6 +1838,7 @@ public class BlockDataController extends ADataController {
                     plannedRegistration = FuelCheckpointHandoff.heldRegistration(
                             generator, preset, owner.getLocation(), machine, selected);
                     plannedPreset = preset;
+                    plannedGenerator = generator;
                 }
                 if (!reservation.getAsBoolean() || !ownsRegion(machine, held)
                         || !plannedRegistration.getAsBoolean() || !ownsRegion(machine, held)) {
@@ -1818,31 +1867,90 @@ public class BlockDataController extends ADataController {
 
         private boolean deliver(
                 @Nullable ClaimedFuelHydration inspection, @Nullable PreparedFuelHydration nativeHydration) {
-            return ticket.consumeClaim((claim, held) -> {
-                BooleanSupplier current = () -> ownsRegion(plannedMachine, held)
-                        && liveReservation.getAsBoolean() && ownsRegion(plannedMachine, held)
-                        && plannedRegistration.getAsBoolean() && ownsRegion(plannedMachine, held);
+            return ticket.consumeClaim((claim, held) -> prepare(claim, held, inspection, nativeHydration));
+        }
+
+        private boolean prepare(FuelCheckpointBatch claim, BooleanSupplier held,
+                @Nullable ClaimedFuelHydration inspection, @Nullable PreparedFuelHydration nativeHydration) {
+            BooleanSupplier current = () -> ownsRegion(plannedMachine, held)
+                    && liveReservation.getAsBoolean() && ownsRegion(plannedMachine, held)
+                    && plannedRegistration.getAsBoolean() && ownsRegion(plannedMachine, held);
+            if (!current.getAsBoolean()) {
+                return false;
+            }
+            // Only the marker and revision differ. The batch constructor
+            // preserves the operation and slots from the exact before-state.
+            var operation = FuelCheckpointPlanner.restore(plannedMachine, claim.before(), plannedRecipe);
+            var items = FuelCheckpointPlanner.restoreInventory(claim.before());
+            if (operation == null || !current.getAsBoolean()) {
+                return false;
+            }
+            if (nativeHydration == null) {
+                java.util.Objects.requireNonNull(inspection).prepare(claim, operation, items, current);
+            } else {
+                BlockMenu prepared = BlockMenu.prepareFuelRestore(plannedPreset, owner.getLocation(),
+                        plannedMachine.inputs(), plannedMachine.outputs(), items);
                 if (!current.getAsBoolean()) {
                     return false;
                 }
-                // Only the marker and revision differ. The batch constructor
-                // preserves the operation and slots from the exact before-state.
-                var operation = FuelCheckpointPlanner.restore(plannedMachine, claim.before(), plannedRecipe);
-                var items = FuelCheckpointPlanner.restoreInventory(claim.before());
-                if (operation == null || !current.getAsBoolean()) {
-                    return false;
+                nativeHydration.prepare(claim, operation, prepared, current);
+            }
+            return true;
+        }
+
+        /**
+         * No energy network has accepted this owner. Install exactly once, then
+         * detach the same operation before relinquishing owner-thread custody.
+         * Do not expose an unlocked menu, a ticker or a mutable operation.
+         */
+        CompletableFuture<NativeFuelRecovery.Suspended> suspendNative() {
+            if (plannedGenerator == null || plannedPreset == null) {
+                throw new IllegalStateException("Native claim required");
+            }
+            var result = new AtomicReference<NativeFuelRecovery.Observation>();
+            var confirmation = ticket.suspendClaim((claim, held) ->
+                    prepare(claim, held, null, (received, operation, menu, current) -> {
+                        var processor = plannedGenerator.getMachineProcessor();
+                        var location = owner.getLocation();
+                        var pending = operation.getResult();
+                        boolean blocked = pending != null && !menu.fits(pending, plannedGenerator.getOutputSlots());
+                        var report = new NativeFuelRecovery.Observation(
+                                operation.getProgress(), operation.getRemainingTicks(), menu.toInventory().getSize(),
+                                pending == null ? null : pending.getType(), pending == null ? 0 : pending.getAmount(),
+                                blocked);
+                        if (!current.getAsBoolean() || !processor.startOperation(location, operation)) {
+                            throw new IllegalStateException("Native processor cannot accept this operation");
+                        }
+                        boolean unchanged;
+                        try {
+                            unchanged = processor.getOperation(location) == operation
+                                    && operation.getProgress() == report.progress()
+                                    && operation.getRemainingTicks() == report.remainingTicks();
+                        } finally {
+                            if (!processor.detachCheckpointedOperation(location, operation)) {
+                                throw new IllegalStateException("Native operation changed during suspension");
+                            }
+                        }
+                        if (!unchanged || !current.getAsBoolean()) {
+                            throw new IllegalStateException("Lost native owner during suspension");
+                        }
+                        result.set(report);
+                    }), plannedMachine.base64Values());
+            return confirmation.thenApply(suspended -> {
+                // Completion runs on storage threads. Use cached keys and the
+                // exact original attempt, never world/region state or callbacks.
+                var verified = suspended.after().data();
+                var next = new FuelLoadHold(hold, verified);
+                if (!incompleteBlockInventoryLoads.replace(owner.getKey(), hold, next)) {
+                    throw new IllegalStateException("Native suspension owner changed after commit");
                 }
-                if (nativeHydration == null) {
-                    java.util.Objects.requireNonNull(inspection).prepare(claim, operation, items, current);
-                } else {
-                    BlockMenu prepared = BlockMenu.prepareFuelRestore(plannedPreset, owner.getLocation(),
-                            plannedMachine.inputs(), plannedMachine.outputs(), items);
-                    if (!current.getAsBoolean()) {
-                        return false;
-                    }
-                    nativeHydration.prepare(claim, operation, prepared, current);
+                String revision = verified.get(FuelCheckpointBatch.REVISION);
+                if (plannedMachine.base64Values()) {
+                    revision = new String(java.util.Base64.getDecoder().decode(revision),
+                            java.nio.charset.StandardCharsets.UTF_8);
                 }
-                return true;
+                return new NativeFuelRecovery.Suspended(
+                        UUID.fromString(revision), java.util.Objects.requireNonNull(result.get()));
             });
         }
 
