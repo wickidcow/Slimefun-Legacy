@@ -44,6 +44,7 @@ final class LiveFuelTracker {
     private SlimefunBlockData receiver;
     private long received;
     private boolean watching;
+    private boolean firstAfterPause;
     private boolean paid;
     private String requestedPayload;
     private boolean held;
@@ -74,9 +75,17 @@ final class LiveFuelTracker {
 
     // A negative result excludes this owner (including its buffer) from the network pass.
     synchronized long supply(AGenerator current) {
-        if (block.isInventoryPersistenceRetired() || held || saved || inFlight || menu.locked() || current != generator || menu != block.getBlockMenu()
-                || rate != generator.getEnergyProduction() || generator.isDisabled()
-                || StorageCacheUtils.getBlock(location) != block || block.isPendingRemove()
+        if (block.isInventoryPersistenceRetired()
+                || held
+                || saved
+                || inFlight
+                || menu.locked()
+                || current != generator
+                || menu != block.getBlockMenu()
+                || rate != generator.getEnergyProduction()
+                || generator.isDisabled()
+                || StorageCacheUtils.getBlock(location) != block
+                || block.isPendingRemove()
                 || location.getBlock().getType() != generator.getItem().getType()) {
             return -1;
         }
@@ -152,68 +161,102 @@ final class LiveFuelTracker {
         if (held || !inFlight) return;
         inFlight = false;
         if (anchor == null || !paid) return;
-        if (target == null || target == block || before < 0 || after <= before || after - before != rate
-                || operation.isFinished() || (receiver != null && (receiver != target || received != before))
+        if (target == null
+                || target == block
+                || before < 0
+                || after <= before
+                || after - before != rate
+                || operation.isFinished()
+                || (receiver != null && (receiver != target || received != before))
                 || !Long.toString(after).equals(target.getData("energy-charge"))) {
             stopWatching();
             return;
         }
         receiver = target;
         received = after;
-        if (!watching) observeQuietPeriod(progress);
+        if (!watching) {
+            boolean activation = firstAfterPause;
+            firstAfterPause = false;
+            observePayment(progress, activation);
+        }
     }
 
     private void stopWatching() {
         receiver = null;
         anchor = null;
+        firstAfterPause = false;
     }
 
-    // One delayed callback per eligible burn. A moving operation only rearms the
-    // observation. Never encode items or submit a storage write on each payment.
-    private void observeQuietPeriod(int observed) {
+    // The first payment following a quiet proof gets one early checkpoint. A moving
+    // burn then goes back to the quiet timer. Never write on every generated tick.
+    private void observePayment(int observed, boolean activation) {
         watching = true;
-        long delay = Math.max(12L, 2L * Slimefun.getTickerTask().getTickRate());
+        long delay =
+                activation ? 1L : Math.max(12L, 2L * Slimefun.getTickerTask().getTickRate());
         try {
-            Slimefun.runSyncAt(location, () -> checkpointIfQuiet(observed), delay);
+            Slimefun.runSyncAt(location, () -> checkpointPayment(observed, activation), delay);
         } catch (RuntimeException failure) {
             stopWatching();
-            Logger.getLogger("Slimefun").log(Level.WARNING, "Could not observe quiet fuel at " + block.getKey(), failure);
+            Logger.getLogger("Slimefun")
+                    .log(Level.WARNING, "Could not observe quiet fuel at " + block.getKey(), failure);
         }
     }
 
-    private synchronized void checkpointIfQuiet(int observed) {
+    private synchronized void checkpointPayment(int observed, boolean activation) {
         watching = false;
-        if (saved || held || preparedForEviction || inFlight || receiver == null || publication != null
-                || block.isInventoryPersistenceRetired() || operation == null || operation.isFinished()) return;
+        if (saved
+                || held
+                || preparedForEviction
+                || inFlight
+                || receiver == null
+                || publication != null
+                || block.isInventoryPersistenceRetired()
+                || operation == null
+                || operation.isFinished()) return;
         if (observed != progress) {
-            observeQuietPeriod(progress);
+            // The receiver already changed. Never pair a past payment with newer progress.
+            observePayment(progress, false);
             return;
         }
         try {
             var destination = receiver;
             var scheduler = Slimefun.getSchedulerService();
             String balance = Long.toString(received);
-            if (!scheduler.isOwnedByCurrentRegion(location) || !scheduler.isOwnedByCurrentRegion(destination.getLocation())
-                    || !destination.canMutateData() || destination.isPendingRemove() || !destination.isDataLoaded()
+            if (!scheduler.isOwnedByCurrentRegion(location)
+                    || !scheduler.isOwnedByCurrentRegion(destination.getLocation())
+                    || !destination.canMutateData()
+                    || destination.isPendingRemove()
+                    || !destination.isDataLoaded()
                     || !balance.equals(destination.getData("energy-charge"))
-                    || !block.canMutateData() || !block.isDataLoaded() || block.isPendingRemove()
-                    || menu.locked() || menu != block.getBlockMenu() || charge() != 0
-                    || !anchor.equals(block.getData(PAYLOAD)) || !generation.toString().equals(block.getData(OWNER))
-                    || !burn.toString().equals(block.getData(BURN)) || rate != generator.getEnergyProduction()
-                    || operation != processor.getOperation(position) || progress != operation.getProgress()) {
+                    || !block.canMutateData()
+                    || !block.isDataLoaded()
+                    || block.isPendingRemove()
+                    || menu.locked()
+                    || menu != block.getBlockMenu()
+                    || charge() != 0
+                    || !anchor.equals(block.getData(PAYLOAD))
+                    || !generation.toString().equals(block.getData(OWNER))
+                    || !burn.toString().equals(block.getData(BURN))
+                    || rate != generator.getEnergyProduction()
+                    || operation != processor.getOperation(position)
+                    || progress != operation.getProgress()) {
                 stopWatching();
                 return;
             }
             validateRecipe(operation);
             var database = Slimefun.getDatabaseManager();
             var controller = database.getBlockDataController();
-            String updated = FuelOperationCheckpoint.captureRated(identity(database.getFuelLineage()), 0L, operation, rate);
+            String updated =
+                    FuelOperationCheckpoint.captureRated(identity(database.getFuelLineage()), 0L, operation, rate);
             var receipt = new SlimefunBlockData.QuietBurn(anchor, updated);
             block.writeLiveFuel(PAYLOAD, updated);
             anchor = updated;
+            // Only a quiet observation can arm this transition. Publishing the
+            // activation itself must not create a chain of immediate writes.
+            firstAfterPause = !activation;
             publication = CompletableFuture.allOf(
-                    controller.flushQuietFuelField(destination, "energy-charge", balance),
-                    controller.flushQuietFuelField(block, PAYLOAD, updated))
+                            controller.flushQuietFuelField(destination, "energy-charge", balance),
+                            controller.flushQuietFuelField(block, PAYLOAD, updated))
                     .thenCompose(ignored -> database.renewFuelStandby(receipt));
         } catch (RuntimeException | LinkageError failure) {
             held = true;
@@ -239,7 +282,8 @@ final class LiveFuelTracker {
     }
 
     private boolean resume() {
-        if (rate <= 0 || !generator.getId().equals(block.getSfId())
+        if (rate <= 0
+                || !generator.getId().equals(block.getSfId())
                 || !generator.ownsNativeFuelPreset(menu.getPreset())
                 || SlimefunItem.getById(block.getSfId()) != generator
                 || Slimefun.getDatabaseManager().getFuelLineage() == null
@@ -258,7 +302,8 @@ final class LiveFuelTracker {
             claim = Slimefun.getDatabaseManager().claimFuelStandby(encoded);
         }
         if (!claim.isDone()) return false;
-        if (!requestedPayload.equals(encoded) || !generation.toString().equals(ownerId)
+        if (!requestedPayload.equals(encoded)
+                || !generation.toString().equals(ownerId)
                 || !burn.toString().equals(operationId)) {
             throw new IllegalStateException("Fuel identity changed during standby claim");
         }
@@ -272,7 +317,9 @@ final class LiveFuelTracker {
         progress = restored.getProgress();
         // Same-session chunk snapshots also pass lineage validation. They have no spent
         // slot, so do not schedule observations or write their fields during gameplay.
-        if (!restored.isFinished() && charge() == 0L && Slimefun.getDatabaseManager().canRenewFuelStandby(encoded)) {
+        if (!restored.isFinished()
+                && charge() == 0L
+                && Slimefun.getDatabaseManager().canRenewFuelStandby(encoded)) {
             anchor = encoded;
         }
         changed = true;
@@ -282,7 +329,9 @@ final class LiveFuelTracker {
     }
 
     private static UUID parse(String value) {
-        if (value == null || value.length() != 36 || !UUID.fromString(value).toString().equals(value)) {
+        if (value == null
+                || value.length() != 36
+                || !UUID.fromString(value).toString().equals(value)) {
             throw new IllegalStateException("Invalid native fuel identity");
         }
         return UUID.fromString(value);
@@ -290,8 +339,14 @@ final class LiveFuelTracker {
 
     private FuelOperationCheckpoint.Owner identity(UUID lineage) {
         UUID scoped = UUID.nameUUIDFromBytes((lineage + "/" + generation).getBytes(StandardCharsets.UTF_8));
-        return new FuelOperationCheckpoint.Owner(location.getWorld().getUID(), location.getBlockX(),
-                location.getBlockY(), location.getBlockZ(), block.getSfId(), scoped, burn);
+        return new FuelOperationCheckpoint.Owner(
+                location.getWorld().getUID(),
+                location.getBlockX(),
+                location.getBlockY(),
+                location.getBlockZ(),
+                block.getSfId(),
+                scoped,
+                burn);
     }
 
     private long charge() {
@@ -305,8 +360,9 @@ final class LiveFuelTracker {
     }
 
     private void validateRecipe(FuelOperation actual) {
-        if (actual.getClass() != FuelOperation.class || !generator.isRegisteredCheckpointRecipe(
-                new FuelOperation(actual.getIngredient(), actual.getResult(), actual.getTotalTicks()))) {
+        if (actual.getClass() != FuelOperation.class
+                || !generator.isRegisteredCheckpointRecipe(
+                        new FuelOperation(actual.getIngredient(), actual.getResult(), actual.getTotalTicks()))) {
             throw new IllegalStateException("Fuel recipe has changed or is ambiguous");
         }
     }
@@ -325,9 +381,14 @@ final class LiveFuelTracker {
     // Only read the published snapshot under the controller's final I/O fence.
     // Never enter the tick monitor while holding the delayed-write lock.
     boolean readyForEviction() {
-        return preparedForEviction && (publication == null
-                || publication.isDone() && !publication.isCompletedExceptionally()) && claim == null && !saved && !held && !block.isPendingRemove()
-                && block.isDataLoaded() && menu == block.getBlockMenu()
+        return preparedForEviction
+                && (publication == null || publication.isDone() && !publication.isCompletedExceptionally())
+                && claim == null
+                && !saved
+                && !held
+                && !block.isPendingRemove()
+                && block.isDataLoaded()
+                && menu == block.getBlockMenu()
                 && java.util.Objects.equals(preparedCharge, block.getData("energy-charge"))
                 && processor.getOperation(position) == operation
                 && (operation == null || operation.getProgress() == progress);
@@ -346,8 +407,11 @@ final class LiveFuelTracker {
     private void snapshot() {
         if (inFlight || held && initialized) throw new IllegalStateException("Unsettled native generator");
         if (!changed) return;
-        if (!block.canMutateData() || !block.isDataLoaded() || block.isPendingRemove()
-                || menu != block.getBlockMenu() || rate != generator.getEnergyProduction()
+        if (!block.canMutateData()
+                || !block.isDataLoaded()
+                || block.isPendingRemove()
+                || menu != block.getBlockMenu()
+                || rate != generator.getEnergyProduction()
                 || processor.getOperation(position) != operation) {
             throw new IllegalStateException("Fuel owner changed before snapshot");
         }
@@ -360,7 +424,8 @@ final class LiveFuelTracker {
         if (operation.getProgress() != progress) throw new IllegalStateException("Fuel changed after distribution");
         validateRecipe(operation);
         var database = Slimefun.getDatabaseManager();
-        String encoded = FuelOperationCheckpoint.captureRated(identity(database.getFuelLineage()), charge(), operation, rate);
+        String encoded =
+                FuelOperationCheckpoint.captureRated(identity(database.getFuelLineage()), charge(), operation, rate);
         block.writeLiveFuel(OWNER, generation.toString());
         block.writeLiveFuel(BURN, burn.toString());
         block.writeLiveFuel(PAYLOAD, encoded);

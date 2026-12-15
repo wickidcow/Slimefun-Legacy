@@ -22,7 +22,9 @@ A partial operation restored from a clean checkpoint can earn a new one-use proo
 
 The controller flushes the observed charge and rated checkpoint through the usual location queues. Only after both queues acknowledge their writes may the worker replace the spent slot with the new fingerprint and force it to disk. The processor cannot advance again until that proof has been invalidated. Recovery uses the stored charge as is. It never adds a historical delta. A partial write or missing proof cannot authorize a restart across an interruption.
 
-Recovery remains limited to unused proofs and these settled intervals. It does not provide transactional crash recovery, cross-server moves, downgrade safety, or a guarantee for custom providers, direct provider calls, or reactors. An unclean shutdown can strand fuel. Test on a copy of the complete server before deployment. The work remains isolated from the v84 release.
+After a quiet checkpoint is claimed, the first new payment gets one early owner callback. The callback checks the same source, operation, receiver and charge before submitting the pair. If the operation already advanced, the stale callback can only start another quiet observation. A successful activation checkpoint does not schedule another activation. Continued production returns to ordinary delayed storage. The provider waits for publication and revocation before another payment, which can defer the following tick.
+
+Recovery covers unused proofs and these settled intervals. A process killed before the two writes and forced proof finish, or after the next revocation, can still lose unsaved work. Never infer credit from the elapsed time or replay a spent record. It does not provide transactional crash recovery, cross-server moves, downgrade safety, or a guarantee for custom providers, direct provider calls, or reactors. An unclean shutdown can strand fuel. Test on a copy of the complete server before deployment. The work remains isolated from the v84 release.
 
 ## Version 1 payload
 
