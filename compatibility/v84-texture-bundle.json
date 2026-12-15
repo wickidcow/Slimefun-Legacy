@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "release": "4.1.84",
-  "status": "PENDING",
+  "status": "VERIFIED",
   "requirements": {
-    "head_rendering": "PENDING",
-    "ie2_models": "PENDING",
-    "missing_datacards": "PENDING",
-    "four_missing_heads": "PENDING",
-    "client_rendering": "PENDING"
+    "head_rendering": "VERIFIED",
+    "ie2_models": "VERIFIED",
+    "missing_datacards": "VERIFIED",
+    "four_missing_heads": "VERIFIED",
+    "client_rendering": "VERIFIED"
   },
   "baseline_pack": {
     "tag": "v4.0.3",
@@ -210,9 +210,15 @@
     "IE_INFINITY_CAPACITOR",
     "IE_VOID_CAPACITOR"
   ],
-  "approved_pack_sha256": null,
-  "approved_model_map_sha256": null,
-  "review_evidence": null,
+  "approved_pack_sha256": "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21",
+  "approved_model_map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
+  "review_evidence": {
+    "head_rendering": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49566723858 • Base and 26.1+ player_head selectors each resolve 1,249 direct models. The other 37 entries use the vanilla skull base.",
+    "ie2_models": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49566723858 • Checked the 106 original numeric IDs and 458 exact carrier pairs per layer against the 8c0c8153 candidate.",
+    "missing_datacards": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49566723858 • All 67 additional datacard assignments are distinct and have the required selectors in every effective layer.",
+    "four_missing_heads": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49566723858 • Compared the four corrected numbers, historical Doctor aliases, fallback resets, artwork hashes and Void Capacitor animation with the candidate JAR.",
+    "client_rendering": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-java-visual-acceptance.md • Owner-reported Java visuals. Client version, receiving ZIP hash and pack order were not recorded. Bedrock visuals are deferred."
+  },
   "verified_routes": [
     {"id": "IE_ADAMANTITE", "model_data": 2302000, "carrier": "brick", "base_model": "infinityexpansion2:item/materials/adamantite", "overlay_model": "infinityexpansion2:item/materials/adamantite"},
     {"id": "IE_ADVANCED_DISENCHANTER", "model_data": 2302002, "carrier": "enchanting_table", "base_model": "infinityexpansion2:item/sf_expansion/advanced_disenchanter", "overlay_model": "infinityexpansion2:item/sf_expansion/advanced_disenchanter"},
