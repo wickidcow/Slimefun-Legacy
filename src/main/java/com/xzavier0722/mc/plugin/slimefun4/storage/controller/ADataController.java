@@ -582,6 +582,11 @@ public abstract class ADataController {
     }
 
     private Optional<EndpointWriteFence> tryFenceWriteEndpoints(EndpointWriteFence fence, Object recoveryHold) {
+        return tryFenceWriteEndpoints(fence, recoveryHold, null);
+    }
+
+    private Optional<EndpointWriteFence> tryFenceWriteEndpoints(
+            EndpointWriteFence fence, Object recoveryHold, EndpointWriteFence predecessor) {
         var endpoints = fence.endpoints;
         synchronized (writeSubmissionLock) {
             checkDestroy();
@@ -595,7 +600,7 @@ public abstract class ADataController {
                 return Optional.empty();
             }
             for (var held : endpointWriteFences) {
-                if (!java.util.Collections.disjoint(held.endpoints, endpoints)) {
+                if (held != predecessor && !java.util.Collections.disjoint(held.endpoints, endpoints)) {
                     return Optional.empty();
                 }
             }
@@ -631,6 +636,8 @@ public abstract class ADataController {
         // Set only by the exact held recovery reader. No other writes can use
         // the load exception, even if they name the same block or revision.
         private FuelRestoreTicket promotedReader;
+        private Object paymentHold;
+        private boolean paymentEntered;
 
         private EndpointWriteFence(String source, String target) {
             this.source = source;
@@ -672,6 +679,11 @@ public abstract class ADataController {
                     || target != null || networkReservation != null || !source.equals(location)) {
                 throw new IllegalStateException("Fuel write fence does not own the exact single endpoint");
             }
+        }
+
+        private boolean mayHaveExecuted() {
+            if (paymentHold != null) return paymentEntered;
+            return promotedReader == null || promotedReader.sqlEntered;
         }
 
         private void requireNetworkOwner(NetworkSettlementBatch batch) {
@@ -1365,6 +1377,8 @@ public abstract class ADataController {
             return suspension == null ? claim : suspension;
         }
         private boolean abandoned;
+        private boolean transferring;
+        private boolean transferred;
         // Monotonic across identical retries. A pre-SQL rejection must not
         // release a reservation that already had an uncertain SQL attempt.
         private boolean sqlEntered;
@@ -1493,6 +1507,34 @@ public abstract class ADataController {
             }
         }
 
+        /**
+         * Only the one owner callback consuming a fresh claim may extend its
+         * reservation. The old fence stays active until consumeClaim returns.
+         * No queued write or other owner can slip between the two reservations.
+         */
+        EndpointWriteFence reservePayment(NetworkSettlementBatch batch, Object pinnedOwners) {
+            synchronized (writeSubmissionLock) {
+                if (consumer != Thread.currentThread() || !transferring || transferred || abandoned
+                        || claim == null || claim.after() != batch.fuel().before()
+                        || !fence.source.equals(batch.fuel().location()) || !chunk.equals(batch.fuel().chunk())
+                        || !slimefunId.equals(batch.fuel().slimefunId())
+                        || dataAdapter != adapter || fence.checkpointAdapter != adapter
+                        || fence.closed || !endpointWriteFences.contains(fence) || fence.checkpointPlan != claim
+                        || fence.uncertain || fence.inFlightStagedWrites != 0 || fence.restoreReceipt != null) {
+                    throw new IllegalStateException("Payment does not own the original fuel claim");
+                }
+                var next = new EndpointWriteFence(batch);
+                next.paymentHold = Objects.requireNonNull(pinnedOwners);
+                next.checkpointAdapter = adapter;
+                // The block controller has replaced its single load hold with the
+                // exact group. Check all identities under the same queue monitor.
+                var reserved = tryFenceWriteEndpoints(next, pinnedOwners, fence)
+                        .orElseThrow(() -> new IllegalStateException("Network participant is busy"));
+                transferred = true;
+                return reserved;
+            }
+        }
+
         boolean consumeClaim(BiFunction<FuelCheckpointBatch, BooleanSupplier, Boolean> admit) {
             return consumeClaim(admit, false, false);
         }
@@ -1523,6 +1565,7 @@ public abstract class ADataController {
             }
             boolean submitted = false;
             try {
+                transferring = !suspend;
                 if (!admit.apply(claim, this::held)) {
                     return false;
                 }
@@ -1546,6 +1589,7 @@ public abstract class ADataController {
                 return true;
             } finally {
                 synchronized (writeSubmissionLock) {
+                    transferring = false;
                     consumer = null;
                     if (!submitted && !fence.uncertain && fence.inFlightStagedWrites == 0) {
                         fence.close();
@@ -1662,6 +1706,9 @@ public abstract class ADataController {
         Objects.requireNonNull(fence, "fence");
         var receipt = submitFencedCheckpoint(
                 batch, batch.fuel().location(), fence, () -> fence.requireNetworkOwner(batch), adapter -> {
+                    if (fence.paymentHold != null) {
+                        return commitClaimPayment(adapter, batch, fence);
+                    }
                     var committed = Objects.requireNonNull(adapter.commitNetworkSettlement(batch));
                     if (adapter.inspectNetworkSettlement(batch) != NetworkSettlementBatch.StoredState.AFTER) {
                         throw new IllegalStateException("Network settlement did not match exact stored readback");
@@ -1669,6 +1716,44 @@ public abstract class ADataController {
                     return committed;
                 });
         return new NetworkSettlementWriteReceipt(receipt.execution(), receipt.confirmed());
+    }
+
+    // A stale receiver or a failed preflight cannot have consumed the claim.
+    // If the commit reply is lost, inspect the identical transaction once.
+    // Never resend a payment or classify reconciliation as a fresh credit.
+    private NetworkSettlementBatch.CommitResult commitClaimPayment(
+            IDataSourceAdapter<?> adapter, NetworkSettlementBatch batch, EndpointWriteFence fence) {
+        if (adapter.inspectNetworkSettlement(batch) != NetworkSettlementBatch.StoredState.BEFORE) {
+            throw new IllegalStateException("Expected an unpaid network settlement");
+        }
+        synchronized (writeSubmissionLock) {
+            if (adapter != dataAdapter || fence.paymentEntered || hasCheckpointConflict(fence, batch)) {
+                throw new IllegalStateException("Network owner changed before payment");
+            }
+            fence.paymentEntered = true;
+        }
+        try {
+            var committed = Objects.requireNonNull(adapter.commitNetworkSettlement(batch));
+            if (adapter.inspectNetworkSettlement(batch) != NetworkSettlementBatch.StoredState.AFTER) {
+                throw new IllegalStateException("Could not confirm fuel payment");
+            }
+            return committed;
+        } catch (RuntimeException failure) {
+            NetworkSettlementBatch.StoredState stored;
+            try {
+                stored = Objects.requireNonNull(adapter.inspectNetworkSettlement(batch));
+            } catch (RuntimeException uncertain) {
+                if (uncertain != failure) failure.addSuppressed(uncertain);
+                throw failure;
+            }
+            if (stored == NetworkSettlementBatch.StoredState.AFTER) {
+                return NetworkSettlementBatch.CommitResult.ALREADY_COMMITTED;
+            }
+            synchronized (writeSubmissionLock) {
+                if (adapter == dataAdapter) fence.paymentEntered = false;
+            }
+            throw failure;
+        }
     }
 
     protected static final class NetworkSettlementWriteReceipt {
@@ -1699,7 +1784,8 @@ public abstract class ADataController {
             return fence.promotedReader.activePlan() != batch || !fence.promotedReader.current();
         }
         return hasNetworkWritePreparation(fence.endpoints) || hasIntersectingBulkRetirement(fence.endpoints)
-                || hasPendingNetworkPreQueueWork(fence.endpoints);
+                || (fence.paymentHold == null ? hasPendingNetworkPreQueueWork(fence.endpoints)
+                        : hasPendingRestoreWork(fence.endpoints, fence.paymentHold));
     }
 
     private <T> FencedWriteReceipt<T> submitFencedCheckpoint(
@@ -1725,7 +1811,7 @@ public abstract class ADataController {
                 throw new IllegalStateException("Checkpoint write is already admitted or not settled");
             }
             adapter = Objects.requireNonNull(dataAdapter, "storage adapter");
-            if (fence.submitted && fence.checkpointAdapter != adapter) {
+            if ((fence.submitted || fence.paymentHold != null) && fence.checkpointAdapter != adapter) {
                 throw new IllegalStateException("Checkpoint retry cannot change storage adapter");
             }
             fence.checkpointPlan = batch;
@@ -1774,14 +1860,14 @@ public abstract class ADataController {
                 // Executor rejection aborts and unregisters the queue before
                 // returning. An earlier SQL attempt still requires recovery.
                 fence.uncertain = !(failure instanceof RejectedExecutionException)
-                        || fence.promotedReader == null || fence.promotedReader.sqlEntered;
+                        || fence.mayHaveExecuted();
                 fence.checkpointRetryAllowed = false;
             }
             throw failure;
         }
         var receipt = submission.receipt();
         var completed = receipt.outcome();
-        if (fence.promotedReader != null) {
+        if (fence.promotedReader != null || fence.paymentHold != null) {
             // A held claim or its suspension can immediately submit another
             // transaction from a dependent callback. The per-entry outcome is
             // published before onSuccess removes the queue. Wait for that exact
@@ -1798,7 +1884,8 @@ public abstract class ADataController {
                 verified = failure == null && outcome != null
                         && outcome.state() == BlockRecordWriteReceipt.State.RETURNED && commit != null
                         && dataAdapter == adapter && endpointWriteFences.contains(fence)
-                        && !fence.closed && fence.checkpointPlan == batch;
+                        && !fence.closed && fence.checkpointPlan == batch
+                        && (fence.paymentHold == null || !hasCheckpointConflict(fence, batch));
                 fence.inFlightStagedWrites--;
                 if (verified) {
                     fence.uncertain = false;
@@ -1806,7 +1893,7 @@ public abstract class ADataController {
                 } else {
                     if (failure != null || outcome == null
                             || (outcome.state() != BlockRecordWriteReceipt.State.NOT_EXECUTED
-                                    && (fence.promotedReader == null || fence.promotedReader.sqlEntered))) {
+                                    && fence.mayHaveExecuted())) {
                         fence.uncertain = true;
                     }
                     fence.checkpointRetryAllowed = failure == null && outcome != null;

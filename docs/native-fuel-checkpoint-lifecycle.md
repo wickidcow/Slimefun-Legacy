@@ -315,3 +315,31 @@ the network coordinator must retain all owner reservations through readback,
 guard capacity and registration, and reconcile an uncertain result using the
 same immutable plan. Do not reissue a payment with a new revision or derive
 live energy from the number of elapsed ticks alone.
+
+## Transferring a claimed operation to a receiver transaction
+
+HeldFuelRestore.settleNative connects the fixed-rate planner to the actual
+controller queue. The source must already hold a fresh verified claim.
+The caller supplies prequalified receivers and a synchronous observation
+of the restored operation. Each ordinary receiver must be loaded into the
+chunk cache but still have no hydrated data or menu. The caller must own
+every region, reserve all live participants and establish the current
+recipe, demand and receiver capacities before invoking this internal path.
+
+The payment reserves all storage endpoints before releasing the original
+generator reservation. Explicit loads and cache requests cannot expose the
+old balances while the group is held. The worker checks the precise owner
+handles, storage adapter and expected SQL rows before writing. A confirmed
+transaction advances the source revision and keeps it offline. The receiver
+cache can then hydrate normally. A completed operation still owes its item.
+
+A failed write followed by an exact before-state leaves the durable claim
+in place and releases receiver custody. A lost reply followed by the exact
+after-state reports ALREADY_COMMITTED. Never issue a second deposit on this
+result. Mixed or unreadable state retains custody of the entire group for
+reconciliation. Cancellation of the caller's future cannot unlock it.
+
+The focused tests use real SQLite and a controlled production observation.
+They exercise the storage handoff only. Ordinary gameplay still needs the
+live EnergyNet demand and observation path, source enrollment, receiver
+provisioning and owner-safe publication. No per-tick SQL writes are enabled.

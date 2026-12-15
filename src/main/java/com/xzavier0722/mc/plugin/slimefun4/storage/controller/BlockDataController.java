@@ -11,6 +11,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
@@ -1146,7 +1147,19 @@ public class BlockDataController extends ADataController {
 
     @Override
     final boolean hasPendingRestoreWork(Set<String> endpoints, Object recoveryHold) {
-        if (recoveryHold != null) {
+        if (recoveryHold instanceof PaymentHold payment) {
+            if (!payment.owners.keySet().equals(endpoints)) return true;
+            for (var entry : payment.owners.entrySet()) {
+                var pin = entry.getValue();
+                var block = pin.owner.get();
+                var chunk = loadedChunk.get(pin.chunk);
+                if (block == null || block.isInventoryPersistenceRetired() || chunk == null
+                        || chunk.isPersistenceRetired() || chunk.getBlockCacheInternal(entry.getKey()) != block
+                        || block.isDataLoaded() || block.isPendingRemove() || block.getBlockMenu() != null) {
+                    return true;
+                }
+            }
+        } else if (recoveryHold != null) {
             if (!(recoveryHold instanceof FuelLoadHold hold) || endpoints.size() != 1) {
                 return true;
             }
@@ -1505,6 +1518,7 @@ public class BlockDataController extends ADataController {
 
     private boolean heldForRecovery(SlimefunBlockData owner) {
         Object attempt = incompleteBlockInventoryLoads.get(owner.getKey());
+        if (attempt instanceof PaymentHold) return true;
         if (attempt instanceof FuelLoadHold hold) return hold.owner.get() == owner;
         return attempt instanceof FailedBlockLoad failed && failed.owner().get() == owner;
     }
@@ -1526,6 +1540,7 @@ public class BlockDataController extends ADataController {
         key.addField(FieldKey.DATA_VALUE);
 
         Object attempt = new Object();
+        boolean refusedPayment = false;
         FuelLoadHold recovery = null;
         lock.lock(key);
         try {
@@ -1541,7 +1556,14 @@ public class BlockDataController extends ADataController {
                 if (demand && (blockData.isPendingRemove() || heldForRecovery(blockData))) {
                     return null;
                 }
-                incompleteBlockInventoryLoads.put(blockData.getKey(), attempt);
+                // A payment can pin an unloaded receiver after the initial
+                // cache check. Even an explicit load must not expose its old balance.
+                if (incompleteBlockInventoryLoads.compute(blockData.getKey(),
+                        (ignored, prior) -> prior instanceof PaymentHold ? prior : attempt) != attempt) {
+                    if (demand) return null;
+                    refusedPayment = true;
+                    throw StoredInventoryReader.refused(blockData.getKey(), "fuel payment in progress", null);
+                }
             }
             var kvData = getData(key);
             // Keep tracked fuel owners unavailable until their exact lifecycle is restored.
@@ -1616,6 +1638,9 @@ public class BlockDataController extends ADataController {
             }
             incompleteBlockInventoryLoads.remove(blockData.getKey(), attempt);
         } catch (Exception | LinkageError failure) {
+            if (refusedPayment) {
+                throw StoredInventoryReader.refused(blockData.getKey(), "fuel payment in progress", failure);
+            }
             BlockMenu menu;
             synchronized (blockData.inventoryPersistenceLock()) {
                 if (!ownsBlockLoadAttempt(blockData, attempt)) {
@@ -1805,6 +1830,33 @@ public class BlockDataController extends ADataController {
     interface PreparedFuelHydration {
         void prepare(FuelCheckpointBatch claim, FuelOperation operation, BlockMenu menu, BooleanSupplier current);
     }
+
+    private record PaymentOwner(WeakReference<SlimefunBlockData> owner, String chunk) {}
+
+    // Identity token shared only by the exact participants. Keep no world
+    // reference alive if an ambiguous database failure requires investigation.
+    private static final class PaymentHold {
+        final Map<String, PaymentOwner> owners;
+
+        PaymentHold(Map<String, PaymentOwner> owners) {
+            this.owners = Map.copyOf(owners);
+        }
+    }
+
+    record FuelReceiver(SlimefunBlockData owner, FuelCheckpointPlanner.ReceiverCredit credit) {}
+
+    record MeasuredProduction(int ticks, long joules) {}
+
+    /**
+     * Stage the actual observed interval against the exact recovered operation.
+     * No visible credit or menu publication is allowed in this callback.
+     */
+    @FunctionalInterface
+    interface ProductionObservation {
+        MeasuredProduction observe(FuelOperation operation, BooleanSupplier current);
+    }
+
+    record PaidInterval(UUID revision, int progress, long joules, NetworkSettlementBatch.CommitResult result) {}
 
     final class HeldFuelRestore implements AutoCloseable {
         private final SlimefunBlockData owner;
@@ -2005,6 +2057,161 @@ public class BlockDataController extends ADataController {
                 return new NativeFuelRecovery.Suspended(
                         UUID.fromString(revision), java.util.Objects.requireNonNull(result.get()));
             });
+        }
+
+        /**
+         * Internal storage handoff for already measured, fixed-rate production.
+         * The caller must reserve all owners and independently establish the
+         * receiver capacities. Receivers are deliberately restricted to exact,
+         * unloaded ordinary blocks. SQL receipt delivery cannot activate a ticker.
+         */
+        CompletableFuture<PaidInterval> settleNative(
+                List<FuelReceiver> requested, ProductionObservation observation) {
+            if (plannedPreset == null || requested.isEmpty()
+                    || requested.size() > NetworkSettlementBatch.MAX_ACCOUNTS) {
+                throw new IllegalStateException("Expected a native claim and bounded receiver list");
+            }
+            var receivers = List.copyOf(requested);
+            var revision = UUID.randomUUID();
+            var payment = new AtomicReference<PendingPayment>();
+            boolean admitted = admitNative((claim, operation, menu, current) -> {
+                checkParticipants(receivers);
+                BooleanSupplier valid = () -> {
+                    if (!current.getAsBoolean()) return false;
+                    checkParticipants(receivers);
+                    return true;
+                };
+                if (!valid.getAsBoolean() || operation.isFinished()) {
+                    throw new IllegalStateException("No remaining fixed-rate production");
+                }
+                var measured = observation.observe(operation, valid);
+                if (!valid.getAsBoolean()) throw new IllegalStateException("Changed owner during measurement");
+                var plan = FuelCheckpointPlanner.settleClaimedProduction(
+                        plannedMachine, claim, revision, plannedRecipe, operation, measured.ticks(), measured.joules(),
+                        receivers.stream().map(FuelReceiver::credit).toList());
+                if (!valid.getAsBoolean()) throw new IllegalStateException("Changed owner before payment");
+                payment.set(pinPayment(plan, receivers, operation.getProgress(), revision));
+            });
+            if (!admitted || payment.get() == null) {
+                throw new IllegalStateException("No fresh native payment admission");
+            }
+            return payment.get().submit();
+        }
+
+        private void checkParticipants(List<FuelReceiver> receivers) {
+            // Establish ownership of every region before any receiver block, menu
+            // or cached identity lookup. Never force a chunk load to settle.
+            for (var entry : receivers) {
+                var pos = entry.owner().getLocation();
+                if (!Slimefun.getSchedulerService().isOwnedByCurrentRegion(pos)) {
+                    throw new IllegalStateException("Receiver belongs to another region");
+                }
+            }
+            for (var entry : receivers) {
+                var block = entry.owner();
+                var credit = entry.credit();
+                var pos = block.getLocation();
+                World world = pos.getWorld();
+                if (block.getClass() != SlimefunBlockData.class || world == null
+                        || !plannedMachine.worldId().equals(world.getUID())
+                        || !plannedMachine.worldName().equals(world.getName())
+                        || pos.getBlockX() != credit.x() || pos.getBlockY() != credit.y()
+                        || pos.getBlockZ() != credit.z()
+                        || !world.isChunkLoaded(credit.x() >> 4, credit.z() >> 4)
+                        || !block.getSfId().equals(credit.slimefunId()) || block == owner
+                        || !isCurrentBlockData(block) || block.isPendingRemove() || block.isDataLoaded()
+                        || block.getBlockMenu() != null || isInventoryMutationBlocked(pos)) {
+                    throw new IllegalStateException("Network receiver unavailable");
+                }
+            }
+        }
+
+        private PendingPayment pinPayment(NetworkSettlementBatch plan, List<FuelReceiver> receivers,
+                int progress, UUID revision) {
+            var pins = new HashMap<String, PaymentOwner>();
+            pins.put(owner.getKey(), new PaymentOwner(hold.owner, hold.chunkKey));
+            for (int i = 0; i < receivers.size(); i++) {
+                var block = receivers.get(i).owner();
+                var change = plan.accounts().get(i);
+                if (!change.location().equals(block.getKey()) || !change.chunk().equals(block.getOwnerChunkKey())) {
+                    throw new IllegalStateException("Inconsistent payment owner");
+                }
+                pins.put(block.getKey(), new PaymentOwner(new WeakReference<>(block), change.chunk()));
+            }
+            var group = new PaymentHold(pins);
+            if (!incompleteBlockInventoryLoads.replace(owner.getKey(), hold, group)) {
+                throw new IllegalStateException("Fuel recovery attempt was replaced");
+            }
+            try {
+                for (var entry : receivers) {
+                    if (incompleteBlockInventoryLoads.putIfAbsent(entry.owner().getKey(), group) != null) {
+                        throw new IllegalStateException("Receiver load already in progress");
+                    }
+                }
+                var fence = ticket.reservePayment(plan, group);
+                return new PendingPayment(plan, group, fence, progress, revision);
+            } catch (RuntimeException | Error failure) {
+                releasePins(group, hold);
+                throw failure;
+            }
+        }
+
+        private void releasePins(PaymentHold group, FuelLoadHold source) {
+            boolean retained = incompleteBlockInventoryLoads.replace(owner.getKey(), group, source);
+            for (String key : group.owners.keySet()) {
+                if (!key.equals(owner.getKey())) incompleteBlockInventoryLoads.remove(key, group);
+            }
+            if (!retained) throw new IllegalStateException("Payment lost its recovery hold");
+        }
+
+        private final class PendingPayment {
+            private final NetworkSettlementBatch plan;
+            private final PaymentHold group;
+            private final EndpointWriteFence fence;
+            private final int progress;
+            private final UUID revision;
+
+            PendingPayment(NetworkSettlementBatch plan, PaymentHold group, EndpointWriteFence fence,
+                    int progress, UUID revision) {
+                this.plan = plan;
+                this.group = group;
+                this.fence = fence;
+                this.progress = progress;
+                this.revision = revision;
+            }
+
+            CompletableFuture<PaidInterval> submit() {
+                NetworkSettlementWriteReceipt receipt;
+                try {
+                    receipt = submitFencedNetworkSettlement(plan, fence);
+                } catch (RuntimeException | Error failure) {
+                    releaseAfterFailure(failure);
+                    throw failure;
+                }
+                // Only the actual queue receipt can release these pins. A cancelled
+                // or fabricated completion of the returned copy is observational.
+                return receipt.confirmation().handle((result, failure) -> {
+                    if (failure != null) {
+                        releaseAfterFailure(failure);
+                        throw new CompletionException(failure);
+                    }
+                    var next = new FuelLoadHold(hold, plan.fuel().after().data());
+                    fence.close();
+                    releasePins(group, next);
+                    return new PaidInterval(revision, progress, plan.actuallyProduced(), result);
+                }).copy();
+            }
+
+            private void releaseAfterFailure(Throwable cause) {
+                try {
+                    // close refuses an unresolved commit. Leave every participant
+                    // offline if the actual stored outcome could not be established.
+                    fence.close();
+                    releasePins(group, hold);
+                } catch (IllegalStateException uncertain) {
+                    cause.addSuppressed(uncertain);
+                }
+            }
         }
 
         CompletableFuture<FuelCheckpointBatch.CommitResult> reconcileClaim() {

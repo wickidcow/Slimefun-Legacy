@@ -15,6 +15,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FuelCheckpointBatch;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.NetworkSettlementBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.ScopeKey;
@@ -233,6 +234,307 @@ class InventoryReadFailureTest {
         assertEquals(1, callbacks.get());
         assertThrows(IllegalStateException.class, () -> queued.removeFirst().run());
         assertEquals(1, callbacks.get());
+    }
+
+    private static String paymentValue(String raw, boolean encoded) {
+        return encoded ? java.util.Base64.getEncoder().encodeToString(
+                raw.getBytes(java.nio.charset.StandardCharsets.UTF_8)) : raw;
+    }
+
+    private BlockDataController.FuelReceiver fuelReceiver(Harness h, int offset, long joules, boolean encoded)
+            throws Exception {
+        var position = location().add(offset, 0, 0);
+        var block = new SlimefunBlockData(position, "TEST_RECEIVER");
+        h.blocks.registerCurrentBlock(block);
+        var generation = UUID.randomUUID();
+        String before = paymentValue("25", encoded);
+        try (var parent = h.store.connection.prepareStatement("INSERT INTO block_record VALUES (?,?,?)");
+                var data = h.store.connection.prepareStatement("INSERT INTO block_data VALUES (?,?,?)")) {
+            parent.setString(1, block.getKey());
+            parent.setString(2, block.getOwnerChunkKey());
+            parent.setString(3, block.getSfId());
+            assertEquals(1, parent.executeUpdate());
+            for (var entry : Map.of(NetworkSettlementBatch.ACCOUNT_GENERATION,
+                    paymentValue(generation.toString(), encoded), FuelCheckpointBatch.CHARGE, before).entrySet()) {
+                data.setString(1, block.getKey());
+                data.setString(2, entry.getKey());
+                data.setString(3, entry.getValue());
+                assertEquals(1, data.executeUpdate());
+            }
+        }
+        return new BlockDataController.FuelReceiver(block, new FuelCheckpointPlanner.ReceiverCredit(
+                position.getBlockX(), position.getBlockY(), position.getBlockZ(), block.getSfId(),
+                generation, before, 1000L, joules));
+    }
+
+    private static String readCredit(Harness h, BlockDataController.FuelReceiver receiver) throws SQLException {
+        try (var query = h.store.connection.prepareStatement(
+                "SELECT data_val FROM block_data WHERE loc=? AND data_key=?")) {
+            query.setString(1, receiver.owner().getKey());
+            query.setString(2, FuelCheckpointBatch.CHARGE);
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                return rows.getString(1);
+            }
+        }
+    }
+
+    private BlockDataController.HeldFuelRestore paymentClaim(Harness h, HeldSample sample) throws Exception {
+        var generator = registerFuel(h, sample, new FuelPreset(sample.machine()));
+        var request = h.blocks.readHeldFuel(h.block);
+        assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED, request.claimNative(
+                sample.machine(), sample.recipe(), () -> true, generator).get(5, TimeUnit.SECONDS));
+        return request;
+    }
+
+    private static BlockDataController.ProductionObservation measured(int ticks, long joules) {
+        return (operation, current) -> {
+            assertTrue(current.getAsBoolean());
+            operation.addProgress(ticks);
+            return new BlockDataController.MeasuredProduction(ticks, joules);
+        };
+    }
+
+    @Test
+    void fuelPaymentPreservesTheClaimAcrossTwoCreditsAndRejectsReplay() throws Exception {
+        for (boolean lava : new boolean[] {false, true}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, lava, false, lava);
+                var first = fuelReceiver(h, 1, lava ? 500 : 446, lava);
+                var second = fuelReceiver(h, 2, 40, lava);
+                int ticks = lava ? 54 : 27;
+                long joules = lava ? 540L : 486L;
+                var receivers = List.of(first, second);
+                try (var request = paymentClaim(h, sample)) {
+                    var receipt = request.settleNative(receivers, measured(ticks, joules)).get(5, TimeUnit.SECONDS);
+                    assertEquals(NetworkSettlementBatch.CommitResult.COMMITTED, receipt.result());
+                    assertEquals(joules, receipt.joules());
+                    assertEquals(lava ? 80 : 40, receipt.progress());
+                    assertThrows(IllegalStateException.class, () -> request.settleNative(receivers,
+                            (op, valid) -> fail("double payment observation")));
+                    var stored = readFuel(h);
+                    assertTrue(stored.matches(stored.data(), sample.saved().inventory()));
+                    assertFalse(stored.isRestoreClaimed());
+                    assertEquals(paymentValue("73", lava), stored.data().get(FuelCheckpointBatch.CHARGE));
+                    assertTrue(FuelCheckpointPlanner.restore(sample.machine(), stored, sample.recipe()).isFinished());
+                    assertEquals(paymentValue(lava ? "525" : "471", lava), readCredit(h, first));
+                    assertEquals(paymentValue("65", lava), readCredit(h, second));
+                    assertFalse(h.blocks.isInventoryMutationBlocked(first.owner().getLocation()));
+                    assertFalse(h.blocks.isInventoryMutationBlocked(second.owner().getLocation()));
+                    var old = expectedFuel(sample);
+                    assertThrows(IllegalStateException.class, () -> h.blocks.readNativeFuel(h.block, old, lava));
+                    var next = new NativeFuelRecovery.Expected(
+                            old.generation(), receipt.revision(), old.operation(), 73L);
+                    try (var read = h.blocks.readNativeFuel(h.block, next, lava)) {
+                        read.stage(sample.machine(), sample.recipe(), (snapshot, op, items, current) -> {
+                            assertTrue(current.getAsBoolean());
+                            assertTrue(op.isFinished());
+                            assertEquals(sample.recipe().getResult(), op.getResult());
+                            assertNull(items[24]);
+                        });
+                    }
+                }
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelPaymentBlocksLoadsAndRetirementUntilTheRealQueueSettles() throws Exception {
+        for (boolean cancel : new boolean[] {false, true}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, false);
+                var first = fuelReceiver(h, 1, 8, false);
+                var second = fuelReceiver(h, 2, 10, false);
+                var release = new CountDownLatch(1);
+                try (var request = paymentClaim(h, sample)) {
+                    occupyFuelWriter(h, release);
+                    var result = request.settleNative(List.of(first, second), measured(1, 18));
+                    if (cancel) assertTrue(result.cancel(false));
+                    else assertTrue(result.complete(null));
+                    request.close();
+                    h.blocks.demandDispatch = task -> fail("cache miss scheduled a competing read");
+                    for (var block : List.of(h.block, first.owner(), second.owner())) {
+                        assertTrue(h.blocks.isInventoryMutationBlocked(block.getLocation()));
+                        assertTrue(h.blocks.tryFenceFuelCheckpointWrites(block.getKey()).isEmpty());
+                        assertThrows(IllegalStateException.class,
+                                () -> h.blocks.withNetworkMetadataPreparation(block.getKey(), () -> fail("write")));
+                        assertFalse(h.blocks.tryRunNetworkRetirementPreparation(block.getKey(), () -> fail("retire")));
+                        assertThrows(IllegalStateException.class, () -> h.blocks.loadBlockData(block));
+                        h.blocks.requestCachedBlockLoad(block);
+                        assertFalse(block.isDataLoaded());
+                        assertNull(block.getBlockMenu());
+                    }
+                    assertTrue(readFuel(h).isRestoreClaimed());
+                    assertEquals("25", readCredit(h, first));
+                } finally {
+                    release.countDown();
+                }
+                drainFuelWriter(h);
+                assertEquals("33", readCredit(h, first));
+                assertEquals("35", readCredit(h, second));
+                assertFalse(readFuel(h).isRestoreClaimed());
+                assertFalse(h.blocks.isInventoryMutationBlocked(second.owner().getLocation()));
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelPaymentCannotTakeAnotherWritersReceiverOrHydrateAReplacement() throws Exception {
+        for (boolean replaced : new boolean[] {false, true}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, false);
+                var first = fuelReceiver(h, 1, 8, false);
+                var second = fuelReceiver(h, 2, 10, false);
+                var receivers = List.of(first, second);
+                try (var request = paymentClaim(h, sample)) {
+                    if (replaced) {
+                        var release = new CountDownLatch(1);
+                        CompletableFuture<BlockDataController.PaidInterval> receipt;
+                        try {
+                            occupyFuelWriter(h, release);
+                            receipt = request.settleNative(receivers, measured(1, 18));
+                            var replacement = new SlimefunBlockData(second.owner().getLocation(), "TEST_RECEIVER");
+                            h.blocks.getAllLoadedChunkData().iterator().next().addBlockCacheInternal(replacement, true);
+                            assertFalse(replacement.isDataLoaded());
+                        } finally {
+                            release.countDown();
+                        }
+                        assertThrows(ExecutionException.class, () -> receipt.get(5, TimeUnit.SECONDS));
+                    } else {
+                        try (var other = h.blocks.tryFenceFuelCheckpointWrites(second.owner().getKey()).orElseThrow()) {
+                            assertThrows(IllegalStateException.class,
+                                    () -> request.settleNative(receivers, measured(1, 18)));
+                            assertTrue(h.blocks.tryFenceFuelCheckpointWrites(second.owner().getKey()).isEmpty());
+                        }
+                    }
+                }
+                drainFuelWriter(h);
+                assertTrue(readFuel(h).isRestoreClaimed());
+                for (var receiver : receivers) {
+                    assertEquals("25", readCredit(h, receiver));
+                    assertFalse(h.blocks.isInventoryMutationBlocked(receiver.owner().getLocation()));
+                }
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelPaymentReconcilesALostReplyWithoutSendingAnotherCredit() throws Exception {
+        for (boolean unreadable : new boolean[] {false, true}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, false);
+                var receiver = fuelReceiver(h, 1, 18, false);
+                var adapter = mock(IDataSourceAdapter.class);
+                var commits = new AtomicInteger();
+                var inspections = new AtomicInteger();
+                when(adapter.readFuelCheckpoint(h.block.getKey(), h.block.getOwnerChunkKey(), h.block.getSfId()))
+                        .thenAnswer(call -> readFuel(h));
+                when(adapter.commitFuelCheckpoint(any(FuelCheckpointBatch.class)))
+                        .thenAnswer(call -> h.adapter.commitFuelCheckpoint(call.getArgument(0)));
+                when(adapter.inspectNetworkSettlement(any(NetworkSettlementBatch.class))).thenAnswer(call -> {
+                    if (inspections.incrementAndGet() > 1 && unreadable) {
+                        throw new IllegalStateException("unreadable payment");
+                    }
+                    return h.adapter.inspectNetworkSettlement(call.getArgument(0));
+                });
+                when(adapter.commitNetworkSettlement(any(NetworkSettlementBatch.class))).thenAnswer(call -> {
+                    commits.incrementAndGet();
+                    h.adapter.commitNetworkSettlement(call.getArgument(0));
+                    throw new IllegalStateException("lost commit acknowledgement");
+                });
+                var field = ADataController.class.getDeclaredField("dataAdapter");
+                field.setAccessible(true);
+                field.set(h.blocks, adapter);
+                try (var request = paymentClaim(h, sample)) {
+                    var receipt = request.settleNative(List.of(receiver), measured(1, 18));
+                    if (unreadable) {
+                        assertThrows(ExecutionException.class, () -> receipt.get(5, TimeUnit.SECONDS));
+                    } else {
+                        assertEquals(NetworkSettlementBatch.CommitResult.ALREADY_COMMITTED,
+                                receipt.get(5, TimeUnit.SECONDS).result());
+                    }
+                }
+                drainFuelWriter(h);
+                assertEquals(1, commits.get());
+                assertEquals(2, inspections.get());
+                assertEquals("43", readCredit(h, receiver));
+                assertEquals(14, FuelCheckpointPlanner.restore(
+                        sample.machine(), readFuel(h), sample.recipe()).getProgress());
+                assertTrue(h.blocks.isInventoryMutationBlocked(location()));
+                assertEquals(unreadable, h.blocks.isInventoryMutationBlocked(receiver.owner().getLocation()));
+                assertEquals(unreadable ? 1 : 0, h.blocks.getPendingWriteTaskCount());
+                if (unreadable) {
+                    assertTrue(h.blocks.tryFenceFuelCheckpointWrites(receiver.owner().getKey()).isEmpty());
+                    assertThrows(IllegalStateException.class, () -> h.blocks.loadBlockData(receiver.owner()));
+                }
+            }
+        }
+    }
+
+    @Test
+    void fuelPaymentRejectsStaleGenerationAndRollsBackSecondReceiverFailure() throws Exception {
+        for (boolean stale : new boolean[] {false, true}) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, false);
+                var first = fuelReceiver(h, 1, 8, false);
+                var second = fuelReceiver(h, 2, 10, false);
+                try (var request = paymentClaim(h, sample)) {
+                    if (stale) {
+                        try (var update = h.store.connection.prepareStatement(
+                                "UPDATE block_data SET data_val=? WHERE loc=? AND data_key=?")) {
+                            update.setString(1, UUID.randomUUID().toString());
+                            update.setString(2, second.owner().getKey());
+                            update.setString(3, NetworkSettlementBatch.ACCOUNT_GENERATION);
+                            assertEquals(1, update.executeUpdate());
+                        }
+                    } else {
+                        try (var stmt = h.store.connection.createStatement()) {
+                            stmt.execute("CREATE TRIGGER refuse_receiver BEFORE UPDATE OF data_val ON block_data "
+                                    + "WHEN NEW.loc LIKE '%;12:64:-20' AND NEW.data_key='energy-charge' "
+                                    + "BEGIN SELECT RAISE(ABORT, 'denied test deposit'); END");
+                        }
+                    }
+                    var original = readFuel(h);
+                    var receipt = request.settleNative(List.of(first, second), measured(1, 18));
+                    assertThrows(ExecutionException.class, () -> receipt.get(5, TimeUnit.SECONDS));
+                    assertTrue(readFuel(h).matches(original.data(), original.inventory()));
+                }
+                drainFuelWriter(h);
+                assertTrue(readFuel(h).isRestoreClaimed());
+                assertEquals("25", readCredit(h, first));
+                assertEquals("25", readCredit(h, second));
+                assertFalse(h.blocks.isInventoryMutationBlocked(first.owner().getLocation()));
+                assertFalse(h.blocks.isInventoryMutationBlocked(second.owner().getLocation()));
+                assertHeld(h, sample);
+            }
+        }
+    }
+
+    @Test
+    void fuelPaymentRefusesLoadedReceiversInvalidIntervalsAndFinishedFuel() throws Exception {
+        for (var problem : List.of("loaded", "wrong-credit", "finished", "progress")) {
+            try (var h = new Harness(Kind.BLOCK)) {
+                var sample = seedHeldFuel(h, false, problem.equals("finished"));
+                var receiver = fuelReceiver(h, 1, problem.equals("wrong-credit") ? 17 : 18, false);
+                if (problem.equals("loaded")) receiver.owner().setIsDataLoaded(true);
+                try (var request = paymentClaim(h, sample)) {
+                    if (problem.equals("loaded") || problem.equals("finished")) {
+                        assertThrows(IllegalStateException.class, () -> request.settleNative(
+                                List.of(receiver), (op, current) -> fail("unavailable operation or receiver")));
+                    } else {
+                        assertThrows(IllegalArgumentException.class, () -> request.settleNative(
+                                List.of(receiver), measured(problem.equals("progress") ? 2 : 1, 18)));
+                    }
+                }
+                assertTrue(readFuel(h).isRestoreClaimed());
+                assertEquals("25", readCredit(h, receiver));
+                assertFalse(h.blocks.isInventoryMutationBlocked(receiver.owner().getLocation()));
+                assertHeld(h, sample);
+            }
+        }
     }
 
     @Test
