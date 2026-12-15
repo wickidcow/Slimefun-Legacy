@@ -367,8 +367,9 @@ public abstract class ADataController {
     }
 
     /**
-     * Nonblocking single-endpoint database admission. This is not an owner,
-     * delayed-write, tick, menu, transfer, or retirement reservation.
+     * Single-endpoint checkpoints share network settlement's preparation and
+     * pre-queue checks. Live ticks, transfers and menu access still require
+     * separate owner coordination.
      */
     protected final Optional<EndpointWriteFence> tryFenceFuelCheckpointWrites(String location) {
         Objects.requireNonNull(location, "location");
@@ -391,7 +392,7 @@ public abstract class ADataController {
      * Additional controller-local writes that have not reached the database queue.
      * Called under the queue admission monitor: implementations must only inspect
      * concurrent indexes, never take another lock, drain work or load a block.
-     * Unknown controllers must refuse network admission. A live caller must already
+     * Unknown controllers must refuse checkpoint admission. A live caller must already
      * exclude new endpoint mutations, delayed submissions and retirement.
      */
     protected boolean hasPendingNetworkPreQueueWork(Set<String> endpoints) {
@@ -400,7 +401,7 @@ public abstract class ADataController {
 
     /**
      * Register an ordinary inventory preparation before capturing any menu state.
-     * A network fence and preparation for the same location cannot overlap.
+     * A checkpoint fence and preparation for the same location cannot overlap.
      * The supplier runs outside writeSubmissionLock and must publish any queued
      * save before returning. This is not a live owner or menu mutation lock.
      */
@@ -409,7 +410,7 @@ public abstract class ADataController {
     }
 
     /**
-     * Excludes network settlement admission from before an ordinary metadata cache mutation
+     * Excludes checkpoint admission from before an ordinary metadata cache mutation
      * through registration of its delayed or queued write. The callback runs outside the
      * admission monitor. Nested metadata and inventory preparations share the same counter.
      */
@@ -426,7 +427,7 @@ public abstract class ADataController {
 
     /**
      * Refuse a physical retirement callback before its first side effect if a
-     * network settlement already owns this location. Retain preparation custody
+     * checkpoint already owns this location. Retain preparation custody
      * across the entire callback, not only its eventual database submission.
      * This is not a mutex between ordinary lifecycle operations.
      */
@@ -482,7 +483,7 @@ public abstract class ADataController {
                 throw new IllegalStateException("Bulk network retirement requires ordinary block storage");
             }
             for (var fence : endpointWriteFences) {
-                if (fence.networkReservation != null && preparation.intersects(fence.endpoints)) {
+                if (fence.isCheckpoint() && preparation.intersects(fence.endpoints)) {
                     return false;
                 }
             }
@@ -534,7 +535,7 @@ public abstract class ADataController {
             String location, java.util.function.Supplier<T> prepare, String ownerType) {
         Objects.requireNonNull(prepare, "prepare");
         if (!tryBeginNetworkWritePreparation(location)) {
-            throw new IllegalStateException("Network settlement has reserved this " + ownerType + " owner");
+            throw new IllegalStateException("Checkpoint has reserved this " + ownerType + " owner");
         }
         try {
             return prepare.get();
@@ -548,7 +549,7 @@ public abstract class ADataController {
         synchronized (writeSubmissionLock) {
             checkDestroy();
             for (var fence : endpointWriteFences) {
-                if (fence.networkReservation != null && fence.endpoints.contains(location)) {
+                if (fence.isCheckpoint() && fence.endpoints.contains(location)) {
                     return false;
                 }
             }
@@ -572,7 +573,7 @@ public abstract class ADataController {
         var endpoints = fence.endpoints;
         synchronized (writeSubmissionLock) {
             checkDestroy();
-            if ((fence.networkReservation != null
+            if ((fence.isCheckpoint()
                             && (hasNetworkWritePreparation(endpoints)
                                     || hasIntersectingBulkRetirement(endpoints)
                                     || hasPendingNetworkPreQueueWork(endpoints)))
@@ -632,6 +633,12 @@ public abstract class ADataController {
             }
             this.endpoints = Set.copyOf(locations);
             this.networkReservation = batch;
+        }
+
+        // Only ordinary relocation supplies a distinct target. Both single
+        // fuel checkpoints and network batches must exclude owner writes.
+        private boolean isCheckpoint() {
+            return target == null;
         }
 
         private void requireFor(OrdinaryRelocationJournal.PreparedIntent prepared) {
@@ -1379,9 +1386,9 @@ public abstract class ADataController {
                 throw new IllegalStateException("Checkpoint write fence belongs to another or retired controller");
             }
             requireOwner.run();
-            if (fence.networkReservation != null
+            if (fence.isCheckpoint()
                     && (hasNetworkWritePreparation(fence.endpoints) || hasPendingNetworkPreQueueWork(fence.endpoints))) {
-                throw new IllegalStateException("Network settlement has pending pre-queue owner writes");
+                throw new IllegalStateException("Checkpoint has pending pre-queue owner writes");
             }
             if (fence.inFlightStagedWrites != 0
                     || (fence.submitted && (!fence.checkpointRetryAllowed || fence.checkpointPlan != batch))
@@ -1416,11 +1423,11 @@ public abstract class ADataController {
                                     // SQL execution boundary, not just submission. This
                                     // does not fence NEW live tick/menu writes after
                                     // this check; the owning coordinator must do that.
-                                    if (fence.networkReservation != null
+                                    if (fence.isCheckpoint()
                                             && (hasNetworkWritePreparation(fence.endpoints)
                                                     || hasPendingNetworkPreQueueWork(fence.endpoints))) {
                                         throw new IllegalStateException(
-                                                "Network settlement gained pre-queue owner writes before SQL claim");
+                                                "Checkpoint gained pre-queue owner writes before SQL claim");
                                     }
                                 }
                                 var committed = Objects.requireNonNull(commitAndVerify.apply(adapter));

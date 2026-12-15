@@ -92,3 +92,21 @@ Exact previous branch f1fb4f218b5426f04a75d847c6d3f240055ab9fb passed all 52 foc
 The new ADataController single-endpoint fuel write fence shares existing relocation admission, refusing intersecting queued, aborting and unknown-scope writers while allowing independent locations. A fenced immutable plan uses the existing exact uncompacted parent queue. The same adapter commits and independently reads the exact reserved metadata and full inventory before a defensive typed confirmation settles after custody bookkeeping. The fence stays held until explicit owner-side release. A settled ambiguous execution can retry only the identical plan object against the original adapter, once its queue retired. No new revision, forged/canceled observation, foreign token, overlapping relocation, or adapter substitution may resolve uncertainty. Synchronous submission failure without an exact retained receipt retains uncertainty and refuses a live retry. Four added actual ADataController fixture tests cover admission, readback, spoofed future, mismatch and exact retry, adapter substitution, stale/foreign token and existing writers. All 16 pre-existing relocation/execution cases are included, with the prior 52 fuel cases, for 72 focused tests. No whole-addon/full-stack workflow.
 
 This is the database-controller queue boundary, not an entire machine ownership reservation. A future live caller still must exclude delayed writers and inventory chain staging, live ticks, transfers, menus, relocation, break/unload and retirement, and publish the confirmed state on the actual owner thread. The ordinary tracked-load hold remains. No live automatic restoration, independent native network settlement or server restart proof yet. Preserve #714 as the stable published exact JAR plus verified official ZIP completion gate. No changes to #747, current public releases, or production addon bytes.
+
+## Single-generator checkpoint admission during ordinary writes
+
+Single-generator saves now use the same preparation checks as network settlements.
+An in-progress inventory capture, metadata mutation or retirement callback blocks
+a save for that owner. A held checkpoint also blocks those callbacks, including
+overlapping chunk or world removal. Ordinary relocation keeps its existing
+two-location rules.
+
+The block controller checks delayed metadata, unsettled inventory saves, recovery
+holds and pending migration at admission, submission and worker execution. A
+worker that observes new pending work refuses the SQL call. The checkpoint
+retains custody until its original plan succeeds with verified readback.
+Unrelated locations remain eligible when the affected scope is known.
+
+These checks protect the database handoff. A live coordinator must still own the
+generator, exclude ticks and transfers, settle energy and publish restored state
+before the machine resumes. No active save or automatic restore is enabled here.

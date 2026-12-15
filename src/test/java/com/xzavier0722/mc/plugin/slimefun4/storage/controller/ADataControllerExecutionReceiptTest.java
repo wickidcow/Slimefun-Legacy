@@ -593,6 +593,105 @@ class ADataControllerExecutionReceiptTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void fuelCheckpointRefusesDelayedAndUnsettledInventoryWrites() throws Exception {
+        var controller = new BlockDataController();
+        var plan = fuelPlan();
+        var location = plan.location();
+        var delayed = (Map<LinkedKey, DelayedTask>) blockControllerField(controller, "delayedWriteTasks");
+        var key = delayedKey(location);
+        var task = new DelayedTask(1, TimeUnit.DAYS, () -> {
+            throw new AssertionError("Checkpoint admission must not flush delayed writes");
+        });
+        delayed.put(key, task);
+        assertTrue(controller.tryFenceFuelCheckpointWrites(location).isEmpty());
+        controller.tryFenceFuelCheckpointWrites("world;128:64:0").orElseThrow().close();
+        assertSame(task, delayed.remove(key));
+        var pending = new CompletableFuture<Void>();
+        try {
+            controller.chainInventorySave("block:" + location, () -> pending);
+            assertTrue(controller.tryFenceFuelCheckpointWrites(location).isEmpty());
+        } finally {
+            pending.complete(null);
+        }
+        try (var fence = controller.tryFenceFuelCheckpointWrites(location).orElseThrow()) {
+            delayed.put(key, task);
+            var refusal = assertThrows(IllegalStateException.class,
+                    () -> controller.submitFencedFuelCheckpoint(plan, fence));
+            assertTrue(refusal.getMessage().contains("pending pre-queue"));
+            assertSame(task, delayed.remove(key));
+        }
+        assertFalse(task.isExecuted());
+        assertEquals(0, controller.getPendingWriteTaskCount());
+    }
+
+    @Test
+    void fuelCheckpointAndOwnerPreparationExcludeEachOther() {
+        var controller = new BlockDataController();
+        var location = fuelPlan().location();
+        Runnable blocked = () -> assertTrue(controller.tryFenceFuelCheckpointWrites(location).isEmpty());
+        controller.withNetworkMetadataPreparation(location, blocked);
+        assertTrue(controller.tryRunNetworkRetirementPreparation(location, blocked));
+        assertTrue(controller.tryRunNetworkBulkRetirementPreparation(location::equals, blocked));
+        Runnable unexpected = () -> {
+            throw new AssertionError("Retired or mutated a reserved owner");
+        };
+        try (var fence = controller.tryFenceFuelCheckpointWrites(location).orElseThrow()) {
+            assertFalse(controller.tryRunNetworkRetirementPreparation(location, unexpected));
+            assertFalse(controller.tryRunNetworkBulkRetirementPreparation(location::equals, unexpected));
+            assertThrows(IllegalStateException.class,
+                    () -> controller.withNetworkMetadataPreparation(location, unexpected));
+            assertThrows(IllegalStateException.class,
+                    () -> controller.withNetworkInventoryPreparation(location, () -> {
+                        unexpected.run();
+                        return null;
+                    }));
+            assertTrue(controller.tryRunNetworkRetirementPreparation("world;128:64:0", () -> {}));
+        }
+        assertTrue(controller.tryRunNetworkRetirementPreparation(location, blocked));
+        controller.tryFenceFuelCheckpointWrites(location).orElseThrow().close();
+    }
+
+    @Test
+    void queuedFuelCheckpointRechecksPendingWritesBeforeSqlAndRetainsFence() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var controller = new TestController(false)) {
+            try {
+                var plan = fuelPlan();
+                when(controller.adapter.commitFuelCheckpoint(plan))
+                        .thenReturn(FuelCheckpointBatch.CommitResult.COMMITTED);
+                when(controller.adapter.readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId()))
+                        .thenReturn(plan.after());
+                var unrelated = controller.parentAt("world;128:64:0", () -> {
+                    entered.countDown();
+                    await(release);
+                });
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var fence = controller.fuelFence(plan.location()).orElseThrow();
+                var queued = controller.fuel(plan, fence);
+                controller.pendingNetworkPreQueue.set(true);
+                release.countDown();
+                assertEquals(State.RETURNED, unrelated.outcome().get(5, TimeUnit.SECONDS).state());
+                assertEquals(State.FAILED, queued.execution().outcome().get(5, TimeUnit.SECONDS).state());
+                assertThrows(ExecutionException.class, () -> queued.confirmation().get(5, TimeUnit.SECONDS));
+                verifyNoMoreInteractions(controller.adapter);
+                assertThrows(IllegalStateException.class, fence::close);
+                controller.pendingNetworkPreQueue.set(false);
+                assertFalse(controller.tryRunNetworkRetirementPreparation(plan.location(), () -> {}));
+                assertEquals(FuelCheckpointBatch.CommitResult.COMMITTED,
+                        controller.fuel(plan, fence).confirmation().get(5, TimeUnit.SECONDS));
+                controller.drain(plan.location());
+                fence.close();
+                verify(controller.adapter).commitFuelCheckpoint(plan);
+                verify(controller.adapter).readFuelCheckpoint(plan.location(), plan.chunk(), plan.slimefunId());
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     void networkFenceReservesAllEndpointsOrNone() throws Exception {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
