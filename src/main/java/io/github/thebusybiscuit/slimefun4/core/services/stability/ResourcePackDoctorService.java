@@ -60,9 +60,9 @@ public final class ResourcePackDoctorService {
             "Live upgrade repair OFF. Doctor could not read resource-pack-doctor.yml. "
                     + "Keep the file and backups, check the startup log and restart after correcting the problem.";
     private static final String NETWORKS_COVERAGE_UNAVAILABLE =
-            "Networks is installed but its qualified drawer maintenance owner is unavailable. "
-                    + "Numeric repair is OFF; private drawer stock has not been verified. "
-                    + "Use a paired, qualified Networks build before confirming or resuming.";
+            "Networks is installed but its qualified drawer maintenance owner is unavailable for further work. "
+                    + "Numeric repair is OFF. To verify private drawer stock, start a paired Networks build "
+                    + "in maintenance mode before confirming or resuming.";
 
     ResourcePackDoctorService(Slimefun plugin, ItemDoctorService doctor) {
         this.plugin = plugin;
@@ -1560,7 +1560,9 @@ public final class ResourcePackDoctorService {
                     pass.drawers.ensurePending();
                     throw new IOException("Networks owner changed during retirement");
                 }
-                pass.drawerStatus = "Networks owner reported verified drawer maintenance.";
+                pass.drawerStatus = "Networks owner reported verified drawer maintenance. "
+                        + "Check the final Networks verification in the log before restarting for gameplay. "
+                        + "If it is missing, keep gameplay off and preserve the backup and receipts.";
                 completeSweep(pass, result, completion);
             } catch (IOException | RuntimeException | LinkageError failure) {
                 deferDrawers(pass, result, completion, failure);
@@ -1672,10 +1674,12 @@ public final class ResourcePackDoctorService {
             lines.add(CHECKPOINT_UNAVAILABLE);
             return List.copyOf(lines);
         }
-        if (hasPendingDrawerRecovery()) {
+        boolean pending = hasPendingDrawerRecovery();
+        boolean unavailable = networksDrawerCoverageUnavailable();
+        if (pending) {
             lines.add("Networks drawer verification pending. Keep the current backup and receipts.");
         }
-        if (networksDrawerCoverageUnavailable()) {
+        if (unavailable) {
             lines.add(NETWORKS_COVERAGE_UNAVAILABLE);
         }
         Job current = this.job;
@@ -1685,7 +1689,12 @@ public final class ResourcePackDoctorService {
             lines.add(checkpointAdvice(current));
         } else if (isNumeric(current.operation())) {
             String phase = current.phase().equals("active") ? "checkpoint ready" : current.phase();
-            lines.add("Saved " + current.operation() + ": " + phase + ". " + liveStatus());
+            // The one-use drawer owner retires on success. Its absence blocks further work,
+            // including live repair, without invalidating the previous pass.
+            String live = (pending || unavailable) && !isNumericStorageRefreshActive()
+                    ? "Live upgrade repair OFF."
+                    : liveStatus();
+            lines.add("Saved " + current.operation() + ": " + phase + ". " + live);
             lines.add(numericOpenStatus().strip());
         } else {
             lines.add("Saved " + current.operation() + ": " + current.phase()

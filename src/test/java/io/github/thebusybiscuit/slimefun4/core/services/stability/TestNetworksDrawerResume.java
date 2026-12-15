@@ -449,6 +449,21 @@ class TestNetworksDrawerResume {
             assertEquals(outcome != Outcome.VERIFIED, Files.exists(marker));
             assertFalse(grant.getAsBoolean());
             assertEquals(outcome == Outcome.VERIFIED, grant.isRetirementAcknowledged());
+            if (outcome == Outcome.VERIFIED) {
+                // Keep Networks installed after the one-use registration has retired.
+                when(plugin.getName()).thenReturn("Networks");
+                when(Bukkit.getPluginManager().getPlugin("Networks")).thenReturn(plugin);
+                String status = service.status();
+                assertTrue(status.contains("Networks owner reported verified drawer maintenance."));
+                assertTrue(status.contains("final Networks verification"));
+                assertTrue(status.contains("Numeric repair is OFF"));
+                assertFalse(status.contains("private drawer stock has not been verified"));
+                assertFalse(status.contains("/sf doctor rp live confirm"));
+                assertFalse(service.isLiveUpgradeReady());
+                assertFalse(service.enableLiveRefresh().accepted());
+                assertFalse(service.resume(completed::set).accepted());
+                assertFalse(Files.exists(marker));
+            }
             if (lostDuringRetirement) {
                 var restarted = new ResourcePackDoctorService(plugin, doctor);
                 restarted.register();
