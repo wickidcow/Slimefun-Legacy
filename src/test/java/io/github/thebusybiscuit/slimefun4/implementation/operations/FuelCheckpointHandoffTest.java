@@ -8,6 +8,7 @@ import static org.mockito.Mockito.*;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.ASlimefunDataContainer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
@@ -313,6 +314,19 @@ class FuelCheckpointHandoffTest {
     }
 
     @Test
+    void guardedNativeTickChecksAdmissionBeforeAnyMenuAccess() {
+        assertTrue(FuelCheckpointHandoff.hasNativeFixedRatePath(NativeAdmission.class));
+        var generator = mock(NativeAdmission.class, CALLS_REAL_METHODS);
+        try (var storage = mockStatic(StorageCacheUtils.class)) {
+            assertEquals(0, generator.getGeneratedOutput(location, (ASlimefunDataContainer) owner));
+            storage.verifyNoInteractions();
+            generator.allow = true;
+            assertEquals(0, generator.getGeneratedOutput(location, (ASlimefunDataContainer) owner));
+            storage.verify(() -> StorageCacheUtils.getMenu(location));
+        }
+    }
+
+    @Test
     void fixedRateHandoffRefusesOverriddenGenerationEvenWithMatchingDeclaredRate() {
         assertTrue(FuelCheckpointHandoff.hasNativeFixedRatePath(CoalGenerator.class));
         assertTrue(FuelCheckpointHandoff.hasNativeFixedRatePath(InheritedNativeDispatch.class));
@@ -334,6 +348,19 @@ class FuelCheckpointHandoffTest {
     private abstract static class InheritedNativeDispatch extends CoalGenerator {
         InheritedNativeDispatch(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
             super(group, item, type, recipe);
+        }
+    }
+
+    private abstract static class NativeAdmission extends InheritedNativeDispatch {
+        private boolean allow;
+
+        NativeAdmission(ItemGroup group, SlimefunItemStack item, RecipeType type, ItemStack[] recipe) {
+            super(group, item, type, recipe);
+        }
+
+        @Override
+        protected boolean permitsNativeFuelTick(Location location, ASlimefunDataContainer data) {
+            return allow;
         }
     }
 

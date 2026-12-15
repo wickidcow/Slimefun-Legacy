@@ -207,3 +207,15 @@ isolated native MachineProcessor. They exercise the transfer, cancellation,
 stale loads, replacement, executor refusal and lost acknowledgement. No normal
 gameplay path submits these claims yet. Live menu readiness, addon registration,
 energy accounting and native server restart validation remain separate.
+
+## Native tick admission for guarded addons
+
+AGenerator.permitsNativeFuelTick is an optional read-only predicate. The default
+permits ordinary ticks. An addon can check owner identity and idle capacity
+without replacing the native generation method. A refusal returns zero before
+menu access, progress or byproduct handling. Addons must permit completion of
+an existing operation when only idle capacity is insufficient.
+
+The fixed-rate handoff still rejects classes overriding energy generation or
+its long bridges, processor access or the nominal rate. The presence of the
+predicate does not grant storage ownership or enable live restoration.

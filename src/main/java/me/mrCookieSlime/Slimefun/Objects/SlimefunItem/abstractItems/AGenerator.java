@@ -151,8 +151,21 @@ public abstract class AGenerator extends AbstractEnergyProvider implements Machi
         return new int[] {24, 25};
     }
 
+    /**
+     * Optional admission check for a native fixed-rate tick. Subclasses may
+     * reject stale owners or pause idle admission. Keep this check read-only:
+     * the native path owns fuel consumption, progress, output and energy.
+     * A rejected tick leaves even a finished operation untouched.
+     */
+    protected boolean permitsNativeFuelTick(@Nonnull Location location, @Nonnull ASlimefunDataContainer data) {
+        return true;
+    }
+
     @Override
     public int getGeneratedOutput(@Nonnull Location l, @Nonnull ASlimefunDataContainer data) {
+        if (!permitsNativeFuelTick(l, data)) {
+            return 0;
+        }
         BlockMenu inv = StorageCacheUtils.getMenu(l);
         if (inv == null) {
             return 0;
