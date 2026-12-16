@@ -308,14 +308,16 @@ final class ResourcePackDoctorListener implements Listener {
             return;
         }
         Chunk chunk = event.getChunk();
-        Slimefun.getSchedulerService().runAt(chunk.getBlock(0, 0, 0).getLocation(), () -> {
-            if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) {
+        var anchor = BlockDataController.chunkSchedulerAnchor(chunk);
+        Slimefun.getSchedulerService().runAt(anchor, () -> {
+            if (this.service.deferredExecutor() != expected
+                    || !ItemDoctorService.ownsLoadedChunk(anchor)
+                    || !chunk.isLoaded()) {
                 return;
             }
             if (expected.isNumericRefresh()) {
                 // Only live upgrade work uses the continuation. Capture positions, then
                 // read current block states on the owning region in each later slice.
-                var anchor = chunk.getBlock(0, 0, 0).getLocation();
                 visitChunkSlice(
                         chunk, anchor, expected, chunk.getTileEntities(false), 0, chunk.getEntities(), 0, null, 0);
                 return;
@@ -349,7 +351,7 @@ final class ResourcePackDoctorListener implements Listener {
             int firstSlot) {
         var scheduler = Slimefun.getSchedulerService();
         if (this.service.deferredExecutor() != expected
-                || !scheduler.isOwnedByCurrentRegion(anchor)
+                || !ItemDoctorService.ownsLoadedChunk(anchor)
                 || !chunk.isLoaded()) return;
         for (int remaining = 4; remaining > 0; remaining--) {
             if (this.service.deferredExecutor() != expected || !chunk.isLoaded()) return;
@@ -458,12 +460,14 @@ final class ResourcePackDoctorListener implements Listener {
     }
 
     private void repairMenus(SlimefunChunkData chunk, int attempts, ResourcePackModelExecutor active) {
+        var anchor = chunk.getSchedulerAnchor();
+        if (anchor == null) return;
         Slimefun.getSchedulerService()
                 .runAtLater(
-                        chunk.getChunk().getBlock(0, 0, 0).getLocation(),
+                        anchor,
                         () -> {
                             if (this.service.deferredExecutor() != active
-                                    || !chunk.getChunk().isLoaded()) {
+                                    || !ItemDoctorService.ownsChunkData(anchor, chunk)) {
                                 return;
                             }
                             if (active.isNumericRefresh()) {
@@ -471,9 +475,7 @@ final class ResourcePackDoctorListener implements Listener {
                                 // inventory in this chunk. The completed-load
                                 // notification handles later successful reads.
                                 repairNumericMenus(
-                                        chunk.getChunk().getBlock(0, 0, 0).getLocation(),
-                                        chunk.getAllBlockData().iterator(),
-                                        active);
+                                        anchor, chunk, chunk.getAllBlockData().iterator(), active);
                                 return;
                             }
                             for (SlimefunBlockData data : chunk.getAllBlockData()) {
@@ -522,18 +524,19 @@ final class ResourcePackDoctorListener implements Listener {
     }
 
     private void repairNumericMenus(
-            Location anchor, Iterator<SlimefunBlockData> records, ResourcePackModelExecutor expected) {
-        if (this.service.deferredExecutor() != expected
-                || anchor.getWorld() == null
-                || !Slimefun.getSchedulerService().isOwnedByCurrentRegion(anchor)
-                || !anchor.getWorld().isChunkLoaded(anchor.getBlockX() >> 4, anchor.getBlockZ() >> 4)) return;
+            Location anchor,
+            SlimefunChunkData chunk,
+            Iterator<SlimefunBlockData> records,
+            ResourcePackModelExecutor expected) {
+        if (this.service.deferredExecutor() != expected || !ItemDoctorService.ownsChunkData(anchor, chunk)) return;
         // Bound the continuation work per owner tick. No chunk tickets,
         // forced data reads or retry loop for naturally cold records.
         for (int i = 0; i < 4 && records.hasNext(); i++) {
             this.service.repairReadyNumericMenu(records.next(), expected, this.report);
         }
         if (records.hasNext()) {
-            Slimefun.getSchedulerService().runAtLater(anchor, () -> repairNumericMenus(anchor, records, expected), 1L);
+            Slimefun.getSchedulerService()
+                    .runAtLater(anchor, () -> repairNumericMenus(anchor, chunk, records, expected), 1L);
         }
     }
 

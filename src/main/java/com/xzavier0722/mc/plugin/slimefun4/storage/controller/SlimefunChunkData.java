@@ -75,6 +75,12 @@ public class SlimefunChunkData extends ADataContainer {
         return world;
     }
 
+    /** Identity only. Callers must check region ownership, load state and cache identity after dispatch. */
+    @Nullable public Location getSchedulerAnchor() {
+        World world = Bukkit.getWorld(worldId);
+        return world == null || persistenceRetired ? null : new Location(world, chunkX << 4, 0, chunkZ << 4);
+    }
+
     @Nonnull
     public Chunk getChunk() {
         Chunk chunk = chunkRef.get();

@@ -387,8 +387,9 @@ public final class ItemDoctorService implements Listener {
         }
 
         Chunk chunk = event.getChunk();
-        Slimefun.getSchedulerService().runAt(chunk.getBlock(0, 0, 0).getLocation(), () -> {
-            if (automaticRepairEnabled(CHUNK_REPAIR) && chunk.isLoaded()) {
+        Location owner = BlockDataController.chunkSchedulerAnchor(chunk);
+        Slimefun.getSchedulerService().runAt(owner, () -> {
+            if (automaticRepairEnabled(CHUNK_REPAIR) && ownsLoadedChunk(owner) && chunk.isLoaded()) {
                 repairChunk(chunk, automaticReport);
             }
         });
@@ -403,13 +404,29 @@ public final class ItemDoctorService implements Listener {
         scheduleSlimefunMenuRepair(event.getChunkData(), CHUNK_MENU_LOAD_ATTEMPTS);
     }
 
+    static boolean ownsLoadedChunk(Location owner) {
+        if (!owner.isWorldLoaded()) return false;
+        World world = owner.getWorld();
+        return world != null
+                && Bukkit.getWorld(world.getUID()) == world
+                && Slimefun.getSchedulerService().isOwnedByCurrentRegion(owner)
+                && world.isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4);
+    }
+
+    static boolean ownsChunkData(Location owner, SlimefunChunkData expected) {
+        return ownsLoadedChunk(owner)
+                && expected.getSchedulerAnchor() != null
+                && Slimefun.getDatabaseManager().getBlockDataController().getChunkDataFromCache(owner) == expected;
+    }
+
     private void scheduleSlimefunMenuRepair(SlimefunChunkData chunkData, int attemptsRemaining) {
+        Location owner = chunkData.getSchedulerAnchor();
+        if (owner == null) return;
         Slimefun.getSchedulerService()
                 .runAtLater(
-                        chunkData.getChunk().getBlock(0, 0, 0).getLocation(),
+                        owner,
                         () -> {
-                            if (!automaticRepairEnabled(CHUNK_REPAIR)
-                                    || !chunkData.getChunk().isLoaded()) {
+                            if (!automaticRepairEnabled(CHUNK_REPAIR) || !ownsChunkData(owner, chunkData)) {
                                 return;
                             }
 
@@ -666,6 +683,12 @@ public final class ItemDoctorService implements Listener {
             }
         }
 
+        private void deferChunk(SlimefunChunkData chunkData) {
+            if (traversalExecutor instanceof ResourcePackModelExecutor) {
+                deferModelInventory("chunk " + chunkData.getKey(), "chunk unloaded or cache owner retired");
+            }
+        }
+
         private void collectSlimefunChunk(SlimefunChunkData chunkData) {
             if (traversalExecutor instanceof ResourcePackModelExecutor && !chunkData.isDataLoaded()) {
                 deferModelInventory("chunk " + chunkData.getKey(), "chunk data not loaded");
@@ -907,8 +930,18 @@ public final class ItemDoctorService implements Listener {
                 SlimefunChunkData slimefunChunk = slimefunChunks.poll();
                 if (slimefunChunk != null) {
                     if (pass != null) pass.sourcesRemaining--;
-                    Location owner = slimefunChunk.getChunk().getBlock(0, 0, 0).getLocation();
-                    dispatchAt(owner, () -> collectSlimefunChunk(slimefunChunk));
+                    Location owner = slimefunChunk.getSchedulerAnchor();
+                    if (owner == null) {
+                        deferChunk(slimefunChunk);
+                        continue;
+                    }
+                    dispatchAt(owner, () -> {
+                        if (ownsChunkData(owner, slimefunChunk)) {
+                            collectSlimefunChunk(slimefunChunk);
+                        } else {
+                            deferChunk(slimefunChunk);
+                        }
+                    });
                     continue;
                 }
 
@@ -922,9 +955,9 @@ public final class ItemDoctorService implements Listener {
                 Chunk physicalChunk = physicalChunks.poll();
                 if (physicalChunk != null) {
                     if (pass != null) pass.sourcesRemaining--;
-                    Location owner = physicalChunk.getBlock(0, 0, 0).getLocation();
+                    Location owner = BlockDataController.chunkSchedulerAnchor(physicalChunk);
                     dispatchAt(owner, () -> {
-                        if (physicalChunk.isLoaded()) {
+                        if (ownsLoadedChunk(owner) && physicalChunk.isLoaded()) {
                             collectChunk(physicalChunk);
                         }
                     });
@@ -1176,7 +1209,7 @@ public final class ItemDoctorService implements Listener {
                     || !report.isRepairMode()
                     || owner == null
                     || target.saveAction() == null
-                    || !owner.getWorld().isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4)) {
+                    || !ownsLoadedChunk(owner)) {
                 report.itemModelReadinessDeferred("placed Quantum owner unavailable");
                 return;
             }
@@ -1203,7 +1236,7 @@ public final class ItemDoctorService implements Listener {
                 }
                 dispatchJournalWork(task -> scheduler.runAt(owner, task), () -> {
                     pending.claim(receipt);
-                    if (!models.hasPortableBridge() || !commit.getAsBoolean()) {
+                    if (!ownsLoadedChunk(owner) || !models.hasPortableBridge() || !commit.getAsBoolean()) {
                         report.itemModelReadinessDeferred("placed Quantum changed during backup");
                         return;
                     }

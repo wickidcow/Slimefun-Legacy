@@ -40,7 +40,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Bukkit;
-import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -498,18 +497,52 @@ class TestNumericPhysicalSlice {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"unloaded", "replaced", "retired", "foreign"})
+    void numericMenuContinuationStopsBeforeVisitingStaleRecords(String change) {
+        var owner = new Location(Bukkit.getWorld("slice"), -16, 0, 16);
+        owner.getChunk().load();
+        var chunk = mock(SlimefunChunkData.class);
+        when(chunk.getSchedulerAnchor()).thenReturn(owner);
+        when(blocks.getChunkDataFromCache(owner)).thenReturn(chunk);
+        when(scheduler.isOwnedByCurrentRegion(owner)).thenReturn(true);
+        var records = new java.util.LinkedHashSet<SlimefunBlockData>();
+        for (int i = 0; i < 5; i++) records.add(mock(SlimefunBlockData.class));
+        when(chunk.getAllBlockData()).thenReturn(records);
+
+        var service = mock(ResourcePackDoctorService.class);
+        var executor = numericExecutor(true);
+        when(service.deferredExecutor()).thenReturn(executor);
+        var listener = new ResourcePackDoctorListener(mock(Slimefun.class), service);
+        listener.onSlimefunChunkLoad(new SlimefunChunkDataLoadEvent(chunk));
+        var task = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).runAtLater(eq(owner), task.capture(), eq(2L));
+        task.getValue().run();
+        verify(service, times(4)).repairReadyNumericMenu(any(), eq(executor), any());
+        verify(scheduler).runAtLater(eq(owner), task.capture(), eq(1L));
+
+        switch (change) {
+            case "unloaded" -> owner.getChunk().unload();
+            case "replaced" -> when(blocks.getChunkDataFromCache(owner)).thenReturn(mock(SlimefunChunkData.class));
+            case "retired" -> when(chunk.getSchedulerAnchor()).thenReturn(null);
+            case "foreign" -> when(scheduler.isOwnedByCurrentRegion(owner)).thenReturn(false);
+            default -> throw new AssertionError(change);
+        }
+        task.getValue().run();
+        verify(service, times(4)).repairReadyNumericMenu(any(), eq(executor), any());
+        verify(chunk, never()).getChunk();
+        if (change.equals("unloaded")) assertFalse(owner.getWorld().isChunkLoaded(-1, 1));
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void deferredCleanupDoesNotSnapshotProtectedOrForeignStock(boolean owned) {
         bindStoredInventory(inventory, false, false);
         var stored = new Location(Bukkit.getWorld("slice"), 8, 60, 8);
         var data = blocks.getBlockDataFromCache(stored);
         when(data.getLocation()).thenReturn(stored);
-        var loaded = mock(Chunk.class);
-        when(loaded.isLoaded()).thenReturn(true);
-        when(loaded.getBlock(0, 0, 0)).thenReturn(block);
-        when(block.getLocation()).thenReturn(stored);
         var chunk = mock(SlimefunChunkData.class);
-        when(chunk.getChunk()).thenReturn(loaded);
+        when(chunk.getSchedulerAnchor()).thenReturn(stored);
+        when(blocks.getChunkDataFromCache(stored)).thenReturn(chunk);
         when(chunk.getAllBlockData()).thenReturn(Set.of(data));
         when(scheduler.isOwnedByCurrentRegion(location)).thenReturn(owned);
         when(markers.has(new NamespacedKey("quickshop", "chest_shop"))).thenReturn(true);

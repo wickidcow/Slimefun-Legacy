@@ -140,6 +140,29 @@ class InventoryLifecycleSafetyTest {
         }
     }
 
+    @Test
+    void menuSchedulerUsesStoredCoordinatesAndStopsOnRetirement() throws Exception {
+        var reference = (java.lang.ref.WeakReference<?>)
+                field(SlimefunChunkData.class, "chunkRef").get(chunk);
+        reference.clear();
+        assertEquals(new Location(location.getWorld(), 0, 0, -32), chunk.getSchedulerAnchor());
+        chunk.retirePersistence();
+        assertNull(chunk.getSchedulerAnchor());
+    }
+
+    @Test
+    void cacheOnlyChunkLookupNeverFetchesAnUnloadedChunk() {
+        var probe = new Location(location.getWorld(), 10, 0, -20) {
+            @Override
+            public org.bukkit.Chunk getChunk() {
+                throw new AssertionError("Cache lookup fetched a Bukkit chunk");
+            }
+        };
+        assertSame(chunk, controller.getChunkDataFromCache(probe));
+        probe.setX(-1);
+        assertNull(controller.getChunkDataFromCache(probe));
+    }
+
     @ParameterizedTest
     @CsvSource({"chunk,BLOCK_RECORD", "chunk,CHUNK_DATA", "world,BLOCK_RECORD", "world,CHUNK_DATA"})
     void unsupportedLiteralSelectionPreservesOwnersAndPendingMetadata(String scope, DataScope rejectedScope) {

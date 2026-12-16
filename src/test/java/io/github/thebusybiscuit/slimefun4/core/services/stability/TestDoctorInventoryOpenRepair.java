@@ -26,7 +26,6 @@ import java.util.List;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityPickupItemEvent;
@@ -242,13 +241,11 @@ class TestDoctorInventoryOpenRepair {
         Slimefun.getCfg().setValue("stability.item-doctor.repair-chunks-on-load", true);
         var chunk = mock(Chunk.class);
         var location = new Location(mock(World.class), 0, 0, 0);
-        var block = mock(Block.class);
         var data = mock(SlimefunChunkData.class);
         var chunkLoad = mock(ChunkLoadEvent.class);
         when(chunkLoad.getChunk()).thenReturn(chunk);
-        when(data.getChunk()).thenReturn(chunk);
-        when(chunk.getBlock(0, 0, 0)).thenReturn(block);
-        when(block.getLocation()).thenReturn(location);
+        when(data.getSchedulerAnchor()).thenReturn(location);
+        when(chunk.getWorld()).thenReturn(location.getWorld());
         when(chunk.isLoaded()).thenReturn(true);
         when(scheduler.runAt(any(Location.class), any(Runnable.class))).thenAnswer(call -> {
             callbacks.add(call.getArgument(1));
@@ -262,6 +259,8 @@ class TestDoctorInventoryOpenRepair {
         service.onChunkLoad(chunkLoad);
         service.onSlimefunChunkDataLoad(new SlimefunChunkDataLoadEvent(data));
         assertEquals(2, callbacks.size());
+        verify(chunk, never()).getBlock(anyInt(), anyInt(), anyInt());
+        verify(data, never()).getChunk();
         Slimefun.getCfg().setValue("stability.item-doctor." + setting, false);
         clearInvocations(chunk, data, scheduler);
         callbacks.forEach(Runnable::run);

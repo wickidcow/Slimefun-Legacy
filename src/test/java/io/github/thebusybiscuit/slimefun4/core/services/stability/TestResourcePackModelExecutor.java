@@ -844,7 +844,8 @@ class TestResourcePackModelExecutor {
         String[] output = saved.getLast().split("\t");
         String key = new String(Base64.getDecoder().decode(output[0]), StandardCharsets.UTF_8);
         Assertions.assertEquals(owner + "output", key);
-        Assertions.assertEquals(remaining, DataUtils.deserializeItemStack(Base64.getDecoder().decode(output[2])));
+        Assertions.assertEquals(
+                remaining, DataUtils.deserializeItemStack(Base64.getDecoder().decode(output[2])));
     }
 
     @Test
@@ -2424,10 +2425,10 @@ class TestResourcePackModelExecutor {
         Mockito.when(scheduler.isOwnedByCurrentRegion(frame)).thenReturn(true);
         var tasks = new ArrayDeque<Runnable>();
         var chunk = Mockito.mock(Chunk.class);
-        var block = Mockito.mock(Block.class);
-        var anchor = new Location(null, 0, 0, 0);
-        Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
-        Mockito.when(block.getLocation()).thenReturn(anchor);
+        var anchor = new Location(MockBukkit.getMock().addSimpleWorld("frames"), 0, 0, 0);
+        anchor.getChunk().load();
+        Mockito.when(chunk.getWorld()).thenReturn(anchor.getWorld());
+        Mockito.when(scheduler.isOwnedByCurrentRegion(anchor)).thenReturn(true);
         Mockito.when(chunk.isLoaded()).thenReturn(true);
         Mockito.when(chunk.getTileEntities()).thenReturn(new BlockState[0]);
         Mockito.when(chunk.getEntities()).thenReturn(new Entity[] {frame});
@@ -2492,12 +2493,12 @@ class TestResourcePackModelExecutor {
         var tasks = new ArrayDeque<Runnable>();
         var chunk = Mockito.mock(Chunk.class);
         var block = Mockito.mock(Block.class);
-        var anchor = new Location(null, 0, 0, 0);
+        var anchor = new Location(MockBukkit.getMock().addSimpleWorld("tiles"), 0, 0, 0);
+        anchor.getChunk().load();
+        Mockito.when(chunk.getWorld()).thenReturn(anchor.getWorld());
         var state = Mockito.mock(BlockState.class);
         Mockito.when(state.getBlock()).thenReturn(block);
         Mockito.when(block.getState(false)).thenReturn(state);
-        Mockito.when(chunk.getBlock(0, 0, 0)).thenReturn(block);
-        Mockito.when(block.getLocation()).thenReturn(anchor);
         Mockito.when(chunk.isLoaded()).thenReturn(true);
         Mockito.when(chunk.getTileEntities(false)).thenReturn(new BlockState[] {state, state, state, state, state});
         Mockito.when(chunk.getEntities()).thenReturn(new Entity[0]);
@@ -2515,6 +2516,7 @@ class TestResourcePackModelExecutor {
         try (var slimefun = Mockito.mockStatic(Slimefun.class)) {
             slimefun.when(Slimefun::getSchedulerService).thenReturn(scheduler);
             listener.onChunkLoad(event);
+            Mockito.verify(chunk, Mockito.never()).getBlock(Mockito.anyInt(), Mockito.anyInt(), Mockito.anyInt());
             tasks.remove().run();
             Mockito.verify(chunk).getTileEntities(false);
             Mockito.verify(block, Mockito.times(4)).getState(false);

@@ -1775,7 +1775,7 @@ public class BlockDataController extends ADataController {
         return future;
     }
 
-    static Location chunkSchedulerAnchor(Chunk chunk) {
+    public static Location chunkSchedulerAnchor(Chunk chunk) {
         return new Location(chunk.getWorld(), chunk.getX() << 4, 0, chunk.getZ() << 4);
     }
 
@@ -2599,8 +2599,9 @@ public class BlockDataController extends ADataController {
         }
     }
 
+    /** A miss must not resolve the chunk or trigger loading during an ownership check. */
     public SlimefunChunkData getChunkDataFromCache(Location chunk) {
-        return getChunkDataCache(chunk, false);
+        return loadedChunk.get(LocationUtils.getChunkKey(chunk));
     }
 
     public SlimefunChunkData getChunkDataFromCache(Chunk chunk) {
