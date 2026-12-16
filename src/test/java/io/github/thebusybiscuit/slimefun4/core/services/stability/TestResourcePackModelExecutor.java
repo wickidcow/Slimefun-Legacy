@@ -900,6 +900,74 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void placedQuantumDefersLargeOriginalsAsOneUnit(boolean paid) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":7:9000000009:false:";
+        var template = item().asQuantity(1);
+        var random = new java.util.Random(42);
+        template.editMeta(meta -> {
+            for (int i = 0; i < 4; i++) {
+                byte[] bytes = new byte[30000];
+                random.nextBytes(bytes);
+                meta.getPersistentDataContainer()
+                        .set(
+                                NamespacedKey.fromString("addon:opaque_" + i),
+                                PersistentDataType.STRING,
+                                Base64.getEncoder().encodeToString(bytes));
+            }
+        });
+        int size = ResourcePackDoctorBackup.itemLine("template", template).length();
+        Assertions.assertTrue(size < 256 * 1024 && size * 2 > 256 * 1024, "Row size " + size);
+        originals.accept(ledger + "template", template);
+        originals.accept(ledger + "display", template);
+        if (paid) originals.accept(ledger + "output", template.asQuantity(64));
+
+        Assertions.assertFalse(originals.stage(batch, "world;7:65:9", tier, template));
+        Assertions.assertTrue(batch.isEmpty());
+        Assertions.assertThrows(IllegalStateException.class, batch::seal);
+        Assertions.assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+        Assertions.assertFalse(backup.itemJournalFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"below", "limit", "error"})
+    void placedQuantumChecksTheFinalOutputRowBeforeSealing(String boundary) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":0:9000000009:true:";
+        var template = item().asQuantity(1);
+        originals.accept(ledger + "template", template);
+        originals.accept(ledger + "display", template);
+        originals.accept(ledger + "output", template.asQuantity(64));
+
+        try (var codec = Mockito.mockStatic(ResourcePackDoctorBackup.class)) {
+            var rows = codec.when(() -> ResourcePackDoctorBackup.itemLine(Mockito.anyString(), Mockito.any()))
+                    .thenReturn("a\n", "b\n");
+            if (boundary.equals("error")) {
+                rows.thenThrow(new IOException("output encoding failed"));
+                Assertions.assertThrows(IOException.class, () -> originals.stage(batch, "block", tier, template));
+            } else {
+                boolean fits = boundary.equals("below");
+                rows.thenReturn("x".repeat(256 * 1024 - (fits ? 6 : 5)) + "\n");
+                Assertions.assertEquals(fits, originals.stage(batch, "block", tier, template));
+                if (fits) {
+                    Assertions.assertNotNull(batch.seal());
+                    return;
+                }
+            }
+        }
+        Assertions.assertTrue(batch.isEmpty());
+        Assertions.assertThrows(IllegalStateException.class, batch::seal);
+        Assertions.assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+    }
+
     @Test
     void placedQuantumRequiresItsOwnForcedJournalEvenForIdenticalSnapshots() throws Exception {
         var backup = ResourcePackDoctorBackup.create(directory, "refresh");

@@ -28,6 +28,8 @@ Each eligible storage counts once. The journal records original template, displa
 
 Core checks the template and display together with any paid output before submitting the backup. All entries must identify the same tier, reserve, capacity and void setting. The template must match the item inspected by the model policy. A different output item or an oversized output stack defers the whole repair. An empty reserve with paid output is valid. For example, 0 in reserve and 64 in output must still total 64 after restart. Networks remains responsible for verifying the live cache, display status and presence or absence of output under its lock.
 
+Doctor stages the template, display and optional paid output as one group. If their combined encoded journal rows reach 256 KiB, Doctor defers that storage without submitting any of its rows or changing the cache or inventory. This limit counts the encoded identities and payloads, including separators. It does not depend on the reserve quantity. If encoding fails, Doctor discards the partial group and reports a failure. Keep the full backup and review the original metadata. Repeating the command with the same oversized records will defer them again.
+
 Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
 
 ### If the cached block or chunk retires

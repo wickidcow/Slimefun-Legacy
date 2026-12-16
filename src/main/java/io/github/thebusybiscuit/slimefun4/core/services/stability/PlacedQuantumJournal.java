@@ -45,11 +45,21 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
                     || output.getAmount() > output.getMaxStackSize()
                     || !PortableQuantumUpdate.exact(template, output.asQuantity(1))) return false;
         }
-        for (int i = 0; i < originals.size(); i++) {
-            var entry = originals.get(i);
-            batch.stage(i, "PLACED_QUANTUM:" + block + ":" + entry.key(), entry.item());
+        // Unlike independent inventory slots, these rows cannot be split across ticks.
+        // Never leave a sealable prefix on a budget veto or a later serialization failure.
+        if (!batch.isEmpty()) return false;
+        boolean complete = false;
+        try {
+            for (int i = 0; i < originals.size(); i++) {
+                var entry = originals.get(i);
+                batch.stage(i, "PLACED_QUANTUM:" + block + ":" + entry.key(), entry.item());
+                if (batch.full()) return false;
+            }
+            complete = true;
+            return true;
+        } finally {
+            if (!complete) batch.discard();
         }
-        return true;
     }
 
     /** Bind one sealed set of originals to the only action it may authorize. */

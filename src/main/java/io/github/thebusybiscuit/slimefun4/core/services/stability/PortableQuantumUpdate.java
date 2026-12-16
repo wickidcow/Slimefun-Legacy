@@ -111,7 +111,12 @@ final class PortableQuantumUpdate {
                 report.stackScanned();
                 report.slimefunStackFound();
                 if (policy.canonical && originals.isEmpty()) return null;
-                if (policy.replacement && originals.stage(batch, data.getKey(), data.getSfId(), policy.original)) {
+                if (policy.replacement) {
+                    if (!originals.stage(batch, data.getKey(), data.getSfId(), policy.original)) {
+                        report.itemModelReadinessDeferred(
+                                "placed Quantum originals inconsistent or over backup budget");
+                        return null;
+                    }
                     report.itemModelCandidateFound(data.getSfId());
                     return new PlacedQuantumJournal.Publication(
                             batch,
