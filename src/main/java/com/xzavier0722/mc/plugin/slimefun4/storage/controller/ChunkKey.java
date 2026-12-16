@@ -29,6 +29,7 @@ public class ChunkKey extends ScopeKey {
 
     @Override
     public boolean equals(Object obj) {
-        return obj == this || (obj instanceof ChunkKey other && scope == other.scope && chunkKey.equals(other.chunkKey));
+        return obj == this
+                || (obj instanceof ChunkKey other && scope == other.scope && chunkKey.equals(other.chunkKey));
     }
 }

@@ -25,7 +25,9 @@ class TestPersistedBackpackItemIdMigrationPlan {
         var entry = new PersistedBackpackItemIdMigrationPlan.Entry(
                 "11111111-1111-1111-1111-111111111111", "0", "OLD", "NEW", "aa");
 
-        Assertions.assertNotEquals(plan(List.of(entry), 0L).getFingerprint(), plan(List.of(entry), 1L).getFingerprint());
+        Assertions.assertNotEquals(
+                plan(List.of(entry), 0L).getFingerprint(),
+                plan(List.of(entry), 1L).getFingerprint());
     }
 
     @Test
@@ -34,8 +36,7 @@ class TestPersistedBackpackItemIdMigrationPlan {
                 IllegalArgumentException.class,
                 () -> new PersistedBackpackItemIdMigrationPlan.Entry("backpack", "0", "SAME", "SAME", "aa"));
 
-        var plan = new PersistedBackpackItemIdMigrationPlan(
-                1L, 100L, 10L, List.of(), 0L, 0L, 0L, 0L, 0L, 0L, 0L);
+        var plan = new PersistedBackpackItemIdMigrationPlan(1L, 100L, 10L, List.of(), 0L, 0L, 0L, 0L, 0L, 0L, 0L);
         Assertions.assertFalse(plan.isExpired(109L));
         Assertions.assertTrue(plan.isExpired(110L));
         Assertions.assertFalse(plan.matchesFingerprint("wrong"));

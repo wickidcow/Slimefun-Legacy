@@ -45,8 +45,7 @@ final class BeaconPlusRuntime {
         if (POWERED_BEACONS.remove(key)) {
             World world = location.getWorld();
             if (world != null && world.isChunkLoaded(location.getBlockX() >> 4, location.getBlockZ() >> 4)) {
-                BeaconPlusRuntimeEffects.refreshNearbyPlayerStates(
-                        location.getBlock(), PLAYER_STATE_RECONCILE_RANGE);
+                BeaconPlusRuntimeEffects.refreshNearbyPlayerStates(location.getBlock(), PLAYER_STATE_RECONCILE_RANGE);
             }
         }
         BeaconPlusBeam.markUnpowered(location);
@@ -274,8 +273,7 @@ final class BeaconPlusRuntime {
         // onto the same heavy 20-tick cycle. Give each location a stable startup offset while preserving the exact
         // once-per-20-game-ticks cadence after its first pulse. Slower Slimefun ticker rates simply quantize the
         // offset to the next available ticker invocation; they never reduce the steady-state pulse frequency.
-        long initialPrevious = gameTime - PULSE_INTERVAL_TICKS
-                + Math.floorMod(key.hashCode(), PULSE_INTERVAL_TICKS);
+        long initialPrevious = gameTime - PULSE_INTERVAL_TICKS + Math.floorMod(key.hashCode(), PULSE_INTERVAL_TICKS);
         Long previous = LAST_PULSE_GAME_TICKS.putIfAbsent(key, initialPrevious);
         if (previous == null) {
             previous = initialPrevious;
@@ -387,7 +385,8 @@ final class BeaconPlusRuntime {
     }
 
     private static int recoverConfiguredTier(Location location, UUID owner, BeaconPlusEffect effect) {
-        if (BeaconPlusLegacyDataStore.isLegacyImported(location) || !getConfiguredEffects(location).contains(effect)) {
+        if (BeaconPlusLegacyDataStore.isLegacyImported(location)
+                || !getConfiguredEffects(location).contains(effect)) {
             return 0;
         }
 
@@ -395,7 +394,8 @@ final class BeaconPlusRuntime {
         if (effect == BeaconPlusEffect.ACTIVATOR) {
             BeaconPlusManager manager = BeaconPlusManager.getInstance();
             BeaconPlusChunkMode mode = manager == null
-                    ? BeaconPlusChunkMode.fromStored(StorageCacheUtils.getData(location, BeaconPlusManager.CHUNK_MODE_KEY))
+                    ? BeaconPlusChunkMode.fromStored(
+                            StorageCacheUtils.getData(location, BeaconPlusManager.CHUNK_MODE_KEY))
                     : manager.getChunkMode(location);
             minimumTier = switch (mode) {
                 case SINGLE -> 1;

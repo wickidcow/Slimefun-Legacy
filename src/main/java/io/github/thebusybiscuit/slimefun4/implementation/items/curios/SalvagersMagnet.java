@@ -60,15 +60,17 @@ public final class SalvagersMagnet extends SimpleSlimefunItem<ItemUseHandler> {
                 } else {
                     FilterMode next = mode(data).next();
                     data.set(modeKey, PersistentDataType.STRING, next.name());
-                    message(player, "&6" + "Salvager's Magnet filter mode: " + "&b"
-                            + next.displayName() + "&7" + ".");
+                    message(player, "&6" + "Salvager's Magnet filter mode: " + "&b" + next.displayName() + "&7" + ".");
                 }
             } else {
                 boolean active = !isActive(data);
                 data.set(activeKey, PersistentDataType.BYTE, (byte) (active ? 1 : 0));
-                message(player, "&6" + "Salvager's Magnet: "
-                        + (active ? "&a" + "ON" : "&c" + "OFF") + "&7" + " • "
-                        + mode(data).displayName() + " • " + filter(data).size() + " filtered material(s).");
+                message(
+                        player,
+                        "&6" + "Salvager's Magnet: "
+                                + (active ? "&a" + "ON" : "&c" + "OFF") + "&7" + " • "
+                                + mode(data).displayName() + " • "
+                                + filter(data).size() + " filtered material(s).");
             }
 
             magnet.setItemMeta(meta);
@@ -187,11 +189,16 @@ public final class SalvagersMagnet extends SimpleSlimefunItem<ItemUseHandler> {
             added = true;
         }
 
-        String serialized = materials.stream().map(Material::name).reduce((a, b) -> a + "," + b).orElse("");
+        String serialized = materials.stream()
+                .map(Material::name)
+                .reduce((a, b) -> a + "," + b)
+                .orElse("");
         data.set(filterKey, PersistentDataType.STRING, serialized);
-        message(player, "&6" + "Salvager's Magnet: " + "&f"
-                + humanize(material) + "&7" + (added ? " added to " : " removed from ")
-                + mode(data).displayName().toLowerCase(Locale.ROOT) + "&7" + ".");
+        message(
+                player,
+                "&6" + "Salvager's Magnet: " + "&f"
+                        + humanize(material) + "&7" + (added ? " added to " : " removed from ")
+                        + mode(data).displayName().toLowerCase(Locale.ROOT) + "&7" + ".");
     }
 
     private static String humanize(Material material) {
@@ -222,8 +229,8 @@ public final class SalvagersMagnet extends SimpleSlimefunItem<ItemUseHandler> {
             return this == BLACKLIST ? !contained : contained;
         }
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

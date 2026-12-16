@@ -52,6 +52,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -642,6 +643,59 @@ class UniversalMigrationDurabilityTest {
         } finally {
             release.countDown();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void doctorCannotCreditStaleMetadataAtTheSameStackCount(boolean submitted) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var original = menu.getItemInSlot(8).clone();
+        var capacity = new NamespacedKey("oldaddon", "capacity");
+        var staged = original.clone();
+        staged.editMeta(
+                meta -> meta.getPersistentDataContainer().set(capacity, PersistentDataType.LONG, 9_000_000_002L));
+        var latest = original.clone();
+        latest.editMeta(
+                meta -> meta.getPersistentDataContainer().set(capacity, PersistentDataType.LONG, 9_000_000_003L));
+        assertNotEquals(original, staged);
+        assertNotEquals(staged, latest);
+        assertEquals(original.getAmount(), latest.getAmount());
+
+        // Hold either the per-owner queue before submission or the SQLite writer after submission.
+        var predecessor = new CompletableFuture<Void>();
+        var barrier = controller.chainInventorySave("block:" + source.getKey(), () -> predecessor);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        try {
+            if (submitted) predecessor.complete(null);
+            menu.replaceExistingItem(8, staged, false);
+            var running = controller.saveCurrentBlockInventoryAsync(source);
+            assertFalse(running.isDone());
+            menu.replaceExistingItem(8, latest, false);
+            predecessor.complete(null);
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            barrier.get(5, TimeUnit.SECONDS);
+            var failure =
+                    assertThrows(java.util.concurrent.ExecutionException.class, () -> running.get(5, TimeUnit.SECONDS));
+            var cause = assertInstanceOf(IllegalStateException.class, failure.getCause());
+            String reason = submitted ? "MENU_CHANGED_AT_QUEUE_COMPLETION" : "SKIPPED_SUPERSEDED_MENU";
+            assertTrue(cause.getMessage().contains(reason), cause::getMessage);
+            assertTrue(menu.isDirty());
+            assertEquals(latest, menu.getItemInSlot(8));
+            reopenObserver();
+            assertOrdinaryRows(location, "existing-mode", submitted ? ItemStackDataCodec.serialize(staged) : savedItem);
+        } finally {
+            predecessor.complete(null);
+            release.countDown();
+        }
+
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(menu.isDirty());
+        assertFalse(controller.hasObservedWriteFailure());
     }
 
     @Test

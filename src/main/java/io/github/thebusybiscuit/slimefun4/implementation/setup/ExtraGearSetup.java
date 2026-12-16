@@ -362,36 +362,21 @@ final class ExtraGearSetup {
         String itemId = component + "_SWORD";
 
         if (Slimefun.getRegistry().getSlimefunItemIds().containsKey(itemId)) {
-            Slimefun.logger().warning("Skipping built-in ExtraGear item because its id is already registered: " + itemId);
+            Slimefun.logger()
+                    .warning("Skipping built-in ExtraGear item because its id is already registered: " + itemId);
             return researchId;
         }
 
-        SlimefunItemStack stack =
-                new SlimefunItemStack(itemId, type, "&r" + ChatUtils.humanize(component) + " Sword");
+        SlimefunItemStack stack = new SlimefunItemStack(itemId, type, "&r" + ChatUtils.humanize(component) + " Sword");
         applyEnchantments(stack, enchantments);
 
-        SlimefunItem item = new SlimefunItem(
-                itemGroup,
-                stack,
-                RecipeType.ENHANCED_CRAFTING_TABLE,
-                new ItemStack[] {
-                    null,
-                    ingredient,
-                    null,
-                    null,
-                    ingredient,
-                    null,
-                    null,
-                    new ItemStack(Material.STICK),
-                    null
-                });
+        SlimefunItem item = new SlimefunItem(itemGroup, stack, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+            null, ingredient, null, null, ingredient, null, null, new ItemStack(Material.STICK), null
+        });
         item.register(plugin);
 
         Research research = new Research(
-                legacyResearchKey(component, "sword"),
-                researchId,
-                ChatUtils.humanize(component) + " Sword",
-                3);
+                legacyResearchKey(component, "sword"), researchId, ChatUtils.humanize(component) + " Sword", 3);
         research.addItems(item);
         research.register();
         return researchId;
@@ -416,7 +401,8 @@ final class ExtraGearSetup {
                     armorSet.helmet,
                     humanizedComponent + " Helmet",
                     ingredient,
-                    new ItemStack[] {ingredient, ingredient, ingredient, ingredient, null, ingredient, null, null, null},
+                    new ItemStack[] {ingredient, ingredient, ingredient, ingredient, null, ingredient, null, null, null
+                    },
                     enchantments),
             registerArmorPiece(
                     plugin,
@@ -445,15 +431,7 @@ final class ExtraGearSetup {
                     humanizedComponent + " Leggings",
                     ingredient,
                     new ItemStack[] {
-                        ingredient,
-                        ingredient,
-                        ingredient,
-                        ingredient,
-                        null,
-                        ingredient,
-                        ingredient,
-                        null,
-                        ingredient
+                        ingredient, ingredient, ingredient, ingredient, null, ingredient, ingredient, null, ingredient
                     },
                     enchantments),
             registerArmorPiece(
@@ -467,11 +445,8 @@ final class ExtraGearSetup {
                     enchantments)
         };
 
-        Research research = new Research(
-                legacyResearchKey(component, "armor"),
-                researchId,
-                humanizedComponent + " Armor",
-                5);
+        Research research =
+                new Research(legacyResearchKey(component, "armor"), researchId, humanizedComponent + " Armor", 5);
         for (SlimefunItem item : items) {
             if (item != null) {
                 research.addItems(item);
@@ -493,7 +468,8 @@ final class ExtraGearSetup {
             ItemStack[] recipe,
             GearEnchantment... enchantments) {
         if (Slimefun.getRegistry().getSlimefunItemIds().containsKey(itemId)) {
-            Slimefun.logger().warning("Skipping built-in ExtraGear item because its id is already registered: " + itemId);
+            Slimefun.logger()
+                    .warning("Skipping built-in ExtraGear item because its id is already registered: " + itemId);
             return null;
         }
 

@@ -47,8 +47,7 @@ public class ExplosionsListener implements Listener {
          * Wind charge **doesn't** break block but spigot still give us break list,
          * so we just ignore it.
          */
-        if (e.getEntityType() == EntityType.WIND_CHARGE
-                || e.getEntityType() == EntityType.BREEZE_WIND_CHARGE) {
+        if (e.getEntityType() == EntityType.WIND_CHARGE || e.getEntityType() == EntityType.BREEZE_WIND_CHARGE) {
             return;
         }
 

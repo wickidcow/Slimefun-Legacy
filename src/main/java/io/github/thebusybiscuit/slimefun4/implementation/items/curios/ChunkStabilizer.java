@@ -51,23 +51,24 @@ public final class ChunkStabilizer extends SimpleSlimefunItem<ItemUseHandler> {
         UUID playerId = player.getUniqueId();
         Chunk chunk = player.getChunk();
         UUID worldId = player.getWorld().getUID();
-        Stabilization stabilization = new Stabilization(
-                worldId,
-                chunk.getX(),
-                chunk.getZ(),
-                System.currentTimeMillis() + DURATION_MILLIS);
+        Stabilization stabilization =
+                new Stabilization(worldId, chunk.getX(), chunk.getZ(), System.currentTimeMillis() + DURATION_MILLIS);
 
         synchronized (ACTIVE) {
             Stabilization existing = ACTIVE.get(playerId);
             if (existing != null) {
                 long remaining = Math.max(1L, (existing.expiresAt() - System.currentTimeMillis() + 999L) / 1_000L);
-                message(player, "&e" + "You already have a stabilized chunk for another " + remaining
-                        + " seconds. Sneak-right-click to release it first.");
+                message(
+                        player,
+                        "&e" + "You already have a stabilized chunk for another " + remaining
+                                + " seconds. Sneak-right-click to release it first.");
                 return;
             }
             if (ACTIVE.size() >= MAX_ACTIVE_STABILIZERS) {
-                message(player, "&c" + "The global Chunk Stabilizer limit of " + MAX_ACTIVE_STABILIZERS
-                        + " is currently reached.");
+                message(
+                        player,
+                        "&c" + "The global Chunk Stabilizer limit of " + MAX_ACTIVE_STABILIZERS
+                                + " is currently reached.");
                 return;
             }
             if (ACTIVE.values().stream().anyMatch(stabilization::sameChunk)) {
@@ -94,8 +95,10 @@ public final class ChunkStabilizer extends SimpleSlimefunItem<ItemUseHandler> {
 
         Location center = chunkCenter(player.getWorld(), chunk.getX(), chunk.getZ());
         player.playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.6F, 1.4F);
-        message(player, "&b" + "Chunk Stabilizer active for 5 minutes on chunk " + chunk.getX() + ", "
-                + chunk.getZ() + "&7" + ". Only this chunk is retained; no neighboring chunks are loaded.");
+        message(
+                player,
+                "&b" + "Chunk Stabilizer active for 5 minutes on chunk " + chunk.getX() + ", " + chunk.getZ() + "&7"
+                        + ". Only this chunk is retained; no neighboring chunks are loaded.");
         Slimefun.getSchedulerService().runAtLater(center, () -> expire(playerId, stabilization), DURATION_TICKS);
     }
 
@@ -119,9 +122,11 @@ public final class ChunkStabilizer extends SimpleSlimefunItem<ItemUseHandler> {
         removeTicket(expected);
         Player player = Bukkit.getPlayer(playerId);
         if (player != null) {
-            Slimefun.getSchedulerService().runFor(player,
-                    () -> message(player, "&e" + "Your Chunk Stabilizer's five-minute field has expired."),
-                    () -> {});
+            Slimefun.getSchedulerService()
+                    .runFor(
+                            player,
+                            () -> message(player, "&e" + "Your Chunk Stabilizer's five-minute field has expired."),
+                            () -> {});
         }
     }
 
@@ -155,8 +160,8 @@ public final class ChunkStabilizer extends SimpleSlimefunItem<ItemUseHandler> {
             return worldId.equals(other.worldId) && chunkX == other.chunkX && chunkZ == other.chunkZ;
         }
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

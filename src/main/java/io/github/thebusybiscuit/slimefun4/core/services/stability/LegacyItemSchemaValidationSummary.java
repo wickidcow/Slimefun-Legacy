@@ -36,11 +36,31 @@ public final class LegacyItemSchemaValidationSummary {
         this.count = count;
     }
 
-    public @Nonnull String getProviderId() { return providerId; }
-    public @Nonnull String getMigrationName() { return migrationName; }
-    public @Nonnull String getSlimefunId() { return slimefunId; }
-    public @Nonnull String getCandidateType() { return candidateType; }
-    public @Nonnull Status getStatus() { return status; }
-    public @Nonnull String getDetail() { return detail; }
-    public long getCount() { return count; }
+    public @Nonnull String getProviderId() {
+        return providerId;
+    }
+
+    public @Nonnull String getMigrationName() {
+        return migrationName;
+    }
+
+    public @Nonnull String getSlimefunId() {
+        return slimefunId;
+    }
+
+    public @Nonnull String getCandidateType() {
+        return candidateType;
+    }
+
+    public @Nonnull Status getStatus() {
+        return status;
+    }
+
+    public @Nonnull String getDetail() {
+        return detail;
+    }
+
+    public long getCount() {
+        return count;
+    }
 }

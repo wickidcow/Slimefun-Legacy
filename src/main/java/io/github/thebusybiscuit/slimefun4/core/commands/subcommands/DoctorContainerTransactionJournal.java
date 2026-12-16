@@ -15,7 +15,6 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.bukkit.inventory.Inventory;
@@ -47,9 +46,15 @@ final class DoctorContainerTransactionJournal {
     }
 
     record Journal(
-            UUID id, UUID owner, DoctorContainerEvidenceEnvelope.Binding binding,
-            UUID originalReceipt, String beforeSha256, String afterSha256,
-            long beforeItems, long afterItems, List<Integer> changedSlots) {}
+            UUID id,
+            UUID owner,
+            DoctorContainerEvidenceEnvelope.Binding binding,
+            UUID originalReceipt,
+            String beforeSha256,
+            String afterSha256,
+            long beforeItems,
+            long afterItems,
+            List<Integer> changedSlots) {}
 
     /**
      * All counters describe exact native-byte comparisons. A candidate in its
@@ -58,9 +63,16 @@ final class DoctorContainerTransactionJournal {
      * including vanilla, empty, owner-PDC and machine metadata changes.
      */
     record Inspection(
-            State state, int slots, int changes, long originalItems, long proposedItems,
-            int appliedCandidates, int originalCandidates, int unexpectedSlots,
-            boolean expectedOnlyPartial, boolean attemptBlocked) {}
+            State state,
+            int slots,
+            int changes,
+            long originalItems,
+            long proposedItems,
+            int appliedCandidates,
+            int originalCandidates,
+            int unexpectedSlots,
+            boolean expectedOnlyPartial,
+            boolean attemptBlocked) {}
 
     private record Stored(Journal journal, byte[][] proposedSlots) {}
 
@@ -70,8 +82,11 @@ final class DoctorContainerTransactionJournal {
      * the journal has been independently reopened from disk.
      */
     static Journal begin(
-            Path pluginFolder, UUID operator, UUID receipt,
-            DoctorContainerEvidenceEnvelope.Binding binding, Inventory inventory,
+            Path pluginFolder,
+            UUID operator,
+            UUID receipt,
+            DoctorContainerEvidenceEnvelope.Binding binding,
+            Inventory inventory,
             java.util.function.Function<org.bukkit.inventory.ItemStack, org.bukkit.inventory.ItemStack> templates)
             throws IOException {
         var prepared = DoctorContainerMigrationPreflight.prepareSnapshot(
@@ -80,9 +95,15 @@ final class DoctorContainerTransactionJournal {
         validateDraft(draft, operator);
         UUID id = UUID.randomUUID();
         Journal journal = new Journal(
-                id, operator, binding, receipt,
-                draft.beforeSha256(), draft.proposedSha256(),
-                draft.originalItems(), draft.proposedItems(), List.copyOf(draft.changedSlots()));
+                id,
+                operator,
+                binding,
+                receipt,
+                draft.beforeSha256(),
+                draft.proposedSha256(),
+                draft.originalItems(),
+                draft.proposedItems(),
+                List.copyOf(draft.changedSlots()));
         byte[] body = encode(journal, prepared.proposedSlots());
         byte[] digest = sha256(body);
         Path dir = directory(pluginFolder);
@@ -97,11 +118,11 @@ final class DoctorContainerTransactionJournal {
         verifySourceAndProposed(pluginFolder, reopened);
         if (!journal.equals(reopened.journal())
                 || !sameSlots(prepared.proposedSlots(), reopened.proposedSlots())
-                || !DoctorContainerEvidenceEnvelope.verify(
-                                pluginFolder, operator, receipt, binding, inventory)
+                || !DoctorContainerEvidenceEnvelope.verify(pluginFolder, operator, receipt, binding, inventory)
                         .unchanged()
-                || !draft.beforeSha256().equals(
-                        DoctorLiveItemUpdate.captureContainerPreimage(inventory).sha256())) {
+                || !draft.beforeSha256()
+                        .equals(DoctorLiveItemUpdate.captureContainerPreimage(inventory)
+                                .sha256())) {
             throw new IOException("Physical container changed while persisting proposed transaction");
         }
         return reopened.journal();
@@ -114,8 +135,12 @@ final class DoctorContainerTransactionJournal {
      * to this same operator/world/block before any status is returned.
      */
     static Inspection inspect(
-            Path pluginFolder, UUID operator, UUID journalId,
-            DoctorContainerEvidenceEnvelope.Binding binding, Inventory inventory) throws IOException {
+            Path pluginFolder,
+            UUID operator,
+            UUID journalId,
+            DoctorContainerEvidenceEnvelope.Binding binding,
+            Inventory inventory)
+            throws IOException {
         if (binding == null || inventory == null || inventory.getSize() != binding.slots()) {
             throw new IOException("Invalid physical container replay binding");
         }
@@ -128,7 +153,8 @@ final class DoctorContainerTransactionJournal {
         // This reopens and validates the exact original all-slot envelope;
         // it is allowed to return false after a hypothetical migration.
         boolean original = DoctorContainerEvidenceEnvelope.verify(
-                pluginFolder, operator, journal.originalReceipt(), binding, inventory).unchanged();
+                        pluginFolder, operator, journal.originalReceipt(), binding, inventory)
+                .unchanged();
         var before = DoctorLiveItemUpdate.captureContainerPreimage(inventory);
         byte[][] observedSlots = DoctorLiveItemUpdate.exactContainerSlots(inventory);
         if (!DoctorLiveItemUpdate.containerUnchanged(inventory, before)) {
@@ -137,8 +163,7 @@ final class DoctorContainerTransactionJournal {
         String observed = before.sha256();
         State state = original && journal.beforeSha256().equals(observed)
                 ? State.ORIGINAL
-                : journal.afterSha256().equals(observed)
-                        && sameSlots(stored.proposedSlots(), observedSlots)
+                : journal.afterSha256().equals(observed) && sameSlots(stored.proposedSlots(), observedSlots)
                         ? State.PROPOSED
                         : State.DIVERGED;
         int applied = 0;
@@ -158,13 +183,19 @@ final class DoctorContainerTransactionJournal {
                 unexpected++;
             }
         }
-        boolean onlyExpectedPartial =
-                state == State.DIVERGED && unexpected == 0 && applied > 0 && pending > 0;
+        boolean onlyExpectedPartial = state == State.DIVERGED && unexpected == 0 && applied > 0 && pending > 0;
         return new Inspection(
-                state, binding.slots(), journal.changedSlots().size(),
-                journal.beforeItems(), journal.afterItems(),
-                applied, pending, unexpected, onlyExpectedPartial,
-                !Files.notExists(attemptMarker(directory(pluginFolder), operator, journalId), LinkOption.NOFOLLOW_LINKS));
+                state,
+                binding.slots(),
+                journal.changedSlots().size(),
+                journal.beforeItems(),
+                journal.afterItems(),
+                applied,
+                pending,
+                unexpected,
+                onlyExpectedPartial,
+                !Files.notExists(
+                        attemptMarker(directory(pluginFolder), operator, journalId), LinkOption.NOFOLLOW_LINKS));
     }
 
     /**
@@ -172,9 +203,13 @@ final class DoctorContainerTransactionJournal {
      * original stock. A successful check is not a write authorization.
      */
     static Journal revalidate(
-            Path pluginFolder, UUID operator, UUID journalId,
-            DoctorContainerEvidenceEnvelope.Binding binding, Inventory inventory,
-            java.util.function.Function<ItemStack, ItemStack> templates) throws IOException {
+            Path pluginFolder,
+            UUID operator,
+            UUID journalId,
+            DoctorContainerEvidenceEnvelope.Binding binding,
+            Inventory inventory,
+            java.util.function.Function<ItemStack, ItemStack> templates)
+            throws IOException {
         if (binding == null || inventory == null || inventory.getSize() != binding.slots()) {
             throw new IOException("Invalid physical container revalidation binding");
         }
@@ -213,9 +248,13 @@ final class DoctorContainerTransactionJournal {
      * and native interruption/restart behavior must be verified first.
      */
     static Journal applyOnce(
-            Path pluginFolder, UUID operator, UUID journalId,
-            DoctorContainerEvidenceEnvelope.Binding binding, Inventory inventory,
-            java.util.function.Function<ItemStack, ItemStack> templates) throws IOException {
+            Path pluginFolder,
+            UUID operator,
+            UUID journalId,
+            DoctorContainerEvidenceEnvelope.Binding binding,
+            Inventory inventory,
+            java.util.function.Function<ItemStack, ItemStack> templates)
+            throws IOException {
         Path dir = directory(pluginFolder);
         Path marker = attemptMarker(dir, operator, journalId);
         // Refuse prior or indeterminate attempts before inventory and template
@@ -228,8 +267,9 @@ final class DoctorContainerTransactionJournal {
         }
         Journal validated = revalidate(pluginFolder, operator, journalId, binding, inventory, templates);
         byte[] intent = ("SFL_CONTAINER_ATTEMPT_V1\n" + operator + "\n" + journalId + "\n"
-                + validated.originalReceipt() + "\n" + validated.beforeSha256() + "\n"
-                + validated.afterSha256() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        + validated.originalReceipt() + "\n" + validated.beforeSha256() + "\n"
+                        + validated.afterSha256() + "\n")
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         // Exclusive creation is the gate, not parsing a previous marker.
         // Any existing file, symlink or truncated intent refuses replay.
         try (FileChannel channel = FileChannel.open(
@@ -239,8 +279,7 @@ final class DoctorContainerTransactionJournal {
         }
         // Fail closed on filesystems/providers that cannot flush a directory.
         // Intent must be persisted before any inventory setter is invoked.
-        try (FileChannel directoryChannel = FileChannel.open(
-                dir, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+        try (FileChannel directoryChannel = FileChannel.open(dir, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             directoryChannel.force(true);
         }
         if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS)
@@ -260,9 +299,13 @@ final class DoctorContainerTransactionJournal {
      * machines and unsupported physical layouts. Never resumes partial stock.
      */
     static Journal applyVerifiedProposal(
-            Path pluginFolder, UUID operator, UUID journalId,
-            DoctorContainerEvidenceEnvelope.Binding binding, Inventory inventory,
-            java.util.function.Function<ItemStack, ItemStack> templates) throws IOException {
+            Path pluginFolder,
+            UUID operator,
+            UUID journalId,
+            DoctorContainerEvidenceEnvelope.Binding binding,
+            Inventory inventory,
+            java.util.function.Function<ItemStack, ItemStack> templates)
+            throws IOException {
         Journal validated = revalidate(pluginFolder, operator, journalId, binding, inventory, templates);
         Stored stored = read(pluginFolder, operator, journalId);
         if (!validated.equals(stored.journal())) {
@@ -306,7 +349,8 @@ final class DoctorContainerTransactionJournal {
             }
             // Neither the original receipt nor the proposal is deleted.
             // A failed rollback is not reported as a successful restoration.
-            throw new IOException("Physical container apply interrupted; inspect retained journal and original", failure);
+            throw new IOException(
+                    "Physical container apply interrupted; inspect retained journal and original", failure);
         }
         return validated;
     }
@@ -319,9 +363,8 @@ final class DoctorContainerTransactionJournal {
         }
         ItemStack source = ItemStack.deserializeBytes(original);
         ItemStack reference = templates.apply(source);
-        ItemStack replacement = reference == null
-                ? null
-                : DoctorHistoricalStackRepair.prepare(source, reference, reference);
+        ItemStack replacement =
+                reference == null ? null : DoctorHistoricalStackRepair.prepare(source, reference, reference);
         if (!Arrays.equals(original, source.serializeAsBytes())
                 || replacement == null
                 || !Arrays.equals(proposed, replacement.serializeAsBytes())
@@ -375,13 +418,18 @@ final class DoctorContainerTransactionJournal {
         return original;
     }
 
-    private static void validateDraft(DoctorContainerMigrationPreflight.Draft draft, UUID owner)
-            throws IOException {
-        if (owner == null || draft == null || draft.binding() == null || draft.originalReceipt() == null
-                || draft.changedSlots().isEmpty() || draft.changedSlots().size() > MAX_CHANGES
+    private static void validateDraft(DoctorContainerMigrationPreflight.Draft draft, UUID owner) throws IOException {
+        if (owner == null
+                || draft == null
+                || draft.binding() == null
+                || draft.originalReceipt() == null
+                || draft.changedSlots().isEmpty()
+                || draft.changedSlots().size() > MAX_CHANGES
                 || draft.changedStacks() != draft.changedSlots().size()
-                || draft.originalItems() < 1 || draft.originalItems() != draft.proposedItems()
-                || !validHash(draft.beforeSha256()) || !validHash(draft.proposedSha256())
+                || draft.originalItems() < 1
+                || draft.originalItems() != draft.proposedItems()
+                || !validHash(draft.beforeSha256())
+                || !validHash(draft.proposedSha256())
                 || draft.beforeSha256().equals(draft.proposedSha256())) {
             throw new IOException("Invalid or unconserved private container transaction draft");
         }
@@ -395,7 +443,8 @@ final class DoctorContainerTransactionJournal {
     }
 
     private static byte[] encode(Journal record, byte[][] proposed) throws IOException {
-        if (proposed == null || proposed.length != record.binding().slots()
+        if (proposed == null
+                || proposed.length != record.binding().slots()
                 || !DoctorContainerMigrationPreflight.hashSlots(proposed).equals(record.afterSha256())
                 || DoctorContainerMigrationPreflight.countItems(proposed) != record.afterItems()) {
             throw new IOException("Invalid or unconserved proposed container witness");
@@ -428,7 +477,8 @@ final class DoctorContainerTransactionJournal {
                 if (bytesAtSlot == null) {
                     out.writeInt(-1);
                 } else {
-                    if (bytesAtSlot.length < 1 || bytesAtSlot.length > MAX_STACK_BYTES
+                    if (bytesAtSlot.length < 1
+                            || bytesAtSlot.length > MAX_STACK_BYTES
                             || consumed > MAX_NATIVE_BYTES - bytesAtSlot.length) {
                         throw new IOException("Physical container witness exceeded native-byte budget");
                     }
@@ -451,18 +501,20 @@ final class DoctorContainerTransactionJournal {
         }
         Path file = directory(pluginFolder).resolve(owner + "-" + journalId + ".bin");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-                || Files.size(file) <= SHA256_BYTES || Files.size(file) > MAX_FILE_BYTES) {
+                || Files.size(file) <= SHA256_BYTES
+                || Files.size(file) > MAX_FILE_BYTES) {
             throw new IOException("Missing or oversized physical container transaction journal");
         }
         byte[] all = Files.readAllBytes(file);
         byte[] body = Arrays.copyOf(all, all.length - SHA256_BYTES);
-        if (!MessageDigest.isEqual(
-                Arrays.copyOfRange(all, body.length, all.length), sha256(body))) {
+        if (!MessageDigest.isEqual(Arrays.copyOfRange(all, body.length, all.length), sha256(body))) {
             throw new IOException("Physical container transaction journal integrity mismatch");
         }
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(body))) {
-            if (in.readInt() != MAGIC || in.readInt() != VERSION
-                    || !journalId.equals(readUuid(in)) || !owner.equals(readUuid(in))) {
+            if (in.readInt() != MAGIC
+                    || in.readInt() != VERSION
+                    || !journalId.equals(readUuid(in))
+                    || !owner.equals(readUuid(in))) {
                 throw new IOException("Physical container transaction journal version or owner mismatch");
             }
             UUID world = readUuid(in);
@@ -491,8 +543,11 @@ final class DoctorContainerTransactionJournal {
                 changes.add(slot);
                 prior = slot;
             }
-            if (!validHash(before) || !validHash(after)
-                    || before.equals(after) || beforeItems < 1 || beforeItems != afterItems) {
+            if (!validHash(before)
+                    || !validHash(after)
+                    || before.equals(after)
+                    || beforeItems < 1
+                    || beforeItems != afterItems) {
                 throw new IOException("Physical container journal has invalid stock or hash metadata");
             }
             int witnessCount = in.readInt();
@@ -506,8 +561,7 @@ final class DoctorContainerTransactionJournal {
                 if (length == -1) {
                     continue;
                 }
-                if (length < 1 || length > MAX_STACK_BYTES
-                        || consumed > MAX_NATIVE_BYTES - length) {
+                if (length < 1 || length > MAX_STACK_BYTES || consumed > MAX_NATIVE_BYTES - length) {
                     throw new IOException("Physical container journal witness has invalid item length");
                 }
                 consumed += length;
@@ -515,7 +569,8 @@ final class DoctorContainerTransactionJournal {
                 in.readFully(nativeBytes);
                 try {
                     ItemStack restored = ItemStack.deserializeBytes(nativeBytes);
-                    if (restored == null || restored.getType().isAir()
+                    if (restored == null
+                            || restored.getType().isAir()
                             || !Arrays.equals(nativeBytes, restored.serializeAsBytes())) {
                         throw new IOException("Physical container journal witness is not native-byte exact");
                     }
@@ -530,8 +585,16 @@ final class DoctorContainerTransactionJournal {
                 throw new IOException("Physical container journal after-image is not byte-exact/conserved");
             }
             return new Stored(
-                    new Journal(journalId, owner, binding, originalReceipt,
-                            before, after, beforeItems, afterItems, List.copyOf(changes)),
+                    new Journal(
+                            journalId,
+                            owner,
+                            binding,
+                            originalReceipt,
+                            before,
+                            after,
+                            beforeItems,
+                            afterItems,
+                            List.copyOf(changes)),
                     proposed);
         } catch (IllegalArgumentException exception) {
             throw new IOException("Malformed physical container transaction journal binding", exception);
@@ -555,8 +618,7 @@ final class DoctorContainerTransactionJournal {
             return false;
         }
         for (int i = 0; i < value.length(); i++) {
-            if (Character.digit(value.charAt(i), 16) < 0
-                    || Character.isUpperCase(value.charAt(i))) {
+            if (Character.digit(value.charAt(i), 16) < 0 || Character.isUpperCase(value.charAt(i))) {
                 return false;
             }
         }
@@ -571,8 +633,7 @@ final class DoctorContainerTransactionJournal {
     }
 
     private static Path directory(Path pluginFolder) throws IOException {
-        if (pluginFolder == null
-                || !Files.isDirectory(pluginFolder, LinkOption.NOFOLLOW_LINKS)) {
+        if (pluginFolder == null || !Files.isDirectory(pluginFolder, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Physical container journal root is not a real directory");
         }
         Path recovery = pluginFolder.resolve("recovery");

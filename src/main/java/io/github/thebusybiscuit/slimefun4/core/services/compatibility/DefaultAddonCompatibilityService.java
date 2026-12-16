@@ -62,7 +62,8 @@ public final class DefaultAddonCompatibilityService implements AddonCompatibilit
                 Objects.requireNonNull(platformCompatibilityService, "platformCompatibilityService");
         this.optionalDependencyService = Objects.requireNonNull(optionalDependencyService, "optionalDependencyService");
         this.runtimeHealthService = runtimeHealthService;
-        this.knownAddonRegistry = KnownAddonCompatibilityRegistry.load(owner.getClass().getClassLoader());
+        this.knownAddonRegistry =
+                KnownAddonCompatibilityRegistry.load(owner.getClass().getClassLoader());
     }
 
     @Override
@@ -213,9 +214,7 @@ public final class DefaultAddonCompatibilityService implements AddonCompatibilit
                 .orElse(false);
         if (legacyMaintained) {
             return new ResolvedDeclaration(
-                    LEGACY_MAINTAINED_DECLARATION,
-                    AddonCompatibilitySource.LEGACY_MAINTAINED_CATALOG,
-                    null);
+                    LEGACY_MAINTAINED_DECLARATION, AddonCompatibilitySource.LEGACY_MAINTAINED_CATALOG, null);
         }
 
         return new ResolvedDeclaration(null, AddonCompatibilitySource.NONE, null);

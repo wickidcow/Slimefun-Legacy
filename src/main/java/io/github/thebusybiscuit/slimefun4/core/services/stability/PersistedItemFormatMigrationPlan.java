@@ -51,16 +51,46 @@ public final class PersistedItemFormatMigrationPlan {
         this.fingerprint = calculateFingerprint();
     }
 
-    public long getGeneration() { return generation; }
-    public long getCreatedAtMillis() { return createdAtMillis; }
-    public long getExpiresAtMillis() { return expiresAtMillis; }
-    public long getScannedRecords() { return scannedRecords; }
-    public long getCurrentRecords() { return currentRecords; }
-    public long getUnreadableLegacyRecords() { return unreadableLegacyRecords; }
-    public int getRewriteCount() { return entries.size(); }
-    public @Nonnull List<Entry> entries() { return entries; }
-    public @Nonnull List<String> getUnreadableSamples() { return unreadableSamples; }
-    public @Nonnull String getFingerprint() { return fingerprint; }
+    public long getGeneration() {
+        return generation;
+    }
+
+    public long getCreatedAtMillis() {
+        return createdAtMillis;
+    }
+
+    public long getExpiresAtMillis() {
+        return expiresAtMillis;
+    }
+
+    public long getScannedRecords() {
+        return scannedRecords;
+    }
+
+    public long getCurrentRecords() {
+        return currentRecords;
+    }
+
+    public long getUnreadableLegacyRecords() {
+        return unreadableLegacyRecords;
+    }
+
+    public int getRewriteCount() {
+        return entries.size();
+    }
+
+    public @Nonnull List<Entry> entries() {
+        return entries;
+    }
+
+    public @Nonnull List<String> getUnreadableSamples() {
+        return unreadableSamples;
+    }
+
+    public @Nonnull String getFingerprint() {
+        return fingerprint;
+    }
+
     public @Nonnull String getShortFingerprint() {
         return fingerprint.substring(0, Math.min(SHORT_FINGERPRINT_LENGTH, fingerprint.length()));
     }
@@ -133,7 +163,8 @@ public final class PersistedItemFormatMigrationPlan {
             }
             ownerKey = requireText(ownerKey, "ownerKey");
             slotKey = requireText(slotKey, "slotKey");
-            expectedValueHash = requireText(expectedValueHash, "expectedValueHash").toLowerCase(Locale.ROOT);
+            expectedValueHash =
+                    requireText(expectedValueHash, "expectedValueHash").toLowerCase(Locale.ROOT);
         }
 
         public String identity() {

@@ -29,9 +29,7 @@ class BeaconPlusEffectTest {
     @Test
     void radiationAbsorberUsesStablePersistentId() {
         assertEquals("radiation_absorber", BeaconPlusEffect.RADIATION_ABSORBER.getId());
-        assertEquals(
-                EnumSet.of(BeaconPlusEffect.RADIATION_ABSORBER),
-                BeaconPlusEffect.parse("radiation_absorber"));
+        assertEquals(EnumSet.of(BeaconPlusEffect.RADIATION_ABSORBER), BeaconPlusEffect.parse("radiation_absorber"));
     }
 
     @Test

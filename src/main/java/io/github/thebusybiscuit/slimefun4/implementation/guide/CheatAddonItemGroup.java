@@ -145,9 +145,7 @@ public final class CheatAddonItemGroup extends FlexItemGroup {
         menu.addItem(
                 1,
                 new CustomItemStack(ChestMenuUtils.getBackButton(
-                        player,
-                        "",
-                        "&7" + Slimefun.getLocalization().getMessage(player, "guide.back.guide"))));
+                        player, "", "&7" + Slimefun.getLocalization().getMessage(player, "guide.back.guide"))));
         menu.addMenuClickHandler(1, (p, slot, item, action) -> {
             SlimefunGuide.openMainMenu(profile, mode, profile.getGuideHistory().getMainMenuPage());
             return false;

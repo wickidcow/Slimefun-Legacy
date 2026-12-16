@@ -71,7 +71,8 @@ public abstract class AbstractMonsterSpawner extends SlimefunItem implements Dis
         }
 
         for (Component line : lore) {
-            String normalized = PlainTextComponentSerializer.plainText().serialize(line).trim();
+            String normalized =
+                    PlainTextComponentSerializer.plainText().serialize(line).trim();
             if (!normalized.toLowerCase(Locale.ROOT).startsWith("type:") || normalized.contains("<")) {
                 continue;
             }
@@ -126,8 +127,10 @@ public abstract class AbstractMonsterSpawner extends SlimefunItem implements Dis
             String legacy = LegacyComponentSerializer.legacySection().serialize(currentLine);
             String plain = PlainTextComponentSerializer.plainText().serialize(currentLine);
             if (legacy.contains("<Type>") || legacy.contains("<type>")) {
-                lore.set(i, LegacyComponentSerializer.legacySection()
-                        .deserialize(legacy.replace("<Type>", typeName).replace("<type>", typeName)));
+                lore.set(
+                        i,
+                        LegacyComponentSerializer.legacySection()
+                                .deserialize(legacy.replace("<Type>", typeName).replace("<type>", typeName)));
                 replaced = true;
                 break;
             }

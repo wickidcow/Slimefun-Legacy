@@ -75,9 +75,12 @@ final class BeaconPlusAdminCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        if (requested != BeaconPlusChunkLoadingPolicy.OFF && Slimefun.getSchedulerService().isFolia()) {
-            message(sender, "&cResonance Beacon chunk tickets are unavailable on region-owned runtimes. "
-                    + "&7The saved mode and existing Activator purchases are preserved.");
+        if (requested != BeaconPlusChunkLoadingPolicy.OFF
+                && Slimefun.getSchedulerService().isFolia()) {
+            message(
+                    sender,
+                    "&cResonance Beacon chunk tickets are unavailable on region-owned runtimes. "
+                            + "&7The saved mode and existing Activator purchases are preserved.");
             sendStatus(sender);
             return true;
         }
@@ -97,8 +100,10 @@ final class BeaconPlusAdminCommand implements CommandExecutor, TabCompleter {
         if (manager != null) {
             manager.applyGlobalChunkLoadingState();
         }
-        message(sender, "&aResonance Beacon policy is now " + requested
-                + "&7; existing beacon Activator selections are preserved.");
+        message(
+                sender,
+                "&aResonance Beacon policy is now " + requested
+                        + "&7; existing beacon Activator selections are preserved.");
         sendStatus(sender);
         return true;
     }
@@ -110,29 +115,29 @@ final class BeaconPlusAdminCommand implements CommandExecutor, TabCompleter {
         if (Slimefun.getSchedulerService().isFolia()) {
             message(sender, "&cRegion-owned runtime: chunk ticketing is safely suspended; saved modes unchanged.");
         }
-        message(sender, "&7Holding tickets now: "
-                + (BeaconPlusChunkLoadingControl.shouldHoldTickets() ? "&aYES" : "&cNO"));
+        message(
+                sender,
+                "&7Holding tickets now: " + (BeaconPlusChunkLoadingControl.shouldHoldTickets() ? "&aYES" : "&cNO"));
         if (manager == null) {
             message(sender, "&7Beacon manager is still initializing.");
             return;
         }
-        message(sender, "&7Configured Activator beacons: &b"
-                + manager.getActiveBeaconCount() + "&8/64");
-        message(sender, "&7Currently ticketed chunks: &b"
-                + manager.getLoadedChunkCount() + "&8/256");
+        message(sender, "&7Configured Activator beacons: &b" + manager.getActiveBeaconCount() + "&8/64");
+        message(sender, "&7Currently ticketed chunks: &b" + manager.getLoadedChunkCount() + "&8/256");
     }
 
     private void sendPerformance(CommandSender sender, boolean reset) {
-        message(sender, "&6" + "Resonance Beacon performance buckets"
-                + (reset ? "&7" + " (snapshot reset)" : ""));
+        message(sender, "&6" + "Resonance Beacon performance buckets" + (reset ? "&7" + " (snapshot reset)" : ""));
         for (BeaconPlusPerformance.Entry entry : BeaconPlusPerformance.snapshot(reset)) {
             if (entry.samples() <= 0L) {
                 continue;
             }
-            message(sender, "&7" + entry.name() + ": " + "&b"
-                    + String.format(Locale.ROOT, "%.3fms", entry.totalMillis()) + "&8" + " / "
-                    + entry.samples() + " samples (avg "
-                    + String.format(Locale.ROOT, "%.4fms", entry.averageMillis()) + ")");
+            message(
+                    sender,
+                    "&7" + entry.name() + ": " + "&b"
+                            + String.format(Locale.ROOT, "%.3fms", entry.totalMillis()) + "&8" + " / "
+                            + entry.samples() + " samples (avg "
+                            + String.format(Locale.ROOT, "%.4fms", entry.averageMillis()) + ")");
         }
         message(sender, "&8" + "Use /beacon perf reset before a fresh /sf tick top comparison.");
     }
@@ -151,7 +156,8 @@ final class BeaconPlusAdminCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2 && args[0].equalsIgnoreCase("mode")) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
             return Stream.of("online", "always", "off")
-                    .filter(value -> value.startsWith(prefix)).toList();
+                    .filter(value -> value.startsWith(prefix))
+                    .toList();
         }
         if (args.length == 2 && args[0].equalsIgnoreCase("perf")) {
             String prefix = args[1].toLowerCase(Locale.ROOT);
@@ -163,8 +169,8 @@ final class BeaconPlusAdminCommand implements CommandExecutor, TabCompleter {
     private static String colorState(boolean enabled) {
         return enabled ? "&a" : "&c";
     }
+
     private static void message(CommandSender sender, String value) {
         sender.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

@@ -109,19 +109,23 @@ class SqliteBlockInventoryCascadeTest {
             queue.queue(
                     create, () -> assertDoesNotThrow(() -> insertBlock(connection, location, chunk, "TEST_MACHINE")));
             queue.queue(
-                    metadata, () -> assertDoesNotThrow(() -> insertBlockData(connection, location, "generation", "old")));
+                    metadata,
+                    () -> assertDoesNotThrow(() -> insertBlockData(connection, location, "generation", "old")));
             queue.queue(
-                    slot, () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 48, new byte[] {1})));
+                    slot,
+                    () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 48, new byte[] {1})));
             queue.queue(
-                    oldOnlySlot, () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 0, new byte[] {2})));
-            queue.queue(
-                    delete, () -> assertDoesNotThrow(() -> deleteBlock(connection, location)));
+                    oldOnlySlot,
+                    () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 0, new byte[] {2})));
+            queue.queue(delete, () -> assertDoesNotThrow(() -> deleteBlock(connection, location)));
             queue.queue(
                     create, () -> assertDoesNotThrow(() -> insertBlock(connection, location, chunk, replacementId)));
             queue.queue(
-                    metadata, () -> assertDoesNotThrow(() -> insertBlockData(connection, location, "generation", "new")));
+                    metadata,
+                    () -> assertDoesNotThrow(() -> insertBlockData(connection, location, "generation", "new")));
             queue.queue(
-                    slot, () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 48, replacementItem)));
+                    slot,
+                    () -> assertDoesNotThrow(() -> insertBlockInventory(connection, location, 48, replacementItem)));
 
             queue.run();
             queue.getCompletionFuture().join();

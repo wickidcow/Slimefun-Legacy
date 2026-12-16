@@ -174,8 +174,8 @@ public final class HologramDisplayProjector extends SlimefunItem {
                         List.of("", "&7" + storedText(block), "", "&eClick &7to edit")));
         menu.addMenuClickHandler(3, (player, slot, item, action) -> {
             player.closeInventory();
-            player.sendMessage(LEGACY_SECTION.deserialize(
-                    "§7Enter the hologram text in chat. §r(Color codes are supported.)"));
+            player.sendMessage(
+                    LEGACY_SECTION.deserialize("§7Enter the hologram text in chat. §r(Color codes are supported.)"));
 
             ChatUtils.awaitInput(player, message -> {
                 Location location = block.getLocation();
@@ -199,8 +199,7 @@ public final class HologramDisplayProjector extends SlimefunItem {
                 5,
                 menuItem(
                         Material.CLOCK,
-                        "&eText Height: &f"
-                                + NumberUtils.reparseDouble(readTextOffset(block) + TEXT_RENDER_OFFSET),
+                        "&eText Height: &f" + NumberUtils.reparseDouble(readTextOffset(block) + TEXT_RENDER_OFFSET),
                         List.of(
                                 "",
                                 "&fLeft Click: &7raise +0.1",
@@ -226,7 +225,9 @@ public final class HologramDisplayProjector extends SlimefunItem {
                         List.of("", "&eClick &7to " + (textVisible ? "hide" : "show") + " the text")));
         menu.addMenuClickHandler(10, (player, slot, item, action) -> {
             StorageCacheUtils.setData(
-                    block.getLocation(), TEXT_VISIBLE_KEY, Boolean.toString(!readBoolean(block, TEXT_VISIBLE_KEY, true)));
+                    block.getLocation(),
+                    TEXT_VISIBLE_KEY,
+                    Boolean.toString(!readBoolean(block, TEXT_VISIBLE_KEY, true)));
             refreshText(block);
             updateMenu(menu, block);
             return false;
@@ -278,8 +279,7 @@ public final class HologramDisplayProjector extends SlimefunItem {
                                 "&fRight Click: &7lower -0.1",
                                 "&8Independent of text height")));
         menu.addMenuClickHandler(16, (player, slot, item, action) -> {
-            double offset =
-                    NumberUtils.reparseDouble(readItemOffset(block) + (action.isRightClicked() ? -0.1D : 0.1D));
+            double offset = NumberUtils.reparseDouble(readItemOffset(block) + (action.isRightClicked() ? -0.1D : 0.1D));
             StorageCacheUtils.setData(block.getLocation(), ITEM_OFFSET_KEY, String.valueOf(offset));
             refreshItemDisplay(block);
             updateMenu(menu, block);
@@ -292,12 +292,12 @@ public final class HologramDisplayProjector extends SlimefunItem {
                 menuItem(
                         itemVisible ? Material.ENDER_EYE : Material.ENDER_PEARL,
                         itemVisible ? "&aItem Visible" : "&7Item Hidden",
-                        List.of(
-                                "",
-                                "&eClick &7to " + (itemVisible ? "hide" : "show") + " the projected item")));
+                        List.of("", "&eClick &7to " + (itemVisible ? "hide" : "show") + " the projected item")));
         menu.addMenuClickHandler(22, (player, slot, item, action) -> {
             StorageCacheUtils.setData(
-                    block.getLocation(), ITEM_VISIBLE_KEY, Boolean.toString(!readBoolean(block, ITEM_VISIBLE_KEY, true)));
+                    block.getLocation(),
+                    ITEM_VISIBLE_KEY,
+                    Boolean.toString(!readBoolean(block, ITEM_VISIBLE_KEY, true)));
             refreshItemDisplay(block);
             updateMenu(menu, block);
             return false;
@@ -379,15 +379,16 @@ public final class HologramDisplayProjector extends SlimefunItem {
 
     private void scheduleItemRefresh(@Nonnull BlockMenu menu) {
         Location location = menu.getLocation().clone();
-        Slimefun.getSchedulerService().runAtLater(
-                location,
-                () -> {
-                    if (StorageCacheUtils.isBlock(location, getId())) {
-                        ensureDisplaySlotPlaceholder(menu);
-                        refreshItemDisplay(location.getBlock());
-                    }
-                },
-                1L);
+        Slimefun.getSchedulerService()
+                .runAtLater(
+                        location,
+                        () -> {
+                            if (StorageCacheUtils.isBlock(location, getId())) {
+                                ensureDisplaySlotPlaceholder(menu);
+                                refreshItemDisplay(location.getBlock());
+                            }
+                        },
+                        1L);
     }
 
     private void refreshVisuals(@Nonnull Block block) {
@@ -452,7 +453,8 @@ public final class HologramDisplayProjector extends SlimefunItem {
 
         for (Entity entity : block.getChunk().getEntities()) {
             if (entity instanceof ArmorStand stand
-                    && marker.equals(stand.getPersistentDataContainer().get(textMarkerKey, PersistentDataType.STRING))) {
+                    && marker.equals(
+                            stand.getPersistentDataContainer().get(textMarkerKey, PersistentDataType.STRING))) {
                 if (found == null) {
                     found = stand;
                 } else {
@@ -479,7 +481,8 @@ public final class HologramDisplayProjector extends SlimefunItem {
 
         for (Entity entity : block.getChunk().getEntities()) {
             if (entity instanceof ItemDisplay display
-                    && marker.equals(display.getPersistentDataContainer().get(itemMarkerKey, PersistentDataType.STRING))) {
+                    && marker.equals(
+                            display.getPersistentDataContainer().get(itemMarkerKey, PersistentDataType.STRING))) {
                 if (found == null) {
                     found = display;
                 } else {

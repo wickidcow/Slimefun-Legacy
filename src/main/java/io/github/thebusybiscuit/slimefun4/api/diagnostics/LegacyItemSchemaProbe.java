@@ -39,6 +39,5 @@ public interface LegacyItemSchemaProbe {
      * @param slimefunId the stored Slimefun item ID
      * @return a legacy schema classification, or {@code null} when no legacy schema is detected
      */
-    @Nullable
-    LegacyItemSchemaCandidate probeItem(@Nonnull ItemStack item, @Nonnull String slimefunId);
+    @Nullable LegacyItemSchemaCandidate probeItem(@Nonnull ItemStack item, @Nonnull String slimefunId);
 }

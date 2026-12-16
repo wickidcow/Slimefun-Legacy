@@ -34,9 +34,6 @@ public final class ChunkMachineLimitPolicy {
      */
     public static boolean rejects(
             boolean enabled, boolean tickingMachine, boolean authorizedBypass, int current, int configuredLimit) {
-        return enabled
-                && tickingMachine
-                && !authorizedBypass
-                && current >= effectiveLimit(configuredLimit);
+        return enabled && tickingMachine && !authorizedBypass && current >= effectiveLimit(configuredLimit);
     }
 }

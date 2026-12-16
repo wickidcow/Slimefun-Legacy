@@ -60,18 +60,37 @@ public final class LegacyItemSchemaMigrationService {
 
         for (LegacyItemSchemaProbeService.VerifiedAuthorization authorization : verified) {
             addAuthorization(
-                    authorization.providerId(), authorization.migrationName(), authorization.slimefunId(),
-                    authorization.candidateType(), authorization.validationClaim(), authorization.migrationPayload(),
-                    authorization.candidateCount(), true,
-                    migrators, ambiguous, byProvider, providerIds, migrationNames, versions);
+                    authorization.providerId(),
+                    authorization.migrationName(),
+                    authorization.slimefunId(),
+                    authorization.candidateType(),
+                    authorization.validationClaim(),
+                    authorization.migrationPayload(),
+                    authorization.candidateCount(),
+                    true,
+                    migrators,
+                    ambiguous,
+                    byProvider,
+                    providerIds,
+                    migrationNames,
+                    versions);
         }
         for (LegacyItemSchemaProbeService.ReadyAuthorization authorization : ready) {
             addAuthorization(
-                    authorization.providerId(), authorization.migrationName(), authorization.slimefunId(),
-                    authorization.candidateType(), authorization.validationClaim(),
+                    authorization.providerId(),
+                    authorization.migrationName(),
+                    authorization.slimefunId(),
+                    authorization.candidateType(),
+                    authorization.validationClaim(),
                     LegacyItemSchemaMigrationPlan.READY_ITEM_LOCAL_PAYLOAD,
-                    authorization.candidateCount(), false,
-                    migrators, ambiguous, byProvider, providerIds, migrationNames, versions);
+                    authorization.candidateCount(),
+                    false,
+                    migrators,
+                    ambiguous,
+                    byProvider,
+                    providerIds,
+                    migrationNames,
+                    versions);
         }
 
         List<LegacyItemSchemaMigrationPlan> plans = new ArrayList<>();
@@ -85,13 +104,19 @@ public final class LegacyItemSchemaMigrationService {
 
             try {
                 LegacyItemSchemaMigrationPlan plan = new LegacyItemSchemaMigrationPlan(
-                        providerId, migrationName, version, generation.incrementAndGet(), now,
-                        PLAN_TTL_MILLIS, entry.getValue());
+                        providerId,
+                        migrationName,
+                        version,
+                        generation.incrementAndGet(),
+                        now,
+                        PLAN_TTL_MILLIS,
+                        entry.getValue());
                 preparedPlans.put(entry.getKey(), plan);
                 plans.add(plan);
             } catch (IllegalArgumentException exception) {
-                plugin.getLogger().warning("Skipping same-ID schema migration plan for " + providerId
-                        + " because executable authorization evidence was inconsistent.");
+                plugin.getLogger()
+                        .warning("Skipping same-ID schema migration plan for " + providerId
+                                + " because executable authorization evidence was inconsistent.");
             }
         }
         return List.copyOf(plans);
@@ -125,10 +150,15 @@ public final class LegacyItemSchemaMigrationService {
         if (previousVersion != null && !previousVersion.equals(version)) return;
         providerIds.putIfAbsent(providerKey, providerId);
         migrationNames.putIfAbsent(providerKey, migrationName);
-        byProvider.computeIfAbsent(providerKey, ignored -> new ArrayList<>())
+        byProvider
+                .computeIfAbsent(providerKey, ignored -> new ArrayList<>())
                 .add(new LegacyItemSchemaMigrationPlan.Authorization(
-                        slimefunId, candidateType, validationClaim, migrationPayload,
-                        candidateCount, requiresExternalValidation));
+                        slimefunId,
+                        candidateType,
+                        validationClaim,
+                        migrationPayload,
+                        candidateCount,
+                        requiresExternalValidation));
     }
 
     public @Nonnull List<LegacyItemSchemaMigrationPlan> getPreparedPlans() {
@@ -154,9 +184,17 @@ public final class LegacyItemSchemaMigrationService {
         return Optional.of(plan);
     }
 
-    public void invalidatePreparedPlan(@Nonnull String providerId) { preparedPlans.remove(normalizeProviderId(providerId)); }
-    public void invalidateAllPreparedPlans() { preparedPlans.clear(); }
-    public long getPlanTtlMillis() { return PLAN_TTL_MILLIS; }
+    public void invalidatePreparedPlan(@Nonnull String providerId) {
+        preparedPlans.remove(normalizeProviderId(providerId));
+    }
+
+    public void invalidateAllPreparedPlans() {
+        preparedPlans.clear();
+    }
+
+    public long getPlanTtlMillis() {
+        return PLAN_TTL_MILLIS;
+    }
 
     /**
      * Re-runs addon-owned backing-state validation after a plan has been consumed and before live mutation begins.
@@ -167,7 +205,9 @@ public final class LegacyItemSchemaMigrationService {
         if (plan.isExpired(System.currentTimeMillis())) return CompletableFuture.completedFuture(false);
 
         Plugin owner = Bukkit.getPluginManager().getPlugin(plan.getProviderId());
-        if (owner == null || !owner.isEnabled() || !plan.matchesProviderVersion(owner.getPluginMeta().getVersion())) {
+        if (owner == null
+                || !owner.isEnabled()
+                || !plan.matchesProviderVersion(owner.getPluginMeta().getVersion())) {
             return CompletableFuture.completedFuture(false);
         }
 
@@ -182,11 +222,15 @@ public final class LegacyItemSchemaMigrationService {
                 for (String type : types) {
                     if (type == null || type.isBlank()) continue;
                     String normalized = type.trim();
-                    if (validators.putIfAbsent(normalized, registration.getProvider()) != null) ambiguousTypes.add(normalized);
+                    if (validators.putIfAbsent(normalized, registration.getProvider()) != null)
+                        ambiguousTypes.add(normalized);
                 }
             } catch (Throwable throwable) {
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not inspect schema validator registration for " + plan.getProviderId() + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not inspect schema validator registration for " + plan.getProviderId() + '.',
+                                throwable);
                 return CompletableFuture.completedFuture(false);
             }
         }
@@ -199,8 +243,8 @@ public final class LegacyItemSchemaMigrationService {
             if (validator == null) return CompletableFuture.completedFuture(false);
 
             try {
-                CompletionStage<LegacyItemSchemaValidation> stage = validator.validateCandidate(
-                        authorization.candidateType(), authorization.validationClaim());
+                CompletionStage<LegacyItemSchemaValidation> stage =
+                        validator.validateCandidate(authorization.candidateType(), authorization.validationClaim());
                 if (stage == null) return CompletableFuture.completedFuture(false);
                 CompletableFuture<Boolean> check = stage.handle((result, error) -> error == null
                                 && result != null
@@ -209,8 +253,11 @@ public final class LegacyItemSchemaMigrationService {
                         .toCompletableFuture();
                 checks.add(check);
             } catch (Throwable throwable) {
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not revalidate schema backing state for " + plan.getProviderId() + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not revalidate schema backing state for " + plan.getProviderId() + '.',
+                                throwable);
                 return CompletableFuture.completedFuture(false);
             }
         }
@@ -222,10 +269,13 @@ public final class LegacyItemSchemaMigrationService {
     }
 
     /** Builds an executor only if the same addon version still owns unambiguous probe and migrator registrations. */
-    public @Nonnull Optional<LegacyItemSchemaMigrationExecutor> createExecutor(@Nonnull LegacyItemSchemaMigrationPlan plan) {
+    public @Nonnull Optional<LegacyItemSchemaMigrationExecutor> createExecutor(
+            @Nonnull LegacyItemSchemaMigrationPlan plan) {
         if (plan.isExpired(System.currentTimeMillis())) return Optional.empty();
         Plugin owner = Bukkit.getPluginManager().getPlugin(plan.getProviderId());
-        if (owner == null || !owner.isEnabled() || !plan.matchesProviderVersion(owner.getPluginMeta().getVersion())) {
+        if (owner == null
+                || !owner.isEnabled()
+                || !plan.matchesProviderVersion(owner.getPluginMeta().getVersion())) {
             return Optional.empty();
         }
 
@@ -240,11 +290,15 @@ public final class LegacyItemSchemaMigrationService {
                 for (String id : ids) {
                     if (id == null || id.isBlank()) continue;
                     String normalized = id.trim();
-                    if (probes.putIfAbsent(normalized, registration.getProvider()) != null) ambiguousProbeIds.add(normalized);
+                    if (probes.putIfAbsent(normalized, registration.getProvider()) != null)
+                        ambiguousProbeIds.add(normalized);
                 }
             } catch (Throwable throwable) {
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not inspect schema probe registration for " + plan.getProviderId() + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not inspect schema probe registration for " + plan.getProviderId() + '.',
+                                throwable);
                 return Optional.empty();
             }
         }
@@ -261,11 +315,15 @@ public final class LegacyItemSchemaMigrationService {
                 for (String type : types) {
                     if (type == null || type.isBlank()) continue;
                     String normalized = type.trim();
-                    if (migrators.putIfAbsent(normalized, registration.getProvider()) != null) ambiguousTypes.add(normalized);
+                    if (migrators.putIfAbsent(normalized, registration.getProvider()) != null)
+                        ambiguousTypes.add(normalized);
                 }
             } catch (Throwable throwable) {
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not inspect schema migrator registration for " + plan.getProviderId() + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not inspect schema migrator registration for " + plan.getProviderId() + '.',
+                                throwable);
                 return Optional.empty();
             }
         }
@@ -292,8 +350,11 @@ public final class LegacyItemSchemaMigrationService {
                     result.putIfAbsent(new MigratorKey(providerId, type.trim()), registration);
                 }
             } catch (Throwable throwable) {
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not initialize legacy schema migrator from " + providerId + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not initialize legacy schema migrator from " + providerId + '.',
+                                throwable);
             }
         }
         return result;

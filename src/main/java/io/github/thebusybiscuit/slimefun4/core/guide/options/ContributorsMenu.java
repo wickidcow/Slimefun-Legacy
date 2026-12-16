@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -148,9 +148,7 @@ final class ContributorsMenu {
     }
 
     private static Component legacyComponent(String value) {
-        return LegacyComponentSerializer.legacySection()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacySection().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static ItemStack createSafeContributorHead(Contributor contributor) {

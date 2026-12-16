@@ -38,8 +38,7 @@ class TestChunkTickerBudgetWiring {
         fixture = new InventoryReadTestPlugin(server);
         snapshotMethod = TickerTask.class.getDeclaredMethod("snapshotTickingLocations");
         snapshotMethod.setAccessible(true);
-        selectMethod = TickerTask.class.getDeclaredMethod(
-                "selectTickersForChunk", ChunkPosition.class, Set.class);
+        selectMethod = TickerTask.class.getDeclaredMethod("selectTickersForChunk", ChunkPosition.class, Set.class);
         selectMethod.setAccessible(true);
         Slimefun.getCfg().setValue("stability.chunk-ticker-budget.enabled", false);
         Slimefun.getCfg().setValue("stability.chunk-ticker-budget.max-tickers-per-chunk-per-cycle", 1);
@@ -138,8 +137,7 @@ class TestChunkTickerBudgetWiring {
     }
 
     private Set<TickLocation> collectCycles(
-            TickerTask task, ChunkPosition chunk, Set<TickLocation> registered, int count)
-            throws Exception {
+            TickerTask task, ChunkPosition chunk, Set<TickLocation> registered, int count) throws Exception {
         Set<TickLocation> served = new HashSet<>();
         for (int i = 0; i < count; i++) {
             Iterable<TickLocation> selection = select(task, chunk, registered);
@@ -165,8 +163,8 @@ class TestChunkTickerBudgetWiring {
     }
 
     @SuppressWarnings("unchecked")
-    private Iterable<TickLocation> select(
-            TickerTask task, ChunkPosition chunk, Set<TickLocation> locations) throws Exception {
+    private Iterable<TickLocation> select(TickerTask task, ChunkPosition chunk, Set<TickLocation> locations)
+            throws Exception {
         return (Iterable<TickLocation>) selectMethod.invoke(task, chunk, locations);
     }
 }

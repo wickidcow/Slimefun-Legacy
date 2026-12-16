@@ -62,26 +62,45 @@ final class DoctorUpgradeWorkflow {
         DoctorUpgradeSchemaCounts schemas = report == null ? DoctorUpgradeSchemaCounts.empty() : schemaCounts(report);
 
         send(sender, "&6Slimefun Legacy Upgrade Workflow");
-        send(sender, "&7Legacy-ID migration providers: &e" + migrationService.getProviders().size());
-        send(sender, "&7Same-ID schema providers: &e" + schemaProviderCapabilities().size());
-        send(sender, "&7Exact placed-machine providers: &e" + blockMigrationService.getProviders().size());
+        send(
+                sender,
+                "&7Legacy-ID migration providers: &e"
+                        + migrationService.getProviders().size());
+        send(
+                sender,
+                "&7Same-ID schema providers: &e" + schemaProviderCapabilities().size());
+        send(
+                sender,
+                "&7Exact placed-machine providers: &e"
+                        + blockMigrationService.getProviders().size());
         if (report == null) {
             send(sender, "&7Migration-aware server scan: &fNot run yet");
             send(sender, "&7Start with &e/sf doctor upgrade scan&7.");
         } else {
-            send(sender, "&7Last/current server run: &e" + report.getModeName()
-                    + (report.isComplete() ? " &a(complete)" : " &e(running)"));
-            send(sender, "&7Declared legacy-ID candidates: &e" + report.getLegacyMigrationCandidates()
-                    + " &8| &7distinct IDs: &e" + report.getLegacyMigrationCandidateCounts().size());
-            send(sender, "&7Same-ID schema candidates: &e" + report.getSchemaMigrationCandidates()
-                    + " &8| &7READY: &a" + schemas.ready()
-                    + " &8| &7validation required: &e" + schemas.validationRequired()
-                    + " &8| &7manual-only: &c" + schemas.manualOnly());
-            send(sender, "&7Placed block IDs: legacy/alias &e" + report.getLegacyBlockIds()
-                    + " &8| &7unknown &c" + report.getUnknownBlockIds());
-            send(sender, "&7Unknown item IDs: &e" + report.getUnknownIds()
-                    + " &8| &7unresolved templates: &e" + report.getUnresolvedTemplates()
-                    + " &8| &7failures: &c" + report.getFailures());
+            send(
+                    sender,
+                    "&7Last/current server run: &e" + report.getModeName()
+                            + (report.isComplete() ? " &a(complete)" : " &e(running)"));
+            send(
+                    sender,
+                    "&7Declared legacy-ID candidates: &e" + report.getLegacyMigrationCandidates()
+                            + " &8| &7distinct IDs: &e"
+                            + report.getLegacyMigrationCandidateCounts().size());
+            send(
+                    sender,
+                    "&7Same-ID schema candidates: &e" + report.getSchemaMigrationCandidates()
+                            + " &8| &7READY: &a" + schemas.ready()
+                            + " &8| &7validation required: &e" + schemas.validationRequired()
+                            + " &8| &7manual-only: &c" + schemas.manualOnly());
+            send(
+                    sender,
+                    "&7Placed block IDs: legacy/alias &e" + report.getLegacyBlockIds() + " &8| &7unknown &c"
+                            + report.getUnknownBlockIds());
+            send(
+                    sender,
+                    "&7Unknown item IDs: &e" + report.getUnknownIds()
+                            + " &8| &7unresolved templates: &e" + report.getUnresolvedTemplates()
+                            + " &8| &7failures: &c" + report.getFailures());
         }
         send(sender, "&7Readiness snapshot: &e/sf doctor upgrade");
         send(sender, "&7Upgrade plan, including persisted storage audit: &e/sf doctor upgrade plan");
@@ -152,24 +171,32 @@ final class DoctorUpgradeWorkflow {
         }
 
         send(sender, "&eLane 1 - Legacy item IDs");
-        send(sender, "&7Candidates: &e" + report.getLegacyMigrationCandidates()
-                + " &8| &7target registered: &a" + targetReadyLegacyStacks
-                + " &8| &7blocked target/mapping: &c" + blockedLegacyStacks);
-        send(sender, "&7READY NOW: &a" + actionableLegacyStacks
-                + " &8| &7NEEDS PROVIDER: &e" + needsProviderLegacyStacks
-                + " &8| &7provider-owned: &f" + providerCoveredStacks);
+        send(
+                sender,
+                "&7Candidates: &e" + report.getLegacyMigrationCandidates()
+                        + " &8| &7target registered: &a" + targetReadyLegacyStacks
+                        + " &8| &7blocked target/mapping: &c" + blockedLegacyStacks);
+        send(
+                sender,
+                "&7READY NOW: &a" + actionableLegacyStacks
+                        + " &8| &7NEEDS PROVIDER: &e" + needsProviderLegacyStacks
+                        + " &8| &7provider-owned: &f" + providerCoveredStacks);
         if (legacyProviders.isEmpty()) {
             send(sender, "&7No enabled legacy-ID provider currently owns a candidate found by the scan.");
         } else {
             int shown = 0;
             for (ProviderLane provider : legacyProviders) {
                 if (shown++ >= MAX_PROVIDER_LINES) break;
-                send(sender, "&8- " + (provider.safe() ? "&a" : "&c") + provider.providerId()
-                        + " &8| &7candidate stacks &e" + provider.candidateStacks()
-                        + " &8| " + (provider.safe() ? "&aREADY NOW" : "&cBLOCKED PROVIDER"));
+                send(
+                        sender,
+                        "&8- " + (provider.safe() ? "&a" : "&c") + provider.providerId()
+                                + " &8| &7candidate stacks &e" + provider.candidateStacks()
+                                + " &8| " + (provider.safe() ? "&aREADY NOW" : "&cBLOCKED PROVIDER"));
                 if (provider.safe()) {
-                    send(sender, "&8  &7Create its fresh fingerprint: &e/sf doctor migrations scan "
-                            + provider.providerId());
+                    send(
+                            sender,
+                            "&8  &7Create its fresh fingerprint: &e/sf doctor migrations scan "
+                                    + provider.providerId());
                 }
             }
         }
@@ -181,24 +208,31 @@ final class DoctorUpgradeWorkflow {
         DoctorUpgradeSchemaActionability schemaActionability = DoctorUpgradeSchemaActionability.empty();
 
         send(sender, "&eLane 2 - Same-ID item schemas");
-        send(sender, "&7Candidates: &e" + report.getSchemaMigrationCandidates()
-                + " &8| &7raw READY: &a" + schemas.ready()
-                + " &8| &7claim-backed READY: &a" + schemas.readyClaimed()
-                + " &8| &7diagnostic-only READY: &c" + schemas.readyDiagnosticOnly());
-        send(sender, "&7Validation required: &e" + schemas.validationRequired()
-                + " &8| &7manual-only: &c" + schemas.manualOnly());
+        send(
+                sender,
+                "&7Candidates: &e" + report.getSchemaMigrationCandidates()
+                        + " &8| &7raw READY: &a" + schemas.ready()
+                        + " &8| &7claim-backed READY: &a" + schemas.readyClaimed()
+                        + " &8| &7diagnostic-only READY: &c" + schemas.readyDiagnosticOnly());
+        send(
+                sender,
+                "&7Validation required: &e" + schemas.validationRequired() + " &8| &7manual-only: &c"
+                        + schemas.manualOnly());
         int shownSchemas = 0;
         for (Map.Entry<String, DoctorUpgradeSchemaCounts> entry : schemaByProvider.entrySet()) {
             DoctorUpgradeSchemaCapabilities capabilities =
                     schemaCapabilities.getOrDefault(entry.getKey(), DoctorUpgradeSchemaCapabilities.empty());
-            DoctorUpgradeSchemaActionability actionability = DoctorUpgradePlanModel.classify(entry.getValue(), capabilities);
+            DoctorUpgradeSchemaActionability actionability =
+                    DoctorUpgradePlanModel.classify(entry.getValue(), capabilities);
             schemaActionability = schemaActionability.add(actionability);
             if (shownSchemas++ >= MAX_PROVIDER_LINES) continue;
-            send(sender, "&8- &f" + entry.getKey()
-                    + " &8| &aREADY NOW " + actionability.readyNow()
-                    + " &8| &eNEEDS VALIDATION " + actionability.needsValidation()
-                    + " &8| &6NEEDS PROVIDER " + actionability.needsProvider()
-                    + " &8| &cMANUAL " + actionability.manualOnly());
+            send(
+                    sender,
+                    "&8- &f" + entry.getKey()
+                            + " &8| &aREADY NOW " + actionability.readyNow()
+                            + " &8| &eNEEDS VALIDATION " + actionability.needsValidation()
+                            + " &8| &6NEEDS PROVIDER " + actionability.needsProvider()
+                            + " &8| &cMANUAL " + actionability.manualOnly());
             String capabilityGap = schemaCapabilityGap(entry.getValue(), capabilities);
             if (!capabilityGap.isEmpty()) send(sender, "&8  &7Missing execution capability: &e" + capabilityGap);
             if (entry.getValue().readyDiagnosticOnly() > 0L) {
@@ -207,12 +241,15 @@ final class DoctorUpgradeWorkflow {
         }
         if (report.getSchemaMigrationCandidates() > 0L) {
             send(sender, "&7Create fresh schema fingerprints with: &e/sf doctor migrations schemas scan");
-            send(sender, "&7Execute only the exact &e/sf doctor migrations schemas execute <plugin> <fingerprint>"
-                    + " &7command printed by that scan.");
+            send(
+                    sender,
+                    "&7Execute only the exact &e/sf doctor migrations schemas execute <plugin> <fingerprint>"
+                            + " &7command printed by that scan.");
         }
 
         send(sender, "&eLane 3 - Exact placed-machine migrations");
-        List<RegisteredServiceProvider<LegacyBlockMigrationProvider>> blockProviders = blockMigrationService.getProviders();
+        List<RegisteredServiceProvider<LegacyBlockMigrationProvider>> blockProviders =
+                blockMigrationService.getProviders();
         if (blockProviders.isEmpty()) {
             send(sender, "&7No enabled addon has registered an exact placed-machine migration provider.");
         } else {
@@ -221,11 +258,15 @@ final class DoctorUpgradeWorkflow {
                 if (shownBlocks++ >= MAX_PROVIDER_LINES) break;
                 String providerId = blockMigrationService.getProviderId(registration);
                 Map<String, String> mappings = blockMigrationService.getMappings(registration);
-                send(sender, "&8- &f" + providerId
-                        + " &8| &7" + blockMigrationService.getProviderName(registration)
-                        + " &8| &7declared mappings &e" + mappings.size());
-                send(sender, "&8  &7Read-only loaded-scope authorization scan: &e/sf doctor migrations blocks scan "
-                        + providerId);
+                send(
+                        sender,
+                        "&8- &f" + providerId
+                                + " &8| &7" + blockMigrationService.getProviderName(registration)
+                                + " &8| &7declared mappings &e" + mappings.size());
+                send(
+                        sender,
+                        "&8  &7Read-only loaded-scope authorization scan: &e/sf doctor migrations blocks scan "
+                                + providerId);
             }
             send(sender, "&8Exact-machine scans do not force-load chunks; load old regions and re-scan when needed.");
         }
@@ -248,74 +289,104 @@ final class DoctorUpgradeWorkflow {
 
         send(sender, "&eLane 4 - Persisted storage");
         if (blockAudit.busy()) {
-            send(sender, "&ePersisted block-ID audit unavailable because storage is busy; this upgrade picture is incomplete.");
+            send(
+                    sender,
+                    "&ePersisted block-ID audit unavailable because storage is busy; this upgrade picture is incomplete.");
         } else {
             storageReady += blockAudit.immediatelyRewritableCandidates();
             storageDeferred += blockAudit.loadedCandidates();
             storageManual += blockAudit.unknownRecords() + blockAudit.missingTargetRecords();
-            send(sender, "&7Block/universal identities scanned: &e" + blockAudit.scannedRecords()
-                    + " &8| &7canonical &a" + blockAudit.canonicalRecords()
-                    + " &8| &7rewrite candidates &e" + blockAudit.rewriteCandidates());
-            send(sender, "&7Immediately rewritable: &a" + blockAudit.immediatelyRewritableCandidates()
-                    + " &8| &7loaded/protected: &e" + blockAudit.loadedCandidates()
-                    + " &8| &7unknown: &c" + blockAudit.unknownRecords()
-                    + " &8| &7missing targets: &c" + blockAudit.missingTargetRecords());
+            send(
+                    sender,
+                    "&7Block/universal identities scanned: &e" + blockAudit.scannedRecords()
+                            + " &8| &7canonical &a" + blockAudit.canonicalRecords()
+                            + " &8| &7rewrite candidates &e" + blockAudit.rewriteCandidates());
+            send(
+                    sender,
+                    "&7Immediately rewritable: &a" + blockAudit.immediatelyRewritableCandidates()
+                            + " &8| &7loaded/protected: &e" + blockAudit.loadedCandidates()
+                            + " &8| &7unknown: &c" + blockAudit.unknownRecords()
+                            + " &8| &7missing targets: &c" + blockAudit.missingTargetRecords());
             if (blockAudit.rewriteCandidates() > 0L) {
-                send(sender, "&7Create the native persisted-ID fingerprint: &e/sf doctor migrations schemas blocks scan");
+                send(
+                        sender,
+                        "&7Create the native persisted-ID fingerprint: &e/sf doctor migrations schemas blocks scan");
             }
         }
 
         if (itemAudit.busy()) {
-            send(sender, "&ePersisted item-payload audit unavailable because storage is busy; this upgrade picture is incomplete.");
+            send(
+                    sender,
+                    "&ePersisted item-payload audit unavailable because storage is busy; this upgrade picture is incomplete.");
         } else {
             storageReady += itemAudit.rewriteCandidates();
             storageManual += itemAudit.unreadableLegacyRecords();
-            send(sender, "&7Stored inventory payloads scanned: &e" + itemAudit.scannedRecords()
-                    + " &8| &7current &a" + itemAudit.currentRecords()
-                    + " &8| &7legacy rewrites &e" + itemAudit.rewriteCandidates()
-                    + " &8| &7unreadable legacy &c" + itemAudit.unreadableLegacyRecords());
+            send(
+                    sender,
+                    "&7Stored inventory payloads scanned: &e" + itemAudit.scannedRecords()
+                            + " &8| &7current &a" + itemAudit.currentRecords()
+                            + " &8| &7legacy rewrites &e" + itemAudit.rewriteCandidates()
+                            + " &8| &7unreadable legacy &c" + itemAudit.unreadableLegacyRecords());
             if (itemAudit.rewriteCandidates() > 0L || itemAudit.unreadableLegacyRecords() > 0L) {
-                send(sender, "&7Create the native stored-item fingerprint: &e/sf doctor migrations schemas storage scan");
+                send(
+                        sender,
+                        "&7Create the native stored-item fingerprint: &e/sf doctor migrations schemas storage scan");
             }
         }
 
         if (itemIdAudit.busy()) {
-            send(sender, "&ePersisted Item-ID audit unavailable because storage is busy; this upgrade picture is incomplete.");
+            send(
+                    sender,
+                    "&ePersisted Item-ID audit unavailable because storage is busy; this upgrade picture is incomplete.");
         } else {
             storedItemIdReady = itemIdAudit.rewriteCandidates();
             storedItemIdManual = itemIdAudit.unknownIdRecords()
                     + itemIdAudit.missingTargetRecords()
                     + itemIdAudit.unreadableRecords();
-            send(sender, "&7Stored Slimefun Item IDs scanned: &e" + itemIdAudit.scannedRecords()
-                    + " &8| &7canonical &a" + itemIdAudit.canonicalRecords()
-                    + " &8| &7legacy rewrites &e" + itemIdAudit.rewriteCandidates());
-            send(sender, "&7Non-Slimefun rows: &f" + itemIdAudit.nonSlimefunRecords()
-                    + " &8| &7unknown/unmapped &c" + itemIdAudit.unknownIdRecords()
-                    + " &8| &7missing targets &c" + itemIdAudit.missingTargetRecords()
-                    + " &8| &7unreadable/unsafe &c" + itemIdAudit.unreadableRecords());
+            send(
+                    sender,
+                    "&7Stored Slimefun Item IDs scanned: &e" + itemIdAudit.scannedRecords()
+                            + " &8| &7canonical &a" + itemIdAudit.canonicalRecords()
+                            + " &8| &7legacy rewrites &e" + itemIdAudit.rewriteCandidates());
+            send(
+                    sender,
+                    "&7Non-Slimefun rows: &f" + itemIdAudit.nonSlimefunRecords()
+                            + " &8| &7unknown/unmapped &c" + itemIdAudit.unknownIdRecords()
+                            + " &8| &7missing targets &c" + itemIdAudit.missingTargetRecords()
+                            + " &8| &7unreadable/unsafe &c" + itemIdAudit.unreadableRecords());
             if (storedItemIdReady > 0L || storedItemIdManual > 0L) {
-                send(sender, "&7Create the persisted Item-ID fingerprint: &e/sf doctor migrations schemas storage ids scan");
+                send(
+                        sender,
+                        "&7Create the persisted Item-ID fingerprint: &e/sf doctor migrations schemas storage ids scan");
             }
         }
 
         if (backpackItemIdAudit.busy()) {
-            send(sender, "&ePersisted backpack Item-ID audit unavailable because profile storage/cache is busy; this upgrade picture is incomplete.");
+            send(
+                    sender,
+                    "&ePersisted backpack Item-ID audit unavailable because profile storage/cache is busy; this upgrade picture is incomplete.");
         } else {
             backpackItemIdReady = backpackItemIdAudit.rewriteCandidates();
             backpackItemIdDeferred = backpackItemIdAudit.cachedRecords();
             backpackItemIdManual = backpackItemIdAudit.unknownIdRecords()
                     + backpackItemIdAudit.missingTargetRecords()
                     + backpackItemIdAudit.unreadableRecords();
-            send(sender, "&7Backpack Item IDs scanned: &e" + backpackItemIdAudit.scannedRecords()
-                    + " &8| &7canonical &a" + backpackItemIdAudit.canonicalRecords()
-                    + " &8| &7legacy rewrites &e" + backpackItemIdAudit.rewriteCandidates()
-                    + " &8| &7cached/deferred &e" + backpackItemIdAudit.cachedRecords());
-            send(sender, "&7Backpack non-Slimefun rows: &f" + backpackItemIdAudit.nonSlimefunRecords()
-                    + " &8| &7unknown/unmapped &c" + backpackItemIdAudit.unknownIdRecords()
-                    + " &8| &7missing targets &c" + backpackItemIdAudit.missingTargetRecords()
-                    + " &8| &7unreadable/unsafe &c" + backpackItemIdAudit.unreadableRecords());
+            send(
+                    sender,
+                    "&7Backpack Item IDs scanned: &e" + backpackItemIdAudit.scannedRecords()
+                            + " &8| &7canonical &a" + backpackItemIdAudit.canonicalRecords()
+                            + " &8| &7legacy rewrites &e" + backpackItemIdAudit.rewriteCandidates()
+                            + " &8| &7cached/deferred &e" + backpackItemIdAudit.cachedRecords());
+            send(
+                    sender,
+                    "&7Backpack non-Slimefun rows: &f" + backpackItemIdAudit.nonSlimefunRecords()
+                            + " &8| &7unknown/unmapped &c" + backpackItemIdAudit.unknownIdRecords()
+                            + " &8| &7missing targets &c" + backpackItemIdAudit.missingTargetRecords()
+                            + " &8| &7unreadable/unsafe &c" + backpackItemIdAudit.unreadableRecords());
             if (backpackItemIdReady > 0L || backpackItemIdDeferred > 0L || backpackItemIdManual > 0L) {
-                send(sender, "&7Create the backpack Item-ID fingerprint after cached backpacks drain: &e/sf doctor migrate schemas storage backpacks scan");
+                send(
+                        sender,
+                        "&7Create the backpack Item-ID fingerprint after cached backpacks drain: &e/sf doctor migrate schemas storage backpacks scan");
             }
         }
         send(sender, "&8Storage audits are read-only and create no execution fingerprint.");
@@ -330,13 +401,19 @@ final class DoctorUpgradeWorkflow {
         long needsProvider = needsProviderLegacyStacks + schemaActionability.needsProvider();
 
         send(sender, "&eLane 5 - Manual/unresolved evidence");
-        send(sender, "&7Placed block identity signals: legacy/alias &e" + report.getLegacyBlockIds()
-                + " &8| &7unknown &c" + report.getUnknownBlockIds());
+        send(
+                sender,
+                "&7Placed block identity signals: legacy/alias &e" + report.getLegacyBlockIds() + " &8| &7unknown &c"
+                        + report.getUnknownBlockIds());
         if (report.getLegacyBlockIds() > 0L) {
-            send(sender, "&7Legacy/alias placed-block IDs are migration signals, not automatically manual-only; use Lane 3/4 native scans.");
+            send(
+                    sender,
+                    "&7Legacy/alias placed-block IDs are migration signals, not automatically manual-only; use Lane 3/4 native scans.");
         }
-        send(sender, "&7Traversal manual/blocked signals: &c" + manualBlocked
-                + " &8| &7Doctor traversal failures: &c" + report.getFailures());
+        send(
+                sender,
+                "&7Traversal manual/blocked signals: &c" + manualBlocked + " &8| &7Doctor traversal failures: &c"
+                        + report.getFailures());
         if (manualBlocked > 0L || report.getFailures() > 0L) {
             send(sender, "&eDo not guess-convert these entries. Resolve addon ownership/schema evidence first.");
         } else {
@@ -344,34 +421,55 @@ final class DoctorUpgradeWorkflow {
         }
 
         send(sender, "&6Upgrade candidate summary - live/item traversal");
-        send(sender, "&aREADY NOW: " + readyNow
-                + " &8| &eNEEDS VALIDATION: " + needsValidation
-                + " &8| &6NEEDS PROVIDER: " + needsProvider
-                + " &8| &cMANUAL/BLOCKED: " + manualBlocked);
+        send(
+                sender,
+                "&aREADY NOW: " + readyNow
+                        + " &8| &eNEEDS VALIDATION: " + needsValidation
+                        + " &8| &6NEEDS PROVIDER: " + needsProvider
+                        + " &8| &cMANUAL/BLOCKED: " + manualBlocked);
         send(sender, "&6Persisted storage summary - identity/format lanes may overlap and are reported separately");
         if (storageAuditIncomplete) {
             send(sender, "&eStorage audit incomplete: run the plan again after pending storage work drains.");
         } else {
-            send(sender, "&7Block identity + item format: &aREADY " + storageReady
-                    + " &8| &eLOADED/DEFERRED " + storageDeferred
-                    + " &8| &cMANUAL/BLOCKED " + storageManual);
-            send(sender, "&7Stored Item-ID lane: &aREADY " + storedItemIdReady
-                    + " &8| &cMANUAL/BLOCKED " + storedItemIdManual);
-            send(sender, "&7Backpack Item-ID lane: &aREADY " + backpackItemIdReady
-                    + " &8| &eCACHED/DEFERRED " + backpackItemIdDeferred
-                    + " &8| &cMANUAL/BLOCKED " + backpackItemIdManual);
-            if (storageReady == 0L && storageDeferred == 0L && storageManual == 0L
-                    && storedItemIdReady == 0L && storedItemIdManual == 0L
-                    && backpackItemIdReady == 0L && backpackItemIdDeferred == 0L && backpackItemIdManual == 0L) {
-                send(sender, "&aNo persisted block-ID, stored-item format, stored Item-ID or backpack Item-ID migration work is currently detected.");
+            send(
+                    sender,
+                    "&7Block identity + item format: &aREADY " + storageReady
+                            + " &8| &eLOADED/DEFERRED " + storageDeferred
+                            + " &8| &cMANUAL/BLOCKED " + storageManual);
+            send(
+                    sender,
+                    "&7Stored Item-ID lane: &aREADY " + storedItemIdReady + " &8| &cMANUAL/BLOCKED "
+                            + storedItemIdManual);
+            send(
+                    sender,
+                    "&7Backpack Item-ID lane: &aREADY " + backpackItemIdReady
+                            + " &8| &eCACHED/DEFERRED " + backpackItemIdDeferred
+                            + " &8| &cMANUAL/BLOCKED " + backpackItemIdManual);
+            if (storageReady == 0L
+                    && storageDeferred == 0L
+                    && storageManual == 0L
+                    && storedItemIdReady == 0L
+                    && storedItemIdManual == 0L
+                    && backpackItemIdReady == 0L
+                    && backpackItemIdDeferred == 0L
+                    && backpackItemIdManual == 0L) {
+                send(
+                        sender,
+                        "&aNo persisted block-ID, stored-item format, stored Item-ID or backpack Item-ID migration work is currently detected.");
             }
         }
         if (report.getFailures() > 0L) {
-            send(sender, "&cTraversal failures must be resolved before treating this scan as a complete upgrade picture.");
+            send(
+                    sender,
+                    "&cTraversal failures must be resolved before treating this scan as a complete upgrade picture.");
         }
         send(sender, "&8READY NOW still requires the native fingerprint scan and explicit execution command.");
-        send(sender, "&8Read-only plan only: no provider repair, schema migrator, block-ID rewrite, Item-ID rewrite or storage mutation ran.");
-        send(sender, "&8Legacy-ID, same-ID schema, exact-machine and persisted-storage fingerprints remain separate and single-use.");
+        send(
+                sender,
+                "&8Read-only plan only: no provider repair, schema migrator, block-ID rewrite, Item-ID rewrite or storage mutation ran.");
+        send(
+                sender,
+                "&8Legacy-ID, same-ID schema, exact-machine and persisted-storage fingerprints remain separate and single-use.");
     }
 
     private void sendProviders(@Nonnull CommandSender sender) {
@@ -382,10 +480,12 @@ final class DoctorUpgradeWorkflow {
             RegisteredServiceProvider<LegacyItemMigrationProvider> registration = legacyProviders.get(i);
             Map<String, String> mappings = migrationService.getMappings(registration);
             List<String> problems = providerProblems(mappings);
-            send(sender, "&8- &f" + migrationService.getProviderId(registration)
-                    + " &8| &7" + migrationService.getProviderName(registration)
-                    + " &8| &7mappings &e" + mappings.size()
-                    + " &8| " + (problems.isEmpty() ? "&aREADY" : "&cBLOCKED"));
+            send(
+                    sender,
+                    "&8- &f" + migrationService.getProviderId(registration)
+                            + " &8| &7" + migrationService.getProviderName(registration)
+                            + " &8| &7mappings &e" + mappings.size()
+                            + " &8| " + (problems.isEmpty() ? "&aREADY" : "&cBLOCKED"));
             if (!problems.isEmpty()) send(sender, "&8  &7First problem: &c" + problems.getFirst());
         }
 
@@ -395,19 +495,25 @@ final class DoctorUpgradeWorkflow {
         for (Map.Entry<String, DoctorUpgradeSchemaCapabilities> entry : schemas.entrySet()) {
             if (shown++ >= MAX_PROVIDER_LINES) break;
             DoctorUpgradeSchemaCapabilities capabilities = entry.getValue();
-            send(sender, "&8- &f" + entry.getKey()
-                    + " &8| &7probe " + yesNo(capabilities.probe())
-                    + " &8| &7validator " + yesNo(capabilities.validator())
-                    + " &8| &7migrator " + yesNo(capabilities.migrator()));
+            send(
+                    sender,
+                    "&8- &f" + entry.getKey()
+                            + " &8| &7probe " + yesNo(capabilities.probe())
+                            + " &8| &7validator " + yesNo(capabilities.validator())
+                            + " &8| &7migrator " + yesNo(capabilities.migrator()));
         }
 
-        List<RegisteredServiceProvider<LegacyBlockMigrationProvider>> blockProviders = blockMigrationService.getProviders();
+        List<RegisteredServiceProvider<LegacyBlockMigrationProvider>> blockProviders =
+                blockMigrationService.getProviders();
         send(sender, "&7Exact placed-machine providers: &e" + blockProviders.size());
         for (int i = 0; i < Math.min(blockProviders.size(), MAX_PROVIDER_LINES); i++) {
             RegisteredServiceProvider<LegacyBlockMigrationProvider> registration = blockProviders.get(i);
-            send(sender, "&8- &f" + blockMigrationService.getProviderId(registration)
-                    + " &8| &7" + blockMigrationService.getProviderName(registration)
-                    + " &8| &7mappings &e" + blockMigrationService.getMappings(registration).size());
+            send(
+                    sender,
+                    "&8- &f" + blockMigrationService.getProviderId(registration)
+                            + " &8| &7" + blockMigrationService.getProviderName(registration)
+                            + " &8| &7mappings &e"
+                            + blockMigrationService.getMappings(registration).size());
         }
 
         send(sender, "&7Legacy-ID native gate: &e/sf doctor migrations scan <plugin>");
@@ -429,9 +535,12 @@ final class DoctorUpgradeWorkflow {
         }
         for (Map.Entry<String, String> entry : providerMappings.entrySet()) {
             String declaredTarget = declared.get(entry.getKey());
-            if (declaredTarget == null) problems.add(entry.getKey() + " is not registered in Slimefun's legacy-ID registry.");
-            else if (!declaredTarget.equals(entry.getValue())) problems.add(entry.getKey() + " disagrees with registry target " + declaredTarget + ".");
-            else if (SlimefunItem.getById(entry.getValue()) == null) problems.add(entry.getKey() + " targets missing item " + entry.getValue() + ".");
+            if (declaredTarget == null)
+                problems.add(entry.getKey() + " is not registered in Slimefun's legacy-ID registry.");
+            else if (!declaredTarget.equals(entry.getValue()))
+                problems.add(entry.getKey() + " disagrees with registry target " + declaredTarget + ".");
+            else if (SlimefunItem.getById(entry.getValue()) == null)
+                problems.add(entry.getKey() + " targets missing item " + entry.getValue() + ".");
         }
         return problems;
     }
@@ -440,18 +549,23 @@ final class DoctorUpgradeWorkflow {
         Map<String, DoctorUpgradeSchemaCapabilities> providers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (RegisteredServiceProvider<LegacyItemSchemaProbe> registration :
                 plugin.getServer().getServicesManager().getRegistrations(LegacyItemSchemaProbe.class)) {
-            providers.compute(registration.getPlugin().getName(), (ignored, value) ->
-                    (value == null ? DoctorUpgradeSchemaCapabilities.empty() : value).withProbe());
+            providers.compute(
+                    registration.getPlugin().getName(),
+                    (ignored, value) -> (value == null ? DoctorUpgradeSchemaCapabilities.empty() : value).withProbe());
         }
         for (RegisteredServiceProvider<LegacyItemSchemaValidator> registration :
                 plugin.getServer().getServicesManager().getRegistrations(LegacyItemSchemaValidator.class)) {
-            providers.compute(registration.getPlugin().getName(), (ignored, value) ->
-                    (value == null ? DoctorUpgradeSchemaCapabilities.empty() : value).withValidator());
+            providers.compute(
+                    registration.getPlugin().getName(),
+                    (ignored, value) ->
+                            (value == null ? DoctorUpgradeSchemaCapabilities.empty() : value).withValidator());
         }
         for (RegisteredServiceProvider<LegacyItemSchemaMigrator> registration :
                 plugin.getServer().getServicesManager().getRegistrations(LegacyItemSchemaMigrator.class)) {
-            providers.compute(registration.getPlugin().getName(), (ignored, value) ->
-                    (value == null ? DoctorUpgradeSchemaCapabilities.empty() : value).withMigrator());
+            providers.compute(
+                    registration.getPlugin().getName(),
+                    (ignored, value) ->
+                            (value == null ? DoctorUpgradeSchemaCapabilities.empty() : value).withMigrator());
         }
         return providers;
     }
@@ -467,8 +581,11 @@ final class DoctorUpgradeWorkflow {
     private Map<String, DoctorUpgradeSchemaCounts> schemaCountsByProvider(@Nonnull ItemDoctorReport report) {
         Map<String, DoctorUpgradeSchemaCounts> counts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (LegacyItemSchemaCandidateSummary summary : report.getSchemaMigrationCandidateSummaries()) {
-            DoctorUpgradeSchemaCounts current = counts.getOrDefault(summary.getProviderId(), DoctorUpgradeSchemaCounts.empty());
-            counts.put(summary.getProviderId(), current.add(summary.getReadiness(), summary.hasItemLocalClaim(), summary.getCount()));
+            DoctorUpgradeSchemaCounts current =
+                    counts.getOrDefault(summary.getProviderId(), DoctorUpgradeSchemaCounts.empty());
+            counts.put(
+                    summary.getProviderId(),
+                    current.add(summary.getReadiness(), summary.hasItemLocalClaim(), summary.getCount()));
         }
         return counts;
     }

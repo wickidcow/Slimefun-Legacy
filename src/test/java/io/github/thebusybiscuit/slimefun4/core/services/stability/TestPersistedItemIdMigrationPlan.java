@@ -35,23 +35,15 @@ class TestPersistedItemIdMigrationPlan {
         Assertions.assertFalse(plan.isExpired(1_999L));
         Assertions.assertTrue(plan.isExpired(2_000L));
 
-        Assertions.assertThrows(IllegalArgumentException.class, () -> new PersistedItemIdMigrationPlan.Entry(
-                DataScope.BLOCK_RECORD, "owner", "slot", "OLD_ITEM", "CURRENT_ITEM", "hash"));
+        Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> new PersistedItemIdMigrationPlan.Entry(
+                        DataScope.BLOCK_RECORD, "owner", "slot", "OLD_ITEM", "CURRENT_ITEM", "hash"));
     }
 
     private PersistedItemIdMigrationPlan plan(long generation, String legacyId, String canonicalId, String hash) {
         var entry = new PersistedItemIdMigrationPlan.Entry(
                 DataScope.BLOCK_INVENTORY, "world;1;2;3", "4", legacyId, canonicalId, hash);
-        return new PersistedItemIdMigrationPlan(
-                generation,
-                1_000L,
-                1_000L,
-                List.of(entry),
-                1L,
-                0L,
-                0L,
-                0L,
-                0L,
-                0L);
+        return new PersistedItemIdMigrationPlan(generation, 1_000L, 1_000L, List.of(entry), 1L, 0L, 0L, 0L, 0L, 0L);
     }
 }

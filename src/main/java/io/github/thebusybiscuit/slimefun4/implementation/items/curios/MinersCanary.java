@@ -85,8 +85,7 @@ public final class MinersCanary extends SimpleSlimefunItem<ItemUseHandler> imple
             player.setCooldown(Material.YELLOW_DYE, MANUAL_COOLDOWN_TICKS);
             if (danger == null) {
                 player.playSound(player.getLocation(), Sound.ENTITY_PARROT_AMBIENT, 0.55F, 1.35F);
-                message(player, "&e" + "The Miner's Canary is calm. " + "&7"
-                        + "No immediate danger detected nearby.");
+                message(player, "&e" + "The Miner's Canary is calm. " + "&7" + "No immediate danger detected nearby.");
             } else {
                 chirp(player, danger, true);
             }
@@ -315,8 +314,8 @@ public final class MinersCanary extends SimpleSlimefunItem<ItemUseHandler> imple
                                 + "&f" + (int) Math.ceil(danger.distance()) + "&7"
                                 + " blocks away.";
                     case LAVA ->
-                        "&c" + "Exposed lava" + "&7" + " is about " + "&f"
-                                + (int) Math.ceil(danger.distance()) + "&7" + " blocks away.";
+                        "&c" + "Exposed lava" + "&7" + " is about " + "&f" + (int) Math.ceil(danger.distance()) + "&7"
+                                + " blocks away.";
                     case FIRE -> "&c" + "You are on fire.";
                     case DROWNING -> "&c" + "Your air is dangerously low.";
                     case FALL -> "&c" + "You are in a dangerous fall.";
@@ -348,8 +347,8 @@ public final class MinersCanary extends SimpleSlimefunItem<ItemUseHandler> imple
     }
 
     private record Danger(DangerType type, String detail, double distance) {}
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

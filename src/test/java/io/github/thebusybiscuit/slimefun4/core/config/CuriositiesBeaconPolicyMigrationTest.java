@@ -41,8 +41,7 @@ class CuriositiesBeaconPolicyMigrationTest {
 
     @Test
     void oldCustomBeaconWithoutBooleanGetsOnlineDefault() {
-        String upgraded = CuriositiesConfig.writeBeaconChunkLoadingGuide(
-                OLD_PREFIX + "    enabled: true\n");
+        String upgraded = CuriositiesConfig.writeBeaconChunkLoadingGuide(OLD_PREFIX + "    enabled: true\n");
         assertTrue(upgraded.contains("chunk-loading-mode: ONLINE"));
         assertTrue(upgraded.contains("  PoweredBeacon:"));
     }
@@ -51,9 +50,7 @@ class CuriositiesBeaconPolicyMigrationTest {
     void absentBeaconAndExplicitModeAreLeftUntouched() {
         String unrelated = "SlimefunLegacyAddition:\n  ExtraGear:\n    enabled: true\n";
         assertEquals(unrelated, CuriositiesConfig.writeBeaconChunkLoadingGuide(unrelated));
-        String explicit = OLD_PREFIX
-                + "    chunk-loading-mode: ALWAYS\n"
-                + "    chunk-loading-enabled: false\n";
+        String explicit = OLD_PREFIX + "    chunk-loading-mode: ALWAYS\n" + "    chunk-loading-enabled: false\n";
         assertEquals(explicit, CuriositiesConfig.writeBeaconChunkLoadingGuide(explicit));
     }
 }

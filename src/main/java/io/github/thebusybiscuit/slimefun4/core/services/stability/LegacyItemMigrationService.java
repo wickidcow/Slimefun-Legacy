@@ -33,7 +33,8 @@ public final class LegacyItemMigrationService {
     public List<RegisteredServiceProvider<LegacyItemMigrationProvider>> getProviders() {
         List<RegisteredServiceProvider<LegacyItemMigrationProvider>> providers =
                 new ArrayList<>(Bukkit.getServicesManager().getRegistrations(LegacyItemMigrationProvider.class));
-        providers.removeIf(provider -> provider.getPlugin() == null || !provider.getPlugin().isEnabled());
+        providers.removeIf(provider ->
+                provider.getPlugin() == null || !provider.getPlugin().isEnabled());
         providers.sort(Comparator.comparing(this::getProviderId, String.CASE_INSENSITIVE_ORDER));
         return providers;
     }
@@ -48,7 +49,9 @@ public final class LegacyItemMigrationService {
     /** Stable command identifier. This deliberately uses the owning Bukkit plugin name. */
     @Nonnull
     public String getProviderId(@Nonnull RegisteredServiceProvider<LegacyItemMigrationProvider> registration) {
-        return registration.getPlugin() == null ? "unknown" : registration.getPlugin().getName();
+        return registration.getPlugin() == null
+                ? "unknown"
+                : registration.getPlugin().getName();
     }
 
     /** Returns a display name without trusting third-party provider code during status output. */
@@ -102,8 +105,7 @@ public final class LegacyItemMigrationService {
             @Nonnull Map<String, String> mappings) {
         long now = System.currentTimeMillis();
         String providerId = getProviderId(registration);
-        LegacyItemMigrationPlan plan =
-                new LegacyItemMigrationPlan(providerId, now, now + PLAN_TTL_MILLIS, mappings);
+        LegacyItemMigrationPlan plan = new LegacyItemMigrationPlan(providerId, now, now + PLAN_TTL_MILLIS, mappings);
         preparedPlans.put(normalizeProviderId(providerId), plan);
         return plan;
     }

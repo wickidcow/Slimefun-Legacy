@@ -175,7 +175,8 @@ public class AutoDisenchanter extends AbstractEnchantmentMachine {
         }
 
         Map<Enchantment, Integer> enchantments = new HashMap<>();
-        for (Map.Entry<Enchantment, Integer> entry : itemSnapshot.getEnchantments().entrySet()) {
+        for (Map.Entry<Enchantment, Integer> entry :
+                itemSnapshot.getEnchantments().entrySet()) {
             if (!isEnchantmentLevelAllowed(entry.getValue())) {
                 if (!menu.toInventory().getViewers().isEmpty()) {
                     showEnchantmentLevelWarning(menu);
@@ -224,8 +225,7 @@ public class AutoDisenchanter extends AbstractEnchantmentMachine {
             return null;
         }
 
-        if (!EnchantmentMachineRuntime.inputsMatchSnapshots(
-                menu, getInputSlots(), new ItemStack[] {item, book})) {
+        if (!EnchantmentMachineRuntime.inputsMatchSnapshots(menu, getInputSlots(), new ItemStack[] {item, book})) {
             EnchantmentMachineRuntime.status(
                     menu, Material.BARRIER, "&cInputs changed", "&7The operation was cancelled before processing.");
             return null;
@@ -236,8 +236,8 @@ public class AutoDisenchanter extends AbstractEnchantmentMachine {
     @Override
     @ParametersAreNonnullByDefault
     protected boolean commitOperationInputs(BlockMenu menu, CraftingOperation operation) {
-        boolean consumed = EnchantmentMachineRuntime.consumeOneEachIfUnchanged(
-                menu, getInputSlots(), operation.getIngredients());
+        boolean consumed =
+                EnchantmentMachineRuntime.consumeOneEachIfUnchanged(menu, getInputSlots(), operation.getIngredients());
         if (!consumed) {
             EnchantmentMachineRuntime.status(
                     menu,

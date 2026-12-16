@@ -124,8 +124,8 @@ public final class Paxel extends SlimefunItem implements Listener, NotPlaceable 
         }
 
         player.getInventory()
-                .setItemInMainHand(item.withType(
-                        isNetheriteTool(item.getType()) ? Material.NETHERITE_AXE : Material.DIAMOND_AXE));
+                .setItemInMainHand(
+                        item.withType(isNetheriteTool(item.getType()) ? Material.NETHERITE_AXE : Material.DIAMOND_AXE));
     }
 
     private static boolean isNetheriteTool(Material material) {

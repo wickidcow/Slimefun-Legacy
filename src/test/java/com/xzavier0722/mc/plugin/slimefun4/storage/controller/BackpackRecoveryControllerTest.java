@@ -97,7 +97,8 @@ class BackpackRecoveryControllerTest {
             var slot = zip.getEntry("slots/slot-8.bin");
             assertNotNull(slot);
             assertArrayEquals(bad, zip.getInputStream(slot).readAllBytes());
-            String manifest = new String(zip.getInputStream(zip.getEntry("manifest.txt")).readAllBytes());
+            String manifest =
+                    new String(zip.getInputStream(zip.getEntry("manifest.txt")).readAllBytes());
             assertTrue(manifest.contains("backpack=" + backpackId));
             assertTrue(manifest.contains("owner=" + owner));
             assertTrue(manifest.contains("slot=8"));
@@ -117,8 +118,7 @@ class BackpackRecoveryControllerTest {
         controller.put("8", broken((byte) 2));
 
         IllegalStateException failure = assertThrows(
-                IllegalStateException.class,
-                () -> controller.quarantineUnreadableBackpackRows(backpackId, stale));
+                IllegalStateException.class, () -> controller.quarantineUnreadableBackpackRows(backpackId, stale));
         assertTrue(failure.getMessage().contains("state changed"));
         assertEquals(0, controller.deletes.get());
         assertTrue(controller.inventory.containsKey("8"));
@@ -183,7 +183,8 @@ class BackpackRecoveryControllerTest {
         Files.writeString(directory.resolve("backpacks"), "blocks directory creation");
         var scan = controller.scanBackpackRecovery(backpackId);
 
-        var failure = assertThrows(IllegalStateException.class,
+        var failure = assertThrows(
+                IllegalStateException.class,
                 () -> controller.quarantineUnreadableBackpackRows(backpackId, scan.fingerprint()));
 
         assertTrue(failure.getMessage().contains("no rows were deleted"));
@@ -208,7 +209,8 @@ class BackpackRecoveryControllerTest {
 
         assertTrue(scan.savePending());
         assertFalse(scan.isEligibleForQuarantine());
-        assertThrows(IllegalStateException.class,
+        assertThrows(
+                IllegalStateException.class,
                 () -> controller.quarantineUnreadableBackpackRows(backpackId, scan.fingerprint()));
         assertEquals(0, controller.deletes.get());
         assertFalse(Files.exists(directory.resolve("backpacks")));
@@ -227,7 +229,8 @@ class BackpackRecoveryControllerTest {
         hold(backpackId);
         var scan = controller.scanBackpackRecovery(backpackId);
 
-        var failure = assertThrows(IllegalStateException.class,
+        var failure = assertThrows(
+                IllegalStateException.class,
                 () -> controller.quarantineUnreadableBackpackRows(backpackId, scan.fingerprint()));
         assertTrue(failure.getMessage().contains("deletions failed"));
         assertFalse(controller.inventory.containsKey("7"));
@@ -236,15 +239,20 @@ class BackpackRecoveryControllerTest {
             var archives = files.toList();
             assertEquals(1, archives.size());
             try (var zip = new ZipFile(archives.getFirst().toFile())) {
-                assertArrayEquals(firstBad, zip.getInputStream(zip.getEntry("slots/slot-7.bin")).readAllBytes());
-                assertArrayEquals(secondBad, zip.getInputStream(zip.getEntry("slots/slot-8.bin")).readAllBytes());
+                assertArrayEquals(
+                        firstBad,
+                        zip.getInputStream(zip.getEntry("slots/slot-7.bin")).readAllBytes());
+                assertArrayEquals(
+                        secondBad,
+                        zip.getInputStream(zip.getEntry("slots/slot-8.bin")).readAllBytes());
             }
         }
         var retry = controller.scanBackpackRecovery(backpackId);
         assertTrue(retry.loadHeld());
         assertEquals(1, retry.unreadableRows().size());
         assertNotEquals(scan.fingerprint(), retry.fingerprint());
-        assertThrows(IllegalStateException.class,
+        assertThrows(
+                IllegalStateException.class,
                 () -> controller.quarantineUnreadableBackpackRows(backpackId, scan.fingerprint()));
     }
 
@@ -297,7 +305,8 @@ class BackpackRecoveryControllerTest {
                 var scan = first.scanBackpackRecovery(backpackId);
                 originalFingerprint = scan.fingerprint();
                 first.failDeleteSlot = "8";
-                assertThrows(IllegalStateException.class,
+                assertThrows(
+                        IllegalStateException.class,
                         () -> first.quarantineUnreadableBackpackRows(backpackId, scan.fingerprint()));
                 assertTrue(first.scanBackpackRecovery(backpackId).loadHeld());
             }
@@ -312,7 +321,8 @@ class BackpackRecoveryControllerTest {
                 assertEquals(2, scan.storedRows());
                 assertEquals(8, scan.unreadableRows().getFirst().slot());
                 assertNotEquals(originalFingerprint, scan.fingerprint());
-                assertThrows(IllegalStateException.class,
+                assertThrows(
+                        IllegalStateException.class,
                         () -> restarted.quarantineUnreadableBackpackRows(backpackId, originalFingerprint));
                 restarted.quarantineUnreadableBackpackRows(backpackId, scan.fingerprint());
                 assertTrue(restarted.scanBackpackRecovery(backpackId).loadHeld());
@@ -390,8 +400,10 @@ class BackpackRecoveryControllerTest {
             var result = new ArrayList<RecordSet>();
             boolean profile = key.getScope() == DataScope.BACKPACK_PROFILE;
             try (var statement = connection.createStatement();
-                    var rows = statement.executeQuery(profile ? "SELECT id,owner,size FROM profile"
-                            : "SELECT slot,item FROM inventory ORDER BY slot")) {
+                    var rows = statement.executeQuery(
+                            profile
+                                    ? "SELECT id,owner,size FROM profile"
+                                    : "SELECT slot,item FROM inventory ORDER BY slot")) {
                 while (rows.next()) {
                     if (profile) {
                         var row = new RecordSet();
@@ -414,7 +426,9 @@ class BackpackRecoveryControllerTest {
                 ScopeKey scope, RecordKey key, boolean forceScopeKey) {
             String slot = key.getConditions().stream()
                     .filter(condition -> condition.getFirstValue() == FieldKey.INVENTORY_SLOT)
-                    .map(condition -> condition.getSecondValue()).findFirst().orElseThrow();
+                    .map(condition -> condition.getSecondValue())
+                    .findFirst()
+                    .orElseThrow();
             if (slot.equals(failDeleteSlot)) {
                 return CompletableFuture.failedFuture(new IllegalStateException("injected persisted delete failure"));
             }

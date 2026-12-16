@@ -59,10 +59,12 @@ public final class GeigerCounter extends SimpleSlimefunItem<ItemUseHandler> {
                 }
             }
 
-            message(player, "&6" + "Geiger Counter " + "&7" + "• exposure "
-                    + exposureColor(exposure) + exposure + "&7" + "/100"
-                    + "&7" + " • carried source "
-                    + (carriedStrength > 0 ? "&e" + Integer.toString(carriedStrength) : "&a" + "none"));
+            message(
+                    player,
+                    "&6" + "Geiger Counter " + "&7" + "• exposure "
+                            + exposureColor(exposure) + exposure + "&7" + "/100"
+                            + "&7" + " • carried source "
+                            + (carriedStrength > 0 ? "&e" + Integer.toString(carriedStrength) : "&a" + "none"));
 
             if (strongest == null) {
                 message(player, "&a" + "No dropped radioactive source detected within 12 blocks.");
@@ -71,9 +73,11 @@ public final class GeigerCounter extends SimpleSlimefunItem<ItemUseHandler> {
 
             Location target = strongest.getLocation();
             int distance = (int) Math.round(Math.sqrt(strongestDistance));
-            message(player, "&7" + "Strongest nearby source: " + "&c" + strongestStrength
-                    + "&7" + " • about " + "&e" + distance + "&7" + " blocks "
-                    + "&b" + cardinalDirection(origin, target));
+            message(
+                    player,
+                    "&7" + "Strongest nearby source: " + "&c" + strongestStrength
+                            + "&7" + " • about " + "&e" + distance + "&7" + " blocks "
+                            + "&b" + cardinalDirection(origin, target));
         };
     }
 
@@ -123,8 +127,8 @@ public final class GeigerCounter extends SimpleSlimefunItem<ItemUseHandler> {
             default -> "southeast";
         };
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

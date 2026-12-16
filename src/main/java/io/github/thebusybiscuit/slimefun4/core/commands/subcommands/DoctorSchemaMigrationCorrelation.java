@@ -20,8 +20,10 @@ final class DoctorSchemaMigrationCorrelation {
         List<LegacyItemSchemaCandidateSummary> summaries = report.getSchemaMigrationCandidateSummaries();
         List<LegacyItemSchemaValidationSummary> validations = report.getSchemaValidationSummaries();
         send(sender, "&6Slimefun Legacy Schema Correlation");
-        send(sender, "&7Same-ID legacy schema candidates: &e" + report.getSchemaMigrationCandidates()
-                + " &8| &7candidate groups: &e" + summaries.size());
+        send(
+                sender,
+                "&7Same-ID legacy schema candidates: &e" + report.getSchemaMigrationCandidates()
+                        + " &8| &7candidate groups: &e" + summaries.size());
 
         if (summaries.isEmpty()) {
             send(sender, "&aNo addon schema probe identified legacy metadata under a current Slimefun item ID.");
@@ -40,17 +42,22 @@ final class DoctorSchemaMigrationCorrelation {
                 case MANUAL_ONLY -> manualOnly += summary.getCount();
             }
             if (shown < MAX_DETAIL_LINES) {
-                send(sender, "&8- " + readinessColor(summary.getReadiness()) + '[' + summary.getReadiness().name() + "] &f"
-                        + summary.getProviderId() + "&8/" + summary.getSlimefunId() + "&8/"
-                        + summary.getCandidateType() + " &8x&e" + summary.getCount());
+                send(
+                        sender,
+                        "&8- " + readinessColor(summary.getReadiness()) + '['
+                                + summary.getReadiness().name() + "] &f"
+                                + summary.getProviderId() + "&8/" + summary.getSlimefunId() + "&8/"
+                                + summary.getCandidateType() + " &8x&e" + summary.getCount());
                 send(sender, "&8  &7" + summary.getMigrationName() + ": " + summary.getDetail());
                 shown++;
             }
         }
 
-        send(sender, "&7Schema classification: ready &a" + ready
-                + " &8| &7validation required &e" + validationRequired
-                + " &8| &7manual only &c" + manualOnly);
+        send(
+                sender,
+                "&7Schema classification: ready &a" + ready
+                        + " &8| &7validation required &e" + validationRequired
+                        + " &8| &7manual only &c" + manualOnly);
         if (summaries.size() > shown) {
             send(sender, "&8... " + (summaries.size() - shown) + " more schema candidate group(s)");
         }
@@ -69,18 +76,22 @@ final class DoctorSchemaMigrationCorrelation {
                     case MANUAL_ONLY -> validationManual += validation.getCount();
                 }
                 if (validationShown < MAX_DETAIL_LINES) {
-                    send(sender, "&8- " + statusColor(validation.getStatus()) + "[VALIDATION "
-                            + validation.getStatus().name() + "] &f" + validation.getProviderId() + "&8/"
-                            + validation.getSlimefunId() + "&8/" + validation.getCandidateType()
-                            + " &8x&e" + validation.getCount());
+                    send(
+                            sender,
+                            "&8- " + statusColor(validation.getStatus()) + "[VALIDATION "
+                                    + validation.getStatus().name() + "] &f" + validation.getProviderId() + "&8/"
+                                    + validation.getSlimefunId() + "&8/" + validation.getCandidateType()
+                                    + " &8x&e" + validation.getCount());
                     send(sender, "&8  &7" + validation.getDetail());
                     validationShown++;
                 }
             }
-            send(sender, "&7Persistent-state validation: verified &a" + verified
-                    + " &8| &7missing &c" + missing
-                    + " &8| &7mismatch &c" + mismatch
-                    + " &8| &7manual &e" + validationManual);
+            send(
+                    sender,
+                    "&7Persistent-state validation: verified &a" + verified
+                            + " &8| &7missing &c" + missing
+                            + " &8| &7mismatch &c" + mismatch
+                            + " &8| &7manual &e" + validationManual);
             send(sender, "&8Opaque validation claims are never displayed by Slimefun Doctor.");
         }
 

@@ -168,8 +168,7 @@ public final class SlimefunRegistry {
         Validate.notNull(replacement, "The replacement Guide implementation cannot be null");
         Validate.isTrue(
                 replacement.getMode() == mode,
-                "Replacement guide mode '" + replacement.getMode()
-                        + "' does not match registry mode '" + mode + "'");
+                "Replacement guide mode '" + replacement.getMode() + "' does not match registry mode '" + mode + "'");
 
         if (guides.get(mode) != expected) {
             return false;

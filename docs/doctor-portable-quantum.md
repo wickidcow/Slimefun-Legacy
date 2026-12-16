@@ -58,6 +58,8 @@ Stop transfers, preserve the journal and full backup, and reconcile any changes 
 
 Doctor checks that the same block menu is still attached and its recorded change sequence is unchanged before submitting a queued inventory snapshot. A missing menu, replacement or recorded edit blocks the stale save. A genuinely empty slot in a present menu can still be saved. After submission, the database can still finish writing the earlier snapshot. If a transfer edits the same menu before acknowledgement, Doctor reports `MENU_CHANGED_AT_QUEUE_COMPLETION` and withholds repair credit, even if the amount returns to its original value. A replacement menu or retired block also prevents credit. Newer changes remain dirty for a subsequent save. Doctor does not replay the transfer or refund output.
 
+Compare addon metadata as well as item counts. The SQLite regression keeps the same 37 items while changing only a 64-bit addon capacity field. It checks both a save waiting behind an earlier operation and a write already submitted. In the second case the older value can reach disk. The test requires the newer value to stay dirty in memory and checks the exact saved bytes after a fresh save and database reopen. This exercises a simulated menu and the real storage controller. It does not simulate a server crash or a live Networks transfer.
+
 Keep transfers paused and compare the current reserve, output and saved inventory before retrying. A rejected save does not undo a change already made in memory. The check cannot detect edits that bypass menu change tracking or guarantee that the Networks reserve and inventory survive a crash together.
 
 ### If storage enters recovery during a save

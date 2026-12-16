@@ -48,8 +48,7 @@ final class AdminCommand extends SubCommand {
         CraftingRestrictionService restrictions = Slimefun.getCraftingRestrictionService();
         String action = args[3].toLowerCase(Locale.ROOT);
         if (action.equals("status")) {
-            send(sender, "&e" + id + " crafting: "
-                    + (restrictions.isBlocked(id) ? "&cDISABLED" : "&aENABLED"));
+            send(sender, "&e" + id + " crafting: " + (restrictions.isBlocked(id) ? "&cDISABLED" : "&aENABLED"));
             if (!restrictions.isEnabled()) {
                 send(sender, "&eThe global crafting restrictions switch is off in CraftingRestrictions.yml.");
             }
@@ -67,8 +66,10 @@ final class AdminCommand extends SubCommand {
             return;
         }
 
-        send(sender, "&aSaved " + item.getId() + " crafting as " + (enabled ? "&aENABLED" : "&cDISABLED")
-                + "&a. Existing items remain usable.");
+        send(
+                sender,
+                "&aSaved " + item.getId() + " crafting as " + (enabled ? "&aENABLED" : "&cDISABLED")
+                        + "&a. Existing items remain usable.");
         if (!restrictions.isEnabled()) {
             send(sender, "&eThe global switch is off; restrictions will not apply until it is enabled.");
         }

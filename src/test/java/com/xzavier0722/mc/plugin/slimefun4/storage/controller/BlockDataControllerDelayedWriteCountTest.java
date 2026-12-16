@@ -17,10 +17,7 @@ class BlockDataControllerDelayedWriteCountTest {
         Method schedule = BlockDataController.class.getDeclaredMethod(
                 "scheduleDelayedUpdateTask", LinkedKey.class, Runnable.class);
         schedule.setAccessible(true);
-        schedule.invoke(
-                controller,
-                new LinkedKey(new ScopeKey(DataScope.BLOCK_DATA)),
-                (Runnable) () -> {});
+        schedule.invoke(controller, new LinkedKey(new ScopeKey(DataScope.BLOCK_DATA)), (Runnable) () -> {});
 
         assertEquals(1, controller.getPendingDelayedWriteTaskCount());
         assertEquals(1, controller.getPendingDelayedWriteTaskCount());

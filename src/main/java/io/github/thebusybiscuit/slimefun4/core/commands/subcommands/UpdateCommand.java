@@ -41,14 +41,12 @@ import org.bukkit.plugin.Plugin;
 class UpdateCommand extends SubCommand {
 
     private static final String PERMISSION = "slimefun.command.update";
-    private static final String RELEASE_API =
-            "https://api.github.com/repos/wickidcow/Slimefun-Legacy/releases/latest";
+    private static final String RELEASE_API = "https://api.github.com/repos/wickidcow/Slimefun-Legacy/releases/latest";
     private static final String BUNDLE_ASSET = "SFL_AddonsNDependencies.zip";
     private static final String USER_AGENT = "Slimefun-Legacy-Updater";
     private static final int MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+    private static final HttpClient HTTP =
+            HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
 
     private final KnownAddonCompatibilityRegistry knownAddons;
 
@@ -76,9 +74,10 @@ class UpdateCommand extends SubCommand {
             return;
         }
 
-        sender.sendMessage(action.equals("install")
-                ? "§6[Slimefun Legacy] §eChecking and preparing updates..."
-                : "§6[Slimefun Legacy] §eChecking for updates...");
+        sender.sendMessage(
+                action.equals("install")
+                        ? "§6[Slimefun Legacy] §eChecking and preparing updates..."
+                        : "§6[Slimefun Legacy] §eChecking for updates...");
         boolean install = action.equals("install");
         Slimefun.getSchedulerService().runAsync(() -> runUpdate(sender, install));
     }
@@ -91,15 +90,19 @@ class UpdateCommand extends SubCommand {
             List<UpdateCandidate> updates = findUpdates(release, bundledPlugins);
 
             if (updates.isEmpty()) {
-                send(sender, "§aSlimefun Legacy and installed maintained addons are up to date. §7Latest release: §f"
-                        + displayVersion(release.tag()));
+                send(
+                        sender,
+                        "§aSlimefun Legacy and installed maintained addons are up to date. §7Latest release: §f"
+                                + displayVersion(release.tag()));
                 return;
             }
 
             send(sender, "§6Available Slimefun Legacy updates §7(" + updates.size() + "):");
             for (UpdateCandidate update : updates) {
-                send(sender, "§e- §f" + update.displayName() + " §7" + displayVersion(update.currentVersion()) + " §8→ §a"
-                        + displayVersion(update.latestVersion()));
+                send(
+                        sender,
+                        "§e- §f" + update.displayName() + " §7" + displayVersion(update.currentVersion()) + " §8→ §a"
+                                + displayVersion(update.latestVersion()));
             }
 
             if (!install) {
@@ -115,17 +118,22 @@ class UpdateCommand extends SubCommand {
                 stage(updateFolder.toPath(), update.targetFileName(), update.jarBytes());
             }
 
-            send(sender, "§aStaged §f" + preparedUpdates.size() + " §aupdate(s) in §f" + updateFolder.getPath() + "§a.");
+            send(
+                    sender,
+                    "§aStaged §f" + preparedUpdates.size() + " §aupdate(s) in §f" + updateFolder.getPath() + "§a.");
             send(sender, "§eRestart the server normally to apply them. §cDo not /reload or hot-load the JARs.");
             send(sender, "§7Keep a current backup of plugin JARs/configs before applying server updates.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             send(sender, "§cUpdate check was interrupted.");
         } catch (Exception e) {
-            plugin.getLogger().warning("Slimefun Legacy update check failed: " + e.getClass().getSimpleName() + ": "
-                    + e.getMessage());
-            send(sender, "§cUpdate check failed: §f" + e.getClass().getSimpleName()
-                    + (e.getMessage() == null ? "" : " §8- §7" + e.getMessage()));
+            plugin.getLogger()
+                    .warning("Slimefun Legacy update check failed: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+            send(
+                    sender,
+                    "§cUpdate check failed: §f" + e.getClass().getSimpleName()
+                            + (e.getMessage() == null ? "" : " §8- §7" + e.getMessage()));
         }
     }
 
@@ -192,7 +200,9 @@ class UpdateCommand extends SubCommand {
                 String url = string(asset, "browser_download_url");
                 if (name.equals(BUNDLE_ASSET)) {
                     bundleUrl = url;
-                } else if (name.startsWith("Slimefun-Legacy") && name.endsWith(".jar") && !name.endsWith("-sources.jar")) {
+                } else if (name.startsWith("Slimefun-Legacy")
+                        && name.endsWith(".jar")
+                        && !name.endsWith("-sources.jar")) {
                     coreUrl = url;
                 }
             }
@@ -223,7 +233,8 @@ class UpdateCommand extends SubCommand {
                 continue;
             }
             BundlePlugin bundled = bundle.get(normalize(addon.getName()));
-            if (bundled == null || compareVersions(bundled.version(), addon.getPluginMeta().getVersion()) <= 0) {
+            if (bundled == null
+                    || compareVersions(bundled.version(), addon.getPluginMeta().getVersion()) <= 0) {
                 continue;
             }
             updates.add(new UpdateCandidate(
@@ -243,7 +254,8 @@ class UpdateCommand extends SubCommand {
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bundleBytes))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
-                if (entry.isDirectory() || !entry.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                if (entry.isDirectory()
+                        || !entry.getName().toLowerCase(Locale.ROOT).endsWith(".jar")) {
                     continue;
                 }
                 byte[] jar = readEntry(zip);
@@ -264,7 +276,8 @@ class UpdateCommand extends SubCommand {
             ZipEntry entry;
             while ((entry = jar.getNextEntry()) != null) {
                 if (!entry.isDirectory()
-                        && (entry.getName().equals("plugin.yml") || entry.getName().equals("paper-plugin.yml"))) {
+                        && (entry.getName().equals("plugin.yml")
+                                || entry.getName().equals("paper-plugin.yml"))) {
                     YamlConfiguration yaml = YamlConfiguration.loadConfiguration(
                             new InputStreamReader(new ByteArrayInputStream(readEntry(jar)), StandardCharsets.UTF_8));
                     String name = yaml.getString("name", "").trim();
@@ -282,7 +295,10 @@ class UpdateCommand extends SubCommand {
     private byte[] download(@Nonnull String url) throws IOException, InterruptedException {
         URI uri = URI.create(checkedReleaseUrl(url));
         HttpResponse<byte[]> response = HTTP.send(
-                HttpRequest.newBuilder(uri).header("User-Agent", USER_AGENT).GET().build(),
+                HttpRequest.newBuilder(uri)
+                        .header("User-Agent", USER_AGENT)
+                        .GET()
+                        .build(),
                 HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new IOException("Download returned HTTP " + response.statusCode());
@@ -341,7 +357,12 @@ class UpdateCommand extends SubCommand {
             if (installed.getClass().getProtectionDomain().getCodeSource() == null) {
                 return null;
             }
-            URI uri = installed.getClass().getProtectionDomain().getCodeSource().getLocation().toURI();
+            URI uri = installed
+                    .getClass()
+                    .getProtectionDomain()
+                    .getCodeSource()
+                    .getLocation()
+                    .toURI();
             Path path = Path.of(uri);
             String name = path.getFileName() == null ? null : path.getFileName().toString();
             return name != null && name.toLowerCase(Locale.ROOT).endsWith(".jar") ? name : null;
@@ -402,7 +423,8 @@ class UpdateCommand extends SubCommand {
             return "unknown";
         }
         String value = version.trim();
-        return value.length() > 1 && (value.charAt(0) == 'v' || value.charAt(0) == 'V')
+        return value.length() > 1
+                        && (value.charAt(0) == 'v' || value.charAt(0) == 'V')
                         && Character.isDigit(value.charAt(1))
                 ? value.substring(1)
                 : value;

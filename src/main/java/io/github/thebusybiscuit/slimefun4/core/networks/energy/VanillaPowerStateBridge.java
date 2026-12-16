@@ -31,10 +31,7 @@ final class VanillaPowerStateBridge {
         long gameTime = location.getWorld().getGameTime();
         CachedState cached = LAST_APPLIED_STATE.get(location);
 
-        if (cached != null
-                && cached.powered == powered
-                && gameTime >= 0
-                && gameTime < cached.nextValidationTick) {
+        if (cached != null && cached.powered == powered && gameTime >= 0 && gameTime < cached.nextValidationTick) {
             return;
         }
 
@@ -58,13 +55,11 @@ final class VanillaPowerStateBridge {
         }
     }
 
-    private static void cache(
-            @Nonnull Location location, boolean powered, long gameTime, CachedState cached) {
+    private static void cache(@Nonnull Location location, boolean powered, long gameTime, CachedState cached) {
         long phase = Math.floorMod(location.hashCode(), REVALIDATE_INTERVAL_TICKS);
         long nextValidationTick = gameTime + 1L;
         long offset = Math.floorMod(
-                phase - Math.floorMod(nextValidationTick, REVALIDATE_INTERVAL_TICKS),
-                REVALIDATE_INTERVAL_TICKS);
+                phase - Math.floorMod(nextValidationTick, REVALIDATE_INTERVAL_TICKS), REVALIDATE_INTERVAL_TICKS);
         nextValidationTick += offset;
 
         /*

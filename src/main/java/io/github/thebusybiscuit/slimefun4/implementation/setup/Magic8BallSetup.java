@@ -58,10 +58,7 @@ final class Magic8BallSetup {
         fragment.register(plugin);
 
         Magic8BallItem magic8Ball = new Magic8BallItem(
-                Magic8BallItems.ITEM_GROUP,
-                Magic8BallItems.MAGIC_8_BALL,
-                RecipeType.MAGIC_WORKBENCH,
-                new ItemStack[] {
+                Magic8BallItems.ITEM_GROUP, Magic8BallItems.MAGIC_8_BALL, RecipeType.MAGIC_WORKBENCH, new ItemStack[] {
                     Magic8BallItems.MAGIC_8_BALL_FRAGMENT,
                     SlimefunItems.TALISMAN_WISE,
                     Magic8BallItems.MAGIC_8_BALL_FRAGMENT,
@@ -93,8 +90,8 @@ final class Magic8BallSetup {
 
     private static Plugin findStandalonePlugin() {
         for (Plugin candidate : Bukkit.getPluginManager().getPlugins()) {
-            String normalizedName = candidate.getName().replaceAll("[^A-Za-z0-9]", "")
-                    .toUpperCase(Locale.ROOT);
+            String normalizedName =
+                    candidate.getName().replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ROOT);
             if (STANDALONE_PLUGIN_NAMES.contains(normalizedName)) {
                 return candidate;
             }

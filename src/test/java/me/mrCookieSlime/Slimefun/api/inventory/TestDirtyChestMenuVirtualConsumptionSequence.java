@@ -39,8 +39,7 @@ class TestDirtyChestMenuVirtualConsumptionSequence {
         fixture = new InventoryReadTestPlugin(MockBukkit.mock());
         SlimefunItem virtualItem = new SlimefunItem(
                 new ItemGroup(
-                        new NamespacedKey("slimefun", "virtual_consume_dirty_fixture"),
-                        new ItemStack(Material.BOOK)),
+                        new NamespacedKey("slimefun", "virtual_consume_dirty_fixture"), new ItemStack(Material.BOOK)),
                 new SlimefunItemStack(ID, Material.DIAMOND, "Virtual consumption fixture"),
                 RecipeType.ENHANCED_CRAFTING_TABLE,
                 new ItemStack[9]);
@@ -164,8 +163,7 @@ class TestDirtyChestMenuVirtualConsumptionSequence {
         }
 
         @Override
-        protected ItemStack onItemStackChange(
-                DirtyChestMenu menu, int slot, ItemStack previous, ItemStack next) {
+        protected ItemStack onItemStackChange(DirtyChestMenu menu, int slot, ItemStack previous, ItemStack next) {
             changeCalls++;
             return next;
         }

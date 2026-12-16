@@ -76,8 +76,8 @@ class ItemStackDataCodecEnvelopeTest {
                 if (length >= HEADER.length && sample % 2 == 0) {
                     System.arraycopy(HEADER, 0, stored, 0, HEADER.length);
                 }
-                boolean historical = stored.length >= HEADER.length
-                        && Arrays.equals(HEADER, Arrays.copyOf(stored, HEADER.length));
+                boolean historical =
+                        stored.length >= HEADER.length && Arrays.equals(HEADER, Arrays.copyOf(stored, HEADER.length));
                 assertEquals(historical, ItemStackDataCodec.isCurrent(stored));
                 assertEquals(stored.length > 0 && !historical, ItemStackDataCodec.isLegacy(stored));
             }
@@ -94,7 +94,9 @@ class ItemStackDataCodecEnvelopeTest {
                 try {
                     historical = Base64.getMimeDecoder().decode(new String(candidate, StandardCharsets.US_ASCII));
                 } catch (IllegalArgumentException expected) {
-                    assertThrows(IllegalArgumentException.class, () -> Base64.getMimeDecoder().decode(candidate));
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () -> Base64.getMimeDecoder().decode(candidate));
                     continue;
                 }
                 assertArrayEquals(historical, Base64.getMimeDecoder().decode(candidate));
@@ -212,9 +214,11 @@ class ItemStackDataCodecEnvelopeTest {
         var actualData = actualMeta.getPersistentDataContainer();
         assertEquals(expectedData.getKeys(), actualData.getKeys());
         assertEquals(
-                expectedData.get(ITEM_ID, PersistentDataType.STRING), actualData.get(ITEM_ID, PersistentDataType.STRING));
+                expectedData.get(ITEM_ID, PersistentDataType.STRING),
+                actualData.get(ITEM_ID, PersistentDataType.STRING));
         assertEquals(
-                expectedData.get(OWNER_ID, PersistentDataType.STRING), actualData.get(OWNER_ID, PersistentDataType.STRING));
+                expectedData.get(OWNER_ID, PersistentDataType.STRING),
+                actualData.get(OWNER_ID, PersistentDataType.STRING));
         assertTrue(actualData.has(CHARGE, PersistentDataType.FLOAT));
         assertEquals(
                 Float.floatToRawIntBits(Objects.requireNonNull(expectedData.get(CHARGE, PersistentDataType.FLOAT))),

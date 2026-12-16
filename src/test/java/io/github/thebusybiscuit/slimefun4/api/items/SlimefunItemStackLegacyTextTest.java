@@ -25,10 +25,8 @@ class SlimefunItemStackLegacyTextTest {
         assertEquals(
                 Component.text("\"Black Diamond\"", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
                 SlimefunItemStack.legacyText("&7&o\"Black Diamond\""));
-        assertEquals(
-                Component.empty().decoration(TextDecoration.ITALIC, false), SlimefunItemStack.legacyText(""));
-        assertEquals(
-                Component.text(" ").decoration(TextDecoration.ITALIC, false), SlimefunItemStack.legacyText(" "));
+        assertEquals(Component.empty().decoration(TextDecoration.ITALIC, false), SlimefunItemStack.legacyText(""));
+        assertEquals(Component.text(" ").decoration(TextDecoration.ITALIC, false), SlimefunItemStack.legacyText(" "));
         assertEquals(
                 Component.text("Literal &z code &").decoration(TextDecoration.ITALIC, false),
                 SlimefunItemStack.legacyText("Literal &z code &"));

@@ -345,7 +345,8 @@ public final class LegacyMachineRecipeProviders {
                             if (method.getParameterCount() != 0) {
                                 continue;
                             }
-                            // The AContainer provider already reads this inherited list. Continue looking for addon-owned
+                            // The AContainer provider already reads this inherited list. Continue looking for
+                            // addon-owned
                             // sources, which is how Supreme and several older addons store their real recipes.
                             if ("getMachineRecipes".equals(name) && method.getDeclaringClass() == AContainer.class) {
                                 continue;
@@ -859,7 +860,8 @@ public final class LegacyMachineRecipeProviders {
         return item == null || item.getType() == Material.AIR || item.getAmount() <= 0;
     }
 
-    private record RecipeSourceAccessor(@Nullable Method method, @Nullable Field field) {
+    private record RecipeSourceAccessor(
+            @Nullable Method method, @Nullable Field field) {
 
         static @Nonnull RecipeSourceAccessor forMethod(@Nonnull Method method) {
             return new RecipeSourceAccessor(method, null);

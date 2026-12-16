@@ -62,19 +62,58 @@ public final class PersistedBackpackItemIdMigrationPlan {
         this.fingerprint = calculateFingerprint();
     }
 
-    public long getGeneration() { return generation; }
-    public long getCreatedAtMillis() { return createdAtMillis; }
-    public long getExpiresAtMillis() { return expiresAtMillis; }
-    public long getScannedRecords() { return scannedRecords; }
-    public long getCachedRecords() { return cachedRecords; }
-    public long getCanonicalRecords() { return canonicalRecords; }
-    public long getNonSlimefunRecords() { return nonSlimefunRecords; }
-    public long getUnknownIdRecords() { return unknownIdRecords; }
-    public long getMissingTargetRecords() { return missingTargetRecords; }
-    public long getUnreadableRecords() { return unreadableRecords; }
-    public int getRewriteCount() { return entries.size(); }
-    public @Nonnull List<Entry> entries() { return entries; }
-    public @Nonnull String getFingerprint() { return fingerprint; }
+    public long getGeneration() {
+        return generation;
+    }
+
+    public long getCreatedAtMillis() {
+        return createdAtMillis;
+    }
+
+    public long getExpiresAtMillis() {
+        return expiresAtMillis;
+    }
+
+    public long getScannedRecords() {
+        return scannedRecords;
+    }
+
+    public long getCachedRecords() {
+        return cachedRecords;
+    }
+
+    public long getCanonicalRecords() {
+        return canonicalRecords;
+    }
+
+    public long getNonSlimefunRecords() {
+        return nonSlimefunRecords;
+    }
+
+    public long getUnknownIdRecords() {
+        return unknownIdRecords;
+    }
+
+    public long getMissingTargetRecords() {
+        return missingTargetRecords;
+    }
+
+    public long getUnreadableRecords() {
+        return unreadableRecords;
+    }
+
+    public int getRewriteCount() {
+        return entries.size();
+    }
+
+    public @Nonnull List<Entry> entries() {
+        return entries;
+    }
+
+    public @Nonnull String getFingerprint() {
+        return fingerprint;
+    }
+
     public @Nonnull String getShortFingerprint() {
         return fingerprint.substring(0, Math.min(SHORT_FINGERPRINT_LENGTH, fingerprint.length()));
     }
@@ -134,18 +173,15 @@ public final class PersistedBackpackItemIdMigrationPlan {
     }
 
     public record Entry(
-            String backpackId,
-            String slotKey,
-            String legacyId,
-            String canonicalId,
-            String expectedValueHash) {
+            String backpackId, String slotKey, String legacyId, String canonicalId, String expectedValueHash) {
         public Entry {
             backpackId = requireText(backpackId, "backpackId");
             slotKey = requireText(slotKey, "slotKey");
             legacyId = requireText(legacyId, "legacyId");
             canonicalId = requireText(canonicalId, "canonicalId");
             if (legacyId.equals(canonicalId)) throw new IllegalArgumentException("legacyId cannot equal canonicalId");
-            expectedValueHash = requireText(expectedValueHash, "expectedValueHash").toLowerCase(Locale.ROOT);
+            expectedValueHash =
+                    requireText(expectedValueHash, "expectedValueHash").toLowerCase(Locale.ROOT);
         }
 
         public String identity() {

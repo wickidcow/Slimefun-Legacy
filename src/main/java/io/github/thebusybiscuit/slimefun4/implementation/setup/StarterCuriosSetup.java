@@ -77,62 +77,47 @@ final class StarterCuriosSetup {
                 "&7Leaves keep their normal drops and",
                 "&7also yield a stick, with an 8% string chance.");
 
-        new UniversalLeash(
-                        starterUtilities,
-                        universalLeash,
-                        RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            new ItemStack(Material.STRING),
-                            new ItemStack(Material.STRING),
-                            new ItemStack(Material.STRING),
-                            new ItemStack(Material.SLIME_BALL),
-                            new ItemStack(Material.LEAD),
-                            new ItemStack(Material.SLIME_BALL),
-                            new ItemStack(Material.STRING),
-                            new ItemStack(Material.TRIPWIRE_HOOK),
-                            new ItemStack(Material.STRING)
-                        })
+        new UniversalLeash(starterUtilities, universalLeash, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+                    new ItemStack(Material.STRING),
+                    new ItemStack(Material.STRING),
+                    new ItemStack(Material.STRING),
+                    new ItemStack(Material.SLIME_BALL),
+                    new ItemStack(Material.LEAD),
+                    new ItemStack(Material.SLIME_BALL),
+                    new ItemStack(Material.STRING),
+                    new ItemStack(Material.TRIPWIRE_HOOK),
+                    new ItemStack(Material.STRING)
+                })
                 .register(plugin);
 
-        new StoneHammer(
-                        starterUtilities,
-                        stoneHammer,
-                        RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            new ItemStack(Material.COBBLESTONE),
-                            new ItemStack(Material.COBBLESTONE),
-                            new ItemStack(Material.COBBLESTONE),
-                            new ItemStack(Material.COBBLESTONE),
-                            new ItemStack(Material.STICK),
-                            new ItemStack(Material.COBBLESTONE),
-                            null,
-                            new ItemStack(Material.STICK),
-                            null
-                        })
+        new StoneHammer(starterUtilities, stoneHammer, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+                    new ItemStack(Material.COBBLESTONE),
+                    new ItemStack(Material.COBBLESTONE),
+                    new ItemStack(Material.COBBLESTONE),
+                    new ItemStack(Material.COBBLESTONE),
+                    new ItemStack(Material.STICK),
+                    new ItemStack(Material.COBBLESTONE),
+                    null,
+                    new ItemStack(Material.STICK),
+                    null
+                })
                 .register(plugin);
 
-        new ReinforcedHammer(
-                        starterUtilities,
-                        reinforcedHammer,
-                        RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            new ItemStack(Material.IRON_INGOT),
-                            new ItemStack(Material.IRON_INGOT),
-                            new ItemStack(Material.IRON_INGOT),
-                            new ItemStack(Material.IRON_INGOT),
-                            stoneHammer,
-                            new ItemStack(Material.IRON_INGOT),
-                            null,
-                            new ItemStack(Material.STICK),
-                            null
-                        })
+        new ReinforcedHammer(starterUtilities, reinforcedHammer, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+                    new ItemStack(Material.IRON_INGOT),
+                    new ItemStack(Material.IRON_INGOT),
+                    new ItemStack(Material.IRON_INGOT),
+                    new ItemStack(Material.IRON_INGOT),
+                    stoneHammer,
+                    new ItemStack(Material.IRON_INGOT),
+                    null,
+                    new ItemStack(Material.STICK),
+                    null
+                })
                 .register(plugin);
 
-        WoodenKama kama = new WoodenKama(
-                starterUtilities,
-                woodenKama,
-                RecipeType.ENHANCED_CRAFTING_TABLE,
-                new ItemStack[] {
+        WoodenKama kama =
+                new WoodenKama(starterUtilities, woodenKama, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
                     new ItemStack(Material.OAK_PLANKS),
                     new ItemStack(Material.OAK_PLANKS),
                     null,

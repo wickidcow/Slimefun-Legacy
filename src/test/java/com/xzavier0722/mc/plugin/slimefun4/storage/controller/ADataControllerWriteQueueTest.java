@@ -65,10 +65,8 @@ class ADataControllerWriteQueueTest {
             var firstRan = new AtomicBoolean();
             var secondRan = new AtomicBoolean();
 
-            CompletableFuture<Void> first =
-                    controller.scheduleWithCompletion(scope, key, () -> firstRan.set(true));
-            CompletableFuture<Void> second =
-                    controller.scheduleWithCompletion(scope, key, () -> secondRan.set(true));
+            CompletableFuture<Void> first = controller.scheduleWithCompletion(scope, key, () -> firstRan.set(true));
+            CompletableFuture<Void> second = controller.scheduleWithCompletion(scope, key, () -> secondRan.set(true));
 
             assertFalse(first.isDone());
             assertFalse(second.isDone());

@@ -6,6 +6,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+if __package__:
+    from .java_layout import unwrap_java
+else:
+    from java_layout import unwrap_java
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -54,6 +59,7 @@ def main() -> int:
         raise SystemExit("Food correctness failed: Cooler hunger and starvation handlers must ignore cancellation")
     require(cooler, "List<ItemStack> coolers = new ArrayList<>();", "Cooler candidate snapshot")
     require(cooler, "tryConsumeFromCoolers(p, coolers, 0);", "Cooler sequential consumption start")
+    cooler = unwrap_java(cooler)
     require(
         cooler,
         "PlayerBackpack.getAsync(coolerItem).whenComplete((backpack, error) -> Slimefun.runSyncFor(p, () -> {",
@@ -68,7 +74,7 @@ def main() -> int:
     require(cooler, "PlayerBackpack.migrateLegacyItem(currentCooler, backpack);", "Cooler legacy identity migration")
     require(
         cooler,
-        "if (!consumeJuice(p, currentCooler, backpack)) {\n                tryConsumeFromCoolers(p, coolers, index + 1);",
+        "if (!consumeJuice(p, currentCooler, backpack)) { tryConsumeFromCoolers(p, coolers, index + 1);",
         "Cooler fallthrough only after failed consumption",
     )
     require_before(

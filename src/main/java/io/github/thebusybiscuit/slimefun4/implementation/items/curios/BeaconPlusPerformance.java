@@ -52,8 +52,12 @@ final class BeaconPlusPerformance {
     static List<Entry> snapshot(boolean reset) {
         List<Entry> entries = new ArrayList<>(Section.values().length);
         for (Section section : Section.values()) {
-            long nanos = reset ? NANOS.get(section).sumThenReset() : NANOS.get(section).sum();
-            long samples = reset ? SAMPLES.get(section).sumThenReset() : SAMPLES.get(section).sum();
+            long nanos = reset
+                    ? NANOS.get(section).sumThenReset()
+                    : NANOS.get(section).sum();
+            long samples = reset
+                    ? SAMPLES.get(section).sumThenReset()
+                    : SAMPLES.get(section).sum();
             entries.add(new Entry(section.displayName(), nanos, samples));
         }
         return List.copyOf(entries);

@@ -55,9 +55,7 @@ public final class ProxyDiagnosticsService {
         boolean velocitySecretConfigured = !configuredSecret.isBlank() || hasVelocitySecretEnvironmentOverride();
 
         boolean bungeeEnabled = spigotConfig.getBoolean("settings.bungeecord", false);
-        boolean bungeeOnlineMode = paperGlobalFound
-                ? paper.getBoolean("proxies.bungee-cord.online-mode", true)
-                : true;
+        boolean bungeeOnlineMode = paperGlobalFound ? paper.getBoolean("proxies.bungee-cord.online-mode", true) : true;
 
         return analyze(
                 owner.getServer().getOnlineMode(),
@@ -116,7 +114,8 @@ public final class ProxyDiagnosticsService {
         }
 
         if (legacyPaperConfig) {
-            warnings.add("Legacy paper.yml Velocity settings were detected; current Paper uses config/paper-global.yml.");
+            warnings.add(
+                    "Legacy paper.yml Velocity settings were detected; current Paper uses config/paper-global.yml.");
         }
 
         if (bungeeEnabled) {
@@ -149,15 +148,18 @@ public final class ProxyDiagnosticsService {
 
     private Path locateServerRoot() {
         Set<Path> candidates = new LinkedHashSet<>();
-        candidates.add(Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize());
+        candidates.add(
+                Path.of(System.getProperty("user.dir", ".")).toAbsolutePath().normalize());
 
         File dataFolder = owner.getDataFolder();
         File pluginsFolder = dataFolder.getParentFile();
         if (pluginsFolder != null && pluginsFolder.getParentFile() != null) {
-            candidates.add(pluginsFolder.getParentFile().toPath().toAbsolutePath().normalize());
+            candidates.add(
+                    pluginsFolder.getParentFile().toPath().toAbsolutePath().normalize());
         }
 
-        candidates.add(owner.getServer().getWorldContainer().toPath().toAbsolutePath().normalize());
+        candidates.add(
+                owner.getServer().getWorldContainer().toPath().toAbsolutePath().normalize());
 
         for (Path candidate : candidates) {
             if (Files.isRegularFile(candidate.resolve("spigot.yml"))

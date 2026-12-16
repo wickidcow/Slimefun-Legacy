@@ -8,13 +8,17 @@ import org.bukkit.inventory.ItemStack;
 public final class ConcreteFactory extends ExtraToolsContainer {
 
     public ConcreteFactory() {
-        super(
-                ExtraToolsItems.CONCRETE_FACTORY,
-                new ItemStack[] {
-                    new ItemStack(Material.WATER_BUCKET), SlimefunItems.GILDED_IRON, new ItemStack(Material.WATER_BUCKET),
-                    SlimefunItems.ADVANCED_CIRCUIT_BOARD, SlimefunItems.ELECTRIC_MOTOR, SlimefunItems.ADVANCED_CIRCUIT_BOARD,
-                    new ItemStack(Material.WATER_BUCKET), SlimefunItems.SMALL_CAPACITOR, new ItemStack(Material.WATER_BUCKET)
-                });
+        super(ExtraToolsItems.CONCRETE_FACTORY, new ItemStack[] {
+            new ItemStack(Material.WATER_BUCKET),
+            SlimefunItems.GILDED_IRON,
+            new ItemStack(Material.WATER_BUCKET),
+            SlimefunItems.ADVANCED_CIRCUIT_BOARD,
+            SlimefunItems.ELECTRIC_MOTOR,
+            SlimefunItems.ADVANCED_CIRCUIT_BOARD,
+            new ItemStack(Material.WATER_BUCKET),
+            SlimefunItems.SMALL_CAPACITOR,
+            new ItemStack(Material.WATER_BUCKET)
+        });
     }
 
     @Override
@@ -29,7 +33,8 @@ public final class ConcreteFactory extends ExtraToolsContainer {
         }) {
             Material concrete = Material.matchMaterial(powder.name().replace("_POWDER", ""));
             if (concrete != null) {
-                registerRecipe(4, new ItemStack[] {new ItemStack(powder, 8)}, new ItemStack[] {new ItemStack(concrete, 8)});
+                registerRecipe(
+                        4, new ItemStack[] {new ItemStack(powder, 8)}, new ItemStack[] {new ItemStack(concrete, 8)});
             }
         }
     }

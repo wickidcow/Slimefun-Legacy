@@ -40,9 +40,7 @@ class TestItemStackServiceMultiOutputCapacity {
     @Test
     void repeatedSlotsCannotFitSeparateOutputsInOnePhysicalStack() {
         Inventory inventory = Bukkit.createInventory(null, 18);
-        ItemStack[] results = {
-            new ItemStack(Material.COBBLESTONE, 64), new ItemStack(Material.COBBLESTONE, 1)
-        };
+        ItemStack[] results = {new ItemStack(Material.COBBLESTONE, 64), new ItemStack(Material.COBBLESTONE, 1)};
         ItemStack[] before = inventory.getContents();
         ItemStackService service = new ItemStackService();
 
@@ -72,9 +70,7 @@ class TestItemStackServiceMultiOutputCapacity {
     void existingPartialStackDoesNotCreateCapacityForTwoIndependentOutputs() {
         Inventory inventory = Bukkit.createInventory(null, 18);
         inventory.setItem(0, new ItemStack(Material.STONE, 63));
-        ItemStack[] results = {
-            new ItemStack(Material.STONE, 1), new ItemStack(Material.STONE, 1)
-        };
+        ItemStack[] results = {new ItemStack(Material.STONE, 1), new ItemStack(Material.STONE, 1)};
         ItemStack[] before = inventory.getContents();
         ItemStackService service = new ItemStackService();
 

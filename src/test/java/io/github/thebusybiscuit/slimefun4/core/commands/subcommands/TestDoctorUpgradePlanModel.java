@@ -23,10 +23,10 @@ class TestDoctorUpgradePlanModel {
     void readyCandidatesNeedProbeAndMigrator() {
         DoctorUpgradeSchemaCounts counts = new DoctorUpgradeSchemaCounts(5L, 0L, 0L, 0L);
 
-        DoctorUpgradeSchemaActionability noMigrator = DoctorUpgradePlanModel.classify(
-                counts, new DoctorUpgradeSchemaCapabilities(true, true, false));
-        DoctorUpgradeSchemaActionability noProbe = DoctorUpgradePlanModel.classify(
-                counts, new DoctorUpgradeSchemaCapabilities(false, true, true));
+        DoctorUpgradeSchemaActionability noMigrator =
+                DoctorUpgradePlanModel.classify(counts, new DoctorUpgradeSchemaCapabilities(true, true, false));
+        DoctorUpgradeSchemaActionability noProbe =
+                DoctorUpgradePlanModel.classify(counts, new DoctorUpgradeSchemaCapabilities(false, true, true));
 
         assertEquals(0L, noMigrator.readyNow());
         assertEquals(5L, noMigrator.needsProvider());
@@ -50,10 +50,10 @@ class TestDoctorUpgradePlanModel {
     void validationCandidatesRequireValidatorAndMigrator() {
         DoctorUpgradeSchemaCounts counts = new DoctorUpgradeSchemaCounts(0L, 0L, 7L, 0L);
 
-        DoctorUpgradeSchemaActionability noValidator = DoctorUpgradePlanModel.classify(
-                counts, new DoctorUpgradeSchemaCapabilities(true, false, true));
-        DoctorUpgradeSchemaActionability noMigrator = DoctorUpgradePlanModel.classify(
-                counts, new DoctorUpgradeSchemaCapabilities(true, true, false));
+        DoctorUpgradeSchemaActionability noValidator =
+                DoctorUpgradePlanModel.classify(counts, new DoctorUpgradeSchemaCapabilities(true, false, true));
+        DoctorUpgradeSchemaActionability noMigrator =
+                DoctorUpgradePlanModel.classify(counts, new DoctorUpgradeSchemaCapabilities(true, true, false));
 
         assertEquals(0L, noValidator.needsValidation());
         assertEquals(7L, noValidator.needsProvider());

@@ -36,9 +36,11 @@ public final class ExplorersSpyglass extends SimpleSlimefunItem<ItemUseHandler> 
             String biome = humanize(location.getBlock().getBiome().getKey().getKey());
             String direction = getDirection(location.getYaw());
 
-            message(player, "&6" + "Explorer's Spyglass " + "&7" + "• " + "&e"
-                    + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ() + "&7"
-                    + " • " + "&b" + biome + "&7" + " • " + "&a" + direction);
+            message(
+                    player,
+                    "&6" + "Explorer's Spyglass " + "&7" + "• " + "&e"
+                            + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ() + "&7"
+                            + " • " + "&b" + biome + "&7" + " • " + "&a" + direction);
         };
     }
 
@@ -63,8 +65,8 @@ public final class ExplorersSpyglass extends SimpleSlimefunItem<ItemUseHandler> 
 
         return result.toString();
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

@@ -223,8 +223,7 @@ public abstract class AbstractEntityAssembler<T extends Entity> extends SimpleSl
                 }
 
                 ASlimefunDataContainer loadedData = data;
-                if (lifetime % 60 == 0
-                        && getChargeLong(b.getLocation(), loadedData) >= getEnergyConsumption()) {
+                if (lifetime % 60 == 0 && getChargeLong(b.getLocation(), loadedData) >= getEnergyConsumption()) {
                     BlockMenu menu = data.getBlockMenu();
                     if (menu == null) {
                         return;
@@ -243,7 +242,8 @@ public abstract class AbstractEntityAssembler<T extends Entity> extends SimpleSl
                             Location loc =
                                     new Location(b.getWorld(), b.getX() + 0.5D, b.getY() + offset, b.getZ() + 0.5D);
                             spawnEntity(loc);
-                            VisualEffectUtils.playBlockBreakEffect(b.getLocation(), getHead().getType());
+                            VisualEffectUtils.playBlockBreakEffect(
+                                    b.getLocation(), getHead().getType());
                         });
                     }
                 }

@@ -60,9 +60,10 @@ class TestNumericPackRefreshPlanReleasePin {
         assertEquals(106, plan.previous().size());
         assertTrue(plan.fingerprint().startsWith(NumericPackRefreshPlan.V84_MAP_SHA256 + ":"));
         assertTrue(plan.matchesJournal(plan.fingerprint()));
-        String prior = plan.fingerprint().replace(
-                NumericPackRefreshPlan.V84_MAP_SHA256,
-                "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf");
+        String prior = plan.fingerprint()
+                .replace(
+                        NumericPackRefreshPlan.V84_MAP_SHA256,
+                        "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf");
         assertFalse(plan.matchesJournal(prior));
     }
 
@@ -71,9 +72,10 @@ class TestNumericPackRefreshPlanReleasePin {
         var plan = NumericPackRefreshPlan.load();
         var sync = plan.forConfiguredModels(Map.of("IE_INFINITY_SWORD", 2302210));
         assertTrue(sync.matchesJournal(sync.fingerprint()));
-        assertFalse(sync.matchesJournal(sync.fingerprint().replace(
-                NumericPackRefreshPlan.V84_MAP_SHA256,
-                "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf")));
+        assertFalse(sync.matchesJournal(sync.fingerprint()
+                .replace(
+                        NumericPackRefreshPlan.V84_MAP_SHA256,
+                        "5e02f116aa7b01fa1bf71a69297d42c8d5f0153975b8653e80e6119c9ac362cf")));
         assertFalse(sync.matchesJournal(plan.fingerprint()));
     }
 }

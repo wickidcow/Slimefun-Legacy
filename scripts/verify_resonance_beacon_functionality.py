@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -153,11 +154,13 @@ def main() -> int:
         ("GRAVITY_SLICES = 4", "Gravity Well slice cap"),
         ("GRAVITY_SLICE_DELAY_TICKS = 5L", "Gravity Well slice spacing"),
         ("scheduleGravityWell", "Gravity Well scheduler"),
-        ("Slimefun.getSchedulerService().runLater", "delayed Gravity Well slices"),
         ("processGravityChunks", "Gravity Well slice execution"),
         ("entity instanceof Mob || entity instanceof Item", "Gravity Well entity eligibility"),
     ):
         require(effects, token, label, failures)
+
+    if not re.search(r"\bSlimefun\.getSchedulerService\(\)\s*\.runLater\(", effects):
+        failures.append("missing delayed Gravity Well slices: Slimefun.getSchedulerService().runLater")
 
     # Furnace/spawner cadence is slower but accumulates the previous once-per-second amount.
     for token, label in (

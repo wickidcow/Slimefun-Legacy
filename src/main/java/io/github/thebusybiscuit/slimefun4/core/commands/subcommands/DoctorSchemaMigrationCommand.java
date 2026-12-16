@@ -51,8 +51,9 @@ final class DoctorSchemaMigrationCommand {
         migrationService.invalidateAllPreparedPlans();
         boolean started = doctor.startMigrationAwareServerRun(report -> {
             send(sender, "&7Schema-plan traversal complete. Validating addon-owned persistent-state claims...");
-            LegacyItemSchemaValidationRunner.validate(report).whenComplete((ignored, error) ->
-                    Slimefun.getSchedulerService().run(() -> finishPlanScan(sender, report, error)));
+            LegacyItemSchemaValidationRunner.validate(report)
+                    .whenComplete((ignored, error) ->
+                            Slimefun.getSchedulerService().run(() -> finishPlanScan(sender, report, error)));
         });
 
         if (!started) {
@@ -61,8 +62,12 @@ final class DoctorSchemaMigrationCommand {
         }
 
         send(sender, "&aStarted a read-only same-ID schema migration scan.");
-        send(sender, "&7No items are changed during this phase. Existing schema plans were invalidated before scanning.");
-        send(sender, "&7The scan covers online inventories, loaded storage/machines, nested containers and all backpacks.");
+        send(
+                sender,
+                "&7No items are changed during this phase. Existing schema plans were invalidated before scanning.");
+        send(
+                sender,
+                "&7The scan covers online inventories, loaded storage/machines, nested containers and all backpacks.");
         send(sender, "&7Unloaded chunks and offline player inventories are not force-loaded.");
     }
 
@@ -70,36 +75,45 @@ final class DoctorSchemaMigrationCommand {
             @Nonnull CommandSender sender, @Nonnull ItemDoctorReport report, Throwable validationError) {
         if (validationError != null) {
             migrationService.invalidateAllPreparedPlans();
-            plugin.getLogger().log(
-                    Level.WARNING,
-                    "Same-ID schema validation ended unexpectedly; no execution plan was retained.",
-                    validationError);
+            plugin.getLogger()
+                    .log(
+                            Level.WARNING,
+                            "Same-ID schema validation ended unexpectedly; no execution plan was retained.",
+                            validationError);
             send(sender, "&cSchema validation failed unexpectedly. No execution fingerprint was created.");
             return;
         }
 
         List<LegacyItemSchemaMigrationPlan> plans = migrationService.preparePlans(report);
         send(sender, "&6Slimefun Doctor Same-ID Schema Plan");
-        send(sender, "&7Stacks scanned: &e" + report.getScannedStacks()
-                + " &8| &7schema candidates: &e" + report.getSchemaMigrationCandidates()
-                + " &8| &7validated: &e" + report.getSchemaValidatedCandidates()
-                + " &8| &7failures: &c" + report.getFailures());
+        send(
+                sender,
+                "&7Stacks scanned: &e" + report.getScannedStacks()
+                        + " &8| &7schema candidates: &e" + report.getSchemaMigrationCandidates()
+                        + " &8| &7validated: &e" + report.getSchemaValidatedCandidates()
+                        + " &8| &7failures: &c" + report.getFailures());
 
         if (plans.isEmpty()) {
             send(sender, "&eNo executable same-ID schema plan was created.");
-            send(sender, "&7Only clean, completed scans with VERIFIED addon validation and a private migration payload qualify.");
+            send(
+                    sender,
+                    "&7Only clean, completed scans with VERIFIED addon validation and a private migration payload qualify.");
             return;
         }
 
         long ttlMinutes = Math.max(1L, migrationService.getPlanTtlMillis() / 60_000L);
         for (LegacyItemSchemaMigrationPlan plan : plans) {
             send(sender, "&8- &f" + plan.getProviderId() + " &8| &7" + plan.getMigrationName());
-            send(sender, "&8  &7Authorized stacks: &e" + plan.getAuthorizedStackCount()
-                    + " &8| &7claims: &e" + plan.getAuthorizedClaimCount()
-                    + " &8| &7addon version: &e" + plan.getProviderVersion());
+            send(
+                    sender,
+                    "&8  &7Authorized stacks: &e" + plan.getAuthorizedStackCount()
+                            + " &8| &7claims: &e" + plan.getAuthorizedClaimCount()
+                            + " &8| &7addon version: &e" + plan.getProviderVersion());
             send(sender, "&8  &7Fingerprint: &b" + plan.getShortFingerprint());
-            send(sender, "&8  &7Execute: &6/sf doctor migrations schemas execute "
-                    + plan.getProviderId() + " " + plan.getShortFingerprint());
+            send(
+                    sender,
+                    "&8  &7Execute: &6/sf doctor migrations schemas execute " + plan.getProviderId() + " "
+                            + plan.getShortFingerprint());
         }
         send(sender, "&7Plans expire after &e" + ttlMinutes + " minute(s)&7 and are single-use.");
         send(sender, "&eExecuting one provider invalidates sibling schema plans; re-scan between addon migrations.");
@@ -119,11 +133,13 @@ final class DoctorSchemaMigrationCommand {
 
         for (LegacyItemSchemaMigrationPlan plan : plans) {
             long secondsLeft = Math.max(0L, (plan.getExpiresAtMillis() - System.currentTimeMillis()) / 1000L);
-            send(sender, "&8- &f" + plan.getProviderId()
-                    + " &8| &7stacks &e" + plan.getAuthorizedStackCount()
-                    + " &8| &7claims &e" + plan.getAuthorizedClaimCount()
-                    + " &8| &7expires &e" + secondsLeft + "s"
-                    + " &8| &b" + plan.getShortFingerprint());
+            send(
+                    sender,
+                    "&8- &f" + plan.getProviderId()
+                            + " &8| &7stacks &e" + plan.getAuthorizedStackCount()
+                            + " &8| &7claims &e" + plan.getAuthorizedClaimCount()
+                            + " &8| &7expires &e" + secondsLeft + "s"
+                            + " &8| &b" + plan.getShortFingerprint());
         }
         send(sender, "&8Opaque validation claims and migration payloads are never shown in operator output.");
         send(sender, "&7Persisted block IDs: &e/sf doctor migrations schemas blocks scan");
@@ -137,7 +153,8 @@ final class DoctorSchemaMigrationCommand {
         }
 
         String providerId = args[4];
-        LegacyItemSchemaMigrationPlan plan = migrationService.getPreparedPlan(providerId).orElse(null);
+        LegacyItemSchemaMigrationPlan plan =
+                migrationService.getPreparedPlan(providerId).orElse(null);
         if (plan == null) {
             send(sender, "&cNo active same-ID schema plan exists for plugin '&f" + providerId + "&c', or it expired.");
             send(sender, "&7Run &e/sf doctor migrations schemas scan &7to create a fresh plan.");
@@ -161,10 +178,14 @@ final class DoctorSchemaMigrationCommand {
         }
 
         migrationService.invalidateAllPreparedPlans();
-        send(sender, "&eUsing a single-use schema migration plan. This fingerprint and sibling schema plans are now consumed.");
+        send(
+                sender,
+                "&eUsing a single-use schema migration plan. This fingerprint and sibling schema plans are now consumed.");
         send(sender, "&7Revalidating addon-owned backing state before any live item mutation...");
-        migrationService.revalidatePlan(plan).whenComplete((verified, error) ->
-                Slimefun.getSchedulerService().run(() -> finishExecutionRevalidation(sender, doctor, plan, verified, error)));
+        migrationService
+                .revalidatePlan(plan)
+                .whenComplete((verified, error) -> Slimefun.getSchedulerService()
+                        .run(() -> finishExecutionRevalidation(sender, doctor, plan, verified, error)));
     }
 
     private void finishExecutionRevalidation(
@@ -174,36 +195,46 @@ final class DoctorSchemaMigrationCommand {
             Boolean verified,
             Throwable error) {
         if (error != null) {
-            plugin.getLogger().log(
-                    Level.WARNING,
-                    "Same-ID schema execution revalidation ended unexpectedly; no live mutation was started.",
-                    error);
+            plugin.getLogger()
+                    .log(
+                            Level.WARNING,
+                            "Same-ID schema execution revalidation ended unexpectedly; no live mutation was started.",
+                            error);
             send(sender, "&cBacking-state revalidation failed unexpectedly. No items were changed.");
             send(sender, "&7The plan remains consumed; run a fresh schema scan before trying again.");
             return;
         }
         if (!Boolean.TRUE.equals(verified)) {
             send(sender, "&cSchema migration blocked because validated backing state changed or no longer matches.");
-            send(sender, "&7No live mutation was started. The consumed plan cannot be reused; run a fresh schema scan.");
+            send(
+                    sender,
+                    "&7No live mutation was started. The consumed plan cannot be reused; run a fresh schema scan.");
             return;
         }
         if (doctor.isServerRunActive()) {
-            send(sender, "&cAnother Doctor run started during backing-state revalidation. No schema mutation was started.");
+            send(
+                    sender,
+                    "&cAnother Doctor run started during backing-state revalidation. No schema mutation was started.");
             send(sender, "&7The consumed plan cannot be reused; run a fresh schema scan.");
             return;
         }
 
         Optional<LegacyItemSchemaMigrationExecutor> executorResult = migrationService.createExecutor(plan);
         if (executorResult.isEmpty()) {
-            send(sender, "&cSchema migration blocked because the addon version or probe/migrator registrations changed.");
+            send(
+                    sender,
+                    "&cSchema migration blocked because the addon version or probe/migrator registrations changed.");
             send(sender, "&7No live mutation was started. Run a fresh schema scan.");
             return;
         }
 
         LegacyItemSchemaMigrationExecutor executor = executorResult.get();
-        boolean started = doctor.startSchemaMigrationRun(executor, report -> sendExecutionReport(sender, executor, report));
+        boolean started =
+                doctor.startSchemaMigrationRun(executor, report -> sendExecutionReport(sender, executor, report));
         if (!started) {
-            send(sender, "&cThe schema migration run could not start. No items were changed by this execution request.");
+            send(
+                    sender,
+                    "&cThe schema migration run could not start. No items were changed by this execution request.");
             send(sender, "&7The consumed plan will not be reused; run a fresh schema scan before trying again.");
             return;
         }
@@ -221,14 +252,20 @@ final class DoctorSchemaMigrationCommand {
         LegacyItemSchemaMigrationPlan plan = executor.getPlan();
         send(sender, "&6Slimefun Doctor Same-ID Schema Execution Report");
         send(sender, "&7Provider: &e" + plan.getProviderId() + " &8| &7" + plan.getMigrationName());
-        send(sender, "&7Plan authorized stacks: &e" + plan.getAuthorizedStackCount()
-                + " &8| &7live authorized attempts: &e" + executor.getAuthorizedCandidates());
-        send(sender, "&7Migrated: &a" + executor.getMigrated()
-                + " &8| &7skipped/unmatched: &e" + executor.getSkipped()
-                + " &8| &7executor failures: &c" + executor.getFailures()
-                + " &8| &7traversal failures: &c" + report.getFailures());
+        send(
+                sender,
+                "&7Plan authorized stacks: &e" + plan.getAuthorizedStackCount() + " &8| &7live authorized attempts: &e"
+                        + executor.getAuthorizedCandidates());
+        send(
+                sender,
+                "&7Migrated: &a" + executor.getMigrated()
+                        + " &8| &7skipped/unmatched: &e" + executor.getSkipped()
+                        + " &8| &7executor failures: &c" + executor.getFailures()
+                        + " &8| &7traversal failures: &c" + report.getFailures());
         if (executor.getAuthorizedCandidates() < plan.getAuthorizedStackCount()) {
-            send(sender, "&eSome approved stacks were no longer reachable in the execution traversal and were left untouched.");
+            send(
+                    sender,
+                    "&eSome approved stacks were no longer reachable in the execution traversal and were left untouched.");
         }
         send(sender, "&7The plan is consumed regardless of outcome. Re-scan before any further schema migration.");
     }

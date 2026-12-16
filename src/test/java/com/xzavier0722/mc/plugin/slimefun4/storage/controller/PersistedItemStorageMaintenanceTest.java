@@ -116,8 +116,8 @@ class PersistedItemStorageMaintenanceTest {
     void ownerBoundSnapshotDefersMissingBlankOrDuplicateParents() {
         var fixture = new Fixture();
         fixture.values.put("0", "unchanged");
-        for (List<String> parents : List.of(
-                List.<String>of(), List.of(" "), List.of("FIRST", "SECOND"), List.of("SAME", "SAME"))) {
+        for (List<String> parents :
+                List.of(List.<String>of(), List.of(" "), List.of("FIRST", "SECOND"), List.of("SAME", "SAME"))) {
             fixture.universalParents = parents;
             var snapshot = fixture.maintenance.snapshotOwned();
             assertTrue(snapshot.available());
@@ -189,7 +189,9 @@ class PersistedItemStorageMaintenanceTest {
         assertEquals(1, receipt.summary().stale());
         assertEquals(1, receipt.summary().missing());
         assertEquals(Set.of(requests.getFirst().expected().record().identity()), receipt.verifiedIdentities());
-        assertThrows(UnsupportedOperationException.class, () -> receipt.verifiedIdentities().clear());
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> receipt.verifiedIdentities().clear());
         assertEquals("new gameplay value", fixture.values.get("1"));
     }
 
@@ -222,7 +224,8 @@ class PersistedItemStorageMaintenanceTest {
         fixture.values.put("1", "legacy text envelope");
         var requests = fixture.ownedRequests();
 
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> fixture.maintenance.rewriteOwned(List.of(requests.getFirst(), requests.getFirst())));
         fixture.idle = false;
         int reads = fixture.reads;
@@ -450,8 +453,8 @@ class PersistedItemStorageMaintenanceTest {
             if (key.getFields().contains(FieldKey.INVENTORY_ITEM)) {
                 assertEquals(2, key.getConditions().size());
                 assertTrue(key.getConditions().stream()
-                        .anyMatch(condition -> condition.getFirstValue() == ownerField
-                                && OWNER.equals(condition.getSecondValue())));
+                        .anyMatch(condition ->
+                                condition.getFirstValue() == ownerField && OWNER.equals(condition.getSecondValue())));
                 assertTrue(key.getConditions().stream()
                         .anyMatch(condition -> condition.getFirstValue() == FieldKey.INVENTORY_SLOT
                                 && slot.equals(condition.getSecondValue())));

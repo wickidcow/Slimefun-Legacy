@@ -13,10 +13,10 @@ import java.util.Collections;
 import java.util.List;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AContainer;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -59,7 +59,8 @@ abstract class AbstractEnchantmentMachine extends AContainer {
     @Override
     @ParametersAreNonnullByDefault
     protected boolean canProgressOperation(BlockMenu menu, CraftingOperation operation) {
-        boolean valid = EnchantmentMachineRuntime.inputsMatchSnapshots(menu, getInputSlots(), operation.getIngredients());
+        boolean valid =
+                EnchantmentMachineRuntime.inputsMatchSnapshots(menu, getInputSlots(), operation.getIngredients());
         if (!valid) {
             EnchantmentMachineRuntime.status(
                     menu,
@@ -108,8 +109,9 @@ abstract class AbstractEnchantmentMachine extends AContainer {
 
             List<Component> itemLore = itemMeta.lore();
             if (itemLore != null) {
-                List<String> legacyLore =
-                        itemLore.stream().map(LegacyComponentSerializer.legacySection()::serialize).toList();
+                List<String> legacyLore = itemLore.stream()
+                        .map(LegacyComponentSerializer.legacySection()::serialize)
+                        .toList();
                 List<String> ignoredLore = ignoredLores.getValue();
 
                 // Check if any of the lines are found on the item

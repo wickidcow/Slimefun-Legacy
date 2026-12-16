@@ -33,7 +33,8 @@ class TestNumericUpgradeWindow {
         settings.put("ROUNDED", 16777217);
         var sync = bundled.forConfiguredModels(settings);
         assertEquals(Map.of("A", 41, "B", 42), sync.targets());
-        assertTrue(sync.matchesJournal(bundled.forConfiguredModels(Map.of("A", 41, "B", 42)).fingerprint()));
+        assertTrue(sync.matchesJournal(
+                bundled.forConfiguredModels(Map.of("A", 41, "B", 42)).fingerprint()));
         assertFalse(sync.matchesJournal(bundled.fingerprint()));
         assertFalse(bundled.matchesJournal(sync.fingerprint()));
         settings.put("A", 0);

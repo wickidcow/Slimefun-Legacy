@@ -199,14 +199,15 @@ public class PerWorldSettingsService {
 
             config.getConfiguration()
                     .options()
-                    .setHeader(List.of(
-                            "This file is used to disable certain items in a particular world.",
-                            "You can set any item to 'false' to disable it in the world '" + name + "'.",
-                            "You can also disable an entire addon from Slimefun by setting the respective",
-                            "value of 'enabled' for that Addon.",
-                            "",
-                            "Items which are disabled in this world will not show up in the Slimefun Guide.",
-                            "You won't be able to use these items either. Using them will result in a warning message."))
+                    .setHeader(
+                            List.of(
+                                    "This file is used to disable certain items in a particular world.",
+                                    "You can set any item to 'false' to disable it in the world '" + name + "'.",
+                                    "You can also disable an entire addon from Slimefun by setting the respective",
+                                    "value of 'enabled' for that Addon.",
+                                    "",
+                                    "Items which are disabled in this world will not show up in the Slimefun Guide.",
+                                    "You won't be able to use these items either. Using them will result in a warning message."))
                     .parseComments(true);
             config.setDefaultValue("enabled", true);
 

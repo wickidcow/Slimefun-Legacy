@@ -19,10 +19,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.HumanEntity;
@@ -339,10 +339,7 @@ public final class LegacyMachineRecipeBrowser implements Listener {
         for (int index = 0; index < displayedOutputs; index++) {
             ItemStack recipeOutput = outputs.get(index);
             ItemStack output = addLore(
-                    recipeOutput,
-                    "",
-                    "&a" + "Machine output",
-                    "&7" + "Right-click to view this item's own recipe");
+                    recipeOutput, "", "&a" + "Machine output", "&7" + "Right-click to view this item's own recipe");
             int slot = DETAIL_OUTPUT_SLOTS[index];
             menu.replaceExistingItem(slot, output);
             menu.addMenuClickHandler(slot, (pl, clickedSlot, clickedItem, action) -> {
@@ -426,10 +423,8 @@ public final class LegacyMachineRecipeBrowser implements Listener {
 
         List<String> lore = new ArrayList<>();
         lore.add("");
-        lore.add("&6" + "Machine recipe " + "&f" + (recipeIndex + 1) + "&7" + "/"
-                + totalRecipes);
-        lore.add("&7" + "Inputs: " + "&f"
-                + recipe.getInputs().size());
+        lore.add("&6" + "Machine recipe " + "&f" + (recipeIndex + 1) + "&7" + "/" + totalRecipes);
+        lore.add("&7" + "Inputs: " + "&f" + recipe.getInputs().size());
         lore.add("&7" + "Outputs: " + "&f" + outputs.size());
         if (!recipe.getLabel().isBlank()) {
             lore.add("&8" + recipe.getLabel());
@@ -449,8 +444,7 @@ public final class LegacyMachineRecipeBrowser implements Listener {
         lore.add("&b" + "Ingredient " + "&f" + (ingredientIndex + 1));
         lore.add("&7" + "Required: " + "&f" + choice.getAmount());
         if (choices.size() > 1) {
-            lore.add("&7" + "Alternative " + "&f" + (safeIndex + 1) + "&7" + "/"
-                    + choices.size());
+            lore.add("&7" + "Alternative " + "&f" + (safeIndex + 1) + "&7" + "/" + choices.size());
             lore.add("&e" + "Left/right-click to cycle choices");
         }
         return addLore(choice, lore.toArray(new String[0]));
@@ -458,10 +452,8 @@ public final class LegacyMachineRecipeBrowser implements Listener {
 
     private @Nonnull ItemStack recipeInformation(@Nonnull MachineRecipeDisplay recipe) {
         List<String> lore = new ArrayList<>();
-        lore.add("&7" + "Inputs: " + "&f"
-                + recipe.getInputs().size());
-        lore.add("&7" + "Outputs: " + "&f"
-                + recipe.getOutputs().size());
+        lore.add("&7" + "Inputs: " + "&f" + recipe.getInputs().size());
+        lore.add("&7" + "Outputs: " + "&f" + recipe.getOutputs().size());
         lore.add("&7" + "Layout: " + "&f" + readableLayout(recipe));
         if (recipe.hasKnownProcessingTime()) {
             lore.add("&7" + "Processing ticks: " + "&f" + recipe.getProcessingTicks());

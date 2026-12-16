@@ -13,21 +13,17 @@ import org.bukkit.inventory.ItemStack;
 public final class Hammer extends SimpleSlimefunItem<ToolUseHandler> {
 
     public Hammer() {
-        super(
-                ExtraToolsItems.ITEM_GROUP,
-                ExtraToolsItems.HAMMER,
-                RecipeType.MAGIC_WORKBENCH,
-                new ItemStack[] {
-                    new ItemStack(Material.IRON_INGOT),
-                    new ItemStack(Material.IRON_INGOT),
-                    new ItemStack(Material.IRON_INGOT),
-                    new ItemStack(Material.IRON_INGOT),
-                    new ItemStack(Material.STICK),
-                    new ItemStack(Material.IRON_INGOT),
-                    null,
-                    new ItemStack(Material.STICK),
-                    null
-                });
+        super(ExtraToolsItems.ITEM_GROUP, ExtraToolsItems.HAMMER, RecipeType.MAGIC_WORKBENCH, new ItemStack[] {
+            new ItemStack(Material.IRON_INGOT),
+            new ItemStack(Material.IRON_INGOT),
+            new ItemStack(Material.IRON_INGOT),
+            new ItemStack(Material.IRON_INGOT),
+            new ItemStack(Material.STICK),
+            new ItemStack(Material.IRON_INGOT),
+            null,
+            new ItemStack(Material.STICK),
+            null
+        });
     }
 
     @Override

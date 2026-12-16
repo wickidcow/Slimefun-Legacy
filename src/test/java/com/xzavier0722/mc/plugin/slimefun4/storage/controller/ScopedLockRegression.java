@@ -36,7 +36,8 @@ final class ScopedLockRegression {
                 new Case("non-owner unlock preserves reservations", ScopedLockRegression::nonOwnerUnlock),
                 new Case("equivalent keys share exclusion", ScopedLockRegression::equalKeys),
                 new Case("equal-hash different scopes progress independently", ScopedLockRegression::hashCollision),
-                new Case("interrupt status and uninterruptible acquisition survive", ScopedLockRegression::interruption),
+                new Case(
+                        "interrupt status and uninterruptible acquisition survive", ScopedLockRegression::interruption),
                 new Case("finished scopes do not accumulate", ScopedLockRegression::retirement),
                 new Case("contended reentrant updates stay exclusive", ScopedLockRegression::contention));
     }
@@ -399,13 +400,15 @@ final class ScopedLockRegression {
     }
 
     private static Thread worker(String name, ConcurrentLinkedQueue<Throwable> errors, Checked action) {
-        Thread thread = new Thread(() -> {
-            try {
-                action.run();
-            } catch (Throwable failure) {
-                errors.add(failure);
-            }
-        }, name);
+        Thread thread = new Thread(
+                () -> {
+                    try {
+                        action.run();
+                    } catch (Throwable failure) {
+                        errors.add(failure);
+                    }
+                },
+                name);
         // Even an intentionally broken original-code control must not keep the test JVM alive.
         thread.setDaemon(true);
         return thread;

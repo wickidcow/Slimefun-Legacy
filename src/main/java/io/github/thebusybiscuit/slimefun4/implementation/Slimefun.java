@@ -84,10 +84,10 @@ import io.github.thebusybiscuit.slimefun4.implementation.listeners.AutoCrafterLi
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BackpackListener;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BeeWingsListener;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BlockListener;
-import io.github.thebusybiscuit.slimefun4.implementation.listeners.ChunkMachineLimiter;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.BlockPhysicsListener;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.ButcherAndroidListener;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.CargoNodeListener;
+import io.github.thebusybiscuit.slimefun4.implementation.listeners.ChunkMachineLimiter;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.CoolerListener;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.DeathpointListener;
 import io.github.thebusybiscuit.slimefun4.implementation.listeners.DebugFishListener;
@@ -340,7 +340,9 @@ public final class Slimefun extends JavaPlugin implements SlimefunAddon, ICompat
             return;
         }
 
-        getLogger().info("✦ ⚙ Loading Slimefun Legacy... ✦ | Maintained by wickidcow | Report issues: " + getBugTrackerURL());
+        getLogger()
+                .info("✦ ⚙ Loading Slimefun Legacy... ✦ | Maintained by wickidcow | Report issues: "
+                        + getBugTrackerURL());
 
         try {
             platformCompatibilityService.initialize(getServer());

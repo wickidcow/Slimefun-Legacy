@@ -15,9 +15,8 @@ class SummaryOrderTypeTest {
         timings.put("many-fast-machines", 1_000L);
         timings.put("one-slow-machine", 900L);
 
-        List<Map.Entry<String, Long>> results = SummaryOrderType.AVERAGE.sort(
-                timings.entrySet(),
-                key -> key.equals("many-fast-machines") ? 100 : 1);
+        List<Map.Entry<String, Long>> results =
+                SummaryOrderType.AVERAGE.sort(timings.entrySet(), key -> key.equals("many-fast-machines") ? 100 : 1);
 
         assertEquals("one-slow-machine", results.get(0).getKey());
         assertEquals(900L, results.get(0).getValue());

@@ -130,12 +130,7 @@ class PlayerLanguageOption implements SlimefunGuideOption<String> {
                 9,
                 new CustomItemStack(
                         defaultLanguage.getItem(),
-                        "&7"
-                                + defaultLanguageString
-                                + "&8"
-                                + " ("
-                                + defaultLanguage.getName(p)
-                                + ")",
+                        "&7" + defaultLanguageString + "&8" + " (" + defaultLanguage.getName(p) + ")",
                         "",
                         "&7\u21E8 &e" + Slimefun.getLocalization().getMessage(p, "guide.languages.select-default")),
                 (pl, i, item, action) -> {

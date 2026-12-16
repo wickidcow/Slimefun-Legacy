@@ -50,10 +50,10 @@ class TestDoctorContainerMigrationPreflight {
         template.editMeta(meta -> {
             meta.displayName(Component.text("Carbonado").decoration(TextDecoration.BOLD, false));
             meta.lore(List.of(Component.text("Black Diamond")));
-            meta.getPersistentDataContainer().set(
-                    new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, "CARBONADO");
-            meta.getPersistentDataContainer().set(
-                    new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG, 787_001L);
+            meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, "CARBONADO");
+            meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG, 787_001L);
         });
         return template;
     }
@@ -71,8 +71,8 @@ class TestDoctorContainerMigrationPreflight {
         ItemStack template = current();
         ItemStack historical = old(template, 63);
         ItemStack functional = old(template, 9);
-        functional.editMeta(meta -> meta.getPersistentDataContainer().set(
-                new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 787001));
+        functional.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 787001));
         byte[] historicalBytes = historical.serializeAsBytes();
         byte[] functionalBytes = functional.serializeAsBytes();
         chest.setItem(0, historical);
@@ -109,8 +109,8 @@ class TestDoctorContainerMigrationPreflight {
         assertTrue(DoctorContainerMigrationPreflight.matchesProposedAfter(plan, location, syntheticAfter));
         syntheticAfter.setItem(26, new ItemStack(Material.STONE, 16));
         assertFalse(DoctorContainerMigrationPreflight.matchesProposedAfter(plan, location, syntheticAfter));
-        assertTrue(DoctorContainerEvidenceEnvelope.verify(
-                data, operator, receipt.id(), location, chest).unchanged());
+        assertTrue(DoctorContainerEvidenceEnvelope.verify(data, operator, receipt.id(), location, chest)
+                .unchanged());
         assertFalse(Files.exists(data.resolve("recovery/container-plans")));
     }
 
@@ -127,21 +127,28 @@ class TestDoctorContainerMigrationPreflight {
         var receipt = DoctorContainerEvidenceEnvelope.capture(data, operator, location, chest);
 
         chest.setItem(26, new ItemStack(Material.STONE, 16));
-        assertThrows(IOException.class, () -> DoctorContainerMigrationPreflight.prepare(
-                data, operator, receipt.id(), location, chest, item -> template));
+        assertThrows(
+                IOException.class,
+                () -> DoctorContainerMigrationPreflight.prepare(
+                        data, operator, receipt.id(), location, chest, item -> template));
         chest.setItem(26, new ItemStack(Material.STONE, 17));
-        assertThrows(IOException.class, () -> DoctorContainerMigrationPreflight.prepare(
-                data, UUID.randomUUID(), receipt.id(), location, chest, item -> template));
-        assertThrows(IOException.class, () -> DoctorContainerMigrationPreflight.prepare(
-                data, operator, receipt.id(), location, chest, item -> {
+        assertThrows(
+                IOException.class,
+                () -> DoctorContainerMigrationPreflight.prepare(
+                        data, UUID.randomUUID(), receipt.id(), location, chest, item -> template));
+        assertThrows(
+                IOException.class,
+                () -> DoctorContainerMigrationPreflight.prepare(data, operator, receipt.id(), location, chest, item -> {
                     chest.setItem(26, new ItemStack(Material.STONE, 16));
                     return template;
                 }));
         chest.setItem(26, new ItemStack(Material.STONE, 17));
         ItemStack meaningful = ItemStack.deserializeBytes(template.serializeAsBytes());
         meaningful.editMeta(meta -> meta.lore(List.of(Component.text("changed meaning"))));
-        assertThrows(IOException.class, () -> DoctorContainerMigrationPreflight.prepare(
-                data, operator, receipt.id(), location, chest, item -> meaningful));
+        assertThrows(
+                IOException.class,
+                () -> DoctorContainerMigrationPreflight.prepare(
+                        data, operator, receipt.id(), location, chest, item -> meaningful));
         assertArrayEquals(oldBytes, chest.getItem(0).serializeAsBytes());
         assertEquals(17, chest.getItem(26).getAmount());
     }
@@ -156,8 +163,10 @@ class TestDoctorContainerMigrationPreflight {
         UUID operator = UUID.randomUUID();
         var location = binding();
         var receipt = DoctorContainerEvidenceEnvelope.capture(data, operator, location, chest);
-        assertThrows(IOException.class, () -> DoctorContainerMigrationPreflight.prepare(
-                data, operator, receipt.id(), location, chest, item -> template));
+        assertThrows(
+                IOException.class,
+                () -> DoctorContainerMigrationPreflight.prepare(
+                        data, operator, receipt.id(), location, chest, item -> template));
         for (int slot = 0; slot < 9; slot++) {
             assertEquals(slot + 1, chest.getItem(slot).getAmount());
         }

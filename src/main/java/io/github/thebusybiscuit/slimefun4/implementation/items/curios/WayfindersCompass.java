@@ -54,13 +54,15 @@ public final class WayfindersCompass extends SimpleSlimefunItem<ItemUseHandler> 
             player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.8F, 1.35F);
 
             String targetName = usingWorldSpawn ? "world spawn" : "your last death";
-            message(player, "&6" + "Wayfinder tuned to " + targetName + "&7" + " ["
-                    + target.getWorld().getName() + " " + target.getBlockX() + ", " + target.getBlockY() + ", "
-                    + target.getBlockZ() + "]");
+            message(
+                    player,
+                    "&6" + "Wayfinder tuned to " + targetName + "&7" + " ["
+                            + target.getWorld().getName() + " " + target.getBlockX() + ", " + target.getBlockY() + ", "
+                            + target.getBlockZ() + "]");
         };
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

@@ -49,8 +49,7 @@ class TestItemStackServiceVanillaMergePersistence {
         Inventory detached = copyOnRead(backing, writes);
         ItemStack input = new ItemStack(Material.STONE, 4);
 
-        ItemStack remainder = new ItemStackService()
-                .addItem(detached, input, InventoryContext.MACHINE_OUTPUT, 0);
+        ItemStack remainder = new ItemStackService().addItem(detached, input, InventoryContext.MACHINE_OUTPUT, 0);
 
         assertNull(remainder);
         assertEquals(64, backing.getItem(0).getAmount());
@@ -67,8 +66,7 @@ class TestItemStackServiceVanillaMergePersistence {
         Inventory detached = copyOnRead(backing, writes);
         ItemStack input = new ItemStack(Material.COBBLESTONE, 6);
 
-        ItemStack remainder = new ItemStackService()
-                .addItem(detached, input, InventoryContext.CARGO_INSERT, 0, 1);
+        ItemStack remainder = new ItemStackService().addItem(detached, input, InventoryContext.CARGO_INSERT, 0, 1);
 
         assertNotNull(remainder);
         assertNotSame(input, remainder);
@@ -88,8 +86,7 @@ class TestItemStackServiceVanillaMergePersistence {
         Inventory detached = copyOnRead(backing, writes);
         ItemStack input = new ItemStack(Material.DIAMOND, 2);
 
-        ItemStack remainder = new ItemStackService()
-                .addItem(detached, input, InventoryContext.MACHINE_OUTPUT, 0);
+        ItemStack remainder = new ItemStackService().addItem(detached, input, InventoryContext.MACHINE_OUTPUT, 0);
 
         assertNotNull(remainder);
         assertNotSame(input, remainder);
@@ -100,9 +97,7 @@ class TestItemStackServiceVanillaMergePersistence {
 
     private static Inventory copyOnRead(Inventory backing, AtomicInteger writes) {
         return (Inventory) Proxy.newProxyInstance(
-                Inventory.class.getClassLoader(),
-                new Class<?>[] {Inventory.class},
-                (proxy, method, args) -> {
+                Inventory.class.getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
                     try {
                         if ("getItem".equals(method.getName()) && args != null && args.length == 1) {
                             ItemStack item = (ItemStack) method.invoke(backing, args);

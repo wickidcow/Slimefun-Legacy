@@ -60,9 +60,15 @@ class TestGiveCommandTemplateParity {
         assertTrue(guide.isSimilar(given));
         assertArrayEquals(guide.serializeAsBytes(), given.serializeAsBytes());
         assertArrayEquals(before, template.serializeAsBytes());
-        assertEquals("IE_MOB_SIMULATION_CHAMBER",
+        assertEquals(
+                "IE_MOB_SIMULATION_CHAMBER",
                 given.getItemMeta().getPersistentDataContainer().get(ID, PersistentDataType.STRING));
-        assertEquals(12345L, given.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG).longValue());
+        assertEquals(
+                12345L,
+                given.getItemMeta()
+                        .getPersistentDataContainer()
+                        .get(OWNER, PersistentDataType.LONG)
+                        .longValue());
     }
 
     @Test
@@ -93,8 +99,8 @@ class TestGiveCommandTemplateParity {
                 return copy;
             }
         };
-        template.editMeta(meta -> meta.getPersistentDataContainer()
-                .set(ID, PersistentDataType.STRING, "IE_MOB_DATA_CARD_EMPTY"));
+        template.editMeta(
+                meta -> meta.getPersistentDataContainer().set(ID, PersistentDataType.STRING, "IE_MOB_DATA_CARD_EMPTY"));
 
         ItemStack guide = template.clone();
         ItemStack given = GiveCommand.cloneRegisteredItemForGrant(template, 12);
@@ -102,10 +108,13 @@ class TestGiveCommandTemplateParity {
         assertEquals(2, cloneCalls.get());
         assertTrue(guide.isSimilar(given));
         assertEquals(12, given.getAmount());
-        assertEquals(9876L, given.getItemMeta().getPersistentDataContainer()
-                .get(new NamespacedKey("addon", "clone_hook"), PersistentDataType.LONG).longValue());
-        assertFalse(template.getItemMeta().getPersistentDataContainer()
-                .has(new NamespacedKey("addon", "clone_hook")));
+        assertEquals(
+                9876L,
+                given.getItemMeta()
+                        .getPersistentDataContainer()
+                        .get(new NamespacedKey("addon", "clone_hook"), PersistentDataType.LONG)
+                        .longValue());
+        assertFalse(template.getItemMeta().getPersistentDataContainer().has(new NamespacedKey("addon", "clone_hook")));
         assertEquals(1, template.getAmount());
     }
 
@@ -115,7 +124,8 @@ class TestGiveCommandTemplateParity {
         ItemStack other = registered("IE_MOB_SIMULATION_CHAMBER");
         ItemStack firstGrant = GiveCommand.cloneRegisteredItemForGrant(first, 1);
         ItemStack otherGrant = GiveCommand.cloneRegisteredItemForGrant(other, 1);
-        assertNotEquals(firstGrant.getItemMeta().getPersistentDataContainer().get(ID, PersistentDataType.STRING),
+        assertNotEquals(
+                firstGrant.getItemMeta().getPersistentDataContainer().get(ID, PersistentDataType.STRING),
                 otherGrant.getItemMeta().getPersistentDataContainer().get(ID, PersistentDataType.STRING));
         assertFalse(firstGrant.isSimilar(otherGrant));
 

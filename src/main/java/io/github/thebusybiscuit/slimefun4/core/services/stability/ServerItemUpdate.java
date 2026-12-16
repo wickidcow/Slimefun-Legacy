@@ -144,13 +144,21 @@ final class ServerItemUpdate {
                 || System.nanoTime() - issued > TimeUnit.MINUTES.toNanos(30)
                 || Files.size(review) > 6_000_000) return false;
         Set<String> selected = new HashSet<>();
+        Set<String> reviewed = new HashSet<>();
         for (String line : Files.readAllLines(review)) {
-            if (line.startsWith("#") || line.isBlank() || line.startsWith("NO ")) continue;
-            if (!line.startsWith("YES ") || line.length() < 70) return false;
-            String key = line.substring(4, 68);
+            if (line.startsWith("#") || line.isBlank()) continue;
+            boolean accept = line.startsWith("YES ");
+            if (!accept && !line.startsWith("NO ")) return false;
+            int start = accept ? 4 : 3;
+            int end = start + 64;
+            if (line.length() <= end) return false;
+            String key = line.substring(start, end);
             String description = variants.get(key);
-            if (description == null || !line.substring(68).equals(" " + description.substring(3))) return false;
-            selected.add(key);
+            // A second decision for one variant makes the review ambiguous, regardless of line order.
+            if (description == null
+                    || !reviewed.add(key)
+                    || !line.substring(end).equals(" " + description.substring(3))) return false;
+            if (accept) selected.add(key);
         }
         if (selected.isEmpty()) return false;
         approved = Set.copyOf(selected);

@@ -112,9 +112,10 @@ public class Talisman extends SlimefunItem {
 
         if (!(this instanceof EnderTalisman)) {
             Component displayName = getItem().getItemMeta().displayName();
-            String name = "&5Ender " + (displayName == null
-                    ? getItem().getType().name()
-                    : PlainTextComponentSerializer.plainText().serialize(displayName));
+            String name = "&5Ender "
+                    + (displayName == null
+                            ? getItem().getType().name()
+                            : PlainTextComponentSerializer.plainText().serialize(displayName));
             List<String> lore = new ArrayList<>();
             lore.add("&7&oEnder Infused");
             lore.add("");

@@ -2,9 +2,9 @@ package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -47,8 +47,10 @@ final class DoctorContainerMigrationPreflight {
             UUID receipt,
             DoctorContainerEvidenceEnvelope.Binding binding,
             Inventory inventory,
-            Function<ItemStack, ItemStack> templates) throws IOException {
-        return prepareSnapshot(pluginFolder, operator, receipt, binding, inventory, templates).draft();
+            Function<ItemStack, ItemStack> templates)
+            throws IOException {
+        return prepareSnapshot(pluginFolder, operator, receipt, binding, inventory, templates)
+                .draft();
     }
 
     /**
@@ -61,9 +63,10 @@ final class DoctorContainerMigrationPreflight {
             UUID receipt,
             DoctorContainerEvidenceEnvelope.Binding binding,
             Inventory inventory,
-            Function<ItemStack, ItemStack> templates) throws IOException {
-        var assessment = DoctorContainerEvidenceEnvelope.assess(
-                pluginFolder, operator, receipt, binding, inventory, templates);
+            Function<ItemStack, ItemStack> templates)
+            throws IOException {
+        var assessment =
+                DoctorContainerEvidenceEnvelope.assess(pluginFolder, operator, receipt, binding, inventory, templates);
         if (assessment.eligible() < 1
                 || assessment.eligible() > MAX_CANDIDATES
                 || assessment.eligible() != assessment.boundedCandidates()) {
@@ -77,8 +80,10 @@ final class DoctorContainerMigrationPreflight {
         var preview = DoctorLiveItemUpdate.preview(inventory, templates, binding.slots());
         if (preview.eligible() != assessment.eligible()
                 || preview.entries().size() != assessment.eligible()
-                || !preview.entries().stream().map(DoctorLiveItemUpdate.Entry::slot)
-                        .toList().equals(assessment.candidateSlots())) {
+                || !preview.entries().stream()
+                        .map(DoctorLiveItemUpdate.Entry::slot)
+                        .toList()
+                        .equals(assessment.candidateSlots())) {
             throw new IOException("Physical-container candidate selection changed during preflight");
         }
 
@@ -99,11 +104,10 @@ final class DoctorContainerMigrationPreflight {
                     throw new IOException("Physical-container source identity or template changed");
                 }
                 ItemStack replacement = DoctorHistoricalStackRepair.prepare(item, reference, reference);
-                if (replacement == null || replacement.getAmount() != item.getAmount()
-                        || !entry.replacementHash()
-                                .equals(DoctorHistoricalStackRepair.fingerprint(replacement))
-                        || !DoctorHistoricalStackRepair.matchesSavedBackup(
-                                item, replacement, reference, reference)) {
+                if (replacement == null
+                        || replacement.getAmount() != item.getAmount()
+                        || !entry.replacementHash().equals(DoctorHistoricalStackRepair.fingerprint(replacement))
+                        || !DoctorHistoricalStackRepair.matchesSavedBackup(item, replacement, reference, reference)) {
                     throw new IOException("Physical-container candidate failed strict historical item proof");
                 }
                 byte[] afterBytes = replacement.serializeAsBytes();
@@ -124,13 +128,19 @@ final class DoctorContainerMigrationPreflight {
             throw new IOException("Physical-container proposed item quantity would change");
         }
         if (!DoctorLiveItemUpdate.containerUnchanged(inventory, before)
-                || !DoctorContainerEvidenceEnvelope.verify(
-                                pluginFolder, operator, receipt, binding, inventory)
+                || !DoctorContainerEvidenceEnvelope.verify(pluginFolder, operator, receipt, binding, inventory)
                         .unchanged()) {
             throw new IOException("Physical-container original changed while building draft");
         }
-        Draft draft = new Draft(receipt, binding, before.sha256(), hashSlots(proposed),
-                changed.size(), beforeTotal, afterTotal, List.copyOf(changed));
+        Draft draft = new Draft(
+                receipt,
+                binding,
+                before.sha256(),
+                hashSlots(proposed),
+                changed.size(),
+                beforeTotal,
+                afterTotal,
+                List.copyOf(changed));
         return new Snapshot(draft, proposed);
     }
 
@@ -154,13 +164,14 @@ final class DoctorContainerMigrationPreflight {
                 if (slot == null) {
                     continue;
                 }
-                if (slot.length == 0 || slot.length > 256 * 1024
-                        || bytes > MAX_NATIVE_BYTES - slot.length) {
+                if (slot.length == 0 || slot.length > 256 * 1024 || bytes > MAX_NATIVE_BYTES - slot.length) {
                     throw new IOException("Physical-container stock exceeded native item safety budget");
                 }
                 bytes += slot.length;
                 ItemStack item = ItemStack.deserializeBytes(slot);
-                if (item == null || item.getType().isAir() || item.getAmount() < 1
+                if (item == null
+                        || item.getType().isAir()
+                        || item.getAmount() < 1
                         || !Arrays.equals(slot, item.serializeAsBytes())) {
                     throw new IOException("Physical-container native item count or round-trip is unsafe");
                 }
@@ -175,11 +186,14 @@ final class DoctorContainerMigrationPreflight {
     static String hashSlots(byte[][] slots) throws IOException {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(slots.length).array());
+            digest.update(
+                    ByteBuffer.allocate(Integer.BYTES).putInt(slots.length).array());
             for (int slot = 0; slot < slots.length; slot++) {
                 byte[] bytes = slots[slot];
                 digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(slot).array());
-                digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes == null ? -1 : bytes.length).array());
+                digest.update(ByteBuffer.allocate(Integer.BYTES)
+                        .putInt(bytes == null ? -1 : bytes.length)
+                        .array());
                 if (bytes != null) {
                     digest.update(bytes);
                 }

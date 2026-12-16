@@ -234,8 +234,7 @@ public final class SlimefunGuideSettings {
         addAdminTools(p, menu, guide);
     }
 
-    private static void addPlayerResources(
-            @Nonnull Player p, @Nonnull ChestMenu menu, @Nonnull ItemStack guide) {
+    private static void addPlayerResources(@Nonnull Player p, @Nonnull ChestMenu menu, @Nonnull ItemStack guide) {
         menu.addItem(
                 51,
                 new CustomItemStack(
@@ -276,8 +275,7 @@ public final class SlimefunGuideSettings {
         });
     }
 
-    private static void addAdminTools(
-            @Nonnull Player p, @Nonnull ChestMenu menu, @Nonnull ItemStack guide) {
+    private static void addAdminTools(@Nonnull Player p, @Nonnull ChestMenu menu, @Nonnull ItemStack guide) {
         if (p.hasPermission("slimefun.command.doctor")) {
             menu.addItem(
                     46,

@@ -150,14 +150,15 @@ public class EnergyRegulator extends SlimefunItem implements HologramOwner, NotR
         menu.addItem(4, toggle);
         menu.addMenuClickHandler(4, (clickedPlayer, slot, item, action) -> {
             if (!Slimefun.getNetworkManager().isVisualizerEnabled()) {
-                clickedPlayer.sendMessage(Component.text("Network visualizers are disabled in the server configuration.", NamedTextColor.RED));
+                clickedPlayer.sendMessage(Component.text(
+                        "Network visualizers are disabled in the server configuration.", NamedTextColor.RED));
                 return false;
             }
 
             boolean enabled = toggleVisualizer(clickedPlayer.getUniqueId(), regulator.getLocation());
             clickedPlayer.sendMessage(Component.text("Energy network visualizer ", NamedTextColor.GOLD)
-                    .append(Component.text(enabled ? "enabled" : "disabled",
-                            enabled ? NamedTextColor.GREEN : NamedTextColor.RED))
+                    .append(Component.text(
+                            enabled ? "enabled" : "disabled", enabled ? NamedTextColor.GREEN : NamedTextColor.RED))
                     .append(Component.text(".", NamedTextColor.GOLD)));
             openVisualizerMenu(clickedPlayer, regulator);
             return false;
@@ -196,9 +197,7 @@ public class EnergyRegulator extends SlimefunItem implements HologramOwner, NotR
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private boolean toggleVisualizer(@Nonnull UUID playerId, @Nonnull Location regulator) {

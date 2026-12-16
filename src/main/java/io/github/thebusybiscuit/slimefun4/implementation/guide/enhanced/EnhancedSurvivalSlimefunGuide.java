@@ -412,8 +412,7 @@ public class EnhancedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
             List<Component> currentLore = meta.lore();
             List<Component> lore = currentLore == null ? new ArrayList<>() : new ArrayList<>(currentLore);
             lore.add(Component.empty());
-            lore.add(legacyText("&8" + "Category: " + "&f"
-                    + item.getItemGroup().getDisplayName(player)));
+            lore.add(legacyText("&8" + "Category: " + "&f" + item.getItemGroup().getDisplayName(player)));
             if (LegacyGuideSettings.get().shouldDisplayAddon()) {
                 lore.add(legacyText("&8" + "Addon: " + "&f" + getAddonName(item)));
             }
@@ -427,9 +426,7 @@ public class EnhancedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
             }
             if (LegacyGuideSettings.get().hasBookmarks()) {
                 lore.add(Component.empty());
-                lore.add(legacyText(bookmarked
-                        ? "&6" + "★ Bookmarked"
-                        : "&e" + "Shift-click to bookmark"));
+                lore.add(legacyText(bookmarked ? "&6" + "★ Bookmarked" : "&e" + "Shift-click to bookmark"));
                 if (bookmarked) {
                     lore.add(legacyText("&7" + "Shift-click to remove bookmark"));
                 }

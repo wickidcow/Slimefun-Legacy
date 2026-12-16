@@ -14,10 +14,10 @@ import java.util.Map;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
-import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
@@ -54,6 +54,7 @@ public class SlimefunAutoCrafter extends AbstractAutoCrafter {
      * machine tick while still reading the machine's current PDC state on every lookup.</p>
      */
     private final Map<String, AbstractRecipe> enabledRecipeCache = new HashMap<>();
+
     private final Map<String, AbstractRecipe> disabledRecipeCache = new HashMap<>();
 
     @ParametersAreNonnullByDefault

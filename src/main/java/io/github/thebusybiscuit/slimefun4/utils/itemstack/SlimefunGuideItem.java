@@ -35,9 +35,10 @@ public class SlimefunGuideItem extends ItemStack {
 
         List<Component> lore = new ArrayList<>();
         SlimefunGuideMode type = implementation.getMode();
-        lore.add(type == SlimefunGuideMode.CHEAT_MODE
-                ? legacyText(ChatColors.color("&4&lAdmin-Only"))
-                : Component.empty());
+        lore.add(
+                type == SlimefunGuideMode.CHEAT_MODE
+                        ? legacyText(ChatColors.color("&4&lAdmin-Only"))
+                        : Component.empty());
         lore.add(legacyText(ChatColors.color("&eRight-Click &8\u21E8 &7Browse Items")));
         lore.add(legacyText(ChatColors.color("&eShift + Right-Click &8\u21E8 &7Open Settings / About")));
 
@@ -50,8 +51,6 @@ public class SlimefunGuideItem extends ItemStack {
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacySection()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacySection().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 }

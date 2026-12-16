@@ -58,8 +58,7 @@ class TestItemStackServiceSnapshotWrites {
         Inventory observed = trackContentWrites(backing, writes);
         ItemStack incoming = incomingItem(3);
 
-        ItemStack remainder =
-                new ItemStackService().addItem(observed, incoming, InventoryContext.MACHINE_OUTPUT, 0);
+        ItemStack remainder = new ItemStackService().addItem(observed, incoming, InventoryContext.MACHINE_OUTPUT, 0);
 
         assertNotNull(remainder);
         assertNotSame(incoming, remainder);
@@ -77,8 +76,7 @@ class TestItemStackServiceSnapshotWrites {
         Inventory observed = trackContentWrites(backing, writes);
         ItemStack incoming = incomingItem(3);
 
-        ItemStack remainder =
-                new ItemStackService().addItem(observed, incoming, InventoryContext.CARGO_INSERT, 1);
+        ItemStack remainder = new ItemStackService().addItem(observed, incoming, InventoryContext.CARGO_INSERT, 1);
 
         assertNull(remainder);
         assertEquals(1, writes.get(), "A real insertion must commit the updated snapshot");
@@ -96,9 +94,7 @@ class TestItemStackServiceSnapshotWrites {
 
     private static Inventory trackContentWrites(Inventory backing, AtomicInteger writes) {
         return (Inventory) Proxy.newProxyInstance(
-                Inventory.class.getClassLoader(),
-                new Class<?>[] {Inventory.class},
-                (proxy, method, args) -> {
+                Inventory.class.getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
                     if (method.getName().equals("setContents")) {
                         writes.incrementAndGet();
                     }
@@ -115,8 +111,7 @@ class TestItemStackServiceSnapshotWrites {
         private RegisteredItem() {
             super(
                     new ItemGroup(
-                            new NamespacedKey("slimefun", "snapshot_write_fixture"),
-                            new ItemStack(Material.BOOK)),
+                            new NamespacedKey("slimefun", "snapshot_write_fixture"), new ItemStack(Material.BOOK)),
                     new SlimefunItemStack(ID, Material.DIAMOND, "Snapshot write fixture"),
                     RecipeType.ENHANCED_CRAFTING_TABLE,
                     new ItemStack[9]);

@@ -51,9 +51,8 @@ public class ColoredFireworkStar extends CustomItemStack {
             im.addItemFlags(VersionedItemFlag.HIDE_ADDITIONAL_TOOLTIP);
         });
     }
+
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacySection()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacySection().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 }

@@ -94,8 +94,10 @@ final class OwnerCommand extends SubCommand {
         send(player, "&6&m----------------------------------------");
         send(player, "&6&lSlimefun Block Owner");
         send(player, "&7Item: &f" + (item == null ? data.getSfId() + " &c(unregistered)" : item.getId()));
-        send(player, "&7Location: &f" + block.getWorld().getName() + " " + block.getX() + " " + block.getY() + " "
-                + block.getZ());
+        send(
+                player,
+                "&7Location: &f" + block.getWorld().getName() + " " + block.getX() + " " + block.getY() + " "
+                        + block.getZ());
 
         if (storedOwner == null || storedOwner.isBlank()) {
             send(player, "&7Owner: &eUnowned / legacy placement");
@@ -121,8 +123,10 @@ final class OwnerCommand extends SubCommand {
         UUID existing = parseUuid(storedOwner);
 
         if (existing != null && !existing.equals(player.getUniqueId())) {
-            send(player, "&cThis machine already belongs to " + displayOwner(existing)
-                    + ". Use /sf owner transfer <player> to change it.");
+            send(
+                    player,
+                    "&cThis machine already belongs to " + displayOwner(existing)
+                            + ". Use /sf owner transfer <player> to change it.");
             return;
         }
 
@@ -206,7 +210,8 @@ final class OwnerCommand extends SubCommand {
                 return;
             }
 
-            ASlimefunDataContainer data = StorageCacheUtils.getDataContainer(event.getBlock().getLocation());
+            ASlimefunDataContainer data =
+                    StorageCacheUtils.getDataContainer(event.getBlock().getLocation());
             if (data == null) {
                 return;
             }

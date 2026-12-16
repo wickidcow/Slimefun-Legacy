@@ -96,9 +96,7 @@ public class NestedItemGroup extends FlexItemGroup {
         menu.addItem(
                 1,
                 new CustomItemStack(ChestMenuUtils.getBackButton(
-                        player,
-                        "",
-                        "&7" + Slimefun.getLocalization().getMessage(player, "guide.back.guide"))));
+                        player, "", "&7" + Slimefun.getLocalization().getMessage(player, "guide.back.guide"))));
         menu.addMenuClickHandler(1, (pl, slot, item, action) -> {
             SlimefunGuide.openMainMenu(profile, mode, history.getMainMenuPage());
             return false;

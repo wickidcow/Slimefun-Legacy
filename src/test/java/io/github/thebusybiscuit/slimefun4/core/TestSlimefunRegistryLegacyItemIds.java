@@ -15,7 +15,9 @@ class TestSlimefunRegistryLegacyItemIds {
 
         registry.registerLegacySlimefunItemId("INFINITE_INGOT", "IE_INFINITY_INGOT");
 
-        assertEquals("IE_INFINITY_INGOT", registry.getLegacySlimefunItemIdTarget("INFINITE_INGOT").orElseThrow());
+        assertEquals(
+                "IE_INFINITY_INGOT",
+                registry.getLegacySlimefunItemIdTarget("INFINITE_INGOT").orElseThrow());
         assertEquals(Map.of("INFINITE_INGOT", "IE_INFINITY_INGOT"), registry.getLegacySlimefunItemIds());
         assertFalse(registry.getSlimefunItemIds().containsKey("INFINITE_INGOT"));
     }
@@ -27,9 +29,15 @@ class TestSlimefunRegistryLegacyItemIds {
         registry.registerLegacySlimefunItemId("VERY_OLD_MACHINE", "OLD_MACHINE");
         registry.registerLegacySlimefunItemId("OLD_MACHINE", "CURRENT_MACHINE");
 
-        assertEquals("OLD_MACHINE", registry.getLegacySlimefunItemIdTarget("VERY_OLD_MACHINE").orElseThrow());
-        assertEquals("CURRENT_MACHINE", registry.resolveLegacySlimefunItemId("VERY_OLD_MACHINE").orElseThrow());
-        assertEquals("CURRENT_MACHINE", registry.resolveLegacySlimefunItemId("OLD_MACHINE").orElseThrow());
+        assertEquals(
+                "OLD_MACHINE",
+                registry.getLegacySlimefunItemIdTarget("VERY_OLD_MACHINE").orElseThrow());
+        assertEquals(
+                "CURRENT_MACHINE",
+                registry.resolveLegacySlimefunItemId("VERY_OLD_MACHINE").orElseThrow());
+        assertEquals(
+                "CURRENT_MACHINE",
+                registry.resolveLegacySlimefunItemId("OLD_MACHINE").orElseThrow());
         assertFalse(registry.resolveLegacySlimefunItemId("UNKNOWN_MACHINE").isPresent());
     }
 
@@ -43,9 +51,7 @@ class TestSlimefunRegistryLegacyItemIds {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> registry.registerLegacySlimefunItemId("OLD_MACHINE", "DIFFERENT_MACHINE"));
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> registry.registerLegacySlimefunItemId("SAME_ID", "SAME_ID"));
+        assertThrows(IllegalArgumentException.class, () -> registry.registerLegacySlimefunItemId("SAME_ID", "SAME_ID"));
     }
 
     @Test
@@ -53,14 +59,10 @@ class TestSlimefunRegistryLegacyItemIds {
         SlimefunRegistry registry = new SlimefunRegistry();
         registry.registerLegacySlimefunItemId("OLD_A", "OLD_B");
 
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> registry.registerLegacySlimefunItemId("OLD_B", "OLD_A"));
+        assertThrows(IllegalArgumentException.class, () -> registry.registerLegacySlimefunItemId("OLD_B", "OLD_A"));
 
         registry.registerLegacySlimefunItemId("OLD_B", "OLD_C");
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> registry.registerLegacySlimefunItemId("OLD_C", "OLD_A"));
+        assertThrows(IllegalArgumentException.class, () -> registry.registerLegacySlimefunItemId("OLD_C", "OLD_A"));
         assertFalse(registry.getLegacySlimefunItemIdTarget("OLD_C").isPresent());
     }
 
@@ -79,6 +81,8 @@ class TestSlimefunRegistryLegacyItemIds {
         SlimefunRegistry registry = new SlimefunRegistry();
         registry.registerLegacySlimefunItemId("OLD", "NEW");
 
-        assertThrows(UnsupportedOperationException.class, () -> registry.getLegacySlimefunItemIds().put("X", "Y"));
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> registry.getLegacySlimefunItemIds().put("X", "Y"));
     }
 }

@@ -36,8 +36,7 @@ class ADataControllerSubmissionOrderTest {
                 writer.start();
 
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while ((!started.get() || writer.getState() != Thread.State.BLOCKED)
-                        && System.nanoTime() < deadline) {
+                while ((!started.get() || writer.getState() != Thread.State.BLOCKED) && System.nanoTime() < deadline) {
                     Thread.onSpinWait();
                 }
 
