@@ -975,30 +975,14 @@ public final class ItemDoctorService implements Listener {
         }
 
         private void dispatchOwnedWork(Runnable work, BiFunction<Runnable, Runnable, TaskHandle> scheduler) {
-            pendingOwnedWork.incrementAndGet();
-            AtomicBoolean completed = new AtomicBoolean();
-            Runnable completion = () -> {
-                if (completed.compareAndSet(false, true)) {
-                    pendingOwnedWork.decrementAndGet();
-                }
-            };
-            Runnable trackedWork = () -> {
-                try {
-                    if (!aborted && !shuttingDown) {
-                        work.run();
-                    }
-                } finally {
-                    completion.run();
-                }
-            };
-
             try {
-                TaskHandle scheduled = scheduler.apply(trackedWork, completion);
-                if (scheduled.isCancelled()) {
-                    completion.run();
-                }
+                DoctorOwnedTask.dispatch(
+                        pendingOwnedWork,
+                        () -> {
+                            if (!aborted && !shuttingDown) work.run();
+                        },
+                        scheduler);
             } catch (RuntimeException | LinkageError ex) {
-                completion.run();
                 report.failure();
                 plugin.getLogger().log(Level.WARNING, "Item doctor could not dispatch owned work.", ex);
             }
