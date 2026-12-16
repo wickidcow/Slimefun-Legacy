@@ -27,7 +27,7 @@ python3 -B "$PROBE" --native-26-4 --mid-flight "$PWD" "$JAVA_HOME" "$SOURCE" "$C
 python3 -B -m unittest scripts.test_native_numeric_26_4
 ```
 
-The native mode uses the same Java assertions as the bridged fixture. Only the test plugin descriptor in the disposable directory drops the two bridge dependencies. The runner checks the launcher size and digest against the matrix and the server version on every boot. The test clients are fixed to the two whitelisted names on loopback. They acknowledge spawn coordinates and rotation, wait for chunk data and stop when the server finishes each inventory check. The runner rejects missing position receipts, movement warnings and decoder failures. Packet IDs come from the official 26.4 server data report. Review the protocol before testing another version.
+The native mode uses the same Java assertions as the bridged fixture. Only the test plugin descriptor in the disposable directory drops the two bridge dependencies. The runner checks the launcher size and digest against the matrix and the server version on every boot. The test clients are fixed to the two whitelisted names on loopback. They wait for login and the first chunk before acknowledging spawn coordinates and rotation, then stop when the server finishes each inventory check. The runner rejects missing position receipts, movement warnings and decoder failures. Packet IDs come from the official 26.4 server data report. Review the protocol before testing another version.
 
 This test covers real join and quit events in an isolated offline server. It cannot establish retail client rendering, online authentication, ViaVersion interoperability or performance with a production player load.
 
