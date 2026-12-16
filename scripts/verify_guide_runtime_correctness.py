@@ -21,6 +21,11 @@ import re
 import sys
 from pathlib import Path
 
+if __package__:
+    from .java_layout import unwrap_java
+else:
+    from java_layout import unwrap_java
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -118,6 +123,7 @@ def main() -> int:
         "private static final Map<UUID, CopyOnWriteArrayList<Consumer<PlayerProfile>>> pendingProfileCallbacks",
         "per-player callback queue",
     )
+    profile = unwrap_java(profile)
     require(
         profile,
         "pendingProfileCallbacks.computeIfAbsent(uuid, ignored -> new CopyOnWriteArrayList<>()).add(callback);",

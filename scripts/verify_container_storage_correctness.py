@@ -8,8 +8,10 @@ import sys
 from pathlib import Path
 
 if __package__:
+    from .java_layout import unwrap_java
     from .verify_inventory_persistence_correctness import verify_scoped_write_submission
 else:
+    from java_layout import unwrap_java
     from verify_inventory_persistence_correctness import verify_scoped_write_submission
 
 
@@ -307,7 +309,7 @@ def main() -> int:
         "cache eviction without off-thread Bukkit inventory access",
     )
 
-    profile_listener = compact(
+    profile_listener = unwrap_java(
         read(
             root,
             "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/PlayerProfileListener.java",

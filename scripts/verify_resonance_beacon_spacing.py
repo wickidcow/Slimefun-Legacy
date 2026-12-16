@@ -7,6 +7,11 @@ import re
 import sys
 from pathlib import Path
 
+if __package__:
+    from .java_layout import unwrap_java
+else:
+    from java_layout import unwrap_java
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -55,7 +60,7 @@ def main() -> int:
     lifecycle = read(root, base + "BeaconPlusLifecycleListener.java")
 
     spacing = compact(method_body(manager, "isBeaconWithinChunkRadius"))
-    placement = compact(method_body(lifecycle, "onBeaconPlace"))
+    placement = unwrap_java(method_body(lifecycle, "onBeaconPlace"))
     activation = compact(method_body(manager, "canActivate"))
 
     # Placement reserves a square three-chunk radius around every registered Resonance Beacon.
@@ -64,7 +69,7 @@ def main() -> int:
     require(placement, "BeaconPlusManager.ITEM_ID.equals(item.getId())", "Resonance Beacon placement filter")
     require(
         placement,
-        "manager.isBeaconWithinChunkRadius( event.getBlockPlaced().getLocation(), MINIMUM_BEACON_CHUNK_SPACING)",
+        "manager.isBeaconWithinChunkRadius(event.getBlockPlaced().getLocation(), MINIMUM_BEACON_CHUNK_SPACING)",
         "manager spacing lookup",
     )
     require(placement, "event.setCancelled(true)", "placement cancellation")
