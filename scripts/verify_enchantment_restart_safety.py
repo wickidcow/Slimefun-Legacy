@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -131,11 +132,12 @@ def main() -> int:
             "protected boolean commitOperationInputs(BlockMenu menu, CraftingOperation operation)",
             "completion-time input commit",
         )
-        require(
+        if not re.search(
+            r"\bEnchantmentMachineRuntime\.consumeOneEachIfUnchanged\(\s*"
+            r"menu,\s*getInputSlots\(\),\s*operation\.getIngredients\(\)\s*\)",
             machine,
-            "EnchantmentMachineRuntime.consumeOneEachIfUnchanged(\n                menu, getInputSlots(), operation.getIngredients())",
-            "exact completion-time consumption",
-        )
+        ):
+            raise SystemExit("Enchantment restart-safety verification failed: missing exact completion-time consumption")
         require_before(
             machine,
             "EnchantmentMachineRuntime.inputsMatchSnapshots(",
