@@ -70,13 +70,14 @@ public final class BackpackRecoveryCommand {
     private static void startScan(CommandSender sender, ProfileDataController profiles, String backpackId) {
         send(sender, "&6Slimefun Backpack Recovery &8[&aREAD ONLY&8]");
         send(sender, "&7Scanning stored rows for backpack &e" + backpackId + "&7...");
-        profiles.scanBackpackRecoveryAsync(backpackId).whenComplete((scan, failure) -> Slimefun.runSync(() -> {
-            if (failure != null) {
-                sendFailure(sender, "Backpack recovery scan failed", failure);
-                return;
-            }
-            renderScan(sender, scan);
-        }));
+        profiles.scanBackpackRecoveryAsync(backpackId)
+                .whenComplete((scan, failure) -> Slimefun.runSync(() -> {
+                    if (failure != null) {
+                        sendFailure(sender, "Backpack recovery scan failed", failure);
+                        return;
+                    }
+                    renderScan(sender, scan);
+                }));
     }
 
     private static void startQuarantine(
@@ -97,15 +98,19 @@ public final class BackpackRecoveryCommand {
         send(sender, "&7Backpack: &e" + scan.backpackId());
         send(sender, "&7Owner UUID: &e" + scan.ownerUuid());
         send(sender, "&7Size: &e" + scan.backpackSize() + " &8| &7stored rows: &e" + scan.storedRows());
-        send(sender, "&7Recovery hold: " + yesNo(scan.loadHeld())
-                + " &8| &7cached/live: " + yesNo(scan.cached())
-                + " &8| &7pending save: " + yesNo(scan.savePending()));
+        send(
+                sender,
+                "&7Recovery hold: " + yesNo(scan.loadHeld())
+                        + " &8| &7cached/live: " + yesNo(scan.cached())
+                        + " &8| &7pending save: " + yesNo(scan.savePending()));
         send(sender, "&7Unreadable rows: &e" + scan.unreadableRows().size());
 
         for (var row : scan.unreadableRows()) {
-            send(sender, "&8- &7slot &e" + row.slot()
-                    + " &8| &7payload &e" + row.payloadSha256().substring(0, 12)
-                    + " &8| &7" + InventoryRecoveryDiagnostics.display(row.failure()));
+            send(
+                    sender,
+                    "&8- &7slot &e" + row.slot()
+                            + " &8| &7payload &e" + row.payloadSha256().substring(0, 12)
+                            + " &8| &7" + InventoryRecoveryDiagnostics.display(row.failure()));
         }
 
         send(sender, "&7Fingerprint: &e" + scan.fingerprint());
@@ -114,8 +119,12 @@ public final class BackpackRecoveryCommand {
             return;
         }
         if (!scan.loadHeld()) {
-            send(sender, "&eQuarantine is not authorized because this backpack is not currently under a failed-load hold.");
-            send(sender, "&7Reproduce the real backpack load failure first, then inspect &e/sf doctor storage recovery&7.");
+            send(
+                    sender,
+                    "&eQuarantine is not authorized because this backpack is not currently under a failed-load hold.");
+            send(
+                    sender,
+                    "&7Reproduce the real backpack load failure first, then inspect &e/sf doctor storage recovery&7.");
             return;
         }
         if (scan.cached()) {
@@ -151,15 +160,18 @@ public final class BackpackRecoveryCommand {
     }
 
     private static void sendFailure(CommandSender sender, String prefix, Throwable failure) {
-        Throwable root = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+        Throwable root =
+                failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
         while (root.getCause() != null && root.getCause() != root) {
             root = root.getCause();
         }
         String message = root.getMessage();
-        send(sender, "&c" + prefix + ": &f" + root.getClass().getSimpleName()
-                + (message == null || message.isBlank()
-                        ? ""
-                        : " &8- &7" + InventoryRecoveryDiagnostics.display(message)));
+        send(
+                sender,
+                "&c" + prefix + ": &f" + root.getClass().getSimpleName()
+                        + (message == null || message.isBlank()
+                                ? ""
+                                : " &8- &7" + InventoryRecoveryDiagnostics.display(message)));
     }
 
     private static void usage(CommandSender sender) {

@@ -48,8 +48,7 @@ class ChestMenuItemStackCompatibilityTest {
 
     @Test
     void addItemUsesTheSameSafeConversion() {
-        SlimefunItemStack source =
-                new SlimefunItemStack("TEST_MENU_ADD", Material.EMERALD, "&aAdd", "&7Compatibility");
+        SlimefunItemStack source = new SlimefunItemStack("TEST_MENU_ADD", Material.EMERALD, "&aAdd", "&7Compatibility");
         source.setAmount(3);
 
         ChestMenu menu = new ChestMenu("&8Compatibility Test", 9);

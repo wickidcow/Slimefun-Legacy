@@ -17,8 +17,9 @@ import javax.annotation.Nonnull;
 /** Immutable, short-lived authorization plan for exact addon-owned placed-block migrations. */
 public final class LegacyBlockMigrationPlan {
 
-    private static final Comparator<LegacyBlockMigrationCandidate> CANDIDATE_ORDER = Comparator
-            .comparing((LegacyBlockMigrationCandidate candidate) -> candidate.worldId().toString())
+    private static final Comparator<LegacyBlockMigrationCandidate> CANDIDATE_ORDER = Comparator.comparing(
+                    (LegacyBlockMigrationCandidate candidate) ->
+                            candidate.worldId().toString())
             .thenComparingInt(LegacyBlockMigrationCandidate::x)
             .thenComparingInt(LegacyBlockMigrationCandidate::y)
             .thenComparingInt(LegacyBlockMigrationCandidate::z)

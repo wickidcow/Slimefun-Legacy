@@ -224,14 +224,20 @@ public final class PersistedItemIdMigrationService {
         try {
             ItemStack replacement = original.clone();
             Slimefun.getItemDataService().setItemData(replacement, canonicalId);
-            if (!Slimefun.getItemDataService().getItemData(replacement).filter(canonicalId::equals).isPresent()) {
+            if (!Slimefun.getItemDataService()
+                    .getItemData(replacement)
+                    .filter(canonicalId::equals)
+                    .isPresent()) {
                 return null;
             }
 
             StoredItemValue stored = StoredItemValue.current(replacement);
             ItemStack roundTrip = stored.deserialize();
             if (roundTrip == null
-                    || !Slimefun.getItemDataService().getItemData(roundTrip).filter(canonicalId::equals).isPresent()) {
+                    || !Slimefun.getItemDataService()
+                            .getItemData(roundTrip)
+                            .filter(canonicalId::equals)
+                            .isPresent()) {
                 return null;
             }
 
@@ -268,7 +274,8 @@ public final class PersistedItemIdMigrationService {
 
     public record ScanResult(boolean busy, @Nullable PersistedItemIdMigrationPlan plan) {}
 
-    public record ExecutionResult(ExecutionStatus status, @Nullable RewriteSummary summary) {}
+    public record ExecutionResult(
+            ExecutionStatus status, @Nullable RewriteSummary summary) {}
 
     public enum ExecutionStatus {
         SUCCESS,

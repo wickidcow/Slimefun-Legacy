@@ -5,8 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
@@ -51,19 +51,19 @@ class TestDirtyChestMenuVanillaInventoryAdmission {
         ItemStack[] before = inventory.getContents();
         long beforeSequence = menu.captureChangeSequence();
 
-        for (ItemStack forbidden : new ItemStack[] {
-            new ItemStack(Material.SHULKER_BOX),
-            new ItemStack(Material.WHITE_SHULKER_BOX)
-        }) {
+        for (ItemStack forbidden :
+                new ItemStack[] {new ItemStack(Material.SHULKER_BOX), new ItemStack(Material.WHITE_SHULKER_BOX)}) {
             for (int[] slots : new int[][] {{}, {1}, {1, 2}, {1, 1, 2}, {0, 1}}) {
-                assertFalse(menu.fits(forbidden, slots),
-                        "A forbidden vanilla item must never pass the Cargo preflight");
+                assertFalse(
+                        menu.fits(forbidden, slots), "A forbidden vanilla item must never pass the Cargo preflight");
                 ItemStack remainder = menu.pushItem(forbidden, slots);
                 assertNotNull(remainder, "Rejected Cargo output must be returned intact");
                 assertNotSame(forbidden, remainder, "Remainder must not alias the caller input");
                 assertEquals(forbidden, remainder, "Complete forbidden output must remain available");
                 assertArrayEquals(before, inventory.getContents(), "Rejected push must never modify the inventory");
-                assertEquals(beforeSequence, menu.captureChangeSequence(),
+                assertEquals(
+                        beforeSequence,
+                        menu.captureChangeSequence(),
                         "Rejected push must not record a persistence change");
                 assertFalse(menu.isDirty());
             }

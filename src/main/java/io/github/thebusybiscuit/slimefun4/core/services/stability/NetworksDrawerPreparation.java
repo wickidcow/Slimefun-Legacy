@@ -55,11 +55,13 @@ public record NetworksDrawerPreparation(Disposition disposition, ItemStack repla
         if (!unchanged || report.getItemModelRepairs() != 0 || report.getItemModelCandidates() != 0) {
             return Disposition.FAILED;
         }
-        if (report.getItemModelConflicts() == 0 && report.exactModelMatches() == 1
+        if (report.getItemModelConflicts() == 0
+                && report.exactModelMatches() == 1
                 && report.preservedNumericConflicts() == 0) {
             return Disposition.ALREADY_CANONICAL;
         }
-        if (report.getItemModelConflicts() == 1 && report.preservedNumericConflicts() == 1
+        if (report.getItemModelConflicts() == 1
+                && report.preservedNumericConflicts() == 1
                 && report.exactModelMatches() == 0) {
             return Disposition.PRESERVED_NUMERIC_CONFLICT;
         }

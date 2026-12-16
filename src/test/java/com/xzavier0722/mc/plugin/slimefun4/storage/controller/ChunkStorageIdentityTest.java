@@ -26,13 +26,17 @@ class ChunkStorageIdentityTest {
     void preservesLegacyChunkApiDescriptors() throws Exception {
         assertSame(Chunk.class, SlimefunChunkData.class.getMethod("getChunk").getReturnType());
         assertSame(World.class, SlimefunChunkData.class.getMethod("getWorld").getReturnType());
-        assertSame(World.class, SlimefunChunkDataLoadEvent.class.getMethod("getWorld").getReturnType());
+        assertSame(
+                World.class,
+                SlimefunChunkDataLoadEvent.class.getMethod("getWorld").getReturnType());
         assertSame(
                 ChunkKey.class,
                 ChunkKey.class.getConstructor(DataScope.class, Chunk.class).getDeclaringClass());
         assertSame(
                 LocationKey.class,
-                LocationKey.class.getConstructor(DataScope.class, Location.class).getDeclaringClass());
+                LocationKey.class
+                        .getConstructor(DataScope.class, Location.class)
+                        .getDeclaringClass());
     }
 
     @Test
@@ -66,9 +70,7 @@ class ChunkStorageIdentityTest {
     @Test
     void schedulerAnchorUsesChunkIdentityWithoutBlockLookup() {
         World world = (World) Proxy.newProxyInstance(
-                World.class.getClassLoader(),
-                new Class<?>[] {World.class},
-                (proxy, method, args) -> {
+                World.class.getClassLoader(), new Class<?>[] {World.class}, (proxy, method, args) -> {
                     throw new AssertionError("Unexpected world access: " + method.getName());
                 });
         Chunk chunk = (Chunk) Proxy.newProxyInstance(
@@ -91,7 +93,6 @@ class ChunkStorageIdentityTest {
     }
 
     private static boolean hasFieldAssignableTo(Class<?> type, Class<?> fieldType) {
-        return Arrays.stream(type.getDeclaredFields())
-                .anyMatch(field -> fieldType.isAssignableFrom(field.getType()));
+        return Arrays.stream(type.getDeclaredFields()).anyMatch(field -> fieldType.isAssignableFrom(field.getType()));
     }
 }

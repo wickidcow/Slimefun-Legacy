@@ -61,8 +61,10 @@ class TestLegacyItemSchemaMigrationPlan {
 
         assertFalse(readyPlan.authorizations().getFirst().requiresExternalValidation());
         assertFalse(readyPlan.getFingerprint().equals(validatedPlan.getFingerprint()));
-        assertThrows(IllegalArgumentException.class, () -> new LegacyItemSchemaMigrationPlan.Authorization(
-                "CARGO_CONFIGURATOR", "legacy-properties", "claim", "addon-payload", 1L, false));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> new LegacyItemSchemaMigrationPlan.Authorization(
+                        "CARGO_CONFIGURATOR", "legacy-properties", "claim", "addon-payload", 1L, false));
     }
 
     @Test
@@ -82,8 +84,8 @@ class TestLegacyItemSchemaMigrationPlan {
     void fingerprintDoesNotExposePrivateClaimOrPayload() {
         String claim = "private-owner#42";
         String payload = "private-backpack-uuid";
-        LegacyItemSchemaMigrationPlan plan = plan(
-                "1.2.3", 2L, List.of(authorization("DOLLY", "legacy-dolly", claim, payload, 1L)));
+        LegacyItemSchemaMigrationPlan plan =
+                plan("1.2.3", 2L, List.of(authorization("DOLLY", "legacy-dolly", claim, payload, 1L)));
 
         assertFalse(plan.getFingerprint().contains(claim));
         assertFalse(plan.getFingerprint().contains(payload));
@@ -106,10 +108,8 @@ class TestLegacyItemSchemaMigrationPlan {
 
     @Test
     void authorizationRequiresExactItemTypeAndClaim() {
-        LegacyItemSchemaMigrationPlan plan = plan(
-                "1.0",
-                1L,
-                List.of(authorization("DOLLY", "legacy-dolly", "owner#4", "uuid", 1L)));
+        LegacyItemSchemaMigrationPlan plan =
+                plan("1.0", 1L, List.of(authorization("DOLLY", "legacy-dolly", "owner#4", "uuid", 1L)));
 
         assertNotNull(plan.findAuthorization("DOLLY", "legacy-dolly", "owner#4"));
         assertNull(plan.findAuthorization("OTHER", "legacy-dolly", "owner#4"));

@@ -93,9 +93,7 @@ public final class AutoCrafterInventoryMatcher {
             if (matchModes != null) {
                 byte mode = matchModes[slot];
                 if (mode == MATCH_MODE_UNKNOWN) {
-                    mode = Slimefun.getItemStackService().isVirtualItem(item)
-                            ? MATCH_MODE_VIRTUAL
-                            : MATCH_MODE_DIRECT;
+                    mode = Slimefun.getItemStackService().isVirtualItem(item) ? MATCH_MODE_VIRTUAL : MATCH_MODE_DIRECT;
                     matchModes[slot] = mode;
                 }
                 matches = mode == MATCH_MODE_DIRECT ? predicate.test(item) : crafter.matches(item, predicate);

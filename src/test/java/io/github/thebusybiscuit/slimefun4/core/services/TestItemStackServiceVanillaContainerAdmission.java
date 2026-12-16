@@ -48,14 +48,13 @@ class TestItemStackServiceVanillaContainerAdmission {
         assertTrue(service.acceptsInventoryType(inventory, diamond));
         assertFalse(service.fits(inventory, nested, InventoryContext.MACHINE_OUTPUT, 0));
         assertFalse(service.fitAll(inventory, new ItemStack[] {nested}, InventoryContext.MACHINE_OUTPUT, 0));
-        assertFalse(service.fitAll(inventory, new ItemStack[] {nested, diamond},
-                InventoryContext.MACHINE_OUTPUT, 0, 1));
-        assertFalse(service.fitAll(inventory, new ItemStack[] {diamond, nested},
-                InventoryContext.MACHINE_OUTPUT, 0, 1));
-        assertFalse(service.fitAll(inventory, new ItemStack[] {nested, diamond},
-                InventoryContext.MACHINE_OUTPUT, 0, 0, 1));
-        assertFalse(service.fitAll(inventory, new ItemStack[] {nested, diamond},
-                InventoryContext.MACHINE_OUTPUT));
+        assertFalse(
+                service.fitAll(inventory, new ItemStack[] {nested, diamond}, InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(
+                service.fitAll(inventory, new ItemStack[] {diamond, nested}, InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(
+                service.fitAll(inventory, new ItemStack[] {nested, diamond}, InventoryContext.MACHINE_OUTPUT, 0, 0, 1));
+        assertFalse(service.fitAll(inventory, new ItemStack[] {nested, diamond}, InventoryContext.MACHINE_OUTPUT));
         assertArrayEquals(before, inventory.getContents(), "Preflight must not change the shulker inventory");
     }
 
@@ -66,10 +65,18 @@ class TestItemStackServiceVanillaContainerAdmission {
         ItemStack[] before = inventory.getContents();
         ItemStackService service = new ItemStackService();
 
-        assertFalse(service.fitAll(inventory, new ItemStack[] {new ItemStack(Material.STONE, 1), forbidden},
-                InventoryContext.MACHINE_OUTPUT, 0, 1));
-        assertTrue(service.fitAll(inventory, new ItemStack[] {new ItemStack(Material.STONE, 1),
-                new ItemStack(Material.DIAMOND, 1)}, InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(service.fitAll(
+                inventory,
+                new ItemStack[] {new ItemStack(Material.STONE, 1), forbidden},
+                InventoryContext.MACHINE_OUTPUT,
+                0,
+                1));
+        assertTrue(service.fitAll(
+                inventory,
+                new ItemStack[] {new ItemStack(Material.STONE, 1), new ItemStack(Material.DIAMOND, 1)},
+                InventoryContext.MACHINE_OUTPUT,
+                0,
+                1));
         assertArrayEquals(before, inventory.getContents(), "Valid preflight must also be read-only");
     }
 }

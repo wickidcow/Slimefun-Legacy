@@ -2,10 +2,10 @@ package io.github.thebusybiscuit.slimefun4.core.services;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
@@ -104,10 +104,9 @@ class TestItemStackServiceInvalidIncomingAmounts {
         ItemStackService service = new ItemStackService();
 
         assertFalse(service.fits(inventory, negative, InventoryContext.MACHINE_OUTPUT, 0, 1));
-        assertFalse(service.fitAll(
-                inventory, new ItemStack[] {negative}, InventoryContext.MACHINE_OUTPUT, 0, 1));
-        assertFalse(service.fitAll(
-                inventory, new ItemStack[] {positive, negative}, InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(service.fitAll(inventory, new ItemStack[] {negative}, InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(
+                service.fitAll(inventory, new ItemStack[] {positive, negative}, InventoryContext.MACHINE_OUTPUT, 0, 1));
         assertFalse(service.fits(inventory, zero, InventoryContext.MACHINE_OUTPUT, 1));
         assertFalse(service.fits(inventory, new ItemStack(Material.AIR), InventoryContext.MACHINE_OUTPUT, 1));
         assertArrayEquals(before, inventory.getContents(), "No preflight may alter any slot");
@@ -124,10 +123,8 @@ class TestItemStackServiceInvalidIncomingAmounts {
         ItemStackService service = new ItemStackService();
 
         assertTrue(service.fitAll(inventory, new ItemStack[] {zero}, InventoryContext.MACHINE_OUTPUT, 0));
-        assertFalse(
-                service.fitAll(inventory, new ItemStack[] {zero, valid}, InventoryContext.MACHINE_OUTPUT, 0));
-        assertTrue(
-                service.fitAll(inventory, new ItemStack[] {zero, valid}, InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(service.fitAll(inventory, new ItemStack[] {zero, valid}, InventoryContext.MACHINE_OUTPUT, 0));
+        assertTrue(service.fitAll(inventory, new ItemStack[] {zero, valid}, InventoryContext.MACHINE_OUTPUT, 0, 1));
         assertArrayEquals(before, inventory.getContents(), "No-op outputs must not create ghost stacks");
     }
 

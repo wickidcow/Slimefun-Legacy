@@ -22,8 +22,8 @@ import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.projectiles.ProjectileSource;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.projectiles.ProjectileSource;
 
 /** Applies the radioactive payload shared by the Irradiated Arsenal weapon family. */
 public final class IrradiatedWeaponListener implements Listener {
@@ -130,14 +130,15 @@ public final class IrradiatedWeaponListener implements Listener {
 
     private static void showRadiationHit(LivingEntity victim) {
         Particle.DustOptions dust = new Particle.DustOptions(Color.LIME, 1.1F);
-        victim.getWorld().spawnParticle(
-                Particle.DUST,
-                victim.getLocation().add(0.0D, Math.max(0.5D, victim.getHeight() * 0.55D), 0.0D),
-                8,
-                0.25D,
-                0.35D,
-                0.25D,
-                0.0D,
-                dust);
+        victim.getWorld()
+                .spawnParticle(
+                        Particle.DUST,
+                        victim.getLocation().add(0.0D, Math.max(0.5D, victim.getHeight() * 0.55D), 0.0D),
+                        8,
+                        0.25D,
+                        0.35D,
+                        0.25D,
+                        0.0D,
+                        dust);
     }
 }

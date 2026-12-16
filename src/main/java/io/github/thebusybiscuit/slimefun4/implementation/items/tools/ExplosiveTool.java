@@ -94,8 +94,7 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                         b, blockExplodeEvent.blockList(), block -> canBreakAdditionalBlock(p, b, block)));
             }
         } else {
-            blocksToDestroy.addAll(
-                    selectAdditionalBlocks(b, blocks, block -> canBreakAdditionalBlock(p, b, block)));
+            blocksToDestroy.addAll(selectAdditionalBlocks(b, blocks, block -> canBreakAdditionalBlock(p, b, block)));
         }
 
         ExplosiveToolBreakBlocksEvent event = new ExplosiveToolBreakBlocksEvent(p, b, blocksToDestroy, item, this);
@@ -106,8 +105,8 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
 
         // Event listeners can add, duplicate or replace candidates. Revalidate before reading
         // their block state for sorting, and detach the iteration from the mutable event list.
-        List<Block> admitted = selectAdditionalBlocks(
-                b, blocksToDestroy, block -> canBreakAdditionalBlock(p, b, block));
+        List<Block> admitted =
+                selectAdditionalBlocks(b, blocksToDestroy, block -> canBreakAdditionalBlock(p, b, block));
 
         /*
          * 修复: https://github.com/SlimefunGuguProject/Slimefun4/issues/853
@@ -252,9 +251,7 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
     }
 
     private boolean isInventoryMutationBlocked(Block block) {
-        return Slimefun.getDatabaseManager()
-                .getBlockDataController()
-                .isInventoryMutationBlocked(block.getLocation());
+        return Slimefun.getDatabaseManager().getBlockDataController().isInventoryMutationBlocked(block.getLocation());
     }
 
     @ParametersAreNonnullByDefault
@@ -368,16 +365,14 @@ public class ExplosiveTool extends SimpleSlimefunItem<ToolUseHandler> implements
                         collectAcceptedBlockDrops(
                                 dummyEvent,
                                 drops,
-                                blockDrops -> sfItem.callItemHandler(
-                                        BlockBreakHandler.class,
-                                        handler -> {
-                                            try {
-                                                handler.onPlayerBreak(dummyEvent, item, blockDrops);
-                                            } catch (RuntimeException | LinkageError failure) {
-                                                dummyEvent.setCancelled(true);
-                                                throw failure;
-                                            }
-                                        }),
+                                blockDrops -> sfItem.callItemHandler(BlockBreakHandler.class, handler -> {
+                                    try {
+                                        handler.onPlayerBreak(dummyEvent, item, blockDrops);
+                                    } catch (RuntimeException | LinkageError failure) {
+                                        dummyEvent.setCancelled(true);
+                                        throw failure;
+                                    }
+                                }),
                                 blockDrops -> {
                                     blockDrops.addAll(sfItem.getDrops(player));
                                     if (dummyEvent.isCancelled()

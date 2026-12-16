@@ -56,13 +56,7 @@ final class ExtraToolsSetup {
 
         researchId = registerItem(plugin, researchId, "HAMMER", "hammer", "Hammer", 3, Hammer::new);
         researchId = registerItem(
-                plugin,
-                researchId,
-                "GOLD_TRANSMUTER",
-                "gold_transmuter",
-                "Gold Transmuter",
-                12,
-                GoldTransmuter::new);
+                plugin, researchId, "GOLD_TRANSMUTER", "gold_transmuter", "Gold Transmuter", 12, GoldTransmuter::new);
         researchId = registerItem(
                 plugin,
                 researchId,
@@ -107,8 +101,7 @@ final class ExtraToolsSetup {
                 "Cobblestone Generator",
                 40,
                 CobblestoneGenerator::new);
-        researchId = registerItem(
-                plugin, researchId, "VAPORIZER", "vaporizer", "Vaporizer", 18, Vaporizer::new);
+        researchId = registerItem(plugin, researchId, "VAPORIZER", "vaporizer", "Vaporizer", 18, Vaporizer::new);
         researchId = registerItem(
                 plugin,
                 researchId,
@@ -134,7 +127,8 @@ final class ExtraToolsSetup {
         }
         if (itemsAdded == 0) {
             Slimefun.logger()
-                    .warning("Built-in ExtraTools has no registered items, so its Extra Tools guide page will be hidden.");
+                    .warning(
+                            "Built-in ExtraTools has no registered items, so its Extra Tools guide page will be hidden.");
         }
     }
 
@@ -149,7 +143,8 @@ final class ExtraToolsSetup {
         int researchId = previousResearchId + 1;
 
         if (Slimefun.getRegistry().getSlimefunItemIds().containsKey(itemId)) {
-            Slimefun.logger().warning("Skipping built-in ExtraTools item because its id is already registered: " + itemId);
+            Slimefun.logger()
+                    .warning("Skipping built-in ExtraTools item because its id is already registered: " + itemId);
             return researchId;
         }
 

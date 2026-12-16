@@ -57,15 +57,18 @@ public final class EchoLocator extends SimpleSlimefunItem<ItemUseHandler> {
             String intensity = signal >= 20 ? "strong" : signal >= 8 ? "noticeable" : signal > 0 ? "faint" : "quiet";
 
             player.playSound(origin, Sound.BLOCK_SCULK_SENSOR_CLICKING, 0.65F, signal >= 20 ? 0.75F : 1.25F);
-            message(player, "&3" + "Echo Locator " + "&7" + "• " + "&b"
-                    + intensity + "&7" + " underground activity");
-            message(player, "&7" + "Hostile echoes: " + "&e" + monsters + "&7"
-                    + " • Spawner resonance in this chunk: " + "&e" + spawners);
+            message(player, "&3" + "Echo Locator " + "&7" + "• " + "&b" + intensity + "&7" + " underground activity");
+            message(
+                    player,
+                    "&7" + "Hostile echoes: " + "&e" + monsters + "&7" + " • Spawner resonance in this chunk: " + "&e"
+                            + spawners);
 
             if (monsters > 0) {
                 Location center = new Location(origin.getWorld(), sumX / monsters, origin.getY(), sumZ / monsters);
-                message(player, "&7" + "The strongest living echoes seem to come from the "
-                        + "&b" + cardinalDirection(origin, center) + "&7" + ".");
+                message(
+                        player,
+                        "&7" + "The strongest living echoes seem to come from the " + "&b"
+                                + cardinalDirection(origin, center) + "&7" + ".");
             } else if (spawners > 0) {
                 message(player, "&7" + "A mechanical echo is present somewhere in this chunk.");
             } else {
@@ -90,8 +93,8 @@ public final class EchoLocator extends SimpleSlimefunItem<ItemUseHandler> {
             default -> "southeast";
         };
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

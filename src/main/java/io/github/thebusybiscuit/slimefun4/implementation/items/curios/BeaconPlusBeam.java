@@ -19,6 +19,7 @@ final class BeaconPlusBeam {
 
     /** Kept for one-way cleanup of the old 4.1.31 stained-glass beam implementation. */
     static final String OWNED_FILTER_KEY = "beacon_plus_yellow_beam_filter";
+
     static final String VISUALS_ENABLED_KEY = "beacon_plus_visuals_enabled";
     static final Material LEGACY_FILTER_MATERIAL = Material.YELLOW_STAINED_GLASS_PANE;
 
@@ -112,18 +113,11 @@ final class BeaconPlusBeam {
             for (int segment = 0; segment < segments; segment++) {
                 double y = startY + (segment + 0.5D) * segmentHeight;
                 Location point = new Location(world, x, y, z);
-                world.spawnParticle(
-                        Particle.DUST, point, dustCount, 0.025D, verticalSpread, 0.025D, 0.0D, GOLD_BEAM);
+                world.spawnParticle(Particle.DUST, point, dustCount, 0.025D, verticalSpread, 0.025D, 0.0D, GOLD_BEAM);
 
                 if (segment % 3 == 0) {
                     world.spawnParticle(
-                            Particle.ELECTRIC_SPARK,
-                            point,
-                            2,
-                            0.22D,
-                            Math.min(2.5D, verticalSpread),
-                            0.22D,
-                            0.015D);
+                            Particle.ELECTRIC_SPARK, point, 2, 0.22D, Math.min(2.5D, verticalSpread), 0.22D, 0.015D);
                 }
             }
         }

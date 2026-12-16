@@ -56,8 +56,8 @@ class InventoryParentProjectionTest {
             assertEquals(0, adapter.blockParents);
             assertEquals(3, next.records().size());
             assertTrue(next.records().stream().allMatch(row -> row.ownerSlimefunId() == null));
-            assertThrows(IllegalArgumentException.class,
-                    () -> adapter.readInventoryParents(DataScope.BACKPACK_PROFILE));
+            assertThrows(
+                    IllegalArgumentException.class, () -> adapter.readInventoryParents(DataScope.BACKPACK_PROFILE));
         }
     }
 
@@ -164,8 +164,8 @@ class InventoryParentProjectionTest {
             var condition = SqlCondition.build(key, SqlCondition.Dialect.SQLITE);
             String assignment = SqlUtils.buildKvStr(FieldKey.INVENTORY_ITEM, item.getValue(FieldKey.INVENTORY_ITEM));
             try {
-                SqlUtils.execUpdate(db, "UPDATE block_inventory SET " + assignment + condition.sql(),
-                        condition.parameters());
+                SqlUtils.execUpdate(
+                        db, "UPDATE block_inventory SET " + assignment + condition.sql(), condition.parameters());
             } catch (SQLException failure) {
                 throw new AssertionError(failure);
             }

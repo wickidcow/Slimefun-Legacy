@@ -42,9 +42,6 @@ import java.util.function.Predicate;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextDecoration;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu.AdvancedMenuClickHandler;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ClickAction;
@@ -52,6 +49,9 @@ import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.MachineFuel;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.interfaces.InventoryBlock;
 import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -286,8 +286,7 @@ public class ProgrammableAndroid extends SlimefunItem
 
     @ParametersAreNonnullByDefault
     public void openScript(Player p, SlimefunUniversalBlockData uniData, String sourceCode) {
-        ChestMenu menu =
-                new ChestMenu("&3" + Slimefun.getLocalization().getMessage(p, "android.scripts.editor"));
+        ChestMenu menu = new ChestMenu("&3" + Slimefun.getLocalization().getMessage(p, "android.scripts.editor"));
         menu.setEmptySlotsClickable(false);
 
         menu.addItem(
@@ -586,8 +585,7 @@ public class ProgrammableAndroid extends SlimefunItem
     }
 
     public void openScriptEditor(Player p, SlimefunUniversalBlockData uniData) {
-        ChestMenu menu =
-                new ChestMenu("&3" + Slimefun.getLocalization().getMessage(p, "android.scripts.editor"));
+        ChestMenu menu = new ChestMenu("&3" + Slimefun.getLocalization().getMessage(p, "android.scripts.editor"));
         menu.setEmptySlotsClickable(false);
 
         menu.addItem(
@@ -673,8 +671,7 @@ public class ProgrammableAndroid extends SlimefunItem
     }
 
     protected void editInstruction(Player p, SlimefunUniversalBlockData uniData, String[] script, int index) {
-        ChestMenu menu =
-                new ChestMenu("&3" + Slimefun.getLocalization().getMessage(p, "android.scripts.editor"));
+        ChestMenu menu = new ChestMenu("&3" + Slimefun.getLocalization().getMessage(p, "android.scripts.editor"));
         ChestMenuUtils.drawBackground(menu, 0, 1, 2, 3, 4, 5, 6, 7, 8);
 
         menu.setEmptySlotsClickable(false);
@@ -793,9 +790,7 @@ public class ProgrammableAndroid extends SlimefunItem
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacySection()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacySection().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     @Override

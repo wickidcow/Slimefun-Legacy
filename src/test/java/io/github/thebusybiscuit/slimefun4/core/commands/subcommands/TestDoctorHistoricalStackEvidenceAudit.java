@@ -68,7 +68,8 @@ class TestDoctorHistoricalStackEvidenceAudit {
         var receipts = DoctorIdentityEvidenceExport.capture(data, owner, old, live);
         Path directory = data.resolve("recovery/identity");
         byte[] receiptOld = Files.readAllBytes(directory.resolve(owner + "-" + receipts.mainReceipt() + ".bin"));
-        byte[] receiptReference = Files.readAllBytes(directory.resolve(owner + "-" + receipts.offhandReceipt() + ".bin"));
+        byte[] receiptReference =
+                Files.readAllBytes(directory.resolve(owner + "-" + receipts.offhandReceipt() + ".bin"));
 
         var first = DoctorHistoricalStackEvidenceAudit.inspect(
                 data, owner, receipts.mainReceipt(), receipts.offhandReceipt(), ignored -> live);
@@ -81,8 +82,7 @@ class TestDoctorHistoricalStackEvidenceAudit {
         updatedRegistration.editMeta(meta -> meta.lore(List.of(Component.text("New registered lore"))));
         var afterChange = DoctorHistoricalStackEvidenceAudit.inspect(
                 data, owner, receipts.mainReceipt(), receipts.offhandReceipt(), ignored -> updatedRegistration);
-        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.STYLE_ONLY_CANDIDATE,
-                afterChange.savedDifference());
+        assertEquals(DoctorHistoricalStackEvidenceAudit.Difference.STYLE_ONLY_CANDIDATE, afterChange.savedDifference());
         assertFalse(afterChange.savedReferenceStillRegistered());
         assertFalse(afterChange.strictStyleOnlyCandidate());
         assertFalse(afterChange.historicalMatchesCurrent());
@@ -90,9 +90,10 @@ class TestDoctorHistoricalStackEvidenceAudit {
         assertArrayEquals(originalBytes, old.serializeAsBytes());
         assertEquals(41, old.getAmount());
         assertArrayEquals(templateBytes, live.serializeAsBytes());
-        assertArrayEquals(receiptOld,
-                Files.readAllBytes(directory.resolve(owner + "-" + receipts.mainReceipt() + ".bin")));
-        assertArrayEquals(receiptReference,
+        assertArrayEquals(
+                receiptOld, Files.readAllBytes(directory.resolve(owner + "-" + receipts.mainReceipt() + ".bin")));
+        assertArrayEquals(
+                receiptReference,
                 Files.readAllBytes(directory.resolve(owner + "-" + receipts.offhandReceipt() + ".bin")));
         try (var files = Files.list(directory)) {
             assertEquals(2L, files.count());
@@ -111,10 +112,10 @@ class TestDoctorHistoricalStackEvidenceAudit {
                 .set(new NamespacedKey("addon", "storage_owner"), PersistentDataType.INTEGER, 787001));
         ItemStack[] oldItems = {blankLore, meaningfulLore, typedOwner, live};
         var classes = new DoctorHistoricalStackEvidenceAudit.Difference[] {
-                DoctorHistoricalStackEvidenceAudit.Difference.BLANK_LORE_LAYOUT,
-                DoctorHistoricalStackEvidenceAudit.Difference.MEANINGFUL_TEXT,
-                DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA,
-                DoctorHistoricalStackEvidenceAudit.Difference.CURRENT
+            DoctorHistoricalStackEvidenceAudit.Difference.BLANK_LORE_LAYOUT,
+            DoctorHistoricalStackEvidenceAudit.Difference.MEANINGFUL_TEXT,
+            DoctorHistoricalStackEvidenceAudit.Difference.FUNCTIONAL_METADATA,
+            DoctorHistoricalStackEvidenceAudit.Difference.CURRENT
         };
         UUID owner = UUID.randomUUID();
         for (int i = 0; i < oldItems.length; i++) {
@@ -137,23 +138,31 @@ class TestDoctorHistoricalStackEvidenceAudit {
         ItemStack old = olderStyling(reference("CARBONADO"), 33);
         ItemStack current = reference("CARBONADO");
         var pair = DoctorIdentityEvidenceExport.capture(data, owner, old, current);
-        assertThrows(IOException.class, () -> DoctorHistoricalStackEvidenceAudit.inspect(
-                data, other, pair.mainReceipt(), pair.offhandReceipt(), ignored -> current));
-        assertThrows(IOException.class, () -> DoctorHistoricalStackEvidenceAudit.inspect(
-                data, owner, pair.mainReceipt(), pair.mainReceipt(), ignored -> current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorHistoricalStackEvidenceAudit.inspect(
+                        data, other, pair.mainReceipt(), pair.offhandReceipt(), ignored -> current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorHistoricalStackEvidenceAudit.inspect(
+                        data, owner, pair.mainReceipt(), pair.mainReceipt(), ignored -> current));
         var unavailable = DoctorHistoricalStackEvidenceAudit.inspect(
                 data, owner, pair.mainReceipt(), pair.offhandReceipt(), ignored -> null);
         assertFalse(unavailable.savedReferenceStillRegistered());
         assertFalse(unavailable.strictStyleOnlyCandidate());
 
         var swapped = DoctorIdentityEvidenceExport.capture(data, owner, old, reference("CARBON_CHUNK"));
-        assertThrows(IOException.class, () -> DoctorHistoricalStackEvidenceAudit.inspect(
-                data, owner, swapped.mainReceipt(), swapped.offhandReceipt(), ignored -> current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorHistoricalStackEvidenceAudit.inspect(
+                        data, owner, swapped.mainReceipt(), swapped.offhandReceipt(), ignored -> current));
 
         Path source = data.resolve("recovery/identity/" + owner + "-" + pair.mainReceipt() + ".bin");
         Files.write(source, new byte[] {0x1, 0x2, 0x3});
-        assertThrows(IOException.class, () -> DoctorHistoricalStackEvidenceAudit.inspect(
-                data, owner, pair.mainReceipt(), pair.offhandReceipt(), ignored -> current));
+        assertThrows(
+                IOException.class,
+                () -> DoctorHistoricalStackEvidenceAudit.inspect(
+                        data, owner, pair.mainReceipt(), pair.offhandReceipt(), ignored -> current));
         assertArrayEquals(new byte[] {0x1, 0x2, 0x3}, Files.readAllBytes(source));
     }
 }

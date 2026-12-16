@@ -19,11 +19,14 @@ class DoctorNativeNbtEvidenceTest {
         byte[] changedIntegerType = synthetic(true, true, false);
 
         byte[] preserved = original.clone();
-        assertEquals(DoctorNativeNbtEvidence.Verdict.EXACT_NATIVE_BYTES,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.EXACT_NATIVE_BYTES,
                 DoctorNativeNbtEvidence.compareNativeBytes(original, original));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(original, reversedCompound));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(original, changedIntegerType));
         assertArrayEquals(preserved, original);
     }
@@ -32,7 +35,8 @@ class DoctorNativeNbtEvidenceTest {
     void preservesTypedListOrderingAndNeverTreatsItAsCompoundOrdering() throws IOException {
         byte[] original = synthetic(false, false, false);
         byte[] reversedList = synthetic(false, false, true);
-        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(original, reversedList));
     }
 
@@ -42,9 +46,11 @@ class DoctorNativeNbtEvidenceTest {
         byte[] sixtyFour = synthetic(false, false, false, 64, 33);
         byte[] mutatedNestedCounter = synthetic(false, false, false, 1, 34);
 
-        assertEquals(DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.SAME_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(one, sixtyFour));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.DIFFERENT_TYPED_NBT,
                 DoctorNativeNbtEvidence.compareNativeBytes(one, mutatedNestedCounter));
     }
 
@@ -53,28 +59,31 @@ class DoctorNativeNbtEvidenceTest {
         byte[] unambiguous = synthetic(false, false, false, 1, 33);
         byte[] ambiguous = synthetic(false, false, false, 1, 33, true);
 
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                 DoctorNativeNbtEvidence.compareNativeBytes(unambiguous, ambiguous));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                 DoctorNativeNbtEvidence.compareNativeBytes(ambiguous, unambiguous));
     }
 
     @Test
     void refusesMalformedOrOverBudgetNativeInput() throws IOException {
         byte[] source = synthetic(false, false, false);
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
-                DoctorNativeNbtEvidence.compareNativeBytes(
-                        source, Arrays.copyOf(source, source.length - 2)));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+                DoctorNativeNbtEvidence.compareNativeBytes(source, Arrays.copyOf(source, source.length - 2)));
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                 DoctorNativeNbtEvidence.compareNativeBytes(source, new byte[0]));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
-                DoctorNativeNbtEvidence.compareNativeBytes(null, source));
-        assertEquals(DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE, DoctorNativeNbtEvidence.compareNativeBytes(null, source));
+        assertEquals(
+                DoctorNativeNbtEvidence.Verdict.UNAVAILABLE,
                 DoctorNativeNbtEvidence.compareNativeBytes(source, new byte[256 * 1024 + 1]));
     }
 
-    private static byte[] synthetic(boolean reverseCompound, boolean useLong, boolean reverseList)
-            throws IOException {
+    private static byte[] synthetic(boolean reverseCompound, boolean useLong, boolean reverseList) throws IOException {
         return synthetic(reverseCompound, useLong, reverseList, 1, 33);
     }
 
@@ -90,7 +99,8 @@ class DoctorNativeNbtEvidenceTest {
             boolean reverseList,
             int rootCount,
             int nestedCount,
-            boolean conflictingCountAlias) throws IOException {
+            boolean conflictingCountAlias)
+            throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (GZIPOutputStream zipped = new GZIPOutputStream(bytes);
                 DataOutputStream out = new DataOutputStream(zipped)) {

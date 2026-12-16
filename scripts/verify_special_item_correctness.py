@@ -6,6 +6,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+if __package__:
+    from .java_layout import unwrap_java
+else:
+    from java_layout import unwrap_java
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -161,6 +166,7 @@ def main() -> int:
     )
 
     composter = read(root, "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/items/blocks/Composter.java")
+    composter = unwrap_java(composter)
     require(composter, "ItemStack remainder = Slimefun.getItemStackService()", "Composter delayed output remainder capture")
     require(composter, "InventoryContext.OUTPUT_CHEST", "Composter output-chest insertion context")
     require(composter, "dropItemNaturally(b.getRelative(BlockFace.UP).getLocation(), remainder)", "Composter overflow preservation")

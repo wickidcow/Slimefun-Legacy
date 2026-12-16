@@ -158,8 +158,9 @@ final class BeaconPlusAreaVisualizer implements Listener {
                 enabled ? Sound.BLOCK_BEACON_POWER_SELECT : Sound.BLOCK_BEACON_DEACTIVATE,
                 0.55F,
                 enabled ? 1.55F : 1.0F);
-        message(player, "&6" + "Resonance Beacon effect-area outline: "
-                + (enabled ? "&a" + "ON" : "&c" + "OFF") + "&7" + ".");
+        message(
+                player,
+                "&6" + "Resonance Beacon effect-area outline: " + (enabled ? "&a" + "ON" : "&c" + "OFF") + "&7" + ".");
 
         if (enabled) {
             renderBeacon(key);
@@ -357,8 +358,7 @@ final class BeaconPlusAreaVisualizer implements Listener {
                         "&7" + "Status: " + (enabled ? "&a" + "ON" : "&c" + "OFF"),
                         "&7" + "Effect footprint: "
                                 + (range > 0.0D
-                                        ? "&b" + footprint.widthChunks() + "x"
-                                                + footprint.widthChunks() + " chunks"
+                                        ? "&b" + footprint.widthChunks() + "x" + footprint.widthChunks() + " chunks"
                                         : "&c" + "Dormant"),
                         "&7" + "Vertical reach: " + "&b" + "Full world height",
                         "",
@@ -378,9 +378,7 @@ final class BeaconPlusAreaVisualizer implements Listener {
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static boolean canConfigure(Player player, UUID owner) {
@@ -391,7 +389,8 @@ final class BeaconPlusAreaVisualizer implements Listener {
     }
 
     private static boolean isResonanceMenu(Component title) {
-        return "Resonance Beacon".equals(PlainTextComponentSerializer.plainText().serialize(title));
+        return "Resonance Beacon"
+                .equals(PlainTextComponentSerializer.plainText().serialize(title));
     }
 
     private record BeaconKey(UUID worldId, int x, int y, int z) {

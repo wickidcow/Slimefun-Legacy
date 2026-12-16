@@ -17,5 +17,4 @@ interface OreDictionary {
     @Nonnull
     @ParametersAreNonnullByDefault
     ItemStack getDrops(Material material, Random random);
-
 }

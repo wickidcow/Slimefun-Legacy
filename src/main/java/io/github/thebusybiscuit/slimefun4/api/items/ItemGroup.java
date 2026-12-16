@@ -292,15 +292,16 @@ public class ItemGroup implements Keyed {
 
             // The category icon can have been cached before texture adoption.
             // Apply only its own configured identity to the display metadata.
-            Slimefun.getItemDataService().getItemData(meta)
+            Slimefun.getItemDataService()
+                    .getItemData(meta)
                     .ifPresent(id -> Slimefun.getItemTextureService().setTexture(meta, id));
             meta.displayName(legacyText(name)
                     .color(this instanceof SeasonalItemGroup ? NamedTextColor.GOLD : NamedTextColor.YELLOW));
             meta.lore(List.of(
                     Component.empty(),
                     Component.text("\u21E8 ", NamedTextColor.GRAY)
-                            .append(legacyText(Slimefun.getLocalization().getMessage(
-                                            p, "guide.tooltips.open-itemgroup"))
+                            .append(legacyText(
+                                            Slimefun.getLocalization().getMessage(p, "guide.tooltips.open-itemgroup"))
                                     .color(NamedTextColor.GREEN))));
         });
     }
@@ -313,13 +314,13 @@ public class ItemGroup implements Keyed {
      */
     public @Nonnull String getUnlocalizedName() {
         Component displayName = item.getItemMeta().displayName();
-        return displayName == null ? "" : PlainTextComponentSerializer.plainText().serialize(displayName);
+        return displayName == null
+                ? ""
+                : PlainTextComponentSerializer.plainText().serialize(displayName);
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacySection()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacySection().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static String legacyString(@Nullable Component value) {

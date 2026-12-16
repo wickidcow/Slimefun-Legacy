@@ -37,7 +37,10 @@ final class DoctorIdentityEvidenceExport {
         ItemStack main = player.getInventory().getItemInMainHand();
         ItemStack offhand = player.getInventory().getItemInOffHand();
         try {
-            if (main == null || offhand == null || main.getType().isAir() || offhand.getType().isAir()) {
+            if (main == null
+                    || offhand == null
+                    || main.getType().isAir()
+                    || offhand.getType().isAir()) {
                 send(sender, "&cTwo actual held items are required. Nothing was changed.");
                 return;
             }
@@ -65,7 +68,10 @@ final class DoctorIdentityEvidenceExport {
      * record intact; no world, shop or held item is ever updated.
      */
     static Evidence capture(Path pluginFolder, UUID owner, ItemStack main, ItemStack offhand) throws IOException {
-        if (main == null || offhand == null || main.getType().isAir() || offhand.getType().isAir()) {
+        if (main == null
+                || offhand == null
+                || main.getType().isAir()
+                || offhand.getType().isAir()) {
             throw new IOException("Historical source pair must contain two actual items");
         }
         byte[] mainBytes;
@@ -85,7 +91,9 @@ final class DoctorIdentityEvidenceExport {
         UUID offReceipt = receipt(owner, offPath);
         verify(pluginFolder, owner, offReceipt, offBytes);
 
-        if (mainBytes.length == 0 || offBytes.length == 0 || !Files.isRegularFile(mainPath)
+        if (mainBytes.length == 0
+                || offBytes.length == 0
+                || !Files.isRegularFile(mainPath)
                 || !Files.isRegularFile(offPath)) {
             throw new IOException("Evidence file is missing or empty");
         }

@@ -94,7 +94,8 @@ public final class ExtraToolsItems {
     private static ItemStack createItemGroupIcon() {
         ItemStack icon = new ItemStack(Material.DIAMOND_AXE);
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Extra Tools", NamedTextColor.DARK_RED).decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                Component.text("Extra Tools", NamedTextColor.DARK_RED).decoration(TextDecoration.ITALIC, false));
         icon.setItemMeta(meta);
         return icon;
     }

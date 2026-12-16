@@ -30,7 +30,6 @@ class EnderTalisman extends Talisman {
         ENDER_TALISMANS_ITEMGROUP.setCrossAddonItemGroup(true);
     }
 
-
     @ParametersAreNonnullByDefault
     public EnderTalisman(Talisman parent, SlimefunItemStack item) {
         super(

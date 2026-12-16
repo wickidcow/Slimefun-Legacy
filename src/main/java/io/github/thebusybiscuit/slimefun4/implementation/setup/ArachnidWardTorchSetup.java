@@ -29,7 +29,8 @@ final class ArachnidWardTorchSetup {
                 .findFirst()
                 .orElse(null);
         if (fieldCuriosities == null) {
-            Slimefun.logger().warning("Could not register Arachnid Ward Torch: Adventurer's Curios field group is missing.");
+            Slimefun.logger()
+                    .warning("Could not register Arachnid Ward Torch: Adventurer's Curios field group is missing.");
             return;
         }
 
@@ -47,21 +48,17 @@ final class ArachnidWardTorchSetup {
                 "&8Held and placed effects never stack",
                 "&8Radii are configurable in configSFLAddons.yml");
 
-        new ArachnidWardTorch(
-                        fieldCuriosities,
-                        wardTorch,
-                        RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            new ItemStack(Material.AMETHYST_SHARD),
-                            new ItemStack(Material.STRING),
-                            new ItemStack(Material.AMETHYST_SHARD),
-                            new ItemStack(Material.FERMENTED_SPIDER_EYE),
-                            new ItemStack(Material.SOUL_TORCH),
-                            new ItemStack(Material.FERMENTED_SPIDER_EYE),
-                            new ItemStack(Material.COPPER_INGOT),
-                            new ItemStack(Material.REDSTONE),
-                            new ItemStack(Material.COPPER_INGOT)
-                        })
+        new ArachnidWardTorch(fieldCuriosities, wardTorch, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+                    new ItemStack(Material.AMETHYST_SHARD),
+                    new ItemStack(Material.STRING),
+                    new ItemStack(Material.AMETHYST_SHARD),
+                    new ItemStack(Material.FERMENTED_SPIDER_EYE),
+                    new ItemStack(Material.SOUL_TORCH),
+                    new ItemStack(Material.FERMENTED_SPIDER_EYE),
+                    new ItemStack(Material.COPPER_INGOT),
+                    new ItemStack(Material.REDSTONE),
+                    new ItemStack(Material.COPPER_INGOT)
+                })
                 .register(plugin);
     }
 }

@@ -18,9 +18,9 @@ import java.util.Optional;
 import javax.annotation.Nonnull;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Bukkit;
-import org.bukkit.Particle;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.SoundCategory;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Item;
@@ -120,9 +120,7 @@ public class AncientAltarTask implements Runnable {
             Location locked = entry.getValue();
             Location current = item.getLocation();
 
-            if (!item.isValid()
-                    || current.getWorld() != locked.getWorld()
-                    || current.distanceSquared(locked) > 0.1) {
+            if (!item.isValid() || current.getWorld() != locked.getWorld() || current.distanceSquared(locked) > 0.1) {
                 return false;
             }
         }
@@ -153,17 +151,11 @@ public class AncientAltarTask implements Runnable {
 
             dropLocation
                     .getWorld()
-                    .spawnParticle(
-                            Particle.ENCHANT, pedestal.getLocation().add(0.5, 1.5, 0.5), 16, 0.3F, 0.2F, 0.3F);
+                    .spawnParticle(Particle.ENCHANT, pedestal.getLocation().add(0.5, 1.5, 0.5), 16, 0.3F, 0.2F, 0.3F);
             dropLocation
                     .getWorld()
                     .spawnParticle(
-                            Particle.ENCHANTED_HIT,
-                            pedestal.getLocation().add(0.5, 1.5, 0.5),
-                            8,
-                            0.3F,
-                            0.2F,
-                            0.3F);
+                            Particle.ENCHANTED_HIT, pedestal.getLocation().add(0.5, 1.5, 0.5), 8, 0.3F, 0.2F, 0.3F);
 
             positionLock.remove(entity);
             entity.remove();

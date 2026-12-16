@@ -9,8 +9,8 @@ import io.github.thebusybiscuit.slimefun4.implementation.items.misc.OrganicFerti
 import io.github.thebusybiscuit.slimefun4.utils.tags.SlimefunTag;
 import javax.annotation.Nullable;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
-import org.bukkit.block.Block;
 import org.bukkit.Particle;
+import org.bukkit.block.Block;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.inventory.ItemStack;
 

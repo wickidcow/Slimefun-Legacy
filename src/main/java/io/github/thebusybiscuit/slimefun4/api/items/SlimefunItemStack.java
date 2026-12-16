@@ -296,7 +296,9 @@ public class SlimefunItemStack extends ItemStack {
         }
 
         Component displayName = super.getItemMeta().displayName();
-        return displayName == null ? null : LegacyComponentSerializer.legacySection().serialize(displayName);
+        return displayName == null
+                ? null
+                : LegacyComponentSerializer.legacySection().serialize(displayName);
     }
 
     static @Nonnull Component legacyText(@Nonnull String value) {

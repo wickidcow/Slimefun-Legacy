@@ -36,7 +36,8 @@ class TestLegacyItemMigrationPlan {
 
         assertTrue(plan.matchesMappings(Map.of("OLD_MACHINE", "IE_NEW_MACHINE")));
         assertFalse(plan.matchesMappings(Map.of("OLD_MACHINE", "IE_DIFFERENT_MACHINE")));
-        assertThrows(UnsupportedOperationException.class, () -> plan.getMappings().put("OLD", "NEW"));
+        assertThrows(
+                UnsupportedOperationException.class, () -> plan.getMappings().put("OLD", "NEW"));
     }
 
     @Test

@@ -59,6 +59,7 @@ public class TickerTask implements Runnable {
      * The value of this map (Set entries) MUST be thread-safe and mutable.
      */
     private final Map<ChunkPosition, Set<TickLocation>> tickingLocations = new ConcurrentHashMap<>();
+
     private volatile Set<Map.Entry<ChunkPosition, Set<TickLocation>>> tickingLocationsSnapshot = Collections.emptySet();
     private volatile boolean tickingLocationsSnapshotDirty = true;
 
@@ -67,11 +68,9 @@ public class TickerTask implements Runnable {
      * only ticker registrations, never Slimefun block data or inventories.
      * Inactive by default and replaced when the core topology changes.
      */
-    private final Map<ChunkPosition, ChunkTickerBudgetSnapshot> chunkTickerBudgetSnapshots =
-            new ConcurrentHashMap<>();
+    private final Map<ChunkPosition, ChunkTickerBudgetSnapshot> chunkTickerBudgetSnapshots = new ConcurrentHashMap<>();
 
-    private record ChunkTickerBudgetSnapshot(
-            Set<TickLocation> source, FairTickerBatch<TickLocation> window) {}
+    private record ChunkTickerBudgetSnapshot(Set<TickLocation> source, FairTickerBatch<TickLocation> window) {}
 
     /**
      * This Map tracks how many bugs have occurred in a given Location.
@@ -267,7 +266,12 @@ public class TickerTask implements Runnable {
                         if (chunkCacheKey == null) {
                             chunkCacheKey = LocationUtils.getChunkKey(location);
                         }
-                        tickLocation(tickers, location, position, regionOwned, chunkCacheKey,
+                        tickLocation(
+                                tickers,
+                                location,
+                                position,
+                                regionOwned,
+                                chunkCacheKey,
                                 tickLocation.getBlockStorageKey());
                     }
                 }
@@ -298,8 +302,7 @@ public class TickerTask implements Runnable {
      * this only on the region that owns the selected chunk.</p>
      */
     @ParametersAreNonnullByDefault
-    private Iterable<TickLocation> selectTickersForChunk(
-            ChunkPosition chunk, Set<TickLocation> locations) {
+    private Iterable<TickLocation> selectTickersForChunk(ChunkPosition chunk, Set<TickLocation> locations) {
         if (!Slimefun.getCfg().getBoolean("stability.chunk-ticker-budget.enabled")) {
             if (!chunkTickerBudgetSnapshots.isEmpty()) {
                 chunkTickerBudgetSnapshots.clear();
@@ -316,11 +319,14 @@ public class TickerTask implements Runnable {
 
         // An unchanged topology reuses a stable list and cursor; do not sort
         // or clone thousands of registrations on every ticker cycle.
-        ChunkTickerBudgetSnapshot snapshot = chunkTickerBudgetSnapshots.compute(chunk, (key, existing) ->
-                existing != null && existing.source() == locations
+        ChunkTickerBudgetSnapshot snapshot = chunkTickerBudgetSnapshots.compute(
+                chunk,
+                (key, existing) -> existing != null && existing.source() == locations
                         ? existing
-                        : new ChunkTickerBudgetSnapshot(locations,
-                                new FairTickerBatch<>(locations,
+                        : new ChunkTickerBudgetSnapshot(
+                                locations,
+                                new FairTickerBatch<>(
+                                        locations,
                                         existing == null ? 0 : existing.window().nextCursor())));
         return snapshot.window().next(maximum);
     }

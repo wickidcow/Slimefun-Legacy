@@ -40,7 +40,8 @@ public final class LegacyBlockMigrationService {
     public @Nonnull List<RegisteredServiceProvider<LegacyBlockMigrationProvider>> getProviders() {
         List<RegisteredServiceProvider<LegacyBlockMigrationProvider>> providers =
                 new ArrayList<>(Bukkit.getServicesManager().getRegistrations(LegacyBlockMigrationProvider.class));
-        providers.removeIf(provider -> provider.getPlugin() == null || !provider.getPlugin().isEnabled());
+        providers.removeIf(provider ->
+                provider.getPlugin() == null || !provider.getPlugin().isEnabled());
         providers.sort(Comparator.comparing(this::getProviderId, String.CASE_INSENSITIVE_ORDER));
         return providers;
     }
@@ -52,8 +53,11 @@ public final class LegacyBlockMigrationService {
                 .findFirst();
     }
 
-    public @Nonnull String getProviderId(@Nonnull RegisteredServiceProvider<LegacyBlockMigrationProvider> registration) {
-        return registration.getPlugin() == null ? "unknown" : registration.getPlugin().getName();
+    public @Nonnull String getProviderId(
+            @Nonnull RegisteredServiceProvider<LegacyBlockMigrationProvider> registration) {
+        return registration.getPlugin() == null
+                ? "unknown"
+                : registration.getPlugin().getName();
     }
 
     public @Nonnull String getProviderVersion(
@@ -70,7 +74,8 @@ public final class LegacyBlockMigrationService {
             String name = registration.getProvider().getMigrationName();
             return name == null || name.isBlank() ? fallback : name.trim();
         } catch (Throwable throwable) {
-            plugin.getLogger().log(Level.FINE, "Block migration provider name lookup failed for " + fallback, throwable);
+            plugin.getLogger()
+                    .log(Level.FINE, "Block migration provider name lookup failed for " + fallback, throwable);
             return fallback;
         }
     }
@@ -96,7 +101,8 @@ public final class LegacyBlockMigrationService {
             }
             return Collections.unmodifiableMap(copy);
         } catch (Throwable throwable) {
-            plugin.getLogger().log(Level.WARNING, "Unable to read block migration mappings from " + providerId, throwable);
+            plugin.getLogger()
+                    .log(Level.WARNING, "Unable to read block migration mappings from " + providerId, throwable);
             return Collections.emptyMap();
         }
     }
@@ -116,7 +122,8 @@ public final class LegacyBlockMigrationService {
 
         if (problems.isEmpty()) {
             try {
-                Collection<LegacyBlockMigrationCandidate> scanned = registration.getProvider().scanLoadedCandidates();
+                Collection<LegacyBlockMigrationCandidate> scanned =
+                        registration.getProvider().scanLoadedCandidates();
                 if (scanned == null) {
                     problems.add("Provider returned null candidate collection.");
                 } else {
@@ -124,7 +131,8 @@ public final class LegacyBlockMigrationService {
                     validateCandidates(mappings, candidates, problems);
                 }
             } catch (Throwable throwable) {
-                plugin.getLogger().log(Level.WARNING, "Legacy block migration scan failed for " + providerId, throwable);
+                plugin.getLogger()
+                        .log(Level.WARNING, "Legacy block migration scan failed for " + providerId, throwable);
                 problems.add("Provider scan threw " + throwable.getClass().getSimpleName() + ".");
             }
         }
@@ -135,12 +143,7 @@ public final class LegacyBlockMigrationService {
 
         long now = System.currentTimeMillis();
         LegacyBlockMigrationPlan plan = new LegacyBlockMigrationPlan(
-                providerId,
-                getProviderVersion(registration),
-                now,
-                now + PLAN_TTL_MILLIS,
-                mappings,
-                candidates);
+                providerId, getProviderVersion(registration), now, now + PLAN_TTL_MILLIS, mappings, candidates);
         preparedPlans.put(normalize(providerId), plan);
         return new Preparation(plan, candidates.size(), List.of());
     }
@@ -181,7 +184,12 @@ public final class LegacyBlockMigrationService {
         if (!providerId.equalsIgnoreCase(plan.getProviderId())
                 || !plan.matchesProviderSnapshot(currentVersion, currentMappings)) {
             return new LegacyBlockMigrationExecutionReport(
-                    plan.getCandidates().size(), 0L, 0L, 0L, 1L, 0L,
+                    plan.getCandidates().size(),
+                    0L,
+                    0L,
+                    0L,
+                    1L,
+                    0L,
                     List.of("Provider version or mapping snapshot changed after planning; execution was blocked."));
         }
 
@@ -204,11 +212,16 @@ public final class LegacyBlockMigrationService {
                 valid = registration.getProvider().isCandidateStillValid(candidate);
             } catch (Throwable throwable) {
                 failures++;
-                addDetail(details, "Revalidation failed at " + candidate.locationKey() + ": "
-                        + throwable.getClass().getSimpleName());
-                plugin.getLogger().log(Level.WARNING,
-                        "Legacy block migration revalidation failed for " + providerId + " at " + candidate.locationKey(),
-                        throwable);
+                addDetail(
+                        details,
+                        "Revalidation failed at " + candidate.locationKey() + ": "
+                                + throwable.getClass().getSimpleName());
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Legacy block migration revalidation failed for " + providerId + " at "
+                                        + candidate.locationKey(),
+                                throwable);
                 continue;
             }
 
@@ -237,11 +250,15 @@ public final class LegacyBlockMigrationService {
                 }
             } catch (Throwable throwable) {
                 failures++;
-                addDetail(details, "Migration threw at " + candidate.locationKey() + ": "
-                        + throwable.getClass().getSimpleName());
-                plugin.getLogger().log(Level.WARNING,
-                        "Legacy block migration failed for " + providerId + " at " + candidate.locationKey(),
-                        throwable);
+                addDetail(
+                        details,
+                        "Migration threw at " + candidate.locationKey() + ": "
+                                + throwable.getClass().getSimpleName());
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Legacy block migration failed for " + providerId + " at " + candidate.locationKey(),
+                                throwable);
             }
         }
 
@@ -257,7 +274,9 @@ public final class LegacyBlockMigrationService {
         }
 
         for (Map.Entry<String, String> entry : mappings.entrySet()) {
-            String registered = Slimefun.getRegistry().getLegacySlimefunItemIdTarget(entry.getKey()).orElse(null);
+            String registered = Slimefun.getRegistry()
+                    .getLegacySlimefunItemIdTarget(entry.getKey())
+                    .orElse(null);
             if (!entry.getValue().equals(registered)) {
                 problems.add("Mapping disagrees with Slimefun registry: " + entry.getKey() + " -> " + entry.getValue());
                 continue;
@@ -270,9 +289,7 @@ public final class LegacyBlockMigrationService {
     }
 
     private void validateCandidates(
-            Map<String, String> mappings,
-            List<LegacyBlockMigrationCandidate> candidates,
-            List<String> problems) {
+            Map<String, String> mappings, List<LegacyBlockMigrationCandidate> candidates, List<String> problems) {
         Set<String> locations = new LinkedHashSet<>();
         for (LegacyBlockMigrationCandidate candidate : candidates) {
             if (candidate == null) {
@@ -307,7 +324,10 @@ public final class LegacyBlockMigrationService {
         return providerId.toLowerCase(Locale.ROOT);
     }
 
-    public record Preparation(LegacyBlockMigrationPlan plan, int candidateCount, @Nonnull List<String> problems) {
+    public record Preparation(
+            LegacyBlockMigrationPlan plan,
+            int candidateCount,
+            @Nonnull List<String> problems) {
         public Preparation {
             problems = List.copyOf(problems);
         }

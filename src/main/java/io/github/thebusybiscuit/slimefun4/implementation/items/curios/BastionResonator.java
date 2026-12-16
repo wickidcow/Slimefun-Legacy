@@ -28,7 +28,8 @@ import org.bukkit.persistence.PersistentDataType;
 public final class BastionResonator extends SimpleSlimefunItem<ItemUseHandler> {
 
     private static final long COOLDOWN_MILLIS = 5_000L;
-    private final NamespacedKey cooldownKey = new NamespacedKey(Slimefun.instance(), "bastion_resonator_cooldown_until");
+    private final NamespacedKey cooldownKey =
+            new NamespacedKey(Slimefun.instance(), "bastion_resonator_cooldown_until");
 
     @ParametersAreNonnullByDefault
     public BastionResonator(ItemGroup itemGroup, SlimefunItemStack item, RecipeType recipeType, ItemStack[] recipe) {
@@ -45,8 +46,8 @@ public final class BastionResonator extends SimpleSlimefunItem<ItemUseHandler> {
                 message(player, "&c" + "Bastion Resonator is settling for " + seconds(remaining) + " more seconds.");
                 return;
             }
-            player.getPersistentDataContainer().set(
-                    cooldownKey, PersistentDataType.LONG, System.currentTimeMillis() + COOLDOWN_MILLIS);
+            player.getPersistentDataContainer()
+                    .set(cooldownKey, PersistentDataType.LONG, System.currentTimeMillis() + COOLDOWN_MILLIS);
             scan(player);
         };
     }
@@ -78,16 +79,22 @@ public final class BastionResonator extends SimpleSlimefunItem<ItemUseHandler> {
         ThreatBand band = ThreatBand.fromScore(score);
 
         player.playSound(origin, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 0.55F, band == ThreatBand.CRITICAL ? 0.65F : 1.15F);
-        message(player, "&6" + "Bastion Resonator " + "&7" + "• " + band.color
-                + band.label + "&7" + " • threat score " + "&f" + score);
-        message(player, "&7" + "Hostiles: " + "&e" + monsters + "&7"
-                + " • Spawners: " + "&e" + spawners + "&7" + " • Local hazards: "
-                + "&e" + hazards + "&7" + " • Radiation: " + "&e" + exposure + "/100");
+        message(
+                player,
+                "&6" + "Bastion Resonator " + "&7" + "• " + band.color + band.label + "&7" + " • threat score " + "&f"
+                        + score);
+        message(
+                player,
+                "&7" + "Hostiles: " + "&e" + monsters + "&7"
+                        + " • Spawners: " + "&e" + spawners + "&7" + " • Local hazards: "
+                        + "&e" + hazards + "&7" + " • Radiation: " + "&e" + exposure + "/100");
 
         if (monsters > 0) {
             Location center = new Location(origin.getWorld(), sumX / monsters, origin.getY(), sumZ / monsters);
-            message(player, "&7" + "The strongest hostile pressure is roughly " + "&b"
-                    + cardinalDirection(origin, center) + "&7" + ".");
+            message(
+                    player,
+                    "&7" + "The strongest hostile pressure is roughly " + "&b" + cardinalDirection(origin, center)
+                            + "&7" + ".");
         }
     }
 
@@ -104,7 +111,10 @@ public final class BastionResonator extends SimpleSlimefunItem<ItemUseHandler> {
                 for (int y = minY; y <= maxY; y++) {
                     Block block = chunk.getBlock(x, y, z);
                     Material type = block.getType();
-                    if (type == Material.LAVA || type == Material.MAGMA_BLOCK || type == Material.FIRE || type == Material.SOUL_FIRE) {
+                    if (type == Material.LAVA
+                            || type == Material.MAGMA_BLOCK
+                            || type == Material.FIRE
+                            || type == Material.SOUL_FIRE) {
                         hazards++;
                     }
                 }
@@ -166,8 +176,8 @@ public final class BastionResonator extends SimpleSlimefunItem<ItemUseHandler> {
             return CALM;
         }
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

@@ -45,7 +45,9 @@ public final class ChunkMachineLimiter implements Listener {
 
         // Limiting actual ticker registrations is much closer to a machine
         // quota than counting guide items, cables and decorative materials.
-        if (!Slimefun.getRegistry().getTickerBlocks().contains(event.getSlimefunItem().getId())) {
+        if (!Slimefun.getRegistry()
+                .getTickerBlocks()
+                .contains(event.getSlimefunItem().getId())) {
             return;
         }
 

@@ -37,8 +37,8 @@ public class FireworksListener implements Listener {
 
             Entity display names do not work either as Firework cannot be named.
             */
-            Component expected = Component.text("Slimefun Research", NamedTextColor.GREEN)
-                    .decoration(TextDecoration.ITALIC, false);
+            Component expected =
+                    Component.text("Slimefun Research", NamedTextColor.GREEN).decoration(TextDecoration.ITALIC, false);
             if (expected.equals(meta.displayName())) {
                 e.setCancelled(true);
             }

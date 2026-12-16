@@ -107,8 +107,7 @@ public final class UniversalLeash extends SlimefunItem {
 
         chainEndpoints.put(playerId, target.getUniqueId());
         chainLengths.put(playerId, currentLength + 1);
-        message(player, "&a" + "Linked " + displayName(endpoint) + "&7" + " → "
-                + "&a" + displayName(target) + '.');
+        message(player, "&a" + "Linked " + displayName(endpoint) + "&7" + " → " + "&a" + displayName(target) + '.');
     }
 
     private Entity resolveEndpoint(Player player) {
@@ -158,8 +157,8 @@ public final class UniversalLeash extends SlimefunItem {
 
         return entity.getType().getKey().getKey().replace('_', ' ');
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

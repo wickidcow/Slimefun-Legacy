@@ -59,21 +59,17 @@ final class AdventurersToolsSetup {
                 "&7A pickaxe, axe, and shovel in one tool!",
                 "&8Automatically adapts to the block you mine",
                 "&8Upgrade it to Netherite in a Smithing Table");
-        new Paxel(
-                        tools,
-                        paxel,
-                        RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            SlimefunItems.SYNTHETIC_EMERALD,
-                            new ItemStack(Material.DIAMOND_SHOVEL),
-                            SlimefunItems.SYNTHETIC_EMERALD,
-                            SlimefunItems.REINFORCED_ALLOY_INGOT,
-                            new ItemStack(Material.DIAMOND_AXE),
-                            SlimefunItems.REINFORCED_ALLOY_INGOT,
-                            SlimefunItems.SYNTHETIC_DIAMOND,
-                            new ItemStack(Material.DIAMOND_PICKAXE),
-                            SlimefunItems.SYNTHETIC_DIAMOND
-                        })
+        new Paxel(tools, paxel, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+                    SlimefunItems.SYNTHETIC_EMERALD,
+                    new ItemStack(Material.DIAMOND_SHOVEL),
+                    SlimefunItems.SYNTHETIC_EMERALD,
+                    SlimefunItems.REINFORCED_ALLOY_INGOT,
+                    new ItemStack(Material.DIAMOND_AXE),
+                    SlimefunItems.REINFORCED_ALLOY_INGOT,
+                    SlimefunItems.SYNTHETIC_DIAMOND,
+                    new ItemStack(Material.DIAMOND_PICKAXE),
+                    SlimefunItems.SYNTHETIC_DIAMOND
+                })
                 .register(plugin);
 
         SlimefunItemStack pickaxe3 = tool(
@@ -82,23 +78,17 @@ final class AdventurersToolsSetup {
                 "&6&lDeepcore Tunnel Pickaxe &f3x3",
                 3,
                 "&7Stone and pickaxe-mineable terrain");
-        register(
-                plugin,
-                tools,
-                pickaxe3,
-                3,
-                ExcavationType.PICKAXE,
-                new ItemStack[] {
-                    SlimefunItems.REINFORCED_ALLOY_INGOT,
-                    SlimefunItems.STEEL_PLATE,
-                    SlimefunItems.REINFORCED_ALLOY_INGOT,
-                    SlimefunItems.CARBONADO,
-                    SlimefunItems.EXPLOSIVE_PICKAXE,
-                    SlimefunItems.CARBONADO,
-                    SlimefunItems.REINFORCED_ALLOY_INGOT,
-                    SlimefunItems.STEEL_PLATE,
-                    SlimefunItems.REINFORCED_ALLOY_INGOT
-                });
+        register(plugin, tools, pickaxe3, 3, ExcavationType.PICKAXE, new ItemStack[] {
+            SlimefunItems.REINFORCED_ALLOY_INGOT,
+            SlimefunItems.STEEL_PLATE,
+            SlimefunItems.REINFORCED_ALLOY_INGOT,
+            SlimefunItems.CARBONADO,
+            SlimefunItems.EXPLOSIVE_PICKAXE,
+            SlimefunItems.CARBONADO,
+            SlimefunItems.REINFORCED_ALLOY_INGOT,
+            SlimefunItems.STEEL_PLATE,
+            SlimefunItems.REINFORCED_ALLOY_INGOT
+        });
 
         SlimefunItemStack pickaxe5 = tool(
                 "ADVENTURERS_DEEPCORE_PICKAXE_5X5",
@@ -122,23 +112,17 @@ final class AdventurersToolsSetup {
                 "&e&lDeepcore Tunnel Shovel &f3x3",
                 3,
                 "&7Dirt and shovel-mineable terrain");
-        register(
-                plugin,
-                tools,
-                shovel3,
-                3,
-                ExcavationType.SHOVEL,
-                new ItemStack[] {
-                    SlimefunItems.REINFORCED_ALLOY_INGOT,
-                    SlimefunItems.STEEL_PLATE,
-                    SlimefunItems.REINFORCED_ALLOY_INGOT,
-                    SlimefunItems.CARBONADO,
-                    SlimefunItems.EXPLOSIVE_SHOVEL,
-                    SlimefunItems.CARBONADO,
-                    SlimefunItems.REINFORCED_ALLOY_INGOT,
-                    SlimefunItems.STEEL_PLATE,
-                    SlimefunItems.REINFORCED_ALLOY_INGOT
-                });
+        register(plugin, tools, shovel3, 3, ExcavationType.SHOVEL, new ItemStack[] {
+            SlimefunItems.REINFORCED_ALLOY_INGOT,
+            SlimefunItems.STEEL_PLATE,
+            SlimefunItems.REINFORCED_ALLOY_INGOT,
+            SlimefunItems.CARBONADO,
+            SlimefunItems.EXPLOSIVE_SHOVEL,
+            SlimefunItems.CARBONADO,
+            SlimefunItems.REINFORCED_ALLOY_INGOT,
+            SlimefunItems.STEEL_PLATE,
+            SlimefunItems.REINFORCED_ALLOY_INGOT
+        });
 
         SlimefunItemStack shovel5 = tool(
                 "ADVENTURERS_DEEPCORE_SHOVEL_5X5",
@@ -248,7 +232,8 @@ final class AdventurersToolsSetup {
         if (material != Material.NETHERITE_PICKAXE
                 && material != Material.NETHERITE_AXE
                 && material != Material.NETHERITE_SHOVEL) {
-            throw new IllegalArgumentException("A Netherite Paxel recipe ingredient must use a Netherite tool material");
+            throw new IllegalArgumentException(
+                    "A Netherite Paxel recipe ingredient must use a Netherite tool material");
         }
 
         return paxel.withType(material);
@@ -291,8 +276,7 @@ final class AdventurersToolsSetup {
     private static ItemStack createToolsIcon() {
         ItemStack icon = new ItemStack(Material.NETHERITE_PICKAXE);
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Tools", NamedTextColor.GOLD)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(Component.text("Tools", NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
                 Component.text("Excavation, field engineering", NamedTextColor.GRAY)
                         .decoration(TextDecoration.ITALIC, false),

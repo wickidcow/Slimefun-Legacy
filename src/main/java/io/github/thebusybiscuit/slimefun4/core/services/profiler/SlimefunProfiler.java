@@ -54,6 +54,7 @@ public class SlimefunProfiler {
      * across two ticks (sync and async blocks), so we use 100ms as a reference here
      */
     private static final int MAX_TICK_DURATION = 100;
+
     private static final int MAX_FINISH_WAIT_ITERATIONS = 4000;
 
     /**
@@ -94,6 +95,7 @@ public class SlimefunProfiler {
      * previous sample are still being finalized.
      */
     private volatile boolean finishing = false;
+
     private volatile boolean pendingExplicitStart = false;
 
     /**
@@ -242,7 +244,9 @@ public class SlimefunProfiler {
         Validate.notNull(phase, "Profiler phase name cannot be null");
 
         long elapsed = Math.max(0L, System.nanoTime() - timestamp);
-        phaseTimings.computeIfAbsent(new PhaseKey(group, phase), ignored -> new PhaseAccumulator()).add(elapsed);
+        phaseTimings
+                .computeIfAbsent(new PhaseKey(group, phase), ignored -> new PhaseAccumulator())
+                .add(elapsed);
     }
 
     /**
@@ -790,12 +794,16 @@ public class SlimefunProfiler {
         return sb.toString();
     }
 
-    record ItemTimingStats(long p95Nanos, long maxNanos, @Nonnull String hottestLocation) {
+    record ItemTimingStats(
+            long p95Nanos, long maxNanos, @Nonnull String hottestLocation) {
         private static final ItemTimingStats EMPTY = new ItemTimingStats(0L, 0L, "");
     }
 
     record PluginTimingStats(
-            long p95Nanos, long maxNanos, @Nonnull String hottestItemId, @Nonnull String hottestLocation) {
+            long p95Nanos,
+            long maxNanos,
+            @Nonnull String hottestItemId,
+            @Nonnull String hottestLocation) {
         private static final PluginTimingStats EMPTY = new PluginTimingStats(0L, 0L, "", "");
     }
 

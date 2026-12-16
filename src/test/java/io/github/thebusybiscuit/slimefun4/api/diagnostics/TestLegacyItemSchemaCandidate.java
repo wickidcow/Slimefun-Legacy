@@ -36,7 +36,8 @@ class TestLegacyItemSchemaCandidate {
 
     @Test
     void rejectsUnsafeOrBlankCandidateKeys() {
-        assertThrows(IllegalArgumentException.class, () -> new LegacyItemSchemaCandidate("", Readiness.READY, "detail"));
+        assertThrows(
+                IllegalArgumentException.class, () -> new LegacyItemSchemaCandidate("", Readiness.READY, "detail"));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new LegacyItemSchemaCandidate("contains spaces", Readiness.READY, "detail"));

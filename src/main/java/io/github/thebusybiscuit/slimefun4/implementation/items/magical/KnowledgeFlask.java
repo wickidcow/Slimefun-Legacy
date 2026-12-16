@@ -42,7 +42,8 @@ public class KnowledgeFlask extends SimpleSlimefunItem<ItemUseHandler> {
 
             if (p.getLevel() >= 1
                     && (e.getClickedBlock().isEmpty()
-                            || !LegacyBukkitCompatibility.isInteractable(e.getClickedBlock().get().getType()))) {
+                            || !LegacyBukkitCompatibility.isInteractable(
+                                    e.getClickedBlock().get().getType()))) {
                 p.setLevel(p.getLevel() - 1);
 
                 ItemStack item = SlimefunItems.FILLED_FLASK_OF_KNOWLEDGE.clone();

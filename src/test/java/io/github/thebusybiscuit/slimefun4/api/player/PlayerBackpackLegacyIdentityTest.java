@@ -24,8 +24,7 @@ class PlayerBackpackLegacyIdentityTest {
         UUID firstOwner = UUID.randomUUID();
         UUID secondOwner = UUID.randomUUID();
 
-        Optional<String> first =
-                PlayerBackpack.getLegacyBackpackIdentity(List.of("\u00A77ID: " + firstOwner + "#18"));
+        Optional<String> first = PlayerBackpack.getLegacyBackpackIdentity(List.of("\u00A77ID: " + firstOwner + "#18"));
         Optional<String> second =
                 PlayerBackpack.getLegacyBackpackIdentity(List.of("\u00A77ID: " + secondOwner + "#18"));
 
@@ -34,8 +33,6 @@ class PlayerBackpackLegacyIdentityTest {
 
     @Test
     void malformedLegacyIdentityIsRejected() {
-        assertEquals(
-                Optional.empty(),
-                PlayerBackpack.getLegacyBackpackIdentity(List.of("\u00A77ID: not-a-uuid#18")));
+        assertEquals(Optional.empty(), PlayerBackpack.getLegacyBackpackIdentity(List.of("\u00A77ID: not-a-uuid#18")));
     }
 }

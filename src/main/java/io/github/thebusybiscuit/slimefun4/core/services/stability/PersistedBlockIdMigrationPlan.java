@@ -54,16 +54,46 @@ public final class PersistedBlockIdMigrationPlan {
         this.fingerprint = calculateFingerprint();
     }
 
-    public long getGeneration() { return generation; }
-    public long getCreatedAtMillis() { return createdAtMillis; }
-    public long getExpiresAtMillis() { return expiresAtMillis; }
-    public long getScannedRecords() { return scannedRecords; }
-    public long getCanonicalRecords() { return canonicalRecords; }
-    public long getUnknownRecords() { return unknownRecords; }
-    public long getMissingTargetRecords() { return missingTargetRecords; }
-    public int getRewriteCount() { return entries.size(); }
-    public @Nonnull List<Entry> entries() { return entries; }
-    public @Nonnull String getFingerprint() { return fingerprint; }
+    public long getGeneration() {
+        return generation;
+    }
+
+    public long getCreatedAtMillis() {
+        return createdAtMillis;
+    }
+
+    public long getExpiresAtMillis() {
+        return expiresAtMillis;
+    }
+
+    public long getScannedRecords() {
+        return scannedRecords;
+    }
+
+    public long getCanonicalRecords() {
+        return canonicalRecords;
+    }
+
+    public long getUnknownRecords() {
+        return unknownRecords;
+    }
+
+    public long getMissingTargetRecords() {
+        return missingTargetRecords;
+    }
+
+    public int getRewriteCount() {
+        return entries.size();
+    }
+
+    public @Nonnull List<Entry> entries() {
+        return entries;
+    }
+
+    public @Nonnull String getFingerprint() {
+        return fingerprint;
+    }
+
     public @Nonnull String getShortFingerprint() {
         return fingerprint.substring(0, Math.min(SHORT_FINGERPRINT_LENGTH, fingerprint.length()));
     }

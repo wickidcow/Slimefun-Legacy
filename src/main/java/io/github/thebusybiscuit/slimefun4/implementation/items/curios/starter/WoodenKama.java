@@ -44,7 +44,9 @@ public final class WoodenKama extends SlimefunItem implements Listener {
         event.getBlock().getWorld().dropItemNaturally(event.getBlock().getLocation(), new ItemStack(Material.STICK));
 
         if (ThreadLocalRandom.current().nextDouble() < STRING_CHANCE) {
-            event.getBlock().getWorld().dropItemNaturally(event.getBlock().getLocation(), new ItemStack(Material.STRING));
+            event.getBlock()
+                    .getWorld()
+                    .dropItemNaturally(event.getBlock().getLocation(), new ItemStack(Material.STRING));
         }
     }
 }

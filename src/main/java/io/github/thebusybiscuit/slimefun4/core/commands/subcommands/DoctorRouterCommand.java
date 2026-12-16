@@ -102,34 +102,51 @@ final class DoctorRouterCommand extends SubCommand {
             case "scan" -> runMigrationProvider(sender, args, false);
             case "execute" -> runMigrationProvider(sender, args, true);
             case "schemas", "schema" -> schemaMigrations.execute(sender, args);
-            default -> send(sender,
-                    "&eUsage: /sf doctor migrations <status|list|unknown|recovery|plan|providers|scan|execute|schemas>");
+            default ->
+                send(
+                        sender,
+                        "&eUsage: /sf doctor migrations <status|list|unknown|recovery|plan|providers|scan|execute|schemas>");
         }
     }
 
     private void sendMigrationStatus(@Nonnull CommandSender sender) {
         Map<String, String> mappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
-        long validTargets = mappings.values().stream().filter(id -> SlimefunItem.getById(id) != null).count();
-        long liveAliases = mappings.keySet().stream().filter(id -> SlimefunItem.getById(id) != null).count();
+        long validTargets = mappings.values().stream()
+                .filter(id -> SlimefunItem.getById(id) != null)
+                .count();
+        long liveAliases = mappings.keySet().stream()
+                .filter(id -> SlimefunItem.getById(id) != null)
+                .count();
 
         send(sender, "&6Slimefun Legacy ID Migrations");
         send(sender, "&7Declared mappings: &e" + mappings.size());
-        send(sender, "&7Registered targets: &a" + validTargets + " &8| &7Missing targets: &c"
-                + (mappings.size() - validTargets));
-        send(sender, "&7Legacy IDs currently live-resolvable: &e" + liveAliases
-                + " &8(&7temporary addon aliases may cause this&8)");
-        send(sender, "&7Addon migration providers: &e" + migrationService.getProviders().size());
+        send(
+                sender,
+                "&7Registered targets: &a" + validTargets + " &8| &7Missing targets: &c"
+                        + (mappings.size() - validTargets));
+        send(
+                sender,
+                "&7Legacy IDs currently live-resolvable: &e" + liveAliases
+                        + " &8(&7temporary addon aliases may cause this&8)");
+        send(
+                sender,
+                "&7Addon migration providers: &e"
+                        + migrationService.getProviders().size());
 
         ItemDoctorReport report = latestReport();
         if (report == null) {
             send(sender, "&7Item Doctor correlation: &fNo server-wide scan has run yet.");
             send(sender, "&7Run &e/sf doctor scan &7then &e/sf doctor migrations plan&7.");
         } else {
-            send(sender, "&7Last/current exact unresolved legacy candidates: &e"
-                    + report.getLegacyMigrationCandidates() + " &8| &7distinct IDs: &e"
-                    + report.getLegacyMigrationCandidateCounts().size());
-            send(sender, "&7Unknown CJK-presentation stacks: &e" + report.getUnknownIds()
-                    + " &8| &7sampled IDs: &e" + report.getUnknownIdSamples().size());
+            send(
+                    sender,
+                    "&7Last/current exact unresolved legacy candidates: &e"
+                            + report.getLegacyMigrationCandidates() + " &8| &7distinct IDs: &e"
+                            + report.getLegacyMigrationCandidateCounts().size());
+            send(
+                    sender,
+                    "&7Unknown CJK-presentation stacks: &e" + report.getUnknownIds() + " &8| &7sampled IDs: &e"
+                            + report.getUnknownIdSamples().size());
         }
 
         if (mappings.isEmpty()) {
@@ -161,9 +178,11 @@ final class DoctorRouterCommand extends SubCommand {
             Map.Entry<String, String> entry = entries.get(i);
             boolean targetPresent = SlimefunItem.getById(entry.getValue()) != null;
             boolean sourceAliasPresent = SlimefunItem.getById(entry.getKey()) != null;
-            send(sender, "&8- &f" + entry.getKey() + " &8-> "
-                    + (targetPresent ? "&a" : "&c") + entry.getValue()
-                    + (sourceAliasPresent ? " &8[&ealias live&8]" : ""));
+            send(
+                    sender,
+                    "&8- &f" + entry.getKey() + " &8-> "
+                            + (targetPresent ? "&a" : "&c") + entry.getValue()
+                            + (sourceAliasPresent ? " &8[&ealias live&8]" : ""));
         }
 
         if (pages > 1) {
@@ -183,18 +202,24 @@ final class DoctorRouterCommand extends SubCommand {
         Map<String, String> mappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
         Map<String, Long> candidates = report.getLegacyMigrationCandidateCounts();
         List<String> samples = report.getUnknownIdSamples();
-        send(sender, "&7Exact unresolved declared candidates: &e" + report.getLegacyMigrationCandidates()
-                + " &8| &7distinct declared IDs: &e" + candidates.size());
+        send(
+                sender,
+                "&7Exact unresolved declared candidates: &e" + report.getLegacyMigrationCandidates()
+                        + " &8| &7distinct declared IDs: &e" + candidates.size());
         for (Map.Entry<String, Long> entry : candidates.entrySet()) {
             String target = mappings.get(entry.getKey());
             boolean targetPresent = target != null && SlimefunItem.getById(target) != null;
-            send(sender, "&8- " + (targetPresent ? "&a" : "&c") + entry.getKey() + " &8-> "
-                    + (targetPresent ? "&a" : "&c") + (target == null ? "<mapping removed>" : target)
-                    + " &8x&e" + entry.getValue());
+            send(
+                    sender,
+                    "&8- " + (targetPresent ? "&a" : "&c") + entry.getKey() + " &8-> "
+                            + (targetPresent ? "&a" : "&c") + (target == null ? "<mapping removed>" : target)
+                            + " &8x&e" + entry.getValue());
         }
 
-        send(sender, "&7Unknown CJK-presentation stacks: &e" + report.getUnknownIds()
-                + " &8| &7sampled IDs: &e" + samples.size());
+        send(
+                sender,
+                "&7Unknown CJK-presentation stacks: &e" + report.getUnknownIds() + " &8| &7sampled IDs: &e"
+                        + samples.size());
         if (samples.isEmpty()) {
             send(sender, "&aNo additional unknown CJK-presentation Slimefun IDs were sampled.");
             return;
@@ -208,8 +233,10 @@ final class DoctorRouterCommand extends SubCommand {
             }
 
             boolean targetPresent = SlimefunItem.getById(target) != null;
-            send(sender, "&8- &e" + id + " &8-> " + (targetPresent ? "&a" : "&c") + target
-                    + (targetPresent ? " &7(ready)" : " &7(target missing)"));
+            send(
+                    sender,
+                    "&8- &e" + id + " &8-> " + (targetPresent ? "&a" : "&c") + target
+                            + (targetPresent ? " &7(ready)" : " &7(target missing)"));
         }
         send(sender, "&8Correlation only. Core does not migrate addon persistence itself.");
     }
@@ -234,10 +261,14 @@ final class DoctorRouterCommand extends SubCommand {
                 KnownLegacyItemIdCatalog::find,
                 id -> SlimefunItem.getById(id) != null);
 
-        send(sender, "&7Source: &e" + report.getModeName()
-                + (report.isComplete() ? " &a(complete)" : " &e(in progress; counts provisional)"));
-        send(sender, "&7Declared legacy candidate stacks: &e" + report.getLegacyMigrationCandidates()
-                + " &8| &7unknown CJK-presentation stacks: &e" + report.getUnknownIds());
+        send(
+                sender,
+                "&7Source: &e" + report.getModeName()
+                        + (report.isComplete() ? " &a(complete)" : " &e(in progress; counts provisional)"));
+        send(
+                sender,
+                "&7Declared legacy candidate stacks: &e" + report.getLegacyMigrationCandidates()
+                        + " &8| &7unknown CJK-presentation stacks: &e" + report.getUnknownIds());
         send(sender, "&7Unknown IDs are sampled (at most 12 distinct IDs), not counted per ID.");
         if (entries.isEmpty()) {
             send(sender, "&aNo unresolved legacy IDs or unknown ID samples were available for this preview.");
@@ -249,8 +280,10 @@ final class DoctorRouterCommand extends SubCommand {
         int page = Math.max(1, Math.min(requestedPage, pages));
         int from = (page - 1) * PAGE_SIZE;
         int to = Math.min(entries.size(), from + PAGE_SIZE);
-        send(sender, "&7Historical owners and safe next steps &8- &7page &e" + page + "&7/&e" + pages
-                + " &8(" + entries.size() + " observed IDs)");
+        send(
+                sender,
+                "&7Historical owners and safe next steps &8- &7page &e" + page + "&7/&e" + pages + " &8("
+                        + entries.size() + " observed IDs)");
 
         String group = null;
         for (int i = from; i < to; i++) {
@@ -265,8 +298,7 @@ final class DoctorRouterCommand extends SubCommand {
             String target = entry.targetId() == null || entry.targetId().equals(entry.itemId())
                     ? ""
                     : " &8-> &e" + entry.targetId();
-            send(sender, "&8- &f" + entry.itemId() + target + count
-                    + " &8[&e" + entry.status() + "&8]");
+            send(sender, "&8- &f" + entry.itemId() + target + count + " &8[&e" + entry.status() + "&8]");
             send(sender, "&8  &7Next: " + entry.nextStep());
         }
         if (pages > 1) {
@@ -303,12 +335,17 @@ final class DoctorRouterCommand extends SubCommand {
             }
         }
 
-        send(sender, "&7Source scan: &e" + report.getModeName()
-                + (report.isComplete() ? " &a(complete)" : " &e(running)"));
-        send(sender, "&7Exact unresolved declared candidates: &e" + report.getLegacyMigrationCandidates()
-                + " &8| &7distinct IDs: &e" + candidates.size());
-        send(sender, "&7Exact stack plan: ready &a" + readyStacks + " &8| &7target missing &c"
-                + missingTargetStacks + " &8| &7mapping changed/removed &c" + changedMappingStacks);
+        send(
+                sender,
+                "&7Source scan: &e" + report.getModeName() + (report.isComplete() ? " &a(complete)" : " &e(running)"));
+        send(
+                sender,
+                "&7Exact unresolved declared candidates: &e" + report.getLegacyMigrationCandidates()
+                        + " &8| &7distinct IDs: &e" + candidates.size());
+        send(
+                sender,
+                "&7Exact stack plan: ready &a" + readyStacks + " &8| &7target missing &c" + missingTargetStacks
+                        + " &8| &7mapping changed/removed &c" + changedMappingStacks);
 
         if (candidates.isEmpty()) {
             send(sender, "&aNo unresolved addon-declared legacy IDs were encountered by the full Doctor scan.");
@@ -321,11 +358,14 @@ final class DoctorRouterCommand extends SubCommand {
                 if (target == null) {
                     send(sender, "&8- &c[MAPPING CHANGED] &f" + entry.getKey() + " &8x&e" + entry.getValue());
                 } else if (SlimefunItem.getById(target) == null) {
-                    send(sender, "&8- &c[TARGET MISSING] &f" + entry.getKey() + " &8-> &c" + target
-                            + " &8x&e" + entry.getValue());
+                    send(
+                            sender,
+                            "&8- &c[TARGET MISSING] &f" + entry.getKey() + " &8-> &c" + target + " &8x&e"
+                                    + entry.getValue());
                 } else {
-                    send(sender, "&8- &a[READY] &f" + entry.getKey() + " &8-> &a" + target
-                            + " &8x&e" + entry.getValue());
+                    send(
+                            sender,
+                            "&8- &a[READY] &f" + entry.getKey() + " &8-> &a" + target + " &8x&e" + entry.getValue());
                 }
                 shown++;
             }
@@ -334,10 +374,13 @@ final class DoctorRouterCommand extends SubCommand {
             }
         }
 
-        long sampledUnmapped = samples.stream().filter(id -> !mappings.containsKey(id)).count();
+        long sampledUnmapped =
+                samples.stream().filter(id -> !mappings.containsKey(id)).count();
         if (sampledUnmapped > 0) {
-            send(sender, "&7Additional unmapped unknown IDs remain sample-only: &c" + sampledUnmapped
-                    + " &8(of " + samples.size() + " sampled IDs)");
+            send(
+                    sender,
+                    "&7Additional unmapped unknown IDs remain sample-only: &c" + sampledUnmapped + " &8(of "
+                            + samples.size() + " sampled IDs)");
         }
 
         send(sender, "&7Declared-candidate counts are exact for the completed Doctor traversal, not sample estimates.");
@@ -358,10 +401,12 @@ final class DoctorRouterCommand extends SubCommand {
             Map<String, String> mappings = migrationService.getMappings(provider);
             List<String> problems = validateProviderMappings(mappings);
             boolean hasPlan = migrationService.getPreparedPlan(providerId).isPresent();
-            send(sender, "&8- &f" + providerId + " &8| &7"
-                    + migrationService.getProviderName(provider) + " &8| &7mappings &e" + mappings.size()
-                    + " &8| " + (problems.isEmpty() ? "&aREADY" : "&cBLOCKED")
-                    + (hasPlan ? " &8| &bplan ready" : ""));
+            send(
+                    sender,
+                    "&8- &f" + providerId + " &8| &7"
+                            + migrationService.getProviderName(provider) + " &8| &7mappings &e" + mappings.size()
+                            + " &8| " + (problems.isEmpty() ? "&aREADY" : "&cBLOCKED")
+                            + (hasPlan ? " &8| &bplan ready" : ""));
             if (!problems.isEmpty()) {
                 send(sender, "&8  &7First problem: &c" + problems.getFirst());
             }
@@ -373,8 +418,10 @@ final class DoctorRouterCommand extends SubCommand {
 
     private void runMigrationProvider(@Nonnull CommandSender sender, @Nonnull String[] args, boolean repair) {
         if (args.length < 4 || args[3].isBlank()) {
-            send(sender, "&eUsage: /sf doctor migrations " + (repair ? "execute" : "scan") + " <plugin>"
-                    + (repair ? " <fingerprint>" : ""));
+            send(
+                    sender,
+                    "&eUsage: /sf doctor migrations " + (repair ? "execute" : "scan") + " <plugin>"
+                            + (repair ? " <fingerprint>" : ""));
             sendMigrationProviders(sender);
             return;
         }
@@ -396,7 +443,10 @@ final class DoctorRouterCommand extends SubCommand {
         if (!repair) {
             migrationService.invalidatePreparedPlan(providerId);
             if (!problems.isEmpty()) {
-                send(sender, "&eProvider mapping validation has " + problems.size() + " problem(s); scan remains read-only.");
+                send(
+                        sender,
+                        "&eProvider mapping validation has " + problems.size()
+                                + " problem(s); scan remains read-only.");
             }
 
             AddonDoctorReport report = migrationService.run(provider, false);
@@ -409,7 +459,9 @@ final class DoctorRouterCommand extends SubCommand {
                 send(sender, "&7After making an offline backup, execute with:");
                 send(sender, "&6/sf doctor migrations execute " + providerId + " " + plan.getShortFingerprint());
             } else {
-                send(sender, "&eNo execution fingerprint was created because the scan or mapping validation was not clean.");
+                send(
+                        sender,
+                        "&eNo execution fingerprint was created because the scan or mapping validation was not clean.");
             }
             return;
         }
@@ -424,7 +476,8 @@ final class DoctorRouterCommand extends SubCommand {
             return;
         }
 
-        LegacyItemMigrationPlan plan = migrationService.getPreparedPlan(providerId).orElse(null);
+        LegacyItemMigrationPlan plan =
+                migrationService.getPreparedPlan(providerId).orElse(null);
         if (plan == null) {
             send(sender, "&cNo active migration execution plan exists for this provider, or it expired.");
             send(sender, "&7Run &e/sf doctor migrations scan " + providerId + " &7to generate a fresh fingerprint.");
@@ -478,8 +531,11 @@ final class DoctorRouterCommand extends SubCommand {
             @Nonnull List<String> mappingProblems) {
         send(sender, "&6Migration Provider " + (report.isRepairMode() ? "Repair" : "Scan") + " Report");
         send(sender, "&7Provider: &e" + migrationService.getProviderId(provider) + " &8| &7" + report.getAddonName());
-        send(sender, "&7Scanned: &e" + report.getScannedEntries() + " &8| &7issues: &e" + report.getIssuesFound()
-                + " &8| &7repaired: &a" + report.getRepairedEntries() + " &8| &7failures: &c" + report.getFailures());
+        send(
+                sender,
+                "&7Scanned: &e" + report.getScannedEntries() + " &8| &7issues: &e" + report.getIssuesFound()
+                        + " &8| &7repaired: &a" + report.getRepairedEntries() + " &8| &7failures: &c"
+                        + report.getFailures());
         if (!mappingProblems.isEmpty()) {
             send(sender, "&eMapping validation warnings: " + mappingProblems.size());
         }
@@ -490,9 +546,11 @@ final class DoctorRouterCommand extends SubCommand {
         if (details.size() > MAX_PROVIDER_DETAIL_LINES) {
             send(sender, "&8... " + (details.size() - MAX_PROVIDER_DETAIL_LINES) + " more provider detail line(s)");
         }
-        send(sender, report.isRepairMode()
-                ? "&8Repair was performed only by the selected addon provider; Slimefun core did not rewrite addon persistence."
-                : "&8Read-only provider scan; no repair was requested.");
+        send(
+                sender,
+                report.isRepairMode()
+                        ? "&8Repair was performed only by the selected addon provider; Slimefun core did not rewrite addon persistence."
+                        : "&8Read-only provider scan; no repair was requested.");
     }
 
     private ItemDoctorReport latestReport() {

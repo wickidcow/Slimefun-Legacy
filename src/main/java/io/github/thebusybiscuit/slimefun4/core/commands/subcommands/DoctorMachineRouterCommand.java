@@ -14,9 +14,7 @@ final class DoctorMachineRouterCommand extends SubCommand {
     private final DoctorSmartSpawnerCommand smartSpawners;
 
     DoctorMachineRouterCommand(
-            @Nonnull Slimefun plugin,
-            @Nonnull SlimefunCommand cmd,
-            @Nonnull DoctorRouterCommand delegate) {
+            @Nonnull Slimefun plugin, @Nonnull SlimefunCommand cmd, @Nonnull DoctorRouterCommand delegate) {
         super(plugin, cmd, "doctor", true);
         this.delegate = Objects.requireNonNull(delegate, "delegate");
         machines = new DoctorBlockMigrationCommand(plugin);
@@ -26,8 +24,7 @@ final class DoctorMachineRouterCommand extends SubCommand {
     @Override
     public void onExecute(@Nonnull CommandSender sender, @Nonnull String[] args) {
         if (args.length > 1
-                && (args[1].equalsIgnoreCase("smartspawners")
-                        || args[1].equalsIgnoreCase("smartspawner"))) {
+                && (args[1].equalsIgnoreCase("smartspawners") || args[1].equalsIgnoreCase("smartspawner"))) {
             if (!sender.hasPermission("slimefun.command.doctor")) {
                 Slimefun.getLocalization().sendMessage(sender, "messages.no-permission", true);
                 return;
@@ -38,8 +35,10 @@ final class DoctorMachineRouterCommand extends SubCommand {
 
         if (args.length > 2
                 && (args[1].equalsIgnoreCase("migrations") || args[1].equalsIgnoreCase("migration"))
-                && (args[2].equalsIgnoreCase("blocks") || args[2].equalsIgnoreCase("block")
-                        || args[2].equalsIgnoreCase("machines") || args[2].equalsIgnoreCase("machine"))) {
+                && (args[2].equalsIgnoreCase("blocks")
+                        || args[2].equalsIgnoreCase("block")
+                        || args[2].equalsIgnoreCase("machines")
+                        || args[2].equalsIgnoreCase("machine"))) {
             if (!sender.hasPermission("slimefun.command.doctor")) {
                 Slimefun.getLocalization().sendMessage(sender, "messages.no-permission", true);
                 return;

@@ -274,8 +274,8 @@ public class AutoEnchanter extends AbstractEnchantmentMachine {
     @Override
     @ParametersAreNonnullByDefault
     protected boolean commitOperationInputs(BlockMenu menu, CraftingOperation operation) {
-        boolean consumed = EnchantmentMachineRuntime.consumeOneEachIfUnchanged(
-                menu, getInputSlots(), operation.getIngredients());
+        boolean consumed =
+                EnchantmentMachineRuntime.consumeOneEachIfUnchanged(menu, getInputSlots(), operation.getIngredients());
         if (!consumed) {
             EnchantmentMachineRuntime.status(
                     menu,
@@ -294,19 +294,18 @@ public class AutoEnchanter extends AbstractEnchantmentMachine {
             return enchantment.canEnchantItem(target);
         }
 
-        boolean netherite = switch (target.getType()) {
-            case NETHERITE_PICKAXE, NETHERITE_AXE, NETHERITE_SHOVEL -> true;
-            default -> false;
-        };
+        boolean netherite =
+                switch (target.getType()) {
+                    case NETHERITE_PICKAXE, NETHERITE_AXE, NETHERITE_SHOVEL -> true;
+                    default -> false;
+                };
 
-        ItemStack pickaxeVariant =
-                target.withType(netherite ? Material.NETHERITE_PICKAXE : Material.DIAMOND_PICKAXE);
+        ItemStack pickaxeVariant = target.withType(netherite ? Material.NETHERITE_PICKAXE : Material.DIAMOND_PICKAXE);
         if (enchantment.canEnchantItem(pickaxeVariant)) {
             return true;
         }
 
-        ItemStack shovelVariant =
-                target.withType(netherite ? Material.NETHERITE_SHOVEL : Material.DIAMOND_SHOVEL);
+        ItemStack shovelVariant = target.withType(netherite ? Material.NETHERITE_SHOVEL : Material.DIAMOND_SHOVEL);
         return enchantment.canEnchantItem(shovelVariant);
     }
 

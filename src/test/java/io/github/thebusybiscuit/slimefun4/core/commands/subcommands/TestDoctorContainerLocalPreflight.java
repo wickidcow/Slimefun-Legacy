@@ -118,7 +118,8 @@ class TestDoctorContainerLocalPreflight {
                     throw new AssertionError("Unexpected loot access: " + method.getName());
                 });
         Container state = (Container) Proxy.newProxyInstance(
-                Container.class.getClassLoader(), new Class<?>[] {Container.class, Lootable.class},
+                Container.class.getClassLoader(),
+                new Class<?>[] {Container.class, Lootable.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getType" -> material;
                     case "getBlockData" -> blockData;
@@ -131,7 +132,8 @@ class TestDoctorContainerLocalPreflight {
         // getInventory and all other unexpected block access.
         assertEquals(loot, DoctorContainerLocalPreflight.hasAttachedLootTable(state));
         Inventory inventory = (Inventory) Proxy.newProxyInstance(
-                Inventory.class.getClassLoader(), new Class<?>[] {Inventory.class},
+                Inventory.class.getClassLoader(),
+                new Class<?>[] {Inventory.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getSize" -> size;
                     case "getViewers" -> viewers ? Collections.singletonList(null) : List.of();

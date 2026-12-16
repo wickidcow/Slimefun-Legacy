@@ -191,7 +191,7 @@ public final class CuriositiesConfig {
         }
 
         var oldSwitch = java.util.regex.Pattern.compile(
-                "(?mi)^    chunk-loading-enabled:[ \\t]*(true|false)(?:[ \\t]*#.*)?$")
+                        "(?mi)^    chunk-loading-enabled:[ \\t]*(true|false)(?:[ \\t]*#.*)?$")
                 .matcher(contents);
         String guide = """
                 \n    # Activator chunk tickets: ONLINE (default, any player on server), ALWAYS, or OFF.
@@ -208,12 +208,11 @@ public final class CuriositiesConfig {
         }
 
         // Very old custom configs may not contain the previous boolean.
-        var beacon = java.util.regex.Pattern.compile("(?m)^  PoweredBeacon:[ \\t]*$")
-                .matcher(contents);
+        var beacon =
+                java.util.regex.Pattern.compile("(?m)^  PoweredBeacon:[ \\t]*$").matcher(contents);
         if (beacon.find()) {
             int end = beacon.end();
-            return contents.substring(0, end) + guide + "    chunk-loading-mode: ONLINE\n"
-                    + contents.substring(end);
+            return contents.substring(0, end) + guide + "    chunk-loading-mode: ONLINE\n" + contents.substring(end);
         }
         return contents;
     }

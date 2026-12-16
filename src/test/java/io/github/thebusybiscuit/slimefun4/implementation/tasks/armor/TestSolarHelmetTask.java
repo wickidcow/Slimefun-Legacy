@@ -65,7 +65,8 @@ class TestSolarHelmetTask {
 
     private Player player(ItemStack helmet, World.Environment environment, long time) {
         PlayerInventory inventory = (PlayerInventory) Proxy.newProxyInstance(
-                PlayerInventory.class.getClassLoader(), new Class<?>[] {PlayerInventory.class},
+                PlayerInventory.class.getClassLoader(),
+                new Class<?>[] {PlayerInventory.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals("getHelmet")) {
                         return helmet;

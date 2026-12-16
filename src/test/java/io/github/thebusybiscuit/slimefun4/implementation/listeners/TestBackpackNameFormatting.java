@@ -18,9 +18,7 @@ class TestBackpackNameFormatting {
 
     @Test
     void translatesFormattingAndResetCodes() {
-        assertEquals(
-                "\u00A76\u00A7lLoot \u00A7rBackpack",
-                BackpackListener.formatBackpackName("&6&lLoot &rBackpack"));
+        assertEquals("\u00A76\u00A7lLoot \u00A7rBackpack", BackpackListener.formatBackpackName("&6&lLoot &rBackpack"));
     }
 
     @Test

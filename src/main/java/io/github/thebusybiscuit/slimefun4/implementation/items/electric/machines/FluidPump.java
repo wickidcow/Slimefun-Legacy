@@ -211,7 +211,8 @@ public class FluidPump extends SimpleSlimefunItem<BlockTicker> implements Invent
                 return true;
             }
 
-            rollbackBucketPump(machine, menu, inputSlot, originalInput, source, originalFluid, energyRemoved, inputConsumed);
+            rollbackBucketPump(
+                    machine, menu, inputSlot, originalInput, source, originalFluid, energyRemoved, inputConsumed);
             return false;
         } catch (RuntimeException | LinkageError ex) {
             try {

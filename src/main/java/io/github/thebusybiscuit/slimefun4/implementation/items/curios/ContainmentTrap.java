@@ -73,7 +73,8 @@ public final class ContainmentTrap extends SimpleSlimefunItem<ItemUseHandler> {
         thrownStack.setAmount(1);
         ensureSingleStack(thrownStack);
 
-        Location origin = player.getEyeLocation().add(player.getLocation().getDirection().multiply(0.45D));
+        Location origin =
+                player.getEyeLocation().add(player.getLocation().getDirection().multiply(0.45D));
         Item thrown = player.getWorld().dropItem(origin, thrownStack);
         Vector velocity = player.getLocation().getDirection().normalize().multiply(0.85D);
         velocity.setY(velocity.getY() + 0.10D);
@@ -88,37 +89,39 @@ public final class ContainmentTrap extends SimpleSlimefunItem<ItemUseHandler> {
         player.playSound(player.getLocation(), Sound.BLOCK_IRON_TRAPDOOR_OPEN, 0.65F, 1.3F);
 
         AtomicInteger attempts = new AtomicInteger();
-        thrown.getScheduler().runAtFixedRate(
-                Slimefun.instance(),
-                task -> {
-                    if (!thrown.isValid()) {
-                        task.cancel();
-                        return;
-                    }
+        thrown.getScheduler()
+                .runAtFixedRate(
+                        Slimefun.instance(),
+                        task -> {
+                            if (!thrown.isValid()) {
+                                task.cancel();
+                                return;
+                            }
 
-                    thrown.getWorld().spawnParticle(
-                            Particle.ELECTRIC_SPARK,
-                            thrown.getLocation().add(0.0D, 0.15D, 0.0D),
-                            3,
-                            0.22D,
-                            0.12D,
-                            0.22D,
-                            0.01D);
+                            thrown.getWorld()
+                                    .spawnParticle(
+                                            Particle.ELECTRIC_SPARK,
+                                            thrown.getLocation().add(0.0D, 0.15D, 0.0D),
+                                            3,
+                                            0.22D,
+                                            0.12D,
+                                            0.22D,
+                                            0.01D);
 
-                    if (captureNearestRadioactiveItem(thrown)) {
-                        task.cancel();
-                        return;
-                    }
+                            if (captureNearestRadioactiveItem(thrown)) {
+                                task.cancel();
+                                return;
+                            }
 
-                    if (attempts.incrementAndGet() >= MAX_CAPTURE_ATTEMPTS) {
-                        thrown.setGlowing(false);
-                        thrown.setPickupDelay(0);
-                        task.cancel();
-                    }
-                },
-                null,
-                INITIAL_SCAN_DELAY,
-                SCAN_PERIOD);
+                            if (attempts.incrementAndGet() >= MAX_CAPTURE_ATTEMPTS) {
+                                thrown.setGlowing(false);
+                                thrown.setPickupDelay(0);
+                                task.cancel();
+                            }
+                        },
+                        null,
+                        INITIAL_SCAN_DELAY,
+                        SCAN_PERIOD);
     }
 
     private boolean captureNearestRadioactiveItem(Item trapEntity) {
@@ -204,23 +207,22 @@ public final class ContainmentTrap extends SimpleSlimefunItem<ItemUseHandler> {
         trap.setItemMeta(meta);
 
         player.getWorld().dropItemNaturally(player.getLocation().add(0.0D, 0.5D, 0.0D), payload);
-        player.getWorld().spawnParticle(
-                Particle.ELECTRIC_SPARK,
-                player.getLocation().add(0.0D, 0.8D, 0.0D),
-                12,
-                0.45D,
-                0.35D,
-                0.45D,
-                0.02D);
+        player.getWorld()
+                .spawnParticle(
+                        Particle.ELECTRIC_SPARK,
+                        player.getLocation().add(0.0D, 0.8D, 0.0D),
+                        12,
+                        0.45D,
+                        0.35D,
+                        0.45D,
+                        0.02D);
         player.playSound(player.getLocation(), Sound.BLOCK_IRON_TRAPDOOR_OPEN, 0.75F, 0.8F);
         message(player, "&6" + "Containment Trap opened: " + "&e" + friendlyName(payload));
     }
 
     private boolean hasPayload(ItemStack trap) {
         return trap.hasItemMeta()
-                && trap.getItemMeta()
-                        .getPersistentDataContainer()
-                        .has(payloadKey, PersistentDataType.BYTE_ARRAY);
+                && trap.getItemMeta().getPersistentDataContainer().has(payloadKey, PersistentDataType.BYTE_ARRAY);
     }
 
     private static void consumeOne(Player player, EquipmentSlot hand) {
@@ -260,14 +262,13 @@ public final class ContainmentTrap extends SimpleSlimefunItem<ItemUseHandler> {
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static String friendlyName(ItemStack stack) {
         if (stack.hasItemMeta() && stack.getItemMeta().hasDisplayName()) {
-            return PlainTextComponentSerializer.plainText().serialize(stack.getItemMeta().displayName());
+            return PlainTextComponentSerializer.plainText()
+                    .serialize(stack.getItemMeta().displayName());
         }
 
         String[] words = stack.getType().name().toLowerCase(Locale.ROOT).split("_");

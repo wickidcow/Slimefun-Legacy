@@ -11,8 +11,8 @@ import org.bukkit.inventory.ItemStack;
 /** The GEO Miner source for Magic 8 Ball fragments. */
 public final class Magic8BallFragmentResource implements GEOResource {
 
-    private static final NamespacedKey KEY = Objects.requireNonNull(
-            NamespacedKey.fromString("magic8ball:magic8ball_fragment_geo_resource"));
+    private static final NamespacedKey KEY =
+            Objects.requireNonNull(NamespacedKey.fromString("magic8ball:magic8ball_fragment_geo_resource"));
 
     @Override
     public @Nonnull NamespacedKey getKey() {

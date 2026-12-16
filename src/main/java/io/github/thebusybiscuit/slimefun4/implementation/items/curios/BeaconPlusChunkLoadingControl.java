@@ -4,9 +4,9 @@ import io.github.thebusybiscuit.slimefun4.core.config.CuriositiesConfig;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardCopyOption;
 import java.util.logging.Level;
 import java.util.regex.Matcher;
@@ -23,10 +23,10 @@ final class BeaconPlusChunkLoadingControl {
     static final String CONFIG_PATH = BeaconPlusConfig.ROOT + ".chunk-loading-mode";
     static final String LEGACY_CONFIG_PATH = BeaconPlusConfig.ROOT + ".chunk-loading-enabled";
 
-    private static final Pattern MODE_LINE = Pattern.compile(
-            "(?mi)^([ \t]{4}chunk-loading-mode[ \t]*:[ \t]*)(ONLINE|ALWAYS|OFF)([ \t]*(?:#.*)?)$");
-    private static final Pattern LEGACY_LINE = Pattern.compile(
-            "(?mi)^([ \t]{4}chunk-loading-enabled[ \t]*:[ \t]*)(true|false)([ \t]*(?:#.*)?)$");
+    private static final Pattern MODE_LINE =
+            Pattern.compile("(?mi)^([ \t]{4}chunk-loading-mode[ \t]*:[ \t]*)(ONLINE|ALWAYS|OFF)([ \t]*(?:#.*)?)$");
+    private static final Pattern LEGACY_LINE =
+            Pattern.compile("(?mi)^([ \t]{4}chunk-loading-enabled[ \t]*:[ \t]*)(true|false)([ \t]*(?:#.*)?)$");
 
     private static volatile BeaconPlusChunkLoadingPolicy mode = BeaconPlusChunkLoadingPolicy.ONLINE;
 
@@ -38,9 +38,10 @@ final class BeaconPlusChunkLoadingControl {
                 config.getString(CONFIG_PATH), config.getBoolean(LEGACY_CONFIG_PATH));
         plugin.getLogger().info("Resonance Beacon chunk-loading policy: " + mode + ".");
         if (Slimefun.getSchedulerService().isFolia()) {
-            plugin.getLogger().warning("Resonance Beacon chunk tickets are disabled on region-owned runtimes. "
-                    + "The configured mode and saved Activator selections are preserved; "
-                    + "Paper-style cross-region ticket calls will not be attempted.");
+            plugin.getLogger()
+                    .warning("Resonance Beacon chunk tickets are disabled on region-owned runtimes. "
+                            + "The configured mode and saved Activator selections are preserved; "
+                            + "Paper-style cross-region ticket calls will not be attempted.");
         }
     }
 
@@ -49,12 +50,14 @@ final class BeaconPlusChunkLoadingControl {
     }
 
     static boolean isEnabled() {
-        return mode != BeaconPlusChunkLoadingPolicy.OFF && !Slimefun.getSchedulerService().isFolia();
+        return mode != BeaconPlusChunkLoadingPolicy.OFF
+                && !Slimefun.getSchedulerService().isFolia();
     }
 
     static boolean shouldHoldTickets() {
         return mode.shouldHoldTickets(
-                !Bukkit.getOnlinePlayers().isEmpty(), Slimefun.getSchedulerService().isFolia());
+                !Bukkit.getOnlinePlayers().isEmpty(),
+                Slimefun.getSchedulerService().isFolia());
     }
 
     /** Legacy administrator command: enable now means the safer ONLINE policy. */
@@ -68,9 +71,11 @@ final class BeaconPlusChunkLoadingControl {
      * active gate. Explicit mode always takes precedence over it.
      */
     static synchronized boolean setMode(@Nonnull Slimefun plugin, @Nonnull BeaconPlusChunkLoadingPolicy requested) {
-        if (requested != BeaconPlusChunkLoadingPolicy.OFF && Slimefun.getSchedulerService().isFolia()) {
-            plugin.getLogger().warning("Refusing region-unsafe Resonance Beacon chunk ticket mode " + requested
-                    + "; no saved beacon or configuration data was changed.");
+        if (requested != BeaconPlusChunkLoadingPolicy.OFF
+                && Slimefun.getSchedulerService().isFolia()) {
+            plugin.getLogger()
+                    .warning("Refusing region-unsafe Resonance Beacon chunk ticket mode " + requested
+                            + "; no saved beacon or configuration data was changed.");
             return false;
         }
         if (mode == requested) {
@@ -82,8 +87,9 @@ final class BeaconPlusChunkLoadingControl {
             String contents = Files.readString(path, StandardCharsets.UTF_8);
             String updated = rewriteMode(contents, requested);
             if (updated == null) {
-                plugin.getLogger().severe("Cannot find '" + CONFIG_PATH + "' in "
-                        + CuriositiesConfig.FILE_NAME + "; beacon policy unchanged.");
+                plugin.getLogger()
+                        .severe("Cannot find '" + CONFIG_PATH + "' in " + CuriositiesConfig.FILE_NAME
+                                + "; beacon policy unchanged.");
                 return false;
             }
 
@@ -92,8 +98,7 @@ final class BeaconPlusChunkLoadingControl {
             try {
                 Files.writeString(pending, updated, StandardCharsets.UTF_8);
                 try {
-                    Files.move(pending, path, StandardCopyOption.REPLACE_EXISTING,
-                            StandardCopyOption.ATOMIC_MOVE);
+                    Files.move(pending, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException unsupported) {
                     Files.move(pending, path, StandardCopyOption.REPLACE_EXISTING);
                 }
@@ -104,9 +109,11 @@ final class BeaconPlusChunkLoadingControl {
             mode = requested;
             return true;
         } catch (IOException exception) {
-            plugin.getLogger().log(
-                    Level.SEVERE, "Could not persist Resonance Beacon chunk policy to "
-                            + CuriositiesConfig.FILE_NAME + ".", exception);
+            plugin.getLogger()
+                    .log(
+                            Level.SEVERE,
+                            "Could not persist Resonance Beacon chunk policy to " + CuriositiesConfig.FILE_NAME + ".",
+                            exception);
             return false;
         }
     }
@@ -121,8 +128,8 @@ final class BeaconPlusChunkLoadingControl {
         if (!modeMatcher.find()) {
             return null;
         }
-        String updated = modeMatcher.replaceFirst(Matcher.quoteReplacement(
-                modeMatcher.group(1) + requested.name() + modeMatcher.group(3)));
+        String updated = modeMatcher.replaceFirst(
+                Matcher.quoteReplacement(modeMatcher.group(1) + requested.name() + modeMatcher.group(3)));
 
         Matcher legacy = LEGACY_LINE.matcher(updated);
         if (legacy.find()) {

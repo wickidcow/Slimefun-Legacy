@@ -142,8 +142,7 @@ final class BeaconPlusRuntimeEffects {
             long started = System.nanoTime();
             for (Entity entity : loadedChunks.get(0).getEntities()) {
                 if (entity instanceof Player player) {
-                    applyPlayerLanes(
-                            player, tiers, potionPulse, utilityPulse, passivePulse, flightPulse);
+                    applyPlayerLanes(player, tiers, potionPulse, utilityPulse, passivePulse, flightPulse);
                 }
             }
             BeaconPlusPerformance.record(BeaconPlusPerformance.Section.PLAYERS, System.nanoTime() - started);
@@ -300,8 +299,7 @@ final class BeaconPlusRuntimeEffects {
         applyPlayerPotionIfPresent(player, tiers, BeaconPlusEffect.SPEED, PotionEffectType.SPEED);
         applyPlayerPotionIfPresent(player, tiers, BeaconPlusEffect.NIGHT_VISION, PotionEffectType.NIGHT_VISION);
         applyPlayerPotionIfPresent(player, tiers, BeaconPlusEffect.LUCK, PotionEffectType.LUCK);
-        applyPlayerPotionIfPresent(
-                player, tiers, BeaconPlusEffect.WATER_BREATHING, PotionEffectType.WATER_BREATHING);
+        applyPlayerPotionIfPresent(player, tiers, BeaconPlusEffect.WATER_BREATHING, PotionEffectType.WATER_BREATHING);
         applyPlayerPotionIfPresent(player, tiers, BeaconPlusEffect.JUMP, PotionEffectType.JUMP_BOOST);
     }
 
@@ -328,10 +326,7 @@ final class BeaconPlusRuntimeEffects {
     }
 
     private static void applyPlayerPotionIfPresent(
-            Player player,
-            Map<BeaconPlusEffect, Integer> tiers,
-            BeaconPlusEffect effect,
-            PotionEffectType type) {
+            Player player, Map<BeaconPlusEffect, Integer> tiers, BeaconPlusEffect effect, PotionEffectType type) {
         int tier = tiers.getOrDefault(effect, 0);
         if (tier <= 0) {
             return;
@@ -387,7 +382,8 @@ final class BeaconPlusRuntimeEffects {
                     beaconBlock.getX(),
                     beaconBlock.getY(),
                     beaconBlock.getZ(),
-                    List.of(new ChunkCoordinate(loadedChunks.get(0).getX(), loadedChunks.get(0).getZ())),
+                    List.of(new ChunkCoordinate(
+                            loadedChunks.get(0).getX(), loadedChunks.get(0).getZ())),
                     tier);
             BeaconPlusPerformance.record(BeaconPlusPerformance.Section.GRAVITY, System.nanoTime() - started);
             return;
@@ -417,29 +413,29 @@ final class BeaconPlusRuntimeEffects {
                 continue;
             }
 
-            Slimefun.getSchedulerService().runLater(() -> {
-                if (!world.isChunkLoaded(beaconX >> 4, beaconZ >> 4)) {
-                    return;
-                }
-                Block currentBeacon = world.getBlockAt(beaconX, beaconY, beaconZ);
-                int currentTier = BeaconPlusRuntime.getEffectiveTierAtBeacon(currentBeacon, BeaconPlusEffect.GRAVITY_WELL);
-                if (currentTier <= 0) {
-                    return;
-                }
-                long started = System.nanoTime();
-                processGravityChunks(world, beaconX, beaconY, beaconZ, coordinates, currentTier);
-                BeaconPlusPerformance.record(BeaconPlusPerformance.Section.GRAVITY, System.nanoTime() - started);
-            }, delay);
+            Slimefun.getSchedulerService()
+                    .runLater(
+                            () -> {
+                                if (!world.isChunkLoaded(beaconX >> 4, beaconZ >> 4)) {
+                                    return;
+                                }
+                                Block currentBeacon = world.getBlockAt(beaconX, beaconY, beaconZ);
+                                int currentTier = BeaconPlusRuntime.getEffectiveTierAtBeacon(
+                                        currentBeacon, BeaconPlusEffect.GRAVITY_WELL);
+                                if (currentTier <= 0) {
+                                    return;
+                                }
+                                long started = System.nanoTime();
+                                processGravityChunks(world, beaconX, beaconY, beaconZ, coordinates, currentTier);
+                                BeaconPlusPerformance.record(
+                                        BeaconPlusPerformance.Section.GRAVITY, System.nanoTime() - started);
+                            },
+                            delay);
         }
     }
 
     private static void processGravityChunks(
-            World world,
-            int beaconX,
-            int beaconY,
-            int beaconZ,
-            List<ChunkCoordinate> coordinates,
-            int tier) {
+            World world, int beaconX, int beaconY, int beaconZ, List<ChunkCoordinate> coordinates, int tier) {
         Location center = new Location(world, beaconX + 0.5D, beaconY + 0.5D, beaconZ + 0.5D);
         for (ChunkCoordinate coordinate : coordinates) {
             if (!world.isChunkLoaded(coordinate.x(), coordinate.z())) {
@@ -465,11 +461,12 @@ final class BeaconPlusRuntimeEffects {
         }
 
         double inverseHorizontalDistance = 1.0D / Math.sqrt(horizontalDistanceSquared);
-        double horizontalStrength = switch (Math.max(1, Math.min(3, tier))) {
-            case 1 -> 0.45D;
-            case 2 -> 0.65D;
-            default -> 0.85D;
-        };
+        double horizontalStrength =
+                switch (Math.max(1, Math.min(3, tier))) {
+                    case 1 -> 0.45D;
+                    case 2 -> 0.65D;
+                    default -> 0.85D;
+                };
 
         Vector velocity = entity.getVelocity();
         velocity.setX(deltaX * inverseHorizontalDistance * horizontalStrength);
@@ -487,12 +484,16 @@ final class BeaconPlusRuntimeEffects {
                 }
 
                 if (ref.kind() == TileEntityKind.FURNACE && furnaceTier > 0) {
-                    BlockState state = chunk.getWorld().getBlockAt(ref.x(), ref.y(), ref.z()).getState(false);
+                    BlockState state = chunk.getWorld()
+                            .getBlockAt(ref.x(), ref.y(), ref.z())
+                            .getState(false);
                     if (state instanceof Furnace furnace) {
                         boostFurnace(furnace, furnaceTier);
                     }
                 } else if (ref.kind() == TileEntityKind.SPAWNER && spawnerTier > 0) {
-                    BlockState state = chunk.getWorld().getBlockAt(ref.x(), ref.y(), ref.z()).getState(false);
+                    BlockState state = chunk.getWorld()
+                            .getBlockAt(ref.x(), ref.y(), ref.z())
+                            .getState(false);
                     if (state instanceof CreatureSpawner spawner) {
                         boostSpawner(spawner, spawnerTier);
                     }

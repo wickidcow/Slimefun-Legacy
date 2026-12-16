@@ -17,11 +17,11 @@ import java.util.Comparator;
 import java.util.List;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
@@ -47,8 +47,7 @@ final class DoctorOperationsCenterMenu {
         }
 
         player.sendMessage(Component.text(
-                "The Slimefun Recovery Center is restricted to server operators/admins.",
-                NamedTextColor.RED));
+                "The Slimefun Recovery Center is restricted to server operators/admins.", NamedTextColor.RED));
         return false;
     }
 
@@ -56,8 +55,7 @@ final class DoctorOperationsCenterMenu {
         if (!requireRecoveryAccess(player)) {
             return;
         }
-        ItemStack returnGuide =
-                guide == null ? SlimefunGuide.getItem(SlimefunGuideMode.SURVIVAL_MODE) : guide.clone();
+        ItemStack returnGuide = guide == null ? SlimefunGuide.getItem(SlimefunGuideMode.SURVIVAL_MODE) : guide.clone();
 
         StorageRuntimeSnapshot storage = Slimefun.getStorageRuntimeService().getSnapshot();
         MachineRuntimeSnapshot machines = Slimefun.getMachineRuntimeService().getSnapshot();
@@ -98,10 +96,15 @@ final class DoctorOperationsCenterMenu {
                         "&7Unified read-only health dashboard.",
                         "&7Click a status card to inspect its lane.",
                         "",
-                        "&7Current Doctor run: "
-                                + (doctorBusy ? "&eRunning" : "&aIdle"),
+                        "&7Current Doctor run: " + (doctorBusy ? "&eRunning" : "&aIdle"),
                         "&7Total attention signals: &e"
-                                + totalIssues(itemIssues, storageIssues, machineIssues, addonIssues, proxyIssues, packIssues)));
+                                + totalIssues(
+                                        itemIssues,
+                                        storageIssues,
+                                        machineIssues,
+                                        addonIssues,
+                                        proxyIssues,
+                                        packIssues)));
 
         addStatusCard(
                 menu,
@@ -110,11 +113,12 @@ final class DoctorOperationsCenterMenu {
                 "&fItems",
                 itemIssues,
                 last == null
-                        ? new String[] {"&7No completed server-wide Doctor scan yet.", "&eClick for targeted item tools"}
+                        ? new String[] {"&7No completed server-wide Doctor scan yet.", "&eClick for targeted item tools"
+                        }
                         : new String[] {
                             "&7Unknown IDs: &e" + last.getUnknownIds(),
-                            "&7Model candidates: &e" + last.getItemModelCandidates()
-                                    + " &7| repairs: &a" + last.getItemModelRepairs(),
+                            "&7Model candidates: &e" + last.getItemModelCandidates() + " &7| repairs: &a"
+                                    + last.getItemModelRepairs(),
                             "&7Readiness deferrals: &e" + last.getItemModelReadinessDeferrals(),
                             "&7Owner deferrals (managed / unresolved): &e" + last.getItemModelManagedOwnerDeferrals()
                                     + " / " + last.getItemModelUnresolvedOwnerDeferrals(),
@@ -345,20 +349,46 @@ final class DoctorOperationsCenterMenu {
                         "&7Chunks: &e" + machines.getTickingChunks(),
                         "&7Locations: &e" + machines.getTickingLocations(),
                         "&7Target-paused locations: &e" + ticker.getTargetedPausedMachineCount(),
-                        "&7Target-paused item types: &e" + ticker.getTargetedPausedItemIds().size(),
+                        "&7Target-paused item types: &e"
+                                + ticker.getTargetedPausedItemIds().size(),
                         "&7Circuit pauses: &e" + machines.getPausedMachineCircuits(),
                         "&7Active failures: &e" + machines.getActiveMachineFailures()));
 
-        addCommandButton(menu, 10, Material.COMPARATOR, "&bTicker Status", "slimefun tick query",
+        addCommandButton(
+                menu,
+                10,
+                Material.COMPARATOR,
+                "&bTicker Status",
+                "slimefun tick query",
                 "&7Print the full ticker state.");
-        addCommandButton(menu, 12, Material.CLOCK, "&6Live Profiler Sample", "slimefun tick top",
+        addCommandButton(
+                menu,
+                12,
+                Material.CLOCK,
+                "&6Live Profiler Sample",
+                "slimefun tick top",
                 "&7Collect the next Slimefun ticker profiler sample.",
                 "&8Requires the ticker to be running.");
-        addCommandButton(menu, 14, Material.LEVER, "&eList Paused Tickers", "slimefun tick frozen",
+        addCommandButton(
+                menu,
+                14,
+                Material.LEVER,
+                "&eList Paused Tickers",
+                "slimefun tick frozen",
                 "&7Show global and targeted ticker pauses.");
-        addCommandButton(menu, 16, Material.SPYGLASS, "&bInspect Looked-at Machine", "slimefun tick at",
+        addCommandButton(
+                menu,
+                16,
+                Material.SPYGLASS,
+                "&bInspect Looked-at Machine",
+                "slimefun tick at",
                 "&7Inspect ticker state for the machine you are looking at.");
-        addCommandButton(menu, 20, Material.REDSTONE_TORCH, "&cMachine Failure Detail", "slimefun doctor runtime",
+        addCommandButton(
+                menu,
+                20,
+                Material.REDSTONE_TORCH,
+                "&cMachine Failure Detail",
+                "slimefun doctor runtime",
                 "&7Show isolated/failing machine locations and causes.");
 
         menu.addItem(
@@ -377,15 +407,19 @@ final class DoctorOperationsCenterMenu {
             return false;
         });
 
-        addCommandButton(menu, 24, Material.HOPPER, "&dIntegration Runtime", "slimefun doctor integrations",
+        addCommandButton(
+                menu,
+                24,
+                Material.HOPPER,
+                "&dIntegration Runtime",
+                "slimefun doctor integrations",
                 "&7Inspect external adapter failures that may look like machine lag.");
 
         addBack(menu, 36, "&fBack to Advanced System Health", () -> open(player, returnGuide));
         menu.open(player);
     }
 
-    private static void openTickerConfirmation(
-            @Nonnull Player player, @Nonnull ItemStack returnGuide, boolean freeze) {
+    private static void openTickerConfirmation(@Nonnull Player player, @Nonnull ItemStack returnGuide, boolean freeze) {
         ChestMenu menu = subMenu(freeze ? "&c&lConfirm Ticker Freeze" : "&a&lConfirm Ticker Resume", 27);
         menu.addItem(
                 11,
@@ -425,41 +459,88 @@ final class DoctorOperationsCenterMenu {
                         report == null
                                 ? "&7Run Upgrade Scan first."
                                 : "&7Legacy-ID candidates: &e" + report.getLegacyMigrationCandidates(),
-                        report == null
-                                ? ""
-                                : "&7Schema candidates: &e" + report.getSchemaMigrationCandidates(),
-                        report == null
-                                ? ""
-                                : "&7Placed legacy block IDs: &e" + report.getLegacyBlockIds(),
+                        report == null ? "" : "&7Schema candidates: &e" + report.getSchemaMigrationCandidates(),
+                        report == null ? "" : "&7Placed legacy block IDs: &e" + report.getLegacyBlockIds(),
                         "",
                         "&8This center never executes a migration directly."));
 
-        addCommandButton(menu, 10, Material.COMPARATOR, "&bUpgrade Status", "slimefun doctor upgrade status",
+        addCommandButton(
+                menu,
+                10,
+                Material.COMPARATOR,
+                "&bUpgrade Status",
+                "slimefun doctor upgrade status",
                 "&7Show provider counts and current discovery state.");
-        addCommandButton(menu, 12, Material.SPYGLASS, "&bUpgrade Scan", "slimefun doctor upgrade scan",
+        addCommandButton(
+                menu,
+                12,
+                Material.SPYGLASS,
+                "&bUpgrade Scan",
+                "slimefun doctor upgrade scan",
                 "&7Start the existing migration-aware read-only Doctor traversal.");
-        addCommandButton(menu, 14, Material.WRITABLE_BOOK, "&eUpgrade Plan", "slimefun doctor upgrade plan",
+        addCommandButton(
+                menu,
+                14,
+                Material.WRITABLE_BOOK,
+                "&eUpgrade Plan",
+                "slimefun doctor upgrade plan",
                 "&7Build the read-only multi-lane upgrade plan, including persisted storage.");
-        addCommandButton(menu, 16, Material.BOOKSHELF, "&dUpgrade Providers", "slimefun doctor upgrade providers",
+        addCommandButton(
+                menu,
+                16,
+                Material.BOOKSHELF,
+                "&dUpgrade Providers",
+                "slimefun doctor upgrade providers",
                 "&7List legacy-ID, schema and exact-machine providers.");
 
-        addCommandButton(menu, 20, Material.PAPER, "&eLegacy-ID Plan", "slimefun doctor migrations plan",
+        addCommandButton(
+                menu,
+                20,
+                Material.PAPER,
+                "&eLegacy-ID Plan",
+                "slimefun doctor migrations plan",
                 "&7Correlate exact unresolved legacy item IDs.");
-        addCommandButton(menu, 22, Material.LECTERN, "&dSame-ID Schema Scan", "slimefun doctor migrations schemas scan",
+        addCommandButton(
+                menu,
+                22,
+                Material.LECTERN,
+                "&dSame-ID Schema Scan",
+                "slimefun doctor migrations schemas scan",
                 "&7Probe addon-owned same-ID schema candidates read-only.",
                 "&8A clean scan may create a short-lived execution fingerprint.");
-        addCommandButton(menu, 24, Material.FURNACE, "&6Exact Machine Providers", "slimefun doctor migrations blocks status",
+        addCommandButton(
+                menu,
+                24,
+                Material.FURNACE,
+                "&6Exact Machine Providers",
+                "slimefun doctor migrations blocks status",
                 "&7List exact placed-machine migration providers.");
-        addCommandButton(menu, 28, Material.BARREL, "&ePersisted Block-ID Status",
+        addCommandButton(
+                menu,
+                28,
+                Material.BARREL,
+                "&ePersisted Block-ID Status",
                 "slimefun doctor migrations schemas blocks status",
                 "&7Inspect persisted block/universal identity migration state.");
-        addCommandButton(menu, 30, Material.CHEST, "&eStored Payload Status",
+        addCommandButton(
+                menu,
+                30,
+                Material.CHEST,
+                "&eStored Payload Status",
                 "slimefun doctor migrations schemas storage status",
                 "&7Inspect persisted item-payload migration state.");
-        addCommandButton(menu, 32, Material.HOPPER, "&eStored Machine Item IDs",
+        addCommandButton(
+                menu,
+                32,
+                Material.HOPPER,
+                "&eStored Machine Item IDs",
                 "slimefun doctor migrations schemas storage ids status",
                 "&7Inspect persisted Slimefun Item-ID migration state.");
-        addCommandButton(menu, 34, Material.ENDER_CHEST, "&eBackpack Item IDs",
+        addCommandButton(
+                menu,
+                34,
+                Material.ENDER_CHEST,
+                "&eBackpack Item IDs",
                 "slimefun doctor migrations schemas storage backpacks status",
                 "&7Inspect persisted backpack Slimefun Item-ID migration state.");
 
@@ -532,34 +613,76 @@ final class DoctorOperationsCenterMenu {
                         "&8Doctor does not expose a live force-backup button.",
                         "&8Existing SQLite backups run after normal database shutdown."));
 
-        addCommandButton(menu, 14, Material.COMPARATOR, "&bStorage Doctor Status", "slimefun doctor storage status",
+        addCommandButton(
+                menu,
+                14,
+                Material.COMPARATOR,
+                "&bStorage Doctor Status",
+                "slimefun doctor storage status",
                 "&7Print storage, backpack and backup readiness.");
-        addCommandButton(menu, 16, Material.NETHER_STAR, "&bUpgrade Storage Plan", "slimefun doctor upgrade plan",
+        addCommandButton(
+                menu,
+                16,
+                Material.NETHER_STAR,
+                "&bUpgrade Storage Plan",
+                "slimefun doctor upgrade plan",
                 "&7Read-only persisted-storage audit across all migration lanes.");
 
-        addCommandButton(menu, 20, Material.BARREL, "&ePersisted Block IDs",
+        addCommandButton(
+                menu,
+                20,
+                Material.BARREL,
+                "&ePersisted Block IDs",
                 "slimefun doctor migrations schemas blocks status",
                 "&7Inspect persisted block/universal identity state.");
-        addCommandButton(menu, 22, Material.CHEST, "&eStored Item Payloads",
+        addCommandButton(
+                menu,
+                22,
+                Material.CHEST,
+                "&eStored Item Payloads",
                 "slimefun doctor migrations schemas storage status",
                 "&7Inspect legacy/current persisted item payload formats.");
-        addCommandButton(menu, 24, Material.HOPPER, "&eStored Machine Item IDs",
+        addCommandButton(
+                menu,
+                24,
+                Material.HOPPER,
+                "&eStored Machine Item IDs",
                 "slimefun doctor migrations schemas storage ids status",
                 "&7Inspect persisted Slimefun Item IDs in machine storage.");
-        addCommandButton(menu, 28, Material.ENDER_CHEST, "&eBackpack Item IDs",
+        addCommandButton(
+                menu,
+                28,
+                Material.ENDER_CHEST,
+                "&eBackpack Item IDs",
                 "slimefun doctor migrations schemas storage backpacks status",
                 "&7Inspect persisted Slimefun Item IDs in backpacks.");
 
-        addCommandButton(menu, 30, Material.SPYGLASS, "&bScan Persisted Block IDs",
+        addCommandButton(
+                menu,
+                30,
+                Material.SPYGLASS,
+                "&bScan Persisted Block IDs",
                 "slimefun doctor migrations schemas blocks scan",
                 "&7Read-only audit that may prepare a guarded fingerprint.");
-        addCommandButton(menu, 32, Material.SPYGLASS, "&bScan Stored Item Payloads",
+        addCommandButton(
+                menu,
+                32,
+                Material.SPYGLASS,
+                "&bScan Stored Item Payloads",
                 "slimefun doctor migrations schemas storage scan",
                 "&7Read-only audit that may prepare a guarded fingerprint.");
-        addCommandButton(menu, 34, Material.SPYGLASS, "&bScan Stored Machine Item IDs",
+        addCommandButton(
+                menu,
+                34,
+                Material.SPYGLASS,
+                "&bScan Stored Machine Item IDs",
                 "slimefun doctor migrations schemas storage ids scan",
                 "&7Read-only audit that may prepare a guarded fingerprint.");
-        addCommandButton(menu, 38, Material.SPYGLASS, "&bScan Backpack Item IDs",
+        addCommandButton(
+                menu,
+                38,
+                Material.SPYGLASS,
+                "&bScan Backpack Item IDs",
                 "slimefun doctor migrations schemas storage backpacks scan",
                 "&7Read-only audit that may prepare a guarded fingerprint.");
 
@@ -589,9 +712,16 @@ final class DoctorOperationsCenterMenu {
                         "&7Bungee-compatible: " + (snapshot.isBungeeEnabled() ? "&eEnabled" : "&7Disabled"),
                         "&7Warnings: &e" + snapshot.getWarnings().size(),
                         "&7Blocking findings: "
-                                + (snapshot.getFailures().isEmpty() ? "&a0" : "&c" + snapshot.getFailures().size())));
+                                + (snapshot.getFailures().isEmpty()
+                                        ? "&a0"
+                                        : "&c" + snapshot.getFailures().size())));
 
-        addCommandButton(menu, 10, Material.COMPARATOR, "&bFull Proxy Diagnostics", "slimefun doctor proxy",
+        addCommandButton(
+                menu,
+                10,
+                Material.COMPARATOR,
+                "&bFull Proxy Diagnostics",
+                "slimefun doctor proxy",
                 "&7Print forwarding configuration and blocking findings.");
         menu.addItem(
                 12,
@@ -606,7 +736,12 @@ final class DoctorOperationsCenterMenu {
             openProxyPlayerPicker(clickedPlayer, returnGuide, 0);
             return false;
         });
-        addCommandButton(menu, 14, Material.PAPER, "&fSupport Report", "slimefun doctor report",
+        addCommandButton(
+                menu,
+                14,
+                Material.PAPER,
+                "&fSupport Report",
+                "slimefun doctor report",
                 "&7Print the broader support report alongside proxy evidence.");
 
         menu.addItem(
@@ -642,9 +777,7 @@ final class DoctorOperationsCenterMenu {
             menu.addItem(slot, playerHead(target, "&7Click to inspect Slimefun UUID/profile identity."));
             menu.addMenuClickHandler(slot, (clickedPlayer, clickedSlot, item, action) -> {
                 if (!target.isOnline()) {
-                    clickedPlayer.sendMessage(Component.text(
-                            "That player is no longer online.",
-                            NamedTextColor.RED));
+                    clickedPlayer.sendMessage(Component.text("That player is no longer online.", NamedTextColor.RED));
                     openProxyPlayerPicker(clickedPlayer, returnGuide, page);
                     return false;
                 }
@@ -665,7 +798,9 @@ final class DoctorOperationsCenterMenu {
                 return false;
             });
         }
-        menu.addItem(50, menuItem(Material.PAPER, "&fPage " + (page + 1) + " / " + pages, "", "&7Online: &e" + players.size()));
+        menu.addItem(
+                50,
+                menuItem(Material.PAPER, "&fPage " + (page + 1) + " / " + pages, "", "&7Online: &e" + players.size()));
         if (page + 1 < pages) {
             menu.addItem(52, menuItem(Material.ARROW, "&eNext Page"));
             menu.addMenuClickHandler(52, (clickedPlayer, slot, item, action) -> {
@@ -701,20 +836,40 @@ final class DoctorOperationsCenterMenu {
                         "&7Bundled mappings at 0: &e" + textures.getHostedPackEnableCandidateCount(),
                         "&7Custom mappings preserved: &e" + textures.getHostedPackCustomMappingCount()));
 
-        addOwnershipButton(menu, 10, Material.COMPARATOR, ResourcePackOwnershipMode.AUTO, returnGuide,
+        addOwnershipButton(
+                menu,
+                10,
+                Material.COMPARATOR,
+                ResourcePackOwnershipMode.AUTO,
+                returnGuide,
                 "&fAUTO — Backwards Compatible",
                 "&7Infer delivery intent from the Legacy sender flag.",
                 "&7Existing servers default here.");
-        addOwnershipButton(menu, 12, Material.LIME_DYE, ResourcePackOwnershipMode.LEGACY, returnGuide,
+        addOwnershipButton(
+                menu,
+                12,
+                Material.LIME_DYE,
+                ResourcePackOwnershipMode.LEGACY,
+                returnGuide,
                 "&aLEGACY — Slimefun Sends It",
                 "&7Legacy sends the configured official/custom ZIP.",
                 "&7Selecting this enables Legacy delivery.");
-        addOwnershipButton(menu, 14, Material.CHEST, ResourcePackOwnershipMode.EXTERNAL, returnGuide,
+        addOwnershipButton(
+                menu,
+                14,
+                Material.CHEST,
+                ResourcePackOwnershipMode.EXTERNAL,
+                returnGuide,
                 "&bEXTERNAL — Combined Pack",
                 "&7ItemsAdder/Oraxen/proxy/server pack owns delivery.",
                 "&7Selecting this disables Legacy delivery.",
                 "&aSlimefun model mappings may remain enabled.");
-        addOwnershipButton(menu, 16, Material.GRAY_DYE, ResourcePackOwnershipMode.NONE, returnGuide,
+        addOwnershipButton(
+                menu,
+                16,
+                Material.GRAY_DYE,
+                ResourcePackOwnershipMode.NONE,
+                returnGuide,
                 "&7NONE — No Slimefun Textures",
                 "&7No Slimefun-textured resource pack is intended.",
                 "&7Selecting this disables Legacy delivery.",
@@ -783,14 +938,12 @@ final class DoctorOperationsCenterMenu {
         menu.addMenuClickHandler(11, (clickedPlayer, slot, item, action) -> {
             ExternalResourcePackService service = new ExternalResourcePackService(Slimefun.instance());
             if (!service.setOwnershipMode(mode)) {
-                clickedPlayer.sendMessage(Component.text(
-                        "Could not save resource-pack ownership mode.",
-                        NamedTextColor.RED));
+                clickedPlayer.sendMessage(
+                        Component.text("Could not save resource-pack ownership mode.", NamedTextColor.RED));
                 return false;
             }
-            clickedPlayer.sendMessage(Component.text(
-                    "Resource-pack ownership mode is now " + mode + ".",
-                    NamedTextColor.GREEN));
+            clickedPlayer.sendMessage(
+                    Component.text("Resource-pack ownership mode is now " + mode + ".", NamedTextColor.GREEN));
             openPackOwnership(clickedPlayer, returnGuide);
             return false;
         });
@@ -870,10 +1023,7 @@ final class DoctorOperationsCenterMenu {
     }
 
     private static boolean plannedRestartReady(@Nonnull StorageRuntimeSnapshot storage, boolean doctorBusy) {
-        return storage.isReady()
-                && storage.getPendingWrites() == 0
-                && pendingBackpackSaves() == 0
-                && !doctorBusy;
+        return storage.isReady() && storage.getPendingWrites() == 0 && pendingBackpackSaves() == 0 && !doctorBusy;
     }
 
     private static int pendingBackpackSaves() {
@@ -947,8 +1097,7 @@ final class DoctorOperationsCenterMenu {
         });
     }
 
-    private static void addBack(
-            @Nonnull ChestMenu menu, int slot, @Nonnull String name, @Nonnull Runnable action) {
+    private static void addBack(@Nonnull ChestMenu menu, int slot, @Nonnull String name, @Nonnull Runnable action) {
         menu.addItem(slot, menuItem(Material.ARROW, name));
         menu.addMenuClickHandler(slot, (player, clickedSlot, item, clickAction) -> {
             action.run();
@@ -978,9 +1127,8 @@ final class DoctorOperationsCenterMenu {
     private static ItemStack menuItem(@Nonnull Material material, @Nonnull String name, @Nonnull String... lore) {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
-        meta.displayName(LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(name)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                LegacyComponentSerializer.legacyAmpersand().deserialize(name).decoration(TextDecoration.ITALIC, false));
         meta.lore(Arrays.stream(lore)
                 .filter(line -> line != null)
                 .map(line -> LegacyComponentSerializer.legacyAmpersand()

@@ -78,24 +78,54 @@ public final class LegacyItemSchemaMigrationPlan {
         }
 
         this.authorizations = List.copyOf(canonical);
-        this.authorizedStackCount = canonical.stream().mapToLong(Authorization::candidateCount).sum();
+        this.authorizedStackCount =
+                canonical.stream().mapToLong(Authorization::candidateCount).sum();
         this.fingerprint = calculateFingerprint();
     }
 
-    public @Nonnull String getProviderId() { return providerId; }
-    public @Nonnull String getMigrationName() { return migrationName; }
-    public @Nonnull String getProviderVersion() { return providerVersion; }
-    public long getGeneration() { return generation; }
-    public long getCreatedAtMillis() { return createdAtMillis; }
-    public long getExpiresAtMillis() { return expiresAtMillis; }
-    public int getAuthorizedClaimCount() { return authorizations.size(); }
-    public long getAuthorizedStackCount() { return authorizedStackCount; }
-    public @Nonnull String getFingerprint() { return fingerprint; }
+    public @Nonnull String getProviderId() {
+        return providerId;
+    }
+
+    public @Nonnull String getMigrationName() {
+        return migrationName;
+    }
+
+    public @Nonnull String getProviderVersion() {
+        return providerVersion;
+    }
+
+    public long getGeneration() {
+        return generation;
+    }
+
+    public long getCreatedAtMillis() {
+        return createdAtMillis;
+    }
+
+    public long getExpiresAtMillis() {
+        return expiresAtMillis;
+    }
+
+    public int getAuthorizedClaimCount() {
+        return authorizations.size();
+    }
+
+    public long getAuthorizedStackCount() {
+        return authorizedStackCount;
+    }
+
+    public @Nonnull String getFingerprint() {
+        return fingerprint;
+    }
+
     public @Nonnull String getShortFingerprint() {
         return fingerprint.substring(0, Math.min(SHORT_FINGERPRINT_LENGTH, fingerprint.length()));
     }
 
-    public boolean isExpired(long nowMillis) { return nowMillis >= expiresAtMillis; }
+    public boolean isExpired(long nowMillis) {
+        return nowMillis >= expiresAtMillis;
+    }
 
     public boolean matchesFingerprint(@Nullable String supplied) {
         if (supplied == null) return false;
@@ -103,13 +133,16 @@ public final class LegacyItemSchemaMigrationPlan {
         return normalized.equals(fingerprint) || normalized.equals(getShortFingerprint());
     }
 
-    boolean matchesProviderVersion(@Nonnull String version) { return providerVersion.equals(version); }
+    boolean matchesProviderVersion(@Nonnull String version) {
+        return providerVersion.equals(version);
+    }
 
     @Nonnull
-    List<Authorization> authorizations() { return authorizations; }
+    List<Authorization> authorizations() {
+        return authorizations;
+    }
 
-    @Nullable
-    Authorization findAuthorization(
+    @Nullable Authorization findAuthorization(
             @Nonnull String slimefunId, @Nonnull String candidateType, @Nonnull String validationClaim) {
         for (Authorization authorization : authorizations) {
             if (authorization.slimefunId().equals(slimefunId)

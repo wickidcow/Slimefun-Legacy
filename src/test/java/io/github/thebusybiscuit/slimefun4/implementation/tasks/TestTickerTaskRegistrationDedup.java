@@ -61,12 +61,14 @@ class TestTickerTaskRegistrationDedup {
         Location oldLocation = new Location(world, 17, 64, 17);
         Location newLocation = new Location(world, 18, 64, 17);
         task.enableTicker(oldLocation);
-        TickLocation oldRegistration = task.getTickLocations(oldLocation.getChunk()).iterator().next();
+        TickLocation oldRegistration =
+                task.getTickLocations(oldLocation.getChunk()).iterator().next();
         String oldKey = oldRegistration.getBlockStorageKey();
 
         task.disableTicker(oldLocation);
         task.enableTicker(newLocation);
-        TickLocation movedRegistration = task.getTickLocations(newLocation.getChunk()).iterator().next();
+        TickLocation movedRegistration =
+                task.getTickLocations(newLocation.getChunk()).iterator().next();
         assertNotSame(oldRegistration, movedRegistration);
         assertNotEquals(oldKey, movedRegistration.getBlockStorageKey());
         assertEquals(LocationUtils.getLocKey(newLocation), movedRegistration.getBlockStorageKey());
@@ -81,7 +83,9 @@ class TestTickerTaskRegistrationDedup {
             task.enableTicker(at.clone());
         }
 
-        assertEquals(1, task.getTickLocations(at.getChunk()).size(),
+        assertEquals(
+                1,
+                task.getTickLocations(at.getChunk()).size(),
                 "Re-registering one machine must not multiply its processing callbacks");
         assertEquals(1, task.getLocations(at.getChunk()).size());
         assertEquals(1, task.getTickLocations().size());
@@ -125,9 +129,8 @@ class TestTickerTaskRegistrationDedup {
         assertNotEquals(universalA, universalB);
 
         Set<TickLocation> set = new HashSet<>();
-        for (TickLocation registration : new TickLocation[] {
-                normalA, normalACopy, normalB, universalA, universalACopy, universalB
-        }) {
+        for (TickLocation registration :
+                new TickLocation[] {normalA, normalACopy, normalB, universalA, universalACopy, universalB}) {
             set.add(registration);
         }
         assertEquals(4, set.size());
@@ -166,11 +169,11 @@ class TestTickerTaskRegistrationDedup {
 
         // Bukkit Location.equals compares exact doubles/yaw/pitch. A block
         // registry must instead use the integer coordinates it owns.
-        Location centerWithRotation = new Location(
-                world, -5313.5, -56.5, -5568.5, 139.0F, -20.0F);
+        Location centerWithRotation = new Location(world, -5313.5, -56.5, -5568.5, 139.0F, -20.0F);
         task.disableTicker(centerWithRotation);
 
-        assertTrue(task.getTickLocations().isEmpty(),
+        assertTrue(
+                task.getTickLocations().isEmpty(),
                 "A different yaw or center offset cannot leave a ghost machine ticker");
     }
 

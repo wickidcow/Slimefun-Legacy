@@ -265,8 +265,8 @@ public class ErrorReport<T extends Throwable> {
 
         for (Plugin plugin : Bukkit.getPluginManager().getPlugins()) {
             if (Bukkit.getPluginManager().isPluginEnabled(plugin)) {
-                plugins.add("  + " + plugin.getName() + ' '
-                        + plugin.getPluginMeta().getVersion());
+                plugins.add(
+                        "  + " + plugin.getName() + ' ' + plugin.getPluginMeta().getVersion());
 
                 if (plugin.getPluginMeta().getPluginDependencies().contains(dependency)
                         || plugin.getPluginMeta().getPluginSoftDependencies().contains(dependency)) {
@@ -274,8 +274,8 @@ public class ErrorReport<T extends Throwable> {
                             + plugin.getPluginMeta().getVersion());
                 }
             } else {
-                plugins.add("  - " + plugin.getName() + ' '
-                        + plugin.getPluginMeta().getVersion());
+                plugins.add(
+                        "  - " + plugin.getName() + ' ' + plugin.getPluginMeta().getVersion());
 
                 if (plugin.getPluginMeta().getPluginDependencies().contains(dependency)
                         || plugin.getPluginMeta().getPluginSoftDependencies().contains(dependency)) {

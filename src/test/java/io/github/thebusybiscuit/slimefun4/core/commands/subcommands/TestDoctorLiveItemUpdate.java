@@ -88,13 +88,16 @@ class TestDoctorLiveItemUpdate {
         var receipts = DoctorLiveItemUpdate.apply(inventory, plan, item -> template, data, operator);
         assertEquals(1, receipts.size());
         assertEquals(0, receipts.getFirst().slot());
-        ItemStack restored = DoctorHistoricalStackRepair.readVerifiedBackup(data, operator, receipts.getFirst().id());
+        ItemStack restored = DoctorHistoricalStackRepair.readVerifiedBackup(
+                data, operator, receipts.getFirst().id());
         assertArrayEquals(untouched, restored.serializeAsBytes());
         ItemStack updated = inventory.getItem(0);
         assertTrue(updated.isSimilar(template));
         assertEquals(63, updated.getAmount());
-        assertEquals(787_001L,
-                updated.getItemMeta().getPersistentDataContainer()
+        assertEquals(
+                787_001L,
+                updated.getItemMeta()
+                        .getPersistentDataContainer()
                         .get(new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG));
         assertArrayEquals(registeredBytes, template.serializeAsBytes());
         assertArrayEquals(registeredBytes, inventory.getItem(1).serializeAsBytes());
@@ -119,9 +122,7 @@ class TestDoctorLiveItemUpdate {
         inventory.setItem(1, differentTypedOwner);
         inventory.setItem(2, otherId);
         var before = new byte[][] {
-                customLore.serializeAsBytes(),
-                differentTypedOwner.serializeAsBytes(),
-                otherId.serializeAsBytes()
+            customLore.serializeAsBytes(), differentTypedOwner.serializeAsBytes(), otherId.serializeAsBytes()
         };
 
         var plan = DoctorLiveItemUpdate.preview(inventory, item -> template);
@@ -145,16 +146,18 @@ class TestDoctorLiveItemUpdate {
         ItemStack changed = inventory.getItem(0);
         changed.setAmount(16);
         inventory.setItem(0, changed);
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                inventory, plan, item -> template, data, UUID.randomUUID()));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(inventory, plan, item -> template, data, UUID.randomUUID()));
         assertEquals(16, inventory.getItem(0).getAmount());
         assertFalse(Files.exists(data.resolve("recovery")));
 
         changed.setAmount(17);
         inventory.setItem(0, changed);
         template.editMeta(meta -> meta.lore(List.of(Component.text("new registered text"))));
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                inventory, plan, item -> template, data, UUID.randomUUID()));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(inventory, plan, item -> template, data, UUID.randomUUID()));
         assertFalse(Files.exists(data.resolve("recovery")));
     }
 
@@ -180,9 +183,14 @@ class TestDoctorLiveItemUpdate {
         // the already-verified first slot must remain untouched.
         AtomicInteger templateReads = new AtomicInteger();
         UUID owner = UUID.randomUUID();
-        IOException failure = assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                inventory, plan, ignored -> templateReads.incrementAndGet() < 4 ? template : changedTemplate,
-                data, owner));
+        IOException failure = assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(
+                        inventory,
+                        plan,
+                        ignored -> templateReads.incrementAndGet() < 4 ? template : changedTemplate,
+                        data,
+                        owner));
         assertEquals("Registered item template changed while saving backups", failure.getMessage());
         assertEquals(4, templateReads.get());
         for (int slot = 0; slot < originals.length; slot++) {
@@ -215,18 +223,26 @@ class TestDoctorLiveItemUpdate {
 
         AtomicInteger reads = new AtomicInteger();
         UUID owner = UUID.randomUUID();
-        IOException failure = assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                inventory, plan, ignored -> {
-                    // Preparation and post-backup reads succeed. The final
-                    // pre-write lookup synchronously replaces the selected slot.
-                    if (reads.incrementAndGet() == 3) {
-                        inventory.setItem(0, foreign);
-                    }
-                    return template;
-                }, data, owner));
+        IOException failure = assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(
+                        inventory,
+                        plan,
+                        ignored -> {
+                            // Preparation and post-backup reads succeed. The final
+                            // pre-write lookup synchronously replaces the selected slot.
+                            if (reads.incrementAndGet() == 3) {
+                                inventory.setItem(0, foreign);
+                            }
+                            return template;
+                        },
+                        data,
+                        owner));
 
         assertEquals(3, reads.get());
-        assertEquals("Live inventory slot changed during final template lookup", failure.getCause().getMessage());
+        assertEquals(
+                "Live inventory slot changed during final template lookup",
+                failure.getCause().getMessage());
         assertArrayEquals(foreignBytes, inventory.getItem(0).serializeAsBytes());
         try (var files = Files.list(data.resolve("recovery/identity"))) {
             var receipts = files.filter(Files::isRegularFile).toList();
@@ -257,8 +273,10 @@ class TestDoctorLiveItemUpdate {
             assertTrue(inventory.getItem(i).isSimilar(template));
             var receipt = receipts.get(i);
             assertEquals(i, receipt.slot());
-            assertEquals(i + 1, DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, receipt.id())
-                    .getAmount());
+            assertEquals(
+                    i + 1,
+                    DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, receipt.id())
+                            .getAmount());
         }
         assertArrayEquals(ninth, inventory.getItem(8).serializeAsBytes());
         try (var files = Files.list(data.resolve("recovery/identity"))) {
@@ -283,8 +301,10 @@ class TestDoctorLiveItemUpdate {
         // Invoke the exact same production budget guard with a tiny test-only cap:
         // a bulk rejection is deterministic and cannot be masked by MockBukkit's
         // native round-trip refusal for large synthetic addon PDC payloads.
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.applyWithBudget(
-                inventory, plan, ignored -> template, data, UUID.randomUUID(), 1));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.applyWithBudget(
+                        inventory, plan, ignored -> template, data, UUID.randomUUID(), 1));
         for (int slot = 0; slot < 8; slot++) {
             assertArrayEquals(originalSlots[slot], inventory.getItem(slot).serializeAsBytes());
         }
@@ -301,11 +321,7 @@ class TestDoctorLiveItemUpdate {
         inventory.setItem(0, safeFirst);
         inventory.setItem(1, broken);
         inventory.setItem(2, safeLast);
-        byte[][] before = {
-                safeFirst.serializeAsBytes(),
-                broken.serializeAsBytes(),
-                safeLast.serializeAsBytes()
-        };
+        byte[][] before = {safeFirst.serializeAsBytes(), broken.serializeAsBytes(), safeLast.serializeAsBytes()};
 
         var preview = DoctorLiveItemUpdate.preview(inventory, item -> {
             if (item.getAmount() == 4) {
@@ -346,8 +362,9 @@ class TestDoctorLiveItemUpdate {
         assertFalse(DoctorLiveItemUpdate.containerUnchanged(chest, preimage));
         chest.setItem(2, null);
         assertTrue(DoctorLiveItemUpdate.containerUnchanged(chest, preimage));
-        chest.getItem(53).editMeta(meta -> meta.getPersistentDataContainer()
-                .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 787_001));
+        chest.getItem(53)
+                .editMeta(meta -> meta.getPersistentDataContainer()
+                        .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.INTEGER, 787_001));
         assertFalse(DoctorLiveItemUpdate.containerUnchanged(chest, preimage));
         assertArrayEquals(oldBytes, old.serializeAsBytes());
         assertFalse(Files.exists(data.resolve("recovery")));
@@ -362,13 +379,19 @@ class TestDoctorLiveItemUpdate {
         chest.setItem(0, old);
         chest.setItem(6, new ItemStack(Material.STONE, 3));
         UUID owner = UUID.randomUUID();
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.captureContainer(
-                chest, 0, observed -> {
-                    // A hopper or addon changes an unrelated slot after the
-                    // complete snapshot but before the evidence has been saved.
-                    chest.setItem(6, new ItemStack(Material.STONE, 2));
-                    return template;
-                }, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.captureContainer(
+                        chest,
+                        0,
+                        observed -> {
+                            // A hopper or addon changes an unrelated slot after the
+                            // complete snapshot but before the evidence has been saved.
+                            chest.setItem(6, new ItemStack(Material.STONE, 2));
+                            return template;
+                        },
+                        data,
+                        owner));
         assertArrayEquals(oldBytes, chest.getItem(0).serializeAsBytes());
         assertEquals(2, chest.getItem(6).getAmount());
         assertFalse(chest.getItem(0).isSimilar(template));
@@ -387,10 +410,12 @@ class TestDoctorLiveItemUpdate {
         var exported = DoctorLiveItemUpdate.captureContainer(chest, 53, ignored -> current, data, owner);
         assertArrayEquals(
                 originalBytes,
-                DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, exported.mainReceipt()).serializeAsBytes());
+                DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, exported.mainReceipt())
+                        .serializeAsBytes());
         assertArrayEquals(
                 templateBytes,
-                DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, exported.offhandReceipt()).serializeAsBytes());
+                DoctorHistoricalStackRepair.readVerifiedBackup(data, owner, exported.offhandReceipt())
+                        .serializeAsBytes());
         assertArrayEquals(originalBytes, chest.getItem(53).serializeAsBytes());
         assertArrayEquals(templateBytes, current.serializeAsBytes());
         assertEquals(63, chest.getItem(53).getAmount());
@@ -410,20 +435,25 @@ class TestDoctorLiveItemUpdate {
         byte[] wrongBytes = wrongId.serializeAsBytes();
 
         UUID owner = UUID.randomUUID();
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.captureContainer(
-                chest, -1, ignored -> current, data, owner));
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.captureContainer(
-                chest, 54, ignored -> current, data, owner));
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.captureContainer(
-                chest, 1, ignored -> current, data, owner));
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.captureContainer(
-                chest, 0, ignored -> current, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.captureContainer(chest, -1, ignored -> current, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.captureContainer(chest, 54, ignored -> current, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.captureContainer(chest, 1, ignored -> current, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.captureContainer(chest, 0, ignored -> current, data, owner));
         assertArrayEquals(wrongBytes, chest.getItem(0).serializeAsBytes());
         assertFalse(Files.exists(data.resolve("recovery")));
 
         chest.setItem(0, current);
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.captureContainer(
-                chest, 0, ignored -> current, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.captureContainer(chest, 0, ignored -> current, data, owner));
         assertFalse(Files.exists(data.resolve("recovery")));
     }
 
@@ -458,8 +488,9 @@ class TestDoctorLiveItemUpdate {
         var preview = DoctorLiveItemUpdate.preview(failing, ignored -> template);
         assertEquals(2, preview.entries().size());
         UUID owner = UUID.randomUUID();
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                failing, preview, ignored -> template, data, owner));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(failing, preview, ignored -> template, data, owner));
 
         assertTrue(writes.get() >= 4, "Both attempted slot changes must be rolled back");
         assertArrayEquals(firstBytes, backing.getItem(0).serializeAsBytes());
@@ -483,8 +514,6 @@ class TestDoctorLiveItemUpdate {
         }
     }
 
-
-
     @Test
     void nativePhysicalChestFixtureKeepsOtherSlotsExactDuringManualEngineExercise() throws Exception {
         // This is only the disposable native saved-world fixture API: the
@@ -494,8 +523,8 @@ class TestDoctorLiveItemUpdate {
         ItemStack old = olderStyling(template, 63);
         ItemStack typed = current("CARBONADO");
         typed.setAmount(9);
-        typed.editMeta(meta -> meta.getPersistentDataContainer().set(
-                new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG, 75123L));
+        typed.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("addon", "stored_owner"), PersistentDataType.LONG, 75123L));
         chest.setItem(0, old);
         chest.setItem(1, template);
         chest.setItem(2, typed);
@@ -514,8 +543,11 @@ class TestDoctorLiveItemUpdate {
         assertArrayEquals(freshBytes, chest.getItem(1).serializeAsBytes());
         assertArrayEquals(typedBytes, chest.getItem(2).serializeAsBytes());
         assertNull(chest.getItem(3));
-        assertArrayEquals(oldBytes, DoctorHistoricalStackRepair.readVerifiedBackup(
-                data, owner, receipts.getFirst().id()).serializeAsBytes());
+        assertArrayEquals(
+                oldBytes,
+                DoctorHistoricalStackRepair.readVerifiedBackup(
+                                data, owner, receipts.getFirst().id())
+                        .serializeAsBytes());
     }
 
     @Test
@@ -535,7 +567,8 @@ class TestDoctorLiveItemUpdate {
                 Inventory.class.getClassLoader(), new Class<?>[] {Inventory.class}, (proxy, method, args) -> {
                     try {
                         Object result = method.invoke(backing, args);
-                        if (method.getName().equals("setItem") && Integer.valueOf(0).equals(args[0])
+                        if (method.getName().equals("setItem")
+                                && Integer.valueOf(0).equals(args[0])
                                 && writes.incrementAndGet() == 1) {
                             // Another plugin synchronously modifies an unrelated slot.
                             backing.setItem(5, foreign);
@@ -549,17 +582,22 @@ class TestDoctorLiveItemUpdate {
         var plan = DoctorLiveItemUpdate.preview(hooked, item -> template);
         assertEquals(1, plan.entries().size());
         UUID owner = UUID.randomUUID();
-        IOException failure = assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                hooked, plan, item -> template, data, owner));
+        IOException failure = assertThrows(
+                IOException.class, () -> DoctorLiveItemUpdate.apply(hooked, plan, item -> template, data, owner));
 
-        assertEquals("Unselected player inventory slot changed during live update",
+        assertEquals(
+                "Unselected player inventory slot changed during live update",
                 failure.getCause().getMessage());
         assertEquals(2, writes.get(), "Doctor must roll back only its own selected slot");
         assertArrayEquals(historicalBytes, backing.getItem(0).serializeAsBytes());
-        assertArrayEquals(foreignBytes, backing.getItem(5).serializeAsBytes(),
+        assertArrayEquals(
+                foreignBytes,
+                backing.getItem(5).serializeAsBytes(),
                 "Doctor must never overwrite the foreign unrelated-slot change");
         try (var files = Files.list(data.resolve("recovery/identity"))) {
-            assertEquals(1, files.filter(Files::isRegularFile).count(),
+            assertEquals(
+                    1,
+                    files.filter(Files::isRegularFile).count(),
                     "The verified historical receipt must be retained for recovery");
         }
     }
@@ -592,10 +630,13 @@ class TestDoctorLiveItemUpdate {
 
         AtomicInteger writes = new AtomicInteger();
         PlayerInventory hooked = (PlayerInventory) Proxy.newProxyInstance(
-                PlayerInventory.class.getClassLoader(), new Class<?>[] {PlayerInventory.class}, (proxy, method, args) -> {
+                PlayerInventory.class.getClassLoader(),
+                new Class<?>[] {PlayerInventory.class},
+                (proxy, method, args) -> {
                     try {
                         Object result = method.invoke(backing, args);
-                        if (method.getName().equals("setItem") && Integer.valueOf(0).equals(args[0])
+                        if (method.getName().equals("setItem")
+                                && Integer.valueOf(0).equals(args[0])
                                 && writes.incrementAndGet() == 1) {
                             if (armor) {
                                 backing.setHelmet(foreign);
@@ -612,17 +653,22 @@ class TestDoctorLiveItemUpdate {
         var plan = DoctorLiveItemUpdate.preview(hooked, item -> template);
         assertEquals(1, plan.entries().size());
         UUID owner = player.getUniqueId();
-        IOException failure = assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                hooked, plan, item -> template, data, owner));
+        IOException failure = assertThrows(
+                IOException.class, () -> DoctorLiveItemUpdate.apply(hooked, plan, item -> template, data, owner));
 
-        assertEquals("Unselected player inventory slot changed during live update",
+        assertEquals(
+                "Unselected player inventory slot changed during live update",
                 failure.getCause().getMessage());
         assertEquals(2, writes.get(), "Only the selected historical stack should be rolled back");
         assertArrayEquals(historicalBytes, backing.getItem(0).serializeAsBytes());
-        assertArrayEquals(armor ? foreignBytes : helmetBytes, backing.getHelmet().serializeAsBytes());
-        assertArrayEquals(armor ? offhandBytes : foreignBytes, backing.getItemInOffHand().serializeAsBytes());
+        assertArrayEquals(
+                armor ? foreignBytes : helmetBytes, backing.getHelmet().serializeAsBytes());
+        assertArrayEquals(
+                armor ? offhandBytes : foreignBytes, backing.getItemInOffHand().serializeAsBytes());
         try (var files = Files.list(data.resolve("recovery/identity"))) {
-            assertEquals(1, files.filter(Files::isRegularFile).count(),
+            assertEquals(
+                    1,
+                    files.filter(Files::isRegularFile).count(),
                     "Original native backup must survive the interrupted live repair");
         }
     }
@@ -662,16 +708,21 @@ class TestDoctorLiveItemUpdate {
         var preview = DoctorLiveItemUpdate.preview(changedDuringWrite, ignored -> reference);
         assertEquals(2, preview.entries().size());
         UUID operator = UUID.randomUUID();
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                changedDuringWrite, preview, ignored -> reference, data, operator));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(changedDuringWrite, preview, ignored -> reference, data, operator));
 
         assertEquals(2, writes.get(), "Only first write and conditional rollback may occur");
         assertArrayEquals(originalFirst, backing.getItem(0).serializeAsBytes());
-        assertArrayEquals(replacedLater, backing.getItem(1).serializeAsBytes(),
+        assertArrayEquals(
+                replacedLater,
+                backing.getItem(1).serializeAsBytes(),
                 "External replacement must never be overwritten by stale batch plan");
         assertArrayEquals(referenceBytes, reference.serializeAsBytes());
         try (var files = Files.list(data.resolve("recovery/identity"))) {
-            assertEquals(2, files.filter(Files::isRegularFile).count(),
+            assertEquals(
+                    2,
+                    files.filter(Files::isRegularFile).count(),
                     "Both verified original receipts must be preserved for recovery");
         }
     }
@@ -710,10 +761,12 @@ class TestDoctorLiveItemUpdate {
         var plan = DoctorLiveItemUpdate.preview(changedDuringWrite, ignored -> template);
         assertEquals(2, plan.entries().size());
         UUID owner = UUID.randomUUID();
-        IOException failure = assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                changedDuringWrite, plan, ignored -> template, data, owner));
+        IOException failure = assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(changedDuringWrite, plan, ignored -> template, data, owner));
         assertEquals("Live item update interrupted; original receipts retained", failure.getMessage());
-        assertEquals("Live inventory final batch readback disagrees with verified replacement",
+        assertEquals(
+                "Live inventory final batch readback disagrees with verified replacement",
                 failure.getCause().getMessage());
         assertEquals(3, writes.get());
         assertArrayEquals(externalBytes, backing.getItem(0).serializeAsBytes());
@@ -739,11 +792,19 @@ class TestDoctorLiveItemUpdate {
         var plan = DoctorLiveItemUpdate.preview(inventory, ignored -> template);
         var entry = plan.entries().getFirst();
         var duplicate = new DoctorLiveItemUpdate.Preview(
-                plan.scannedSlots(), plan.mismatched(), plan.eligible(), plan.refused(),
-                List.of(entry, entry), plan.blankLoreOnly(), plan.meaningfulText(),
-                plan.functionalMetadata(), plan.unknownIds(), plan.differingSlots());
-        IOException failure = assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                inventory, duplicate, ignored -> template, data, UUID.randomUUID()));
+                plan.scannedSlots(),
+                plan.mismatched(),
+                plan.eligible(),
+                plan.refused(),
+                List.of(entry, entry),
+                plan.blankLoreOnly(),
+                plan.meaningfulText(),
+                plan.functionalMetadata(),
+                plan.unknownIds(),
+                plan.differingSlots());
+        IOException failure = assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(inventory, duplicate, ignored -> template, data, UUID.randomUUID()));
         assertEquals("Live item update plan repeats a slot", failure.getMessage());
         assertArrayEquals(original, inventory.getItem(0).serializeAsBytes());
         assertFalse(Files.exists(data.resolve("recovery")));
@@ -761,10 +822,10 @@ class TestDoctorLiveItemUpdate {
         model.setFloats(List.of(2200080.0F));
         historicMeta.setCustomModelDataComponent(model);
 
-        assertEquals(List.of(2200080.0F), historicMeta.getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(2200080.0F), historicMeta.getCustomModelDataComponent().getFloats());
         assertNotEquals(
-                DoctorIdentityCommand.modelData(historicMeta),
-                DoctorIdentityCommand.modelData(current.getItemMeta()));
+                DoctorIdentityCommand.modelData(historicMeta), DoctorIdentityCommand.modelData(current.getItemMeta()));
     }
 
     @Test
@@ -907,25 +968,35 @@ class TestDoctorLiveItemUpdate {
             bytes[i] = before[i].serializeAsBytes();
             chest.setItem(i, before[i]);
         }
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.STYLE_ONLY_CANDIDATE,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.STYLE_ONLY_CANDIDATE,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 0, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.BLANK_LORE_LAYOUT,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.BLANK_LORE_LAYOUT,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 1, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.MEANINGFUL_TEXT,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.MEANINGFUL_TEXT,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 2, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.FUNCTIONAL_METADATA,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.FUNCTIONAL_METADATA,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 3, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.UNKNOWN_ID,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.UNKNOWN_ID,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 4, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.CURRENT,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.CURRENT,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 5, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.NOT_SLIMEFUN,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.NOT_SLIMEFUN,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 6, ignored -> template));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.EMPTY,
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.EMPTY,
                 DoctorLiveItemUpdate.classifyStoredSlot(chest, 53, ignored -> template));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> DoctorLiveItemUpdate.classifyStoredSlot(chest, -1, ignored -> template));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(
+                IllegalArgumentException.class,
                 () -> DoctorLiveItemUpdate.classifyStoredSlot(chest, 54, ignored -> template));
         for (int i = 0; i < before.length; i++) {
             assertArrayEquals(bytes[i], chest.getItem(i).serializeAsBytes());
@@ -941,12 +1012,12 @@ class TestDoctorLiveItemUpdate {
         byte[] original = historical.serializeAsBytes();
         byte[] registeredBytes = template.serializeAsBytes();
         chest.setItem(0, historical);
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.UNSAFE,
-                DoctorLiveItemUpdate.classifyStoredSlot(chest, 0, ignored -> {
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.UNSAFE, DoctorLiveItemUpdate.classifyStoredSlot(chest, 0, ignored -> {
                     throw new IllegalArgumentException("Malformed addon resolver");
                 }));
-        assertEquals(DoctorLiveItemUpdate.SlotStatus.UNSAFE,
-                DoctorLiveItemUpdate.classifyStoredSlot(chest, 0, ignored -> {
+        assertEquals(
+                DoctorLiveItemUpdate.SlotStatus.UNSAFE, DoctorLiveItemUpdate.classifyStoredSlot(chest, 0, ignored -> {
                     chest.setItem(0, olderStyling(template, 30));
                     return template;
                 }));
@@ -988,8 +1059,9 @@ class TestDoctorLiveItemUpdate {
         byte[] original = old.serializeAsBytes();
         var plan = DoctorLiveItemUpdate.preview(inventory, item -> template);
         Files.write(data.resolve("recovery"), new byte[] {0x1});
-        assertThrows(IOException.class, () -> DoctorLiveItemUpdate.apply(
-                inventory, plan, item -> template, data, UUID.randomUUID()));
+        assertThrows(
+                IOException.class,
+                () -> DoctorLiveItemUpdate.apply(inventory, plan, item -> template, data, UUID.randomUUID()));
         assertArrayEquals(original, inventory.getItem(0).serializeAsBytes());
         assertArrayEquals(new byte[] {0x1}, Files.readAllBytes(data.resolve("recovery")));
     }

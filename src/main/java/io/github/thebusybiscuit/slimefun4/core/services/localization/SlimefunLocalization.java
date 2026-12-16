@@ -323,8 +323,8 @@ public abstract class SlimefunLocalization implements Keyed {
 
             // Set the display name if possible, else keep the default item name.
             if (displayName != null) {
-                meta.displayName(Component.text(displayName, NamedTextColor.AQUA)
-                        .decoration(TextDecoration.ITALIC, false));
+                meta.displayName(
+                        Component.text(displayName, NamedTextColor.AQUA).decoration(TextDecoration.ITALIC, false));
             }
 
             List<String> lore = getStringListOrNull(
@@ -333,8 +333,7 @@ public abstract class SlimefunLocalization implements Keyed {
             // Set the lore if possible, else keep the default lore.
             if (lore != null) {
                 meta.lore(lore.stream()
-                        .map(line -> Component.text(line, NamedTextColor.GRAY)
-                                .decoration(TextDecoration.ITALIC, false))
+                        .map(line -> Component.text(line, NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false))
                         .toList());
             }
 

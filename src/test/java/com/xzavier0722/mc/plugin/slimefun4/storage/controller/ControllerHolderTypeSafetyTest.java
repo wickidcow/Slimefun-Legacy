@@ -56,9 +56,7 @@ class ControllerHolderTypeSafetyTest {
         var failure = assertThrows(
                 IllegalStateException.class,
                 () -> ControllerHolder.createController(FailingController.class, StorageType.SQLITE));
-        assertEquals(
-                "Exception thrown while creating controller: FailingController",
-                failure.getMessage());
+        assertEquals("Exception thrown while creating controller: FailingController", failure.getMessage());
         var reflected = assertInstanceOf(InvocationTargetException.class, failure.getCause());
         assertEquals("fixture failure", reflected.getCause().getMessage());
         assertNull(ControllerHolder.getController(FailingController.class, StorageType.SQLITE));

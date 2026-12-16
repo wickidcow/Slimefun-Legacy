@@ -37,25 +37,7 @@ class TestStorageIntegritySnapshot {
     @Test
     void legacyConstructorTreatsEnabledDelayedSavingAsUnknown() {
         StorageIntegritySnapshot snapshot = new StorageIntegritySnapshot(
-                1L,
-                2L,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                true,
-                List.of(),
-                List.of(),
-                List.of(),
-                List.of());
+                1L, 2L, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, true, List.of(), List.of(), List.of(), List.of());
 
         assertEquals(-1, snapshot.getPendingDelayedWritesAtStart());
         assertEquals(-1, snapshot.getPendingDelayedWritesAtEnd());

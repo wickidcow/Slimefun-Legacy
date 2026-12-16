@@ -60,8 +60,10 @@ public final class ExpeditionJournal extends SimpleSlimefunItem<ItemUseHandler> 
                 message(player, "&6" + "New journal entry: " + "&b" + humanize(current));
             }
 
-            message(player, "&7" + "Expedition Journal: " + "&f" + biomes.size() + "&7"
-                    + " biomes recorded • current: " + "&b" + humanize(current));
+            message(
+                    player,
+                    "&7" + "Expedition Journal: " + "&f" + biomes.size() + "&7" + " biomes recorded • current: " + "&b"
+                            + humanize(current));
 
             if (player.isSneaking() && !biomes.isEmpty()) {
                 String recent = biomes.stream()
@@ -87,8 +89,8 @@ public final class ExpeditionJournal extends SimpleSlimefunItem<ItemUseHandler> 
         }
         return result.toString();
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

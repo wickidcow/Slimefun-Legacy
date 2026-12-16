@@ -45,11 +45,11 @@ class TestCombinedChunkProtection {
 
     @Test
     void packagedConfigurationKeepsBothSafeguardsOffUntilAdminOptIn() throws Exception {
-        try (InputStream input = TestCombinedChunkProtection.class.getClassLoader()
-                .getResourceAsStream("config.yml")) {
+        try (InputStream input =
+                TestCombinedChunkProtection.class.getClassLoader().getResourceAsStream("config.yml")) {
             assertNotNull(input, "The packaged Slimefun config.yml must be readable");
-            YamlConfiguration cfg = YamlConfiguration.loadConfiguration(
-                    new InputStreamReader(input, StandardCharsets.UTF_8));
+            YamlConfiguration cfg =
+                    YamlConfiguration.loadConfiguration(new InputStreamReader(input, StandardCharsets.UTF_8));
 
             assertFalse(cfg.getBoolean("machine-limiter.enabled"));
             assertEquals(256, cfg.getInt("machine-limiter.max-ticking-machines-per-chunk"));

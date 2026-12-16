@@ -94,8 +94,8 @@ class TestKnownAddonCompatibilityRegistry {
                 "SoulJars");
 
         for (String pluginName : maintainedRuntimeNames) {
-            KnownAddonCompatibilityRegistry.KnownAddonSupport support =
-                    registry.find(pluginName).orElseThrow(() -> new AssertionError("Missing maintained addon: " + pluginName));
+            KnownAddonCompatibilityRegistry.KnownAddonSupport support = registry.find(pluginName)
+                    .orElseThrow(() -> new AssertionError("Missing maintained addon: " + pluginName));
             assertTrue(support.isLegacyMaintained(), () -> pluginName + " should be marked Legacy-maintained");
         }
     }

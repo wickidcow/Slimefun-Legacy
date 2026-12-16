@@ -11,9 +11,9 @@ import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
 import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
 import java.util.List;
 import javax.annotation.ParametersAreNonnullByDefault;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
@@ -45,10 +45,11 @@ public class IndexedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
         createHeader(player, profile, menu);
         addIndexedBackButton(menu, 1, player, profile);
 
-        List<SlimefunItem> matches = GuideSearchIndex.get().searchByName(
-                searchTerm,
-                item -> !item.isHidden() && isItemGroupAccessible(player, item),
-                MAX_SEARCH_RESULTS);
+        List<SlimefunItem> matches = GuideSearchIndex.get()
+                .searchByName(
+                        searchTerm,
+                        item -> !item.isHidden() && isItemGroupAccessible(player, item),
+                        MAX_SEARCH_RESULTS);
 
         int index = 9;
         for (SlimefunItem slimefunItem : matches) {
@@ -61,9 +62,7 @@ public class IndexedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
                         Component.text("\u21E8 ", NamedTextColor.DARK_GRAY)
                                 .append(Component.text(itemGroup.getDisplayName(player), NamedTextColor.WHITE))));
                 meta.addItemFlags(
-                        ItemFlag.HIDE_ATTRIBUTES,
-                        ItemFlag.HIDE_ENCHANTS,
-                        VersionedItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+                        ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS, VersionedItemFlag.HIDE_ADDITIONAL_TOOLTIP);
                 itemStack.setItemMeta(meta);
             }
 
@@ -71,7 +70,9 @@ public class IndexedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
             menu.addMenuClickHandler(index, (clickedPlayer, slot, item, action) -> {
                 try {
                     if (!isSurvivalMode()) {
-                        clickedPlayer.getInventory().addItem(slimefunItem.getItem().clone());
+                        clickedPlayer
+                                .getInventory()
+                                .addItem(slimefunItem.getItem().clone());
                     } else {
                         SlimefunGuide.displayItem(profile, slimefunItem, true);
                     }
@@ -118,9 +119,7 @@ public class IndexedSurvivalSlimefunGuide extends SurvivalSlimefunGuide {
         menu.addItem(
                 slot,
                 ChestMenuUtils.getBackButton(
-                        player,
-                        "",
-                        "&7" + Slimefun.getLocalization().getMessage(player, "guide.back.guide")));
+                        player, "", "&7" + Slimefun.getLocalization().getMessage(player, "guide.back.guide")));
         menu.addMenuClickHandler(slot, (clickedPlayer, clickedSlot, item, action) -> {
             SlimefunGuide.openMainMenu(profile, getMode(), history.getMainMenuPage());
             return false;

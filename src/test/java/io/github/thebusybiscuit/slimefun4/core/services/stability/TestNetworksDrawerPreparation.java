@@ -19,8 +19,8 @@ class TestNetworksDrawerPreparation {
         report.itemModelConflictFound("A");
         assertEquals(DEFERRED, NetworksDrawerPreparation.classifyInspection(report, false, true, false));
         report.numericConflictPreserved();
-        assertEquals(PRESERVED_NUMERIC_CONFLICT,
-                NetworksDrawerPreparation.classifyInspection(report, false, true, false));
+        assertEquals(
+                PRESERVED_NUMERIC_CONFLICT, NetworksDrawerPreparation.classifyInspection(report, false, true, false));
         report.itemModelReadinessDeferred("private owner");
         assertEquals(DEFERRED, NetworksDrawerPreparation.classifyInspection(report, false, true, false));
         report.failure();
@@ -53,11 +53,16 @@ class TestNetworksDrawerPreparation {
     void noGrantCannotObtainClassificationOrReplacement() {
         var service = new ResourcePackDoctorService(null, null);
         var forged = new NetworksDrawerGrant("forged", () -> true, System::nanoTime);
-        assertEquals(UNAUTHORIZED, service.classifyNetworksDrawerTemplate(forged, null).disposition());
-        assertEquals(UNAUTHORIZED, service.classifyNetworksDrawerTemplate(null, null).disposition());
+        assertEquals(
+                UNAUTHORIZED,
+                service.classifyNetworksDrawerTemplate(forged, null).disposition());
+        assertEquals(
+                UNAUTHORIZED, service.classifyNetworksDrawerTemplate(null, null).disposition());
         assertNull(service.prepareNetworksDrawerTemplate(forged, null));
         assertThrows(IllegalArgumentException.class, () -> new NetworksDrawerPreparation(REPLACEMENT, null));
         service.shutdown();
-        assertEquals(UNAUTHORIZED, service.classifyNetworksDrawerTemplate(forged, null).disposition());
+        assertEquals(
+                UNAUTHORIZED,
+                service.classifyNetworksDrawerTemplate(forged, null).disposition());
     }
 }

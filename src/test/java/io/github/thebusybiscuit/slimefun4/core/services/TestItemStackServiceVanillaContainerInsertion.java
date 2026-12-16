@@ -45,10 +45,9 @@ class TestItemStackServiceVanillaContainerInsertion {
         ItemStack[] before = inventory.getContents();
         ItemStackService service = new ItemStackService();
 
-        for (ItemStack forbidden : new ItemStack[] {
-            new ItemStack(Material.SHULKER_BOX, 1),
-            new ItemStack(Material.WHITE_SHULKER_BOX, 1)
-        }) {
+        for (ItemStack forbidden :
+                new ItemStack[] {new ItemStack(Material.SHULKER_BOX, 1), new ItemStack(Material.WHITE_SHULKER_BOX, 1)
+                }) {
             for (int[] slots : new int[][] {{}, {1}, {1, 2}, {1, 1, 2}}) {
                 ItemStack leftover = service.addItem(inventory, forbidden, InventoryContext.MACHINE_OUTPUT, slots);
                 assertNotNull(leftover, "Rejected vanilla item must be returned");

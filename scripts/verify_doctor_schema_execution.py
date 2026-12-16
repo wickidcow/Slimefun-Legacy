@@ -2,6 +2,7 @@
 """Verify fingerprinted same-ID Doctor schema migration remains explicit, private and addon-owned."""
 
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
@@ -89,9 +90,9 @@ require("report.getFailures() != 0L" in service,
         "Doctor scan failures must prevent schema execution plans")
 require("session.getVerifiedAuthorizations()" in service and "session.getReadyAuthorizations()" in service,
         "plan creation must consider validator-backed and READY item-local evidence separately")
-require("READY_ITEM_LOCAL_PAYLOAD" in service and "candidateCount(), false" in service,
+require(re.search(r"\bREADY_ITEM_LOCAL_PAYLOAD,\s*authorization\.candidateCount\(\),\s*false,", service) is not None,
         "READY item-local plan entries must be marked as not requiring external validation")
-require("candidateCount(), true" in service,
+require(re.search(r"\bauthorization\.migrationPayload\(\),\s*authorization\.candidateCount\(\),\s*true,", service) is not None,
         "validator-backed plan entries must retain mandatory external revalidation")
 require("if (!authorization.requiresExternalValidation()) continue;" in service,
         "final validator recheck may be skipped only for READY item-local authorizations")
@@ -142,7 +143,7 @@ require("plan.matchesFingerprint(args[5])" in command,
         "schema execution must require the operator-supplied plan fingerprint")
 require("migrationService.invalidateAllPreparedPlans()" in command,
         "schema execution must invalidate selected and sibling plans before mutation")
-require("migrationService.revalidatePlan(plan)" in command,
+require(re.search(r"\bmigrationService\s*\.revalidatePlan\(plan\)", command) is not None,
         "schema execution must pass the final authorization revalidation gate")
 require("doctor.startSchemaMigrationRun(executor" in command,
         "schema execution command must use the existing Doctor traversal")

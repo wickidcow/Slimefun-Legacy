@@ -11,9 +11,7 @@ class TestLegacyItemSchemaValidation {
     @Test
     void verifiedValidationMayCarryPrivateMigrationPayload() {
         LegacyItemSchemaValidation validation = new LegacyItemSchemaValidation(
-                LegacyItemSchemaValidation.Status.VERIFIED,
-                "Backing state matches.",
-                "private-modern-record-id");
+                LegacyItemSchemaValidation.Status.VERIFIED, "Backing state matches.", "private-modern-record-id");
 
         assertEquals(LegacyItemSchemaValidation.Status.VERIFIED, validation.getStatus());
         assertEquals("private-modern-record-id", validation.getMigrationPayload());
@@ -32,8 +30,7 @@ class TestLegacyItemSchemaValidation {
     @Test
     void legacyTwoArgumentConstructorRemainsDiagnosticOnly() {
         LegacyItemSchemaValidation validation = new LegacyItemSchemaValidation(
-                LegacyItemSchemaValidation.Status.VERIFIED,
-                "Verified for diagnostics only.");
+                LegacyItemSchemaValidation.Status.VERIFIED, "Verified for diagnostics only.");
         assertNull(validation.getMigrationPayload());
     }
 
@@ -42,14 +39,10 @@ class TestLegacyItemSchemaValidation {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new LegacyItemSchemaValidation(
-                        LegacyItemSchemaValidation.Status.VERIFIED,
-                        "Backing state matches.",
-                        "   "));
+                        LegacyItemSchemaValidation.Status.VERIFIED, "Backing state matches.", "   "));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new LegacyItemSchemaValidation(
-                        LegacyItemSchemaValidation.Status.VERIFIED,
-                        "Backing state matches.",
-                        "x".repeat(2049)));
+                        LegacyItemSchemaValidation.Status.VERIFIED, "Backing state matches.", "x".repeat(2049)));
     }
 }

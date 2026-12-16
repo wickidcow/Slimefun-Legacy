@@ -46,11 +46,10 @@ public final class Magic8BallItem extends SlimefunItem implements Listener {
             "Better not tell you now",
             "Cannot predict now",
             "Concentrate and ask again");
-    private static final List<String> NEGATIVE = List.of(
-            "Don’t count on it", "My reply is no", "My sources say no", "Outlook not so good", "Very doubtful");
+    private static final List<String> NEGATIVE =
+            List.of("Don’t count on it", "My reply is no", "My sources say no", "Outlook not so good", "Very doubtful");
 
-    public Magic8BallItem(
-            ItemGroup itemGroup, SlimefunItemStack item, RecipeType recipeType, ItemStack[] recipe) {
+    public Magic8BallItem(ItemGroup itemGroup, SlimefunItemStack item, RecipeType recipeType, ItemStack[] recipe) {
         super(itemGroup, item, recipeType, recipe);
         addItemHandler(onPlayerInteractBlock());
     }
@@ -94,33 +93,37 @@ public final class Magic8BallItem extends SlimefunItem implements Listener {
     private static Answer randomAnswer() {
         ThreadLocalRandom random = ThreadLocalRandom.current();
         return switch (random.nextInt(3)) {
-            case 0 -> new Answer(
-                    "§a",
-                    AFFIRMATIVE.get(random.nextInt(AFFIRMATIVE.size())),
-                    Sound.ENTITY_VILLAGER_YES,
-                    Particle.TOTEM_OF_UNDYING);
-            case 1 -> new Answer(
-                    "§7",
-                    NONCOMMITTAL.get(random.nextInt(NONCOMMITTAL.size())),
-                    Sound.ENTITY_VILLAGER_TRADE,
-                    Particle.CRIT);
-            default -> new Answer(
-                    "§c",
-                    NEGATIVE.get(random.nextInt(NEGATIVE.size())),
-                    Sound.ENTITY_VILLAGER_NO,
-                    Particle.ENCHANTED_HIT);
+            case 0 ->
+                new Answer(
+                        "§a",
+                        AFFIRMATIVE.get(random.nextInt(AFFIRMATIVE.size())),
+                        Sound.ENTITY_VILLAGER_YES,
+                        Particle.TOTEM_OF_UNDYING);
+            case 1 ->
+                new Answer(
+                        "§7",
+                        NONCOMMITTAL.get(random.nextInt(NONCOMMITTAL.size())),
+                        Sound.ENTITY_VILLAGER_TRADE,
+                        Particle.CRIT);
+            default ->
+                new Answer(
+                        "§c",
+                        NEGATIVE.get(random.nextInt(NEGATIVE.size())),
+                        Sound.ENTITY_VILLAGER_NO,
+                        Particle.ENCHANTED_HIT);
         };
     }
 
     private static Location getHandLocation(Player player) {
         Location location = player.getEyeLocation().clone();
         float angle = location.getYaw() / 60;
-        location.subtract(new Vector(Math.cos(angle), 0, Math.sin(angle)).normalize().multiply(0.325));
+        location.subtract(
+                new Vector(Math.cos(angle), 0, Math.sin(angle)).normalize().multiply(0.325));
         location.subtract(0, 0.7, 0);
-        return location.add(new Vector(
-                        -Math.sin(Math.toRadians(location.getYaw())), 0, Math.cos(Math.toRadians(location.getYaw())))
-                .normalize()
-                .multiply(0.6));
+        return location.add(
+                new Vector(-Math.sin(Math.toRadians(location.getYaw())), 0, Math.cos(Math.toRadians(location.getYaw())))
+                        .normalize()
+                        .multiply(0.6));
     }
 
     private record Answer(String color, String message, Sound sound, Particle particle) {}

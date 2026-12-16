@@ -33,8 +33,7 @@ public final class LegacyGuideBootstrap {
         // decorate its own registered item pages without enabling Legacy's native enhanced UI.
         LegacyRecipeUsageBrowser.initialize(plugin);
 
-        boolean standaloneJegInstalled =
-                plugin.getServer().getPluginManager().getPlugin("JustEnoughGuide") != null;
+        boolean standaloneJegInstalled = plugin.getServer().getPluginManager().getPlugin("JustEnoughGuide") != null;
         boolean nativeEnhancedGuide = LegacyGuideSettings.get().isEnabled() && !standaloneJegInstalled;
 
         if (nativeEnhancedGuide) {

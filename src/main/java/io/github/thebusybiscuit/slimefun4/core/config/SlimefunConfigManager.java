@@ -148,16 +148,16 @@ public class SlimefunConfigManager {
             pluginConfig.setDefaultValue("machine-limiter.allow-bypass-permission", false);
             if (pluginConfig.getBoolean("machine-limiter.enabled")
                     && pluginConfig.getInt("machine-limiter.max-ticking-machines-per-chunk") < 1) {
-                plugin.getLogger().warning(
-                        "Invalid machine-limiter.max-ticking-machines-per-chunk: using safe default 256.");
+                plugin.getLogger()
+                        .warning("Invalid machine-limiter.max-ticking-machines-per-chunk: using safe default 256.");
             }
 
             pluginConfig.setDefaultValue("stability.chunk-ticker-budget.enabled", false);
             pluginConfig.setDefaultValue("stability.chunk-ticker-budget.max-tickers-per-chunk-per-cycle", 512);
             if (pluginConfig.getBoolean("stability.chunk-ticker-budget.enabled")
                     && pluginConfig.getInt("stability.chunk-ticker-budget.max-tickers-per-chunk-per-cycle") < 1) {
-                plugin.getLogger().warning(
-                        "Invalid stability.chunk-ticker-budget.max-tickers-per-chunk-per-cycle; using 512.");
+                plugin.getLogger()
+                        .warning("Invalid stability.chunk-ticker-budget.max-tickers-per-chunk-per-cycle; using 512.");
             }
 
             pluginConfig.setDefaultValue("stability.machine-circuit-breaker-cooldown-seconds", 300);

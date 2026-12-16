@@ -116,8 +116,8 @@ public final class SurveyorsRod extends SimpleSlimefunItem<ItemUseHandler> {
     }
 
     private record SurveyReport(String first, String second, String third) {}
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

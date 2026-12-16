@@ -166,7 +166,8 @@ public abstract class LimitedUseItem extends SimpleSlimefunItem<ItemUseHandler> 
     @ParametersAreNonnullByDefault
     private void updateItemLore(ItemStack item, ItemMeta meta, int usesLeft) {
         List<Component> currentLore = meta.lore();
-        List<Component> lore = currentLore == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(currentLore);
+        List<Component> lore =
+                currentLore == null ? new java.util.ArrayList<>() : new java.util.ArrayList<>(currentLore);
         String newLine = ChatColors.color(LoreBuilder.usesLeft(usesLeft));
         Component newLineComponent = LegacyComponentSerializer.legacySection().deserialize(newLine);
 

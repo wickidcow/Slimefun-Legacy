@@ -33,6 +33,7 @@ public class PlayerProfileListener implements Listener {
         profile.ifPresent(PlayerProfile::markForDeletion);
         Slimefun.getDatabaseManager()
                 .getProfileDataController()
-                .invalidateCacheAfterBackpackPersistence(e.getPlayer().getUniqueId().toString());
+                .invalidateCacheAfterBackpackPersistence(
+                        e.getPlayer().getUniqueId().toString());
     }
 }

@@ -91,8 +91,8 @@ public final class TravelersBedroll extends SlimefunItem implements Listener {
         Location spawnLocation = event.getLocation();
 
         boolean bedrollLocation = spawnLocation != null && isBedroll(spawnLocation.getBlock());
-        boolean recentBedrollAttempt = attemptStarted != null
-                && System.nanoTime() - attemptStarted <= BEDROLL_ATTEMPT_WINDOW_NANOS;
+        boolean recentBedrollAttempt =
+                attemptStarted != null && System.nanoTime() - attemptStarted <= BEDROLL_ATTEMPT_WINDOW_NANOS;
 
         if (bedrollLocation || recentBedrollAttempt) {
             event.setNotifyPlayer(false);

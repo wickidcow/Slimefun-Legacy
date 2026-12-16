@@ -89,8 +89,7 @@ public final class CowHearder extends SlimefunItem implements Listener, NotConfi
         double safeHealth = Double.isFinite(health) ? Math.max(0.0D, health) : MAX_STRIKE_DAMAGE;
         double safeAbsorption = Double.isFinite(absorption) ? Math.max(0.0D, absorption) : MAX_STRIKE_DAMAGE;
         return Math.min(
-                MAX_STRIKE_DAMAGE,
-                Math.max(MIN_STRIKE_DAMAGE, (safeHealth + safeAbsorption) * HEALTH_MULTIPLIER));
+                MAX_STRIKE_DAMAGE, Math.max(MIN_STRIKE_DAMAGE, (safeHealth + safeAbsorption) * HEALTH_MULTIPLIER));
     }
 
     static boolean shouldBlockDamage(boolean authorizedWielder, boolean incomingCowHearderStrike) {
@@ -138,8 +137,8 @@ public final class CowHearder extends SlimefunItem implements Listener, NotConfi
 
         if (event.getEntity() instanceof Player victim
                 && (victim.getGameMode() == GameMode.CREATIVE || victim.getGameMode() == GameMode.SPECTATOR)) {
-            attacker.sendActionBar(Component.text(
-                    "Cow Hearder: target is in Creative or Spectator mode.", NamedTextColor.YELLOW));
+            attacker.sendActionBar(
+                    Component.text("Cow Hearder: target is in Creative or Spectator mode.", NamedTextColor.YELLOW));
         } else if (event.isCancelled()) {
             boolean pvpDisabled = event.getEntity() instanceof Player
                     && Boolean.FALSE.equals(attacker.getWorld().getGameRuleValue(GameRules.PVP));
@@ -150,8 +149,7 @@ public final class CowHearder extends SlimefunItem implements Listener, NotConfi
                     NamedTextColor.RED));
         } else if (event.getFinalDamage() <= 0.0D) {
             attacker.sendActionBar(Component.text(
-                    "Cow Hearder: damage was reduced to zero by a defensive effect.",
-                    NamedTextColor.YELLOW));
+                    "Cow Hearder: damage was reduced to zero by a defensive effect.", NamedTextColor.YELLOW));
         }
     }
 

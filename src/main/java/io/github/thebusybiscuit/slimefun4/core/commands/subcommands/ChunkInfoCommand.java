@@ -59,10 +59,7 @@ final class ChunkInfoCommand extends SubCommand {
         }
 
         Location anchor = new Location(
-                target.world(),
-                (target.chunkX() << 4) + 8,
-                target.world().getMinHeight(),
-                (target.chunkZ() << 4) + 8);
+                target.world(), (target.chunkX() << 4) + 8, target.world().getMinHeight(), (target.chunkZ() << 4) + 8);
 
         var task = Slimefun.getSchedulerService().runAt(anchor, () -> inspectChunk(sender, target));
         if (task.isCancelled()) {
@@ -95,7 +92,8 @@ final class ChunkInfoCommand extends SubCommand {
 
         // This is an on-demand snapshot over the concurrent ticker registry. It does not touch block state, inspect
         // inventories or force-load chunks, so it remains safe as an operator diagnostic on Paper and Folia.
-        for (Set<TickLocation> registered : Slimefun.getTickerTask().getTickLocations().values()) {
+        for (Set<TickLocation> registered :
+                Slimefun.getTickerTask().getTickLocations().values()) {
             if (registered.isEmpty()) {
                 continue;
             }
@@ -120,13 +118,16 @@ final class ChunkInfoCommand extends SubCommand {
                 return count;
             }
 
-            int world = left.getKey().worldName().compareToIgnoreCase(right.getKey().worldName());
+            int world =
+                    left.getKey().worldName().compareToIgnoreCase(right.getKey().worldName());
             if (world != 0) {
                 return world;
             }
 
             int x = Integer.compare(left.getKey().chunkX(), right.getKey().chunkX());
-            return x != 0 ? x : Integer.compare(left.getKey().chunkZ(), right.getKey().chunkZ());
+            return x != 0
+                    ? x
+                    : Integer.compare(left.getKey().chunkZ(), right.getKey().chunkZ());
         });
 
         List<String> lines = new ArrayList<>();
@@ -137,15 +138,17 @@ final class ChunkInfoCommand extends SubCommand {
         boolean quotaEnabled = Slimefun.getCfg().getBoolean("machine-limiter.enabled");
         int quota = ChunkMachineLimitPolicy.effectiveLimit(
                 Slimefun.getCfg().getInt("machine-limiter.max-ticking-machines-per-chunk"));
-        lines.add(quotaEnabled
-                ? "&7New ticking machine quota per chunk: &f" + quota + " &a(enabled)"
-                : "&7New ticking machine quota per chunk: &8disabled");
+        lines.add(
+                quotaEnabled
+                        ? "&7New ticking machine quota per chunk: &f" + quota + " &a(enabled)"
+                        : "&7New ticking machine quota per chunk: &8disabled");
         boolean tickerBudgetEnabled = Slimefun.getCfg().getBoolean("stability.chunk-ticker-budget.enabled");
         int tickerBudget = ChunkTickerBudgetPolicy.effectiveLimit(
                 Slimefun.getCfg().getInt("stability.chunk-ticker-budget.max-tickers-per-chunk-per-cycle"));
-        lines.add(tickerBudgetEnabled
-                ? "&7Existing chunk ticker budget per Slimefun cycle: &f" + tickerBudget + " &a(enabled)"
-                : "&7Existing chunk ticker budget: &8disabled");
+        lines.add(
+                tickerBudgetEnabled
+                        ? "&7Existing chunk ticker budget per Slimefun cycle: &f" + tickerBudget + " &a(enabled)"
+                        : "&7Existing chunk ticker budget: &8disabled");
         lines.add("&7Chunks with ticker registrations: &f" + counts.size());
 
         if (ranked.isEmpty()) {
@@ -175,15 +178,18 @@ final class ChunkInfoCommand extends SubCommand {
         int chunkZ = target.chunkZ();
 
         if (!world.isChunkLoaded(chunkX, chunkZ)) {
-            deliver(sender, List.of(
-                    "&6Slimefun Chunk Info",
-                    "&7World: &f" + world.getName() + " &7Chunk: &f" + chunkX + ", " + chunkZ,
-                    "&eThat chunk is not loaded. Slimefun Legacy will not force-load it for diagnostics."));
+            deliver(
+                    sender,
+                    List.of(
+                            "&6Slimefun Chunk Info",
+                            "&7World: &f" + world.getName() + " &7Chunk: &f" + chunkX + ", " + chunkZ,
+                            "&eThat chunk is not loaded. Slimefun Legacy will not force-load it for diagnostics."));
             return;
         }
 
         Chunk chunk = world.getChunkAt(chunkX, chunkZ);
-        Set<TickLocation> tickingLocations = new HashSet<>(Slimefun.getTickerTask().getTickLocations(chunk));
+        Set<TickLocation> tickingLocations =
+                new HashSet<>(Slimefun.getTickerTask().getTickLocations(chunk));
         // Capture only immutable settings before asynchronous chunk-data loading.
         boolean quotaEnabled = Slimefun.getCfg().getBoolean("machine-limiter.enabled");
         int quota = ChunkMachineLimitPolicy.effectiveLimit(
@@ -208,22 +214,43 @@ final class ChunkInfoCommand extends SubCommand {
                 .getChunkDataAsync(chunk)
                 .whenComplete((chunkData, error) -> {
                     if (error != null || chunkData == null) {
-                        deliver(sender, List.of(
-                                "&6Slimefun Chunk Info",
-                                "&cUnable to read Slimefun data for " + world.getName() + " " + chunkX + ", " + chunkZ
-                                        + (error == null || error.getMessage() == null ? "." : ": " + error.getMessage())));
+                        deliver(
+                                sender,
+                                List.of(
+                                        "&6Slimefun Chunk Info",
+                                        "&cUnable to read Slimefun data for " + world.getName() + " " + chunkX + ", "
+                                                + chunkZ
+                                                + (error == null || error.getMessage() == null
+                                                        ? "."
+                                                        : ": " + error.getMessage())));
                         return;
                     }
 
-                    deliver(sender, buildReport(world.getName(), chunkX, chunkZ, chunkData, tickerSnapshot,
-                            quotaEnabled, quota, tickerBudgetEnabled, tickerBudget));
+                    deliver(
+                            sender,
+                            buildReport(
+                                    world.getName(),
+                                    chunkX,
+                                    chunkZ,
+                                    chunkData,
+                                    tickerSnapshot,
+                                    quotaEnabled,
+                                    quota,
+                                    tickerBudgetEnabled,
+                                    tickerBudget));
                 });
     }
 
     private List<String> buildReport(
-            String worldName, int chunkX, int chunkZ, SlimefunChunkData chunkData,
-            List<TickerSnapshot> tickerLocations, boolean quotaEnabled, int quota,
-            boolean tickerBudgetEnabled, int tickerBudget) {
+            String worldName,
+            int chunkX,
+            int chunkZ,
+            SlimefunChunkData chunkData,
+            List<TickerSnapshot> tickerLocations,
+            boolean quotaEnabled,
+            int quota,
+            boolean tickerBudgetEnabled,
+            int tickerBudget) {
         Map<String, Integer> items = new HashMap<>();
         Map<String, Integer> addons = new HashMap<>();
         int pendingRemoval = 0;
@@ -248,8 +275,11 @@ final class ChunkInfoCommand extends SubCommand {
             addons.merge(addon == null ? "Slimefun" : addon.getName(), 1, Integer::sum);
         }
 
-        int universalTickers = (int) tickerLocations.stream().filter(TickerSnapshot::universal).count();
-        int unresolvedTickers = (int) tickerLocations.stream().filter(snapshot -> !snapshot.knownTicker()).count();
+        int universalTickers =
+                (int) tickerLocations.stream().filter(TickerSnapshot::universal).count();
+        int unresolvedTickers = (int) tickerLocations.stream()
+                .filter(snapshot -> !snapshot.knownTicker())
+                .count();
         int synchronizedTickers = (int) tickerLocations.stream()
                 .filter(TickerSnapshot::knownTicker)
                 .filter(TickerSnapshot::synchronizedTicker)
@@ -263,7 +293,8 @@ final class ChunkInfoCommand extends SubCommand {
         lines.add("&6&m----------------------------------------");
         lines.add("&6&lSlimefun Chunk Info");
         lines.add("&7World: &f" + worldName + " &7Chunk: &f" + chunkX + ", " + chunkZ);
-        lines.add("&7Stored Slimefun blocks: &f" + items.values().stream().mapToInt(Integer::intValue).sum());
+        lines.add("&7Stored Slimefun blocks: &f"
+                + items.values().stream().mapToInt(Integer::intValue).sum());
         lines.add("&7Unique item types: &f" + items.size());
         lines.add("&7Registered ticking locations: &f" + tickerLocations.size() + " &8(&f" + synchronizedTickers
                 + " sync&8, &f" + asynchronousTickers + " async&8)");

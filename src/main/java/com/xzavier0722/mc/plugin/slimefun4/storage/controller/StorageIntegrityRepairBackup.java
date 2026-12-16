@@ -58,11 +58,8 @@ final class StorageIntegrityRepairBackup {
                 plan.getUniversalInventoryOwners(),
                 List.of(FieldKey.UNIVERSAL_UUID, FieldKey.INVENTORY_SLOT, FieldKey.INVENTORY_ITEM));
 
-        List<String> lines = new ArrayList<>(2
-                + blockData.size()
-                + blockInventory.size()
-                + universalData.size()
-                + universalInventory.size());
+        List<String> lines = new ArrayList<>(
+                2 + blockData.size() + blockInventory.size() + universalData.size() + universalInventory.size());
         lines.add(FORMAT_HEADER);
         lines.add("fingerprint=" + plan.getFingerprint());
         lines.add("createdAtMillis=" + System.currentTimeMillis());
@@ -72,21 +69,12 @@ final class StorageIntegrityRepairBackup {
         lines.addAll(universalInventory);
 
         Files.createDirectories(backupDirectory);
-        Path backup = Files.createTempFile(
-                backupDirectory, "repair-" + plan.getShortFingerprint() + "-", ".sfbak");
+        Path backup = Files.createTempFile(backupDirectory, "repair-" + plan.getShortFingerprint() + "-", ".sfbak");
         Files.write(
-                backup,
-                lines,
-                StandardCharsets.UTF_8,
-                StandardOpenOption.TRUNCATE_EXISTING,
-                StandardOpenOption.WRITE);
+                backup, lines, StandardCharsets.UTF_8, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
 
         return new BackupSnapshot(
-                backup,
-                blockData.size(),
-                blockInventory.size(),
-                universalData.size(),
-                universalInventory.size());
+                backup, blockData.size(), blockInventory.size(), universalData.size(), universalInventory.size());
     }
 
     private static List<String> capture(
@@ -129,11 +117,7 @@ final class StorageIntegrityRepairBackup {
     }
 
     record BackupSnapshot(
-            Path path,
-            int blockDataRows,
-            int blockInventoryRows,
-            int universalDataRows,
-            int universalInventoryRows) {
+            Path path, int blockDataRows, int blockInventoryRows, int universalDataRows, int universalInventoryRows) {
 
         int totalRows() {
             return blockDataRows + blockInventoryRows + universalDataRows + universalInventoryRows;

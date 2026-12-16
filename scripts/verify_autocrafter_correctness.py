@@ -6,6 +6,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+if __package__:
+    from .java_layout import unwrap_java
+else:
+    from java_layout import unwrap_java
+
 
 def read(root: Path, relative: str) -> str:
     path = root / relative
@@ -288,6 +293,7 @@ def main() -> int:
         "items[i] = LegacyBukkitCompatibility.getRecipeChoiceRepresentative(choice);",
         "multi-slot compatibility-routed RecipeChoice preview representative",
     )
+    vanilla_recipe = unwrap_java(vanilla_recipe)
     require(
         vanilla_recipe,
         "choice instanceof MaterialChoice materialChoice && materialChoice.getChoices().size() > 1",

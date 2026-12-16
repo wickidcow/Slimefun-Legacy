@@ -99,8 +99,11 @@ class GiveCommand extends SubCommand {
             return;
         }
 
-        if (player.getInventory().addItem(cloneRegisteredItemForGrant(sword.getItem(), 1)).isEmpty()) {
-            player.sendMessage(Component.text("The Cow Hearder has been added to your inventory.", NamedTextColor.GREEN));
+        if (player.getInventory()
+                .addItem(cloneRegisteredItemForGrant(sword.getItem(), 1))
+                .isEmpty()) {
+            player.sendMessage(
+                    Component.text("The Cow Hearder has been added to your inventory.", NamedTextColor.GREEN));
         } else {
             player.sendMessage(Component.text("Your inventory is full.", NamedTextColor.RED));
         }

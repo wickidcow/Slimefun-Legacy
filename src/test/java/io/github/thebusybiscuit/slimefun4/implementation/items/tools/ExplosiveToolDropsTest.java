@@ -2,8 +2,8 @@ package io.github.thebusybiscuit.slimefun4.implementation.items.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -40,8 +40,7 @@ class ExplosiveToolDropsTest {
         permitted.remove(first);
         permitted.add(denied);
         assertEquals(
-                List.of(denied, second),
-                ExplosiveTool.selectAdditionalBlocks(center, candidates, permitted::contains));
+                List.of(denied, second), ExplosiveTool.selectAdditionalBlocks(center, candidates, permitted::contains));
         candidates.clear();
         assertEquals(List.of(first, second), selected);
     }
@@ -86,13 +85,9 @@ class ExplosiveToolDropsTest {
         List<ItemStack> drops = new ArrayList<>(List.of(previous));
         when(event.isCancelled()).thenReturn(true);
 
-        ExplosiveTool.collectAcceptedBlockDrops(
-                event,
-                drops,
-                staged -> staged.add(tentative),
-                staged -> {
-                    throw new AssertionError("Cancelled block was committed");
-                });
+        ExplosiveTool.collectAcceptedBlockDrops(event, drops, staged -> staged.add(tentative), staged -> {
+            throw new AssertionError("Cancelled block was committed");
+        });
 
         assertEquals(List.of(previous), drops);
     }
@@ -105,14 +100,10 @@ class ExplosiveToolDropsTest {
         ItemStack defaultDrop = mock(ItemStack.class);
         List<ItemStack> drops = new ArrayList<>(List.of(previous));
 
-        ExplosiveTool.collectAcceptedBlockDrops(
-                event,
-                drops,
-                staged -> staged.add(tentative),
-                staged -> {
-                    assertEquals(List.of(previous), drops);
-                    staged.add(defaultDrop);
-                });
+        ExplosiveTool.collectAcceptedBlockDrops(event, drops, staged -> staged.add(tentative), staged -> {
+            assertEquals(List.of(previous), drops);
+            staged.add(defaultDrop);
+        });
 
         assertEquals(List.of(previous, tentative, defaultDrop), drops);
     }
@@ -183,13 +174,9 @@ class ExplosiveToolDropsTest {
 
         assertThrows(
                 IllegalStateException.class,
-                () -> ExplosiveTool.collectAcceptedBlockDrops(
-                        event,
-                        drops,
-                        staged -> staged.add(tentative),
-                        staged -> {
-                            throw new IllegalStateException("Storage removal failed");
-                        }));
+                () -> ExplosiveTool.collectAcceptedBlockDrops(event, drops, staged -> staged.add(tentative), staged -> {
+                    throw new IllegalStateException("Storage removal failed");
+                }));
 
         assertEquals(List.of(previous), drops);
     }

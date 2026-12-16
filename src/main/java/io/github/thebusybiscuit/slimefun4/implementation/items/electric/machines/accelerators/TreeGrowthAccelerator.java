@@ -6,11 +6,11 @@ import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType;
 import io.github.thebusybiscuit.slimefun4.implementation.items.misc.OrganicFertilizer;
-import org.bukkit.Particle;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import org.bukkit.Particle;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -93,7 +93,6 @@ public class TreeGrowthAccelerator extends AbstractGrowthAccelerator {
 
         return false;
     }
-
 
     protected boolean isFertilizer(@Nullable ItemStack item) {
         return SlimefunItem.getByItem(item) instanceof OrganicFertilizer;

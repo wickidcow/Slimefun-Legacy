@@ -214,7 +214,8 @@ public final class SlimefunUtils {
         }
 
         if (!makeSoulbound && isSoulbound) {
-            lore.removeIf(line -> SOULBOUND_LORE.equals(LegacyComponentSerializer.legacySection().serialize(line)));
+            lore.removeIf(line -> SOULBOUND_LORE.equals(
+                    LegacyComponentSerializer.legacySection().serialize(line)));
         }
 
         meta.lore(lore);
@@ -459,7 +460,9 @@ public final class SlimefunUtils {
         List<Component> lore = meta.lore();
         return lore == null
                 ? null
-                : lore.stream().map(LegacyComponentSerializer.legacySection()::serialize).toList();
+                : lore.stream()
+                        .map(LegacyComponentSerializer.legacySection()::serialize)
+                        .toList();
     }
 
     private static boolean equalsItemMeta(

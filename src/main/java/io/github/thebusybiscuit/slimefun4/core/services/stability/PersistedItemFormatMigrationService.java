@@ -99,19 +99,11 @@ public final class PersistedItemFormatMigrationService {
             }
 
             entries.add(new PersistedItemFormatMigrationPlan.Entry(
-                    record.scope(),
-                    record.ownerKey(),
-                    record.slotKey(),
-                    hash(record.storedValue())));
+                    record.scope(), record.ownerKey(), record.slotKey(), hash(record.storedValue())));
         }
 
         return new ScanComputation(
-                false,
-                List.copyOf(entries),
-                scanned,
-                current,
-                unreadable,
-                List.copyOf(unreadableSamples));
+                false, List.copyOf(entries), scanned, current, unreadable, List.copyOf(unreadableSamples));
     }
 
     public @Nonnull Optional<PersistedItemFormatMigrationPlan> getPreparedPlan() {

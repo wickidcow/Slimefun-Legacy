@@ -4,7 +4,6 @@ import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.annotations.SlimefunAPI;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.utils.UnbreakingAlgorithm;
-import org.bukkit.enchantments.Enchantment;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.bukkit.Sound;

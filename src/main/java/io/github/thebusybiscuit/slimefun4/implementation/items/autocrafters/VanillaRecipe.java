@@ -87,7 +87,8 @@ class VanillaRecipe extends AbstractRecipe {
             if (choice != null) {
                 items[4] = LegacyBukkitCompatibility.getRecipeChoiceRepresentative(choice);
 
-                if (choice instanceof MaterialChoice materialChoice && materialChoice.getChoices().size() > 1) {
+                if (choice instanceof MaterialChoice materialChoice
+                        && materialChoice.getChoices().size() > 1) {
                     task.add(slots[4], materialChoice);
                 }
             }
@@ -97,7 +98,8 @@ class VanillaRecipe extends AbstractRecipe {
                 if (choice != null) {
                     items[i] = LegacyBukkitCompatibility.getRecipeChoiceRepresentative(choice);
 
-                    if (choice instanceof MaterialChoice materialChoice && materialChoice.getChoices().size() > 1) {
+                    if (choice instanceof MaterialChoice materialChoice
+                            && materialChoice.getChoices().size() > 1) {
                         task.add(slots[i], materialChoice);
                     }
                 }

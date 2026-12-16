@@ -66,7 +66,8 @@ public final class LegacyItemSchemaValidation {
             throw new IllegalArgumentException("migrationPayload cannot be blank");
         }
         if (payload.length() > MAX_MIGRATION_PAYLOAD_LENGTH) {
-            throw new IllegalArgumentException("migrationPayload exceeds " + MAX_MIGRATION_PAYLOAD_LENGTH + " characters");
+            throw new IllegalArgumentException(
+                    "migrationPayload exceeds " + MAX_MIGRATION_PAYLOAD_LENGTH + " characters");
         }
         return payload;
     }
