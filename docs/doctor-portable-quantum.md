@@ -30,7 +30,11 @@ Closed, initialized menus must belong to the exact cached block. Unloaded or uns
 
 ### If the active backup changes
 
-Keep the backup directory in place throughout the pass. Before another append, the writer checks the previous file length, file identity where available and up to 64 bytes from the end of the last write. Missing or changed evidence stops further appends to that file. A detected item journal failure also invalidates outstanding unclaimed item receipts. Replacing the file does not reset the running writer.
+Keep the backup directory in place throughout the pass. Before another append, the writer checks the previous file length, file identity where available and up to 64 bytes from the end of the last write. Missing or changed evidence stops further appends to that file. Receipts belong to the writer that forced the backup. Reopening the same path cannot authorize an old receipt. Replacing the file does not reset the running writer.
+
+After a worker detects an item journal failure, Doctor refuses outstanding receipts and rechecks the failure flag while publishing each physical or player slot. If the failure becomes visible during a write, Doctor stops the batch and withholds credit for the interrupted slot. A setter that already ran may have changed that slot. Doctor leaves it in place to avoid overwriting a newer transfer.
+
+Placed Quantum Storage also checks the flag during menu ownership validation. If Networks already applied the update, Doctor still submits its save. A detected journal failure by the time of acknowledgement prevents repair credit. These checks read an in-memory flag and do not hold a disk lock across an inventory change.
 
 Stop transfers, preserve the journal and full backup, and reconcile any changes already applied on a restored copy. Do not replay output items. The check is local to one writer and runs during appends. It does not scan the full file, watch for edits after the last append or detect every change between restarts. Reopening still checks for an incomplete final line. A fresh batch must journal the current contents again.
 

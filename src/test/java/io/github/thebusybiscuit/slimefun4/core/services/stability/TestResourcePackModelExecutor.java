@@ -477,7 +477,7 @@ class TestResourcePackModelExecutor {
         batch.stage(0, storage.identity(0), old, true);
         var receipt = batch.seal().force();
         Assertions.assertFalse(executor.publishSlots(storage, report, () -> true, receipt));
-        Assertions.assertThrows(IllegalStateException.class, receipt::claim);
+        Assertions.assertThrows(IllegalStateException.class, () -> receipt.claim(backup));
         Assertions.assertEquals(0, report.getItemModelRepairs());
         Assertions.assertEquals(old, inventory.getItem(0));
     }
@@ -902,7 +902,7 @@ class TestResourcePackModelExecutor {
         }
         Assertions.assertEquals(1, report.getFailures());
         Assertions.assertEquals(0, report.getItemModelRepairs());
-        Assertions.assertThrows(IllegalStateException.class, receipt::claim);
+        Assertions.assertThrows(IllegalStateException.class, () -> receipt.claim(backup));
         Mockito.verifyNoInteractions(inventory);
     }
 
@@ -952,6 +952,103 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(owner + "output", key);
         Assertions.assertEquals(
                 remaining, DataUtils.deserializeItemStack(Base64.getDecoder().decode(output[2])));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void interruptedJournalStopsClaimedBatchBeforeNextWrite(boolean beforeFirstWrite) throws IOException {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var batch = executor.beginPhysicalJournal();
+        var original = modeled(item(), 2305060.0f);
+        var contents = new ItemStack[] {original.clone(), original.clone()};
+        var inventory = Mockito.mock(Inventory.class);
+        var slots = new NumericSlots.Storage(inventory, "player:one:");
+        for (int i = 0; i < contents.length; i++) batch.stage(i, slots.identity(i), contents[i]);
+        var receipt = batch.seal().force();
+        var path = backup.directory().resolve("items.tsv");
+        var other = executor.beginPhysicalJournal();
+        other.stage(0, "player:two:0", original);
+        var waiting = other.seal();
+        var writes = new AtomicInteger();
+        var reads = new AtomicInteger();
+        Mockito.when(inventory.getItem(Mockito.anyInt())).thenAnswer(call -> {
+            int slot = call.getArgument(0);
+            // Another append discovers missing evidence during the final comparison or the readback.
+            if (slot == 0 && reads.incrementAndGet() == (beforeFirstWrite ? 2 : 3)) {
+                Files.delete(path);
+                Assertions.assertThrows(IOException.class, waiting::force);
+            }
+            return contents[slot];
+        });
+        Mockito.doAnswer(call -> {
+                    writes.incrementAndGet();
+                    contents[(int) call.getArgument(0)] = call.getArgument(1);
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.anyInt(), Mockito.any(ItemStack.class));
+
+        var report = new ItemDoctorReport(true);
+        boolean completed = executor.publishSlots(slots, report, () -> true, receipt);
+        Assertions.assertTrue(backup.itemJournalFailed());
+        Assertions.assertEquals(beforeFirstWrite ? 0 : 1, writes.get());
+        Assertions.assertEquals(beforeFirstWrite ? original : modeled(item(), MODEL), contents[0]);
+        Assertions.assertEquals(original, contents[1]);
+        Assertions.assertFalse(completed);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertThrows(IllegalStateException.class, () -> receipt.claim(backup));
+        Assertions.assertFalse(Files.exists(path));
+    }
+
+    @Test
+    void receiptCannotAuthorizeAnotherWriterEvenWhenReopenedAtSamePath() throws IOException {
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = new NumericPhysicalJournal(backup);
+        batch.stage(0, "player:one:0", new ItemStack(Material.DIAMOND));
+        var receipt = batch.seal().force();
+        var reopened = new ResourcePackDoctorBackup(backup.directory());
+        var executor = new ResourcePackModelExecutor(reopened, new ItemModelEnableExecutor(true, plan));
+        var report = new ItemDoctorReport(true);
+        var inventory = Mockito.mock(Inventory.class);
+        var slots = new NumericSlots.Storage(inventory, "player:one:");
+        Assertions.assertFalse(executor.publishSlots(slots, report, () -> true, receipt));
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertThrows(IllegalStateException.class, () -> receipt.claim(backup));
+        Mockito.verifyNoInteractions(inventory);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void placedQuantumSaveRequiresAnIntactJournalThroughAcknowledgement(boolean interrupted) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = new NumericPhysicalJournal(backup);
+        batch.stage(0, "PLACED_QUANTUM:one:template", new ItemStack(Material.DIAMOND));
+        batch.stage(1, "PLACED_QUANTUM:one:display", new ItemStack(Material.PAPER));
+        batch.stage(2, "PLACED_QUANTUM:one:output", new ItemStack(Material.DIAMOND, 64));
+        var pending = batch.seal();
+        pending.claim(pending.force());
+        var report = new ItemDoctorReport(true);
+        var save = new java.util.concurrent.CompletableFuture<Void>();
+        var tracked = NumericInventorySave.placedQuantum(report, backup, save);
+        Assertions.assertTrue(batch.intact());
+        if (interrupted) {
+            Files.delete(backup.directory().resolve("items.tsv"));
+            Assertions.assertThrows(IOException.class, () -> backup.item("other", item()));
+            Assertions.assertFalse(batch.intact());
+        }
+        Assertions.assertFalse(tracked.isDone());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        save.complete(null);
+        tracked.join();
+        Assertions.assertEquals(interrupted ? 1 : 0, report.getFailures());
+        Assertions.assertEquals(interrupted ? 0 : 1, report.getItemModelRepairs());
+        Assertions.assertEquals(interrupted ? 0 : 1, report.getRepairedStacks());
     }
 
     @Test

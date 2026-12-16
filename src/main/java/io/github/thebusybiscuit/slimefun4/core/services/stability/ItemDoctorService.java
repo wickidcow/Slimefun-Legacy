@@ -1242,9 +1242,8 @@ public final class ItemDoctorService implements Listener {
                     }
                     // Count one owner, never the reserve amount. Do not rewind live transfers on save failure.
                     awaitSave(
-                            controller
-                                    .saveCurrentBlockInventoryAsync(data)
-                                    .thenRun(() -> report.recordVerifiedItemModelRepairs(1, 1)),
+                            NumericInventorySave.placedQuantum(
+                                    report, models.physicalBackup(), controller.saveCurrentBlockInventoryAsync(data)),
                             () -> {});
                 });
             });

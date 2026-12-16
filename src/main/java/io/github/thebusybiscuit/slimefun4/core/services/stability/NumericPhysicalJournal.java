@@ -26,6 +26,10 @@ final class NumericPhysicalJournal {
         this.backup = backup;
     }
 
+    boolean intact() {
+        return !backup.itemJournalFailed();
+    }
+
     boolean full() {
         // Yield early for large nested stacks without imposing a new per-item size limit.
         return entries.size() >= 4 || characters >= 256 * 1024;
@@ -75,7 +79,7 @@ final class NumericPhysicalJournal {
         // A different batch, even one with equal contents, cannot authorize this owner.
         void claim(Receipt receipt) {
             if (receipt.entries != entries) throw new IllegalStateException("Mismatched physical backup receipt");
-            if (receipt.claim() == null)
+            if (receipt.claim(backup) == null)
                 throw new IllegalStateException("Item backup interrupted. Preserve the journal for review.");
         }
 
@@ -99,9 +103,9 @@ final class NumericPhysicalJournal {
         }
 
         // Consume even on failure. A damaged journal cannot be retried by an already queued callback.
-        @Nullable List<Entry> claim() {
+        @Nullable List<Entry> claim(@Nullable ResourcePackDoctorBackup expected) {
             if (!claimed.compareAndSet(false, true)) throw new IllegalStateException("Physical backup already claimed");
-            return backup.itemJournalFailed() ? null : entries;
+            return backup == expected && !backup.itemJournalFailed() ? entries : null;
         }
     }
 

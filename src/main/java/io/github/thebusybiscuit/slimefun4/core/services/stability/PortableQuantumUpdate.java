@@ -83,7 +83,8 @@ final class PortableQuantumUpdate {
                     && inventory.getLocation() == null
                     && inventory.getHolder(false) == menu
                     && controller.getBlockDataFromCache(data.getLocation()) == data
-                    && !controller.isInventoryMutationBlocked(data.getLocation());
+                    && !controller.isInventoryMutationBlocked(data.getLocation())
+                    && batch.intact();
             if (!ownsMenu.getAsBoolean()) {
                 report.itemModelReadinessDeferred("placed Quantum requires its own unlocked menu");
                 return null;

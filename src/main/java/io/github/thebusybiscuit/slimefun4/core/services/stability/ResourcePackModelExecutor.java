@@ -366,7 +366,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             ItemDoctorReport report,
             BooleanSupplier authorized,
             NumericPhysicalJournal.Receipt receipt) {
-        var entries = receipt.claim();
+        var entries = receipt.claim(physicalBackup);
         if (entries == null) {
             report.failure();
             return false;
@@ -382,7 +382,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             ItemDoctorReport report,
             BooleanSupplier owner,
             NumericPhysicalJournal.Receipt receipt) {
-        var entries = receipt.claim();
+        var entries = receipt.claim(physicalBackup);
         if (entries == null) {
             report.failure();
             return false;
@@ -393,11 +393,18 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private boolean publishSlots(
             NumericSlots slots,
             ItemDoctorReport report,
-            BooleanSupplier owner,
+            BooleanSupplier authorized,
             List<NumericPhysicalJournal.Entry> entries) {
-        if (physicalBackup == null || !isNumericRefresh() || !owner.getAsBoolean()) return false;
+        if (physicalBackup == null || !isNumericRefresh()) return false;
+        // Other workers can discover damaged evidence after this receipt was claimed.
+        // Include the volatile veto in the final slot comparison and readback, without disk I/O.
+        BooleanSupplier owner = () ->
+                !physicalBackup.itemJournalFailed() && authorized.getAsBoolean() && !physicalBackup.itemJournalFailed();
         for (var entry : entries) {
-            if (!owner.getAsBoolean()) return false;
+            if (!owner.getAsBoolean()) {
+                if (physicalBackup.itemJournalFailed()) report.failure();
+                return false;
+            }
             int slot = entry.slot();
             ItemDoctorReport checked = new ItemDoctorReport(true);
             // Recompute from the live stack. The receipt checks both identity and exact before-image
@@ -427,6 +434,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 var verified = new ResourcePackModelExecutor(true, entry::verify, models);
                 applied = verified.inspectOwnedNumericStack(
                         owner, () -> slots.read(slot), item -> slots.write(slot, item), checked, slots.identity(slot));
+            }
+            if (physicalBackup.itemJournalFailed()) {
+                report.failure();
+                return false;
             }
             if (applied) {
                 report.recordVerifiedItemModelRepairs(checked.getItemModelRepairs(), checked.getRepairedStacks());

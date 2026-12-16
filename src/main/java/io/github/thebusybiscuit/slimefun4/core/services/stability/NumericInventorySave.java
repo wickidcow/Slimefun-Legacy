@@ -10,6 +10,18 @@ import javax.annotation.Nullable;
 final class NumericInventorySave {
     private NumericInventorySave() {}
 
+    /** Keep the save after a placed update. Never restore stock or grant credit on lost evidence. */
+    static CompletableFuture<Void> placedQuantum(
+            ItemDoctorReport report, ResourcePackDoctorBackup backup, CompletableFuture<Void> save) {
+        return save.thenRun(() -> {
+            if (backup.itemJournalFailed()) {
+                report.failure();
+            } else {
+                report.recordVerifiedItemModelRepairs(1, 1);
+            }
+        });
+    }
+
     /**
      * Run on the inventory owner. The caller tracks the returned stage and records failures once.
      * Null means no change. The continuation only updates counters, never the inventory.
