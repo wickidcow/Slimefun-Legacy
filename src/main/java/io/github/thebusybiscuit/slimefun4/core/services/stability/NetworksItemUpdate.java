@@ -13,6 +13,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.BundleMeta;
@@ -20,6 +21,8 @@ import org.bukkit.inventory.meta.BundleMeta;
 /** An explicit, owner-only update. It cannot consume or replace a resource-pack checkpoint. */
 final class NetworksItemUpdate {
     private static final String PREFIX = "drawer-items-v1:";
+    private static final Pattern MARKER =
+            Pattern.compile(Pattern.quote(PREFIX) + "([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}):[0-9a-f]{64}");
     final ServerItemUpdate update;
     final String policy;
 
@@ -63,10 +66,11 @@ final class NetworksItemUpdate {
         try (var input = Files.newInputStream(pending, LinkOption.NOFOLLOW_LINKS)) {
             value = new String(input.readNBytes(128), StandardCharsets.US_ASCII);
         }
-        if (!value.matches(PREFIX + "[0-9a-f-]{36}:[0-9a-f]{64}"))
+        var match = MARKER.matcher(value);
+        if (!match.matches())
             throw new IOException(
                     "Not a drawer item checkpoint. Preserve original receipts and check /sf doctor rp status.");
-        Path directory = folder.resolve("backups/resource-pack-doctor").resolve(value.split(":")[1]);
+        Path directory = folder.resolve("backups/resource-pack-doctor").resolve(match.group(1));
         if (!marker(directory).equals(value))
             throw new IOException("Drawer update build, policy or checkpoint changed");
         return directory;
