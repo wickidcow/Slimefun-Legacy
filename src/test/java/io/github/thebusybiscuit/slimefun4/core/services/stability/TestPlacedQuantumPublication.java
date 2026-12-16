@@ -5,9 +5,11 @@ import static org.mockito.Mockito.*;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -43,6 +45,69 @@ class TestPlacedQuantumPublication {
         batch.stage(1, key + "display", new ItemStack(Material.DIAMOND));
         batch.stage(2, key + "output", new ItemStack(Material.DIAMOND, 64));
         return batch;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"count", "metadata", "shared-bytes", "valid"})
+    void journalMustMatchTheImageSuppliedBeforeEncoding(String change, @TempDir Path directory) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":0:9000000009:false:";
+        var template = new ItemStack(Material.DIAMOND);
+        var paid = new ItemStack(Material.DIAMOND, 64);
+        byte[] supplied = paid.serializeAsBytes();
+        var retained = new ItemStack(Material.DIAMOND, 64) {
+            private int encodes;
+
+            @Override
+            public ItemStack clone() {
+                return new ItemStack(Material.DIAMOND, getAmount());
+            }
+
+            @Override
+            public byte[] serializeAsBytes() {
+                // The first read checks the snapshot. The storage codec reads it again.
+                if (++encodes == 2) {
+                    if (change.equals("count")) setAmount(1);
+                    if (change.equals("metadata")) editMeta(meta -> meta.setUnbreakable(true));
+                }
+                return super.serializeAsBytes();
+            }
+        };
+        originals.accept(ledger + "template", template);
+        originals.accept(ledger + "display", template.clone());
+        // A provider may reuse its serialization buffer after returning.
+        if (change.equals("shared-bytes")) supplied[0] ^= 1;
+        originals.accept(ledger + "output", new ItemStack(Material.DIAMOND, 64) {
+            @Override
+            public ItemStack clone() {
+                return retained;
+            }
+
+            @Override
+            public byte[] serializeAsBytes() {
+                return supplied;
+            }
+        });
+        if (change.equals("shared-bytes")) supplied[0] ^= 1;
+        boolean staged = originals.stage(batch, "world;1:64:1", tier, template);
+        if (change.equals("valid")) {
+            assertTrue(staged);
+            var pending = batch.seal();
+            pending.claim(pending.force());
+            var lines = Files.readAllLines(backup.directory().resolve("items.tsv"));
+            assertEquals(3, lines.size());
+            byte[] payload = Base64.getDecoder().decode(lines.getLast().split("\\t")[2]);
+            assertArrayEquals(DataUtils.serializeItemStackBytesForStorage(paid), payload);
+            assertEquals(64, DataUtils.deserializeItemStack(payload).getAmount());
+        } else {
+            assertFalse(staged);
+            assertTrue(batch.isEmpty());
+            assertThrows(IllegalStateException.class, batch::seal);
+            assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+        }
     }
 
     @ParameterizedTest

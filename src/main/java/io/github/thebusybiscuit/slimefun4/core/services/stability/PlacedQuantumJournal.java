@@ -31,6 +31,8 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
             rejected = true;
             return;
         }
+        // Freeze the provider buffer before clone or any subsequent callback can reuse it.
+        image = image.clone();
         var copy = item.clone();
         if (copy == item || !ResourcePackModelExecutor.sameNumericSlot(item, copy)) {
             rejected = true;
@@ -75,11 +77,13 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
                 var entry = originals.get(i);
                 // A later callback or quantity comparison may have changed a retained copy.
                 if (!Arrays.equals(entry.image(), entry.item().serializeAsBytes())) return false;
-                batch.stage(i, "PLACED_QUANTUM:" + block + ":" + entry.key(), entry.item());
+                batch.stagePlaced(i, "PLACED_QUANTUM:" + block + ":" + entry.key(), entry.item(), entry.image());
                 if (batch.full()) return false;
             }
             complete = true;
             return true;
+        } catch (NumericPhysicalJournal.SlotChanged changed) {
+            return false;
         } finally {
             if (!complete) batch.discard();
         }

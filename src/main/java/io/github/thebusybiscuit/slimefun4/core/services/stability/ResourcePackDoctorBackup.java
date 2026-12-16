@@ -20,6 +20,7 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import javax.annotation.Nullable;
 import org.bukkit.inventory.ItemStack;
 
 /** Append-only before-images; a failed backup prevents the corresponding mutation. */
@@ -73,10 +74,19 @@ final class ResourcePackDoctorBackup {
     }
 
     static String itemLine(String identity, ItemStack original) throws IOException {
+        return itemLine(identity, original, null);
+    }
+
+    static String itemLine(String identity, ItemStack original, @Nullable byte[] expectedImage) throws IOException {
         byte[] bytes = DataUtils.serializeItemStackBytesForStorage(original);
         ItemStack roundTrip = DataUtils.deserializeItemStack(bytes);
         if (bytes.length == 0 || roundTrip == null || !preservesItem(identity, original, roundTrip, bytes)) {
             throw new IOException("Item backup did not preserve the original stack: " + identity);
+        }
+        // The codec may have observed a different stack than the preceding native image check.
+        // Compare the decoded row with the frozen provider bytes before admitting it to the batch.
+        if (expectedImage != null && !Arrays.equals(expectedImage, roundTrip.serializeAsBytes())) {
+            throw new NumericPhysicalJournal.SlotChanged();
         }
         return ResourcePackDoctorBackup.encode(identity.getBytes(StandardCharsets.UTF_8)) + "\tB\t"
                 + ResourcePackDoctorBackup.encode(bytes) + "\n";

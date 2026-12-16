@@ -1081,7 +1081,8 @@ class TestResourcePackModelExecutor {
         originals.accept(ledger + "output", template.asQuantity(64));
 
         try (var codec = Mockito.mockStatic(ResourcePackDoctorBackup.class)) {
-            var rows = codec.when(() -> ResourcePackDoctorBackup.itemLine(Mockito.anyString(), Mockito.any()))
+            var rows = codec.when(() -> ResourcePackDoctorBackup.itemLine(
+                            Mockito.anyString(), Mockito.any(), Mockito.any(byte[].class)))
                     .thenReturn("a\n", "b\n");
             if (boundary.equals("error")) {
                 rows.thenThrow(new IOException("output encoding failed"));

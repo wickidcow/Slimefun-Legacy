@@ -49,13 +49,22 @@ final class NumericPhysicalJournal {
     }
 
     void stage(int slot, String identity, ItemStack original, boolean portable) throws IOException {
+        stage(slot, identity, original, portable, null);
+    }
+
+    void stagePlaced(int slot, String identity, ItemStack original, byte[] expectedImage) throws IOException {
+        stage(slot, identity, original, false, expectedImage);
+    }
+
+    private void stage(int slot, String identity, ItemStack original, boolean portable, @Nullable byte[] expectedImage)
+            throws IOException {
         if (sealed
                 || full()
                 || slot < 0
                 || (!entries.isEmpty() && slot <= entries.getLast().slot())) {
             throw new IOException("Invalid physical backup batch");
         }
-        String line = ResourcePackDoctorBackup.itemLine(identity, original);
+        String line = ResourcePackDoctorBackup.itemLine(identity, original, expectedImage);
         entries.add(new Entry(slot, identity, line, portable));
         characters += line.length();
     }
