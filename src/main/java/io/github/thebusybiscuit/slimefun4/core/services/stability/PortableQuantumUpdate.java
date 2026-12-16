@@ -1,9 +1,12 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
@@ -44,6 +47,82 @@ final class PortableQuantumUpdate {
 
     boolean active() {
         return prepare != null && NetworksDrawerSession.Registration.eligible(owner);
+    }
+
+    BooleanSupplier preparePlaced(SlimefunBlockData data, ItemDoctorReport report, NumericPhysicalJournal batch) {
+        report.inventoryScanned();
+        try {
+            var definition = SlimefunItem.getById(data.getSfId());
+            if (!active()
+                    || definition == null
+                    || definition.getAddon() != owner
+                    || definition.isDisabled()
+                    || !data.getSfId().startsWith("NTW_QUANTUM_STORAGE_")) {
+                report.itemModelReadinessDeferred("placed Quantum owner unavailable");
+                return null;
+            }
+            var loader = owner.getClass().getClassLoader();
+            var bridge = Class.forName(
+                    "io.github.sefiraat.networks.utils.datatypes.PlacedQuantumTextureRefresh", false, loader);
+            if (bridge.getClassLoader() != loader) throw new ClassNotFoundException();
+            var method = bridge.getMethod(
+                    "prepareForDoctor",
+                    SlimefunBlockData.class,
+                    UnaryOperator.class,
+                    BiConsumer.class,
+                    BooleanSupplier.class);
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            var menu = data.getBlockMenu();
+            var inventory = menu.toInventory();
+            long revision = menu.captureChangeSequence();
+            BooleanSupplier ownsMenu = () -> active()
+                    && !menu.locked()
+                    && menu.captureChangeSequence() == revision
+                    && data.getBlockMenu() == menu
+                    && menu.toInventory() == inventory
+                    && inventory.getLocation() == null
+                    && inventory.getHolder(false) == menu
+                    && controller.getBlockDataFromCache(data.getLocation()) == data
+                    && !controller.isInventoryMutationBlocked(data.getLocation());
+            if (!ownsMenu.getAsBoolean()) {
+                report.itemModelReadinessDeferred("placed Quantum requires its own unlocked menu");
+                return null;
+            }
+            var policy = new TemplatePolicy();
+            var originals = new java.util.LinkedHashMap<String, ItemStack>();
+            BiConsumer<String, ItemStack> stage = (key, item) -> {
+                if (originals.size() >= 3 || originals.putIfAbsent(key, item) != null) {
+                    throw new IllegalStateException("Invalid Quantum journal");
+                }
+            };
+            var action = (BooleanSupplier) method.invoke(null, data, policy, stage, ownsMenu);
+            if (action != null && active()) {
+                report.stackScanned();
+                report.slimefunStackFound();
+                if (policy.canonical && originals.isEmpty()) return null;
+                if (policy.replacement && originals.size() >= 2) {
+                    int index = 0;
+                    for (var entry : originals.entrySet()) {
+                        batch.stage(
+                                index++, "PLACED_QUANTUM:" + data.getKey() + ":" + entry.getKey(), entry.getValue());
+                    }
+                    report.itemModelCandidateFound(data.getSfId());
+                    var original = originals.values().iterator().next();
+                    return () -> {
+                        if (!ownsMenu.getAsBoolean()) return false;
+                        var recheck = new TemplatePolicy();
+                        var replacement = recheck.apply(original.clone());
+                        return recheck.replacement && exact(policy.approved, replacement) && action.getAsBoolean();
+                    };
+                }
+            }
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            // Older Networks builds and unprovable private state remain protected.
+        }
+        report.itemModelReadinessDeferred("placed Quantum requires a stable cache, menu and matching ledger");
+        return null;
     }
 
     boolean inspect(ItemStack item, ItemDoctorReport report) {
@@ -101,6 +180,7 @@ final class PortableQuantumUpdate {
         private boolean inspected;
         private boolean canonical;
         private boolean replacement;
+        private ItemStack approved;
 
         @Override
         public ItemStack apply(ItemStack template) {
@@ -109,7 +189,8 @@ final class PortableQuantumUpdate {
             var decision = ResourcePackDoctorService.classifyDrawerTemplate(plan, template);
             canonical = decision.disposition() == NetworksDrawerPreparation.Disposition.ALREADY_CANONICAL;
             replacement = decision.disposition() == NetworksDrawerPreparation.Disposition.REPLACEMENT;
-            return canonical ? template : decision.replacement();
+            approved = decision.replacement();
+            return canonical ? template : approved;
         }
     }
 }

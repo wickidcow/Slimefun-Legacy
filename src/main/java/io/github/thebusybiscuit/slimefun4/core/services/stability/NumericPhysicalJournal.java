@@ -71,6 +71,12 @@ final class NumericPhysicalJournal {
             this.entries = entries;
         }
 
+        // A different batch, even one with equal contents, cannot authorize this owner.
+        void claim(Receipt receipt) {
+            if (receipt.entries != entries) throw new IllegalStateException("Mismatched physical backup receipt");
+            receipt.claim();
+        }
+
         Receipt force() throws IOException {
             if (!submitted.compareAndSet(false, true)) throw new IOException("Physical backup already submitted");
             StringBuilder lines = new StringBuilder();

@@ -778,6 +778,29 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void placedQuantumRequiresItsOwnForcedJournalEvenForIdenticalSnapshots() throws Exception {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var first = new NumericPhysicalJournal(backup);
+        var second = new NumericPhysicalJournal(backup);
+        String owner = "PLACED_QUANTUM:world;7:65:9:NTW_QUANTUM_STORAGE_14:7000000123:9000000009:true:";
+        var template = new ItemStack(Material.DIAMOND);
+        var output = new ItemStack(Material.DIAMOND, 64);
+        for (var batch : List.of(first, second)) {
+            batch.stage(0, owner + "template", template);
+            batch.stage(1, owner + "display", template);
+            batch.stage(2, owner + "output", output);
+        }
+        var pending = first.seal();
+        var other = second.seal();
+        var receipt = pending.force();
+        Assertions.assertThrows(IllegalStateException.class, () -> other.claim(receipt));
+        pending.claim(receipt);
+        Assertions.assertThrows(IllegalStateException.class, () -> pending.claim(receipt));
+        Assertions.assertEquals(
+                3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
+    }
+
+    @Test
     void asynchronousJournalIsDurableBeforeOwnerPublicationAndCountsEachSlotOnce() throws Exception {
         this.mappings.setValue(ID, 2200080);
         this.registerTemplate(true);

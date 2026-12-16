@@ -1,24 +1,44 @@
-# Portable Quantum Storage in Doctor
+# Portable and placed Quantum Storage in Doctor
 
-Development builds only. Pair this branch with [Networks 4a38569](https://github.com/wickidcow/SF_NetworksExp/commit/4a385694f98fcf72b38d9ddbe61c830494c59212). The published RC2 pair does not include this integration.
+Development builds only. Pair this branch with [Networks 8184a5f](https://github.com/wickidcow/SF_NetworksExp/commit/8184a5f4f4b3a65106361bc8ad77b310157ffdc9). The published RC2 pair does not include this integration.
 
 ## Testing on a restored server copy
 
 1. Stop the server and make a full backup, including player files, worlds, plugin data and external databases. Install both development builds on an isolated copy. Keep the original backup.
 2. Start Networks normally with `database.doctor-maintenance-only: false`. Verify the active item model configuration and registered templates agree. This operation does not install a pack or replace `item-models.yml`.
-3. Put a single known portable storage item in a top-level player slot, Ender Chest or loaded ordinary barrel. Keep the player online and the inventory still. Record the stored item, count, capacity and settings.
+3. Put a single known portable storage item in a top-level player slot, Ender Chest or loaded ordinary barrel. For placed storage, keep its chunk loaded, wait for the block to tick, pause transfers, empty the input and close the menu. Keep the player online and the inventory still. Record the stored item, count, capacity and settings.
 4. During maintenance run `sf doctor update auto` in the console. This runs the usual server-wide automatic update as well. It can change other eligible items. There is no text file to edit. The journal under `plugins/Slimefun/backups/resource-pack-doctor/<operation-id>/items.tsv` contains original items, not a full server backup.
 5. Check the completion report and `sf doctor update status`. Restart normally, reconnect and compare the saved contents with the original. Keep backups if anything is deferred or fails. Never clear drawer receipts to force a retry.
 
 ## Boundaries
 
-Only the explicit one-time auto pass uses the portable bridge. Neither catch-up nor editable review runs authorize it. No changes to placed Quantum Storage, offline player files, unloaded vanilla storage, nested portable items, managed shops or private database drawers are included. Folia is excluded from this bridge pending native validation.
+Only the explicit one-time auto pass uses the portable bridge. Neither catch-up nor editable review runs authorize it. No changes to offline player files, unloaded vanilla storage, nested portable items, managed shops or private database drawers are included. Folia is excluded from this bridge pending native validation.
 
 Core supplies the configured numeric model policy. Networks validates the registered owner, single template, aliases, ledger and exact native images. Only the first model number of the stored template can change. Private lore, quantity, owner keys, additional model components and unrelated metadata must survive. Unknown models, ambiguous records, active Item Mover data and unstable images are deferred.
 
 A slot slice yields after a portable item. The disk worker receives serialized originals. On return, Doctor checks the original against the forced journal entry and prepares the change again on the owner thread. A moved item, retired owner or failed backup cannot authorize a write. No performance guarantee is inferred from the synthetic test.
 
-## Local acceptance evidence
+## Placed storage
+
+Use normal Networks mode with synchronized machine tickers. Only the one-time auto command can request a change. It processes up to one placed storage per dispatch tick. Doctor never loads a chunk to reach a storage or materializes the stored amount as stacks.
+
+For example, a reserve of 500 and a paid output of 64 represent 564 items. After the update the reserve must still be 500 and the output must still be 64. Check both after a clean restart. Doctor changes only the first model number on a verified template, its display and matching output. It leaves names, lore, capacity, void mode and quantities alone.
+
+Each eligible storage counts once. The journal records original template, display and optional output images with the block key, tier and ledger values. Never give the template or display copies to players. Only the output represents physical items. The backup worker must finish before publication. A different journal receipt, changed model policy, retired cache, changed menu or balance cancels the change. Doctor credits the update after the inventory save queue acknowledges it. A queue acknowledgement alone cannot prove durable recovery after a crash.
+
+Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
+
+## Placed storage test results
+
+Local Java 25 builds used the changes to core parent `99901f440fd1e883a53d64facea1e2b6fef443cd` and Networks `8184a5f4f4b3a65106361bc8ad77b310157ffdc9`. Core JAR SHA-256 `3800053e76bca7094e7e4739f942df36cff943f138be10034d67d550de133f5b`. Networks JAR SHA-256 `954e17884580dd1ac90ecd63076ee4858b23021c1254b178510d1a03660c98be`.
+
+- Paper 26.4 build 64 updated 100 eligible placed storages and two portable items. One placed storage with unrelated paid output and one unstable portable item were deferred. All 300 placed journal identities were distinct. A second command made zero changes. Both passes reported zero failures. All 101 placed storages were checked again in a fresh JVM.
+- The isolated first pass measured 121 server ticks with median 6.49 ms, 95th percentile 12.98 ms and maximum 41.69 ms. The repeat measured 120 ticks with maximum 23.00 ms. These measurements exclude fixture setup and do not predict TPS on a busy server.
+- Paper 26.3 build 277 updated two placed and two portable owners. Both Paper versions preserved the 7,000,000,123 reserve and the output-only case across restart. The tests also rejected a racing withdrawal, changed output, detached cache and mismatched ledger. They used synthetic data without a production addon stack.
+- After withdrawing all seven paid units from a zero-reserve storage, a third JVM on each version found zero reserve, empty output and refused another withdrawal. Two local 26.3 startup attempts were killed before the check. A fresh copy of the same saved data passed after freeing workspace memory and lowering the test heap.
+- An independent check decoded all 102 sets of placed journal images across the two versions. Output NBT matched the corresponding template byte for byte after accounting for count.
+
+## Earlier portable acceptance evidence
 
 Core base `f9017976f653651406267cc7ad51a50ae6ff2cf1` with this branch's code, Java 25. Local core SHA-256 `6a9fe7cd002ac2ed0b1d6e435e4dde1b904f36e0d780283f778a59c9fc7210d9`. Local Networks SHA-256 `0ac410a2e34476fe63bbe2da2a46d5378efdd37e19469602fee8fe05c30722fd`.
 

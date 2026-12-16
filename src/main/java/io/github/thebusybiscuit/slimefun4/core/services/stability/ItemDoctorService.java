@@ -703,7 +703,12 @@ public final class ItemDoctorService implements Listener {
                                     : controller.saveBlockInventoryAsync(blockData),
                             null,
                             blockData.getLocation(),
-                            "BLOCK_INVENTORY:" + blockData.getKey());
+                            (traversalExecutor instanceof ResourcePackModelExecutor executor
+                                                    && executor.hasPortableBridge()
+                                                    && blockData.getSfId().startsWith("NTW_QUANTUM_STORAGE_")
+                                            ? "PLACED_QUANTUM:"
+                                            : "BLOCK_INVENTORY:")
+                                    + blockData.getKey());
                 }
             }
         }
@@ -882,6 +887,8 @@ public final class ItemDoctorService implements Listener {
                 InventoryTarget target = inventories.poll();
                 if (target != null) {
                     scheduleInventoryTarget(target);
+                    // At most one placed owner per dispatch tick, regardless of reserve size.
+                    if (target.isPlacedQuantum()) break;
                     continue;
                 }
 
@@ -1051,6 +1058,10 @@ public final class ItemDoctorService implements Listener {
                 inventoryTargets.remove(target.inventory());
             }
             try {
+                if (target.isPlacedQuantum()) {
+                    inspectPlacedQuantum(target, (ResourcePackModelExecutor) traversalExecutor);
+                    return;
+                }
                 if (target.openGuard != null) {
                     if (!target.openGuard.getAsBoolean()) return;
                     var models = (ResourcePackModelExecutor) traversalExecutor;
@@ -1173,6 +1184,53 @@ public final class ItemDoctorService implements Listener {
                 report.failure();
                 plugin.getLogger().log(Level.WARNING, "Item doctor failed to inspect an inventory.", ex);
             }
+        }
+
+        private void inspectPlacedQuantum(InventoryTarget target, ResourcePackModelExecutor models) {
+            var owner = target.ownerLocation();
+            if (!models.hasPortableBridge()
+                    || !report.isRepairMode()
+                    || owner == null
+                    || target.saveAction() == null
+                    || !owner.getWorld().isChunkLoaded(owner.getBlockX() >> 4, owner.getBlockZ() >> 4)) {
+                report.itemModelReadinessDeferred("placed Quantum owner unavailable");
+                return;
+            }
+            var controller = Slimefun.getDatabaseManager().getBlockDataController();
+            var data = controller.getBlockDataFromCache(owner);
+            if (data == null
+                    || data.getBlockMenu() == null
+                    || data.getBlockMenu().toInventory() != target.inventory()
+                    || !target.identity.equals("PLACED_QUANTUM:" + data.getKey())) {
+                report.itemModelReadinessDeferred("placed Quantum menu retired");
+                return;
+            }
+            var batch = models.beginPhysicalJournal();
+            var commit = models.quantum().preparePlaced(data, report, batch);
+            if (commit == null) return;
+            var pending = batch.seal();
+            var scheduler = Slimefun.getSchedulerService();
+            dispatchJournalWork(scheduler::runAsync, () -> {
+                NumericPhysicalJournal.Receipt receipt;
+                try {
+                    receipt = pending.force();
+                } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+                dispatchJournalWork(task -> scheduler.runAt(owner, task), () -> {
+                    pending.claim(receipt);
+                    if (!models.hasPortableBridge() || !commit.getAsBoolean()) {
+                        report.itemModelReadinessDeferred("placed Quantum changed during backup");
+                        return;
+                    }
+                    // Count one owner, never the reserve amount. Do not rewind live transfers on save failure.
+                    awaitSave(
+                            controller
+                                    .saveCurrentBlockInventoryAsync(data)
+                                    .thenRun(() -> report.recordVerifiedItemModelRepairs(1, 1)),
+                            () -> {});
+                });
+            });
         }
 
         private void inspectAutoPlayerSlots(InventoryTarget target, Player player, ResourcePackModelExecutor numeric) {
@@ -1541,6 +1599,10 @@ public final class ItemDoctorService implements Listener {
             this.ownerEntity = ownerEntity;
             this.ownerLocation = ownerLocation;
             this.identity = identity;
+        }
+
+        private boolean isPlacedQuantum() {
+            return identity != null && identity.startsWith("PLACED_QUANTUM:");
         }
 
         private Inventory inventory() {

@@ -42,6 +42,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         this(true, journal::item, models, journal, quantum);
     }
 
+    PortableQuantumUpdate quantum() {
+        return quantum;
+    }
+
     boolean hasPortableBridge() {
         return quantum != null && quantum.active();
     }
