@@ -26,6 +26,8 @@ For example, a reserve of 500 and a paid output of 64 represent 564 items. After
 
 Each eligible storage counts once. The journal records original template, display and optional output images with the block key, tier and ledger values. Never give the template or display copies to players. Only the output represents physical items. The backup worker must finish before publication. A different journal receipt, changed model policy, retired cache, changed menu or balance cancels the change. Doctor credits the update only if the save queue acknowledges it while the same menu and recorded change sequence are still current. A queue acknowledgement alone cannot prove durable recovery after a crash.
 
+Core checks the template and display together with any paid output before submitting the backup. All entries must identify the same tier, reserve, capacity and void setting. The template must match the item inspected by the model policy. A different output item or an oversized output stack defers the whole repair. An empty reserve with paid output is valid. For example, 0 in reserve and 64 in output must still total 64 after restart. Networks remains responsible for verifying the live cache, display status and presence or absence of output under its lock.
+
 Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
 
 ### If the cached block or chunk retires

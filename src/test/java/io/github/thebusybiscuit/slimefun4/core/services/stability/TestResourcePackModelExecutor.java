@@ -817,6 +817,89 @@ class TestResourcePackModelExecutor {
                 3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "no-display",
+                "wrong-tier",
+                "mixed-ledger",
+                "over-limit",
+                "negative",
+                "overflow",
+                "void-flag",
+                "substituted",
+                "output-meta",
+                "overstack",
+                "wrong-order",
+                "extra"
+            })
+    void placedQuantumRejectsInconsistentOriginalsBeforeWritingAnyRow(String fault) throws IOException {
+        var batch = new NumericPhysicalJournal(ResourcePackDoctorBackup.create(directory, "refresh"));
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger =
+                switch (fault) {
+                    case "wrong-tier" -> "NTW_QUANTUM_STORAGE_13:4:10:false:";
+                    case "over-limit" -> tier + ":11:10:false:";
+                    case "negative" -> tier + ":-1:10:false:";
+                    case "overflow" -> tier + ":1:9223372036854775808:true:";
+                    case "void-flag" -> tier + ":1:10:yes:";
+                    default -> tier + ":4:10:false:";
+                };
+        var template = item().asQuantity(1);
+        var other = new ItemStack(template.getType());
+        originals.accept(
+                ledger + (fault.equals("wrong-order") ? "display" : "template"),
+                fault.equals("substituted") ? other : template);
+        if (!fault.equals("no-display")) {
+            String display = fault.equals("mixed-ledger") ? tier + ":3:10:false:" : ledger;
+            originals.accept(display + (fault.equals("wrong-order") ? "template" : "display"), template);
+        }
+        originals.accept(
+                ledger + "output",
+                fault.equals("output-meta") ? other : template.asQuantity(fault.equals("overstack") ? 65 : 7));
+        if (fault.equals("extra")) originals.accept(ledger + "reserve", template);
+
+        Assertions.assertFalse(originals.stage(batch, "world;7:65:9", tier, template));
+        Assertions.assertTrue(batch.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void placedQuantumJournalKeepsDetachedImagesAndPaidOutputSeparateFromReserve(boolean paid) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var batch = new NumericPhysicalJournal(backup);
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + (paid ? ":0:9000000009:true:" : ":7000000123:9000000009:false:");
+        var template = item().asQuantity(1);
+        var display = template.clone();
+        display.editMeta(meta -> meta.lore(List.of(Component.text("Storage status"))));
+        var output = template.asQuantity(64);
+        var originals = new PlacedQuantumJournal();
+        originals.accept(ledger + "template", template.clone());
+        originals.accept(ledger + "display", display);
+        if (paid) originals.accept(ledger + "output", output);
+        var expected = List.of(template, display.clone(), output.clone());
+        display.setAmount(2);
+        output.setAmount(1);
+
+        Assertions.assertTrue(originals.stage(batch, "world;7:65:9", tier, template));
+        var pending = batch.seal();
+        pending.claim(pending.force());
+        var rows = Files.readAllLines(backup.directory().resolve("items.tsv"));
+        Assertions.assertEquals(paid ? 3 : 2, rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            var fields = rows.get(i).split("\t");
+            String role = List.of("template", "display", "output").get(i);
+            Assertions.assertEquals(
+                    "PLACED_QUANTUM:world;7:65:9:" + ledger + role,
+                    new String(Base64.getDecoder().decode(fields[0]), StandardCharsets.UTF_8));
+            Assertions.assertEquals(
+                    expected.get(i),
+                    DataUtils.deserializeItemStack(Base64.getDecoder().decode(fields[2])));
+        }
+    }
+
     @Test
     void placedQuantumRequiresItsOwnForcedJournalEvenForIdenticalSnapshots() throws Exception {
         var backup = ResourcePackDoctorBackup.create(directory, "refresh");

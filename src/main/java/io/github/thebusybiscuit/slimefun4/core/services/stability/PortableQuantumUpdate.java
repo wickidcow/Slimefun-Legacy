@@ -100,29 +100,19 @@ final class PortableQuantumUpdate {
                 return null;
             }
             var policy = new TemplatePolicy();
-            var originals = new java.util.LinkedHashMap<String, ItemStack>();
-            BiConsumer<String, ItemStack> stage = (key, item) -> {
-                if (originals.size() >= 3 || originals.putIfAbsent(key, item) != null) {
-                    throw new IllegalStateException("Invalid Quantum journal");
-                }
-            };
-            var action = (BooleanSupplier) method.invoke(null, data, policy, stage, ownsMenu);
+            var originals = new PlacedQuantumJournal();
+            UnaryOperator<ItemStack> authorize = policy::applyPlaced;
+            var action = (BooleanSupplier) method.invoke(null, data, authorize, originals, ownsMenu);
             if (action != null && active()) {
                 report.stackScanned();
                 report.slimefunStackFound();
                 if (policy.canonical && originals.isEmpty()) return null;
-                if (policy.replacement && originals.size() >= 2) {
-                    int index = 0;
-                    for (var entry : originals.entrySet()) {
-                        batch.stage(
-                                index++, "PLACED_QUANTUM:" + data.getKey() + ":" + entry.getKey(), entry.getValue());
-                    }
+                if (policy.replacement && originals.stage(batch, data.getKey(), data.getSfId(), policy.original)) {
                     report.itemModelCandidateFound(data.getSfId());
-                    var original = originals.values().iterator().next();
                     return () -> {
                         if (!ownsMenu.getAsBoolean()) return false;
                         var recheck = new TemplatePolicy();
-                        var replacement = recheck.apply(original.clone());
+                        var replacement = recheck.apply(policy.original.clone());
                         return recheck.replacement && exact(policy.approved, replacement) && action.getAsBoolean();
                     };
                 }
@@ -191,6 +181,7 @@ final class PortableQuantumUpdate {
         private boolean inspected;
         private boolean canonical;
         private boolean replacement;
+        private ItemStack original;
         private ItemStack approved;
 
         @Override
@@ -202,6 +193,14 @@ final class PortableQuantumUpdate {
             replacement = decision.disposition() == NetworksDrawerPreparation.Disposition.REPLACEMENT;
             approved = decision.replacement();
             return canonical ? template : approved;
+        }
+
+        // Keep both sides of the placed policy decision private across the asynchronous backup.
+        ItemStack applyPlaced(ItemStack template) {
+            var result = apply(template);
+            if (result == null || !replacement) return result;
+            original = template.clone();
+            return result.clone();
         }
     }
 }
