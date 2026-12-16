@@ -1890,6 +1890,18 @@ public class BlockDataController extends ADataController {
     }
 
     /**
+     * Check the exact block owner before Doctor touches a cached inventory. This is a
+     * point-in-time check. Revalidate the menu, region and addon state separately.
+     */
+    @ApiStatus.Internal
+    public boolean isCurrentDoctorInventoryOwner(@Nonnull SlimefunBlockData blockData) {
+        return isCurrentBlockData(blockData)
+                && blockData.isDataLoaded()
+                && !blockData.isPendingRemove()
+                && !hasInventoryRecoveryHold(blockData.getKey());
+    }
+
+    /**
      * Queue a Doctor save only for the current block and menu. Reject a superseded
      * snapshot before writer submission. Pending removal, unloaded data and recovery
      * holds also block submission. These conditions, a tracked edit, menu replacement
@@ -1935,15 +1947,10 @@ public class BlockDataController extends ADataController {
 
     private boolean isInactiveInventoryOwner(
             SlimefunBlockData blockData, boolean requireCurrentOwner, boolean doctorSave) {
-        if (blockData.isInventoryPersistenceRetired() || (requireCurrentOwner && !isCurrentBlockData(blockData))) {
-            return true;
-        }
-        // A cached menu can survive a pending break or a recovery hold for a different
-        // inventory at the same location. Queue callbacks must use only in-memory state.
-        return doctorSave
-                && (!blockData.isDataLoaded()
-                        || blockData.isPendingRemove()
-                        || hasInventoryRecoveryHold(blockData.getKey()));
+        // Match pre-mutation admission at every Doctor save boundary, including
+        // asynchronous completion. No menu reads, storage queries or chunk loads.
+        if (doctorSave) return !isCurrentDoctorInventoryOwner(blockData);
+        return requireCurrentOwner ? !isCurrentBlockData(blockData) : blockData.isInventoryPersistenceRetired();
     }
 
     private CompletableFuture<Void> saveBlockInventoryAsync(

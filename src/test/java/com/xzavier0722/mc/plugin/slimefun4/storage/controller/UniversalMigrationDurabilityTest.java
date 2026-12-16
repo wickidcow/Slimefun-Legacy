@@ -506,6 +506,40 @@ class UniversalMigrationDurabilityTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"block", "chunk", "removal", "unloaded", "recovery", "replacement"})
+    void doctorRefusesRetiredOwnerBeforePublishingBackedUpContents(String change) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var original = menu.getItemInSlot(8).clone();
+        var sequence = menu.captureChangeSequence();
+        assertTrue(controller.isCurrentDoctorInventoryOwner(source));
+
+        // The original menu can still be in memory when the backup worker returns.
+        switch (change) {
+            case "block" -> source.retireInventoryPersistence();
+            case "chunk" -> chunk.retirePersistence();
+            case "removal" -> source.setPendingRemove(true);
+            case "unloaded" -> source.setIsDataLoaded(false);
+            case "recovery" -> {
+                var holds = (InventoryRecoveryLocations) field(BlockDataController.class, "inventoryRecoveryLocations")
+                        .get(controller);
+                holds.remember(UUID.randomUUID().toString(), source.getKey());
+            }
+            case "replacement" -> chunk.addBlockCacheInternal(new SlimefunBlockData(location, ID), true);
+            default -> fail(change);
+        }
+        if (!change.equals("replacement")) assertSame(source, controller.getBlockDataFromCache(location));
+        assertSame(menu, source.getBlockMenu());
+        assertEquals(sequence, menu.captureChangeSequence());
+        assertTrue(controller.saveCurrentBlockInventoryAsync(source).isCompletedExceptionally());
+        assertFalse(controller.isCurrentDoctorInventoryOwner(source));
+        assertEquals(original, menu.getItemInSlot(8));
+        assertEquals(0, controller.getPendingWriteTaskCount());
+        reopenObserver();
+        assertOrdinaryRows(location);
+    }
+
+    @ParameterizedTest
     @CsvSource({"true,true", "false,true", "true,false", "false,false"})
     void doctorRecoveryHoldProtectsOriginalRowsUntilFreshRetry(boolean beforeSnapshot, boolean removal)
             throws Exception {

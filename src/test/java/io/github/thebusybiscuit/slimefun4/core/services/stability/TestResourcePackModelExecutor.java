@@ -1,7 +1,9 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.PersistedItemStorageMaintenance;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
@@ -776,6 +778,43 @@ class TestResourcePackModelExecutor {
             Assertions.assertTrue(workers.isEmpty());
             Assertions.assertTrue(publications.isEmpty());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"retirement", "menu", "transfer", "unchanged"})
+    void forcedPlacedBackupCannotAuthorizeAStaleMenu(String change) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var batch = new NumericPhysicalJournal(backup);
+        var controller = Mockito.mock(BlockDataController.class);
+        var data = Mockito.mock(SlimefunBlockData.class);
+        var menu = Mockito.mock(me.mrCookieSlime.Slimefun.api.inventory.BlockMenu.class);
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(data.getBlockMenu()).thenReturn(menu);
+        Mockito.when(menu.toInventory()).thenReturn(inventory);
+        Mockito.when(inventory.getHolder(false)).thenReturn(menu);
+        Mockito.when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
+        var guard = PortableQuantumUpdate.placedMenuGuard(controller, data, batch, () -> true);
+        Assertions.assertTrue(guard.getAsBoolean());
+
+        String owner = "PLACED_QUANTUM:world;7:65:9:NTW_QUANTUM_STORAGE_14:7000000123:9000000009:true:";
+        batch.stage(0, owner + "template", new ItemStack(Material.DIAMOND));
+        batch.stage(1, owner + "display", new ItemStack(Material.PAPER));
+        batch.stage(2, owner + "output", new ItemStack(Material.DIAMOND, 64));
+        var pending = batch.seal();
+        var receipt = pending.force();
+        switch (change) {
+            case "retirement" ->
+                Mockito.when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(false);
+            case "menu" -> Mockito.when(data.getBlockMenu()).thenReturn(null);
+            case "transfer" -> Mockito.when(menu.captureChangeSequence()).thenReturn(1L);
+            case "unchanged" -> {}
+            default -> Assertions.fail(change);
+        }
+        pending.claim(receipt);
+        Assertions.assertEquals(change.equals("unchanged"), guard.getAsBoolean());
+        Mockito.verify(inventory, Mockito.never()).getItem(Mockito.anyInt());
+        Assertions.assertEquals(
+                3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
     }
 
     @Test

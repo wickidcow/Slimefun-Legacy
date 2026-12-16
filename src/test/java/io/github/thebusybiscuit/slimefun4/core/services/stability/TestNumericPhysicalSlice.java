@@ -382,7 +382,7 @@ class TestNumericPhysicalSlice {
         var menu = mock(me.mrCookieSlime.Slimefun.api.inventory.BlockMenu.class);
         when(world.getName()).thenReturn("slice");
         when(blocks.getBlockDataFromCache(location)).thenReturn(data);
-        when(data.isDataLoaded()).thenReturn(true);
+        when(blocks.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
         when(data.getBlockMenu()).thenReturn(menu);
         when(menu.getLocation()).thenReturn(location);
         when(menu.toInventory()).thenReturn(inventory);
@@ -431,6 +431,7 @@ class TestNumericPhysicalSlice {
         when(scheduler.isOwnedByCurrentRegion(stored)).thenReturn(true);
         when(blocks.getBlockDataFromCache(stored)).thenReturn(data);
         when(data.isDataLoaded()).thenReturn(true);
+        when(blocks.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
         when(data.getSfId()).thenReturn(id);
         when(data.getKey()).thenReturn(key);
         when(data.getBlockMenu()).thenReturn(menu);
@@ -645,6 +646,21 @@ class TestNumericPhysicalSlice {
         assertEquals(0, report.getFailures());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cachedMenuWithRetiredPersistenceCannotExposeStockOrFilters(boolean cargo) {
+        var virtual = mock(Inventory.class);
+        when(virtual.getSize()).thenReturn(54);
+        var identity = bindStoredInventory(virtual, false, cargo);
+        var data = blocks.getBlockDataFromCache(new Location(Bukkit.getWorld("slice"), 8, 60, 8));
+        when(blocks.isCurrentDoctorInventoryOwner(data)).thenReturn(false);
+
+        assertFalse(numericExecutor(true).inspectInventory(virtual, report, identity));
+        verify(virtual, never()).getItem(anyInt());
+        assertEquals(1, report.getItemModelUnresolvedOwnerDeferrals());
+        assertEquals(0, report.getItemModelRepairs());
+    }
+
     @Test
     void genuineVirtualCargoFilterStillInspectsOnlyItsNineSlots() {
         var virtual = mock(Inventory.class);
@@ -700,13 +716,10 @@ class TestNumericPhysicalSlice {
         var data = mock(SlimefunBlockData.class);
         when(blocks.getBlockDataFromCache(location)).thenReturn(data);
         assertFalse(allowed());
-        when(data.isDataLoaded()).thenReturn(true);
-        when(data.isPendingRemove()).thenReturn(true);
-        assertFalse(allowed());
-        when(data.isPendingRemove()).thenReturn(false);
+        when(blocks.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
         when(data.getSfId()).thenReturn("");
         assertFalse(allowed());
-        assertEquals(4L, report.getItemModelUnresolvedOwnerDeferrals());
+        assertEquals(3L, report.getItemModelUnresolvedOwnerDeferrals());
         verify(inventory, never()).getItem(anyInt());
     }
 }

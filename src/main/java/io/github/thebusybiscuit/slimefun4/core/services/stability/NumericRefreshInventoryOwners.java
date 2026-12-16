@@ -103,7 +103,7 @@ final class NumericRefreshInventoryOwners {
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
             if (controller.isInventoryMutationBlocked(location)) return null;
             var data = controller.getBlockDataFromCache(location);
-            if (data == null || !data.isDataLoaded() || data.isPendingRemove()) return null;
+            if (data == null || !controller.isCurrentDoctorInventoryOwner(data)) return null;
             var menu = data.getBlockMenu();
             if (menu == null || menu.locked() || menu.toInventory() != inventory || inventory.getSize() <= 39)
                 return null;
@@ -270,7 +270,7 @@ final class NumericRefreshInventoryOwners {
         if (data == null) {
             return explicitMenu ? report(Decision.UNRESOLVED, report) : true;
         }
-        if (!data.isDataLoaded() || data.isPendingRemove()) {
+        if (!controller.isCurrentDoctorInventoryOwner(data)) {
             return report(Decision.UNRESOLVED, report);
         }
         var menu = data.getBlockMenu();

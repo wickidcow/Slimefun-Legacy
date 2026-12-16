@@ -248,17 +248,14 @@ class TestDoctorOpenedInventoryAccess {
         when(opened.getHolder(false)).thenReturn(menu);
         when(menu.getLocation()).thenReturn(location);
         when(controller.getBlockDataFromCache(location)).thenReturn(data);
-        when(data.isDataLoaded()).thenReturn(true);
+        when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
         when(data.getBlockMenu()).thenReturn(menu);
         when(menu.toInventory()).thenReturn(opened);
         assertTrue(allowed());
 
-        when(data.isPendingRemove()).thenReturn(true);
+        when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(false);
         assertFalse(allowed());
-        when(data.isPendingRemove()).thenReturn(false);
-        when(controller.isInventoryMutationBlocked(location)).thenReturn(true);
-        assertFalse(allowed());
-        when(controller.isInventoryMutationBlocked(location)).thenReturn(false);
+        when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
         when(data.getBlockMenu()).thenReturn(mock(BlockMenu.class));
         assertFalse(allowed());
         verify(opened, never()).getItem(anyInt());

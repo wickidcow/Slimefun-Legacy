@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
@@ -49,6 +50,27 @@ final class PortableQuantumUpdate {
         return prepare != null && NetworksDrawerSession.Registration.eligible(owner);
     }
 
+    // Retain the original menu and sequence across the backup handoff. The Networks
+    // bridge also invokes this guard under its cache lock immediately before publication.
+    static BooleanSupplier placedMenuGuard(
+            BlockDataController controller,
+            SlimefunBlockData data,
+            NumericPhysicalJournal batch,
+            BooleanSupplier active) {
+        var menu = data.getBlockMenu();
+        var inventory = menu.toInventory();
+        long revision = menu.captureChangeSequence();
+        return () -> active.getAsBoolean()
+                && !menu.locked()
+                && menu.captureChangeSequence() == revision
+                && data.getBlockMenu() == menu
+                && menu.toInventory() == inventory
+                && inventory.getLocation() == null
+                && inventory.getHolder(false) == menu
+                && controller.isCurrentDoctorInventoryOwner(data)
+                && batch.intact();
+    }
+
     BooleanSupplier preparePlaced(SlimefunBlockData data, ItemDoctorReport report, NumericPhysicalJournal batch) {
         report.inventoryScanned();
         try {
@@ -72,19 +94,7 @@ final class PortableQuantumUpdate {
                     BiConsumer.class,
                     BooleanSupplier.class);
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
-            var menu = data.getBlockMenu();
-            var inventory = menu.toInventory();
-            long revision = menu.captureChangeSequence();
-            BooleanSupplier ownsMenu = () -> active()
-                    && !menu.locked()
-                    && menu.captureChangeSequence() == revision
-                    && data.getBlockMenu() == menu
-                    && menu.toInventory() == inventory
-                    && inventory.getLocation() == null
-                    && inventory.getHolder(false) == menu
-                    && controller.getBlockDataFromCache(data.getLocation()) == data
-                    && !controller.isInventoryMutationBlocked(data.getLocation())
-                    && batch.intact();
+            var ownsMenu = placedMenuGuard(controller, data, batch, this::active);
             if (!ownsMenu.getAsBoolean()) {
                 report.itemModelReadinessDeferred("placed Quantum requires its own unlocked menu");
                 return null;

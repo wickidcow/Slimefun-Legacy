@@ -173,11 +173,9 @@ final class DoctorOpenedInventoryAccess {
                 BlockDataController controller = controllers.get();
                 var data = controller.getBlockDataFromCache(location);
                 return data != null
-                        && data.isDataLoaded()
-                        && !data.isPendingRemove()
+                        && controller.isCurrentDoctorInventoryOwner(data)
                         && data.getBlockMenu() == menu
-                        && menu.toInventory() == opened
-                        && !controller.isInventoryMutationBlocked(location);
+                        && menu.toInventory() == opened;
             }
             if (holder instanceof PlayerBackpack backpack) {
                 // Addons can open backpacks through the public API without the

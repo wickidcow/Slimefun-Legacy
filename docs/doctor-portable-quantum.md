@@ -28,6 +28,12 @@ Each eligible storage counts once. The journal records original template, displa
 
 Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
 
+### If the cached block or chunk retires
+
+A menu can still appear in the cache after its block or chunk has stopped accepting saves. Doctor checks the same storage owner before editing a placed menu and when saving it. The Networks callback repeats the check after the backup, alongside its own reserve, output and cache checks. A completed backup cannot authorize a retired owner. Defer the repair until the current block and its inventory are fully loaded and stable.
+
+The check uses in-memory state and does not reserve a slot or lock out transfers. If retirement happens after an edit, keep the backup and follow the save failure guidance below. Never copy the old output back into a running machine.
+
 ### If the active backup changes
 
 Keep the backup directory in place throughout the pass. Before another append, the writer checks the previous file length, file identity where available and up to 64 bytes from the end of the last write. Missing or changed evidence stops further appends to that file. Receipts belong to the writer that forced the backup. Reopening the same path cannot authorize an old receipt. Replacing the file does not reset the running writer.
