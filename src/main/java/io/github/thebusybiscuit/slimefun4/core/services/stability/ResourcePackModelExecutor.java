@@ -496,10 +496,16 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport stagedReport = new ItemDoctorReport(this.repair);
         boolean changed = this.models.inspectItem(staged, stagedReport);
         boolean applied = false;
+        boolean writeAttempted = false;
         try {
             if (this.repair && changed && stagedReport.getFailures() == 0L) {
-                this.backup.save(identity, item.clone());
-                if (!item.setItemMeta(staged.getItemMeta())) {
+                this.backup.save(identity, original.clone());
+                var prepared = staged.getItemMeta();
+                if (!sameNumericSlot(original, item)) {
+                    throw new IOException("Item changed during resource-pack backup");
+                }
+                writeAttempted = true;
+                if (!item.setItemMeta(prepared)) {
                     throw new IOException("The server rejected repaired item metadata");
                 }
                 if (isNumericRefresh() && !sameNumericSlot(staged, item)) {
@@ -511,7 +517,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             // No write was attempted. publishPhysical counts one deferral without logging each moving stack.
             return false;
         } catch (IOException | LinkageError | RuntimeException failure) {
-            item.setItemMeta(original.getItemMeta());
+            // Never restore a stale snapshot when this visit has not written anything.
+            if (writeAttempted) item.setItemMeta(original.getItemMeta());
             report.failure();
             Slimefun.logger()
                     .log(

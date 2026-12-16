@@ -291,6 +291,24 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((long) 1L, (long) report.getFailures());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void backupMustNotOverwriteNewerItemMetadata(boolean failBackup) {
+        ItemStack live = modeled(item(), 2200080.0f);
+        ItemStack newer = modeled(item(), 2305060.0f);
+        var report = new ItemDoctorReport(true);
+        var executor = new ResourcePackModelExecutor(true, (identity, before) -> {
+            Assertions.assertEquals(live, before);
+            Assertions.assertTrue(live.setItemMeta(newer.getItemMeta()));
+            if (failBackup) throw new IOException("disk full");
+        });
+
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(newer, live));
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertEquals(1, report.getFailures());
+    }
+
     @Test
     void previewFindsOldNumericMappingWithoutChangingAnything() {
         this.mappings.setValue(ID, (Object) 2200080);
