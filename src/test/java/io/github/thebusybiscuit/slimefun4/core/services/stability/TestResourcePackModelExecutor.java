@@ -291,6 +291,83 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((long) 1L, (long) report.getFailures());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void backupMustNotOverwriteNewerItemMetadata(boolean failBackup) {
+        ItemStack live = modeled(item(), 2200080.0f);
+        ItemStack newer = modeled(item(), 2305060.0f);
+        var report = new ItemDoctorReport(true);
+        var executor = new ResourcePackModelExecutor(true, (identity, before) -> {
+            Assertions.assertEquals(live, before);
+            Assertions.assertTrue(live.setItemMeta(newer.getItemMeta()));
+            if (failBackup) throw new IOException("disk full");
+        });
+
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(newer, live));
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertEquals(1, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"accept", "replace", "withdraw", "retire", "ignore", "throw-after"})
+    void cleanupChecksTheLiveSlotAcrossBackupAndReadback(String mode) {
+        var original = modeled(item(), MODEL);
+        var before = original.clone();
+        var replacement = modeled(item(), 2305060.0f);
+        replacement.setAmount(7);
+        var slot = new AtomicReference<ItemStack>(original);
+        var writes = new AtomicInteger();
+        var backups = new AtomicInteger();
+        var retired = new AtomicBoolean();
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getSize()).thenReturn(2);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> slot.get());
+        Mockito.doAnswer(call -> {
+                    int attempt = writes.incrementAndGet();
+                    if (!mode.equals("ignore")) slot.set(call.getArgument(1));
+                    if (mode.equals("throw-after") && attempt == 1) throw new IllegalStateException("partial write");
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var executor = new ResourcePackModelExecutor(true, (identity, snapshot) -> {
+            Assertions.assertEquals("backpack:test:0", identity);
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, snapshot));
+            backups.incrementAndGet();
+            switch (mode) {
+                case "replace" -> slot.set(replacement);
+                case "withdraw" -> slot.set(null);
+                case "retire" -> retired.set(true);
+                default -> {}
+            }
+        });
+        var report = new ItemDoctorReport(true);
+        boolean accepted = mode.equals("accept");
+        Assertions.assertEquals(
+                accepted,
+                executor.inspectInventory(inventory, report, "backpack:test", () -> !retired.getAndSet(false)));
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertEquals(1, report.getItemModelCandidates());
+        Assertions.assertEquals(accepted ? 1 : 0, report.getItemModelRepairs());
+        Assertions.assertEquals(accepted ? 0 : 1, report.getFailures());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, original));
+        switch (mode) {
+            case "replace" -> Assertions.assertSame(replacement, slot.get());
+            case "withdraw" -> Assertions.assertNull(slot.get());
+            case "accept" -> Assertions.assertEquals(item(), slot.get());
+            default -> Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, slot.get()));
+        }
+        if (mode.equals("retire")) Mockito.verify(inventory, Mockito.never()).getItem(1);
+        int expectedWrites =
+                switch (mode) {
+                    case "accept", "ignore" -> 1;
+                    case "throw-after" -> 2;
+                    default -> 0;
+                };
+        Assertions.assertEquals(expectedWrites, writes.get());
+    }
+
     @Test
     void previewFindsOldNumericMappingWithoutChangingAnything() {
         this.mappings.setValue(ID, (Object) 2200080);
