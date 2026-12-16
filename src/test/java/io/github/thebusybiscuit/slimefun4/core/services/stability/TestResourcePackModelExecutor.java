@@ -800,6 +800,53 @@ class TestResourcePackModelExecutor {
                 3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void placedQuantumReopenRequiresFreshGroupAfterInterruptedWrite(int startedRows) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var path = backup.directory().resolve("items.tsv");
+        String owner = "PLACED_QUANTUM:world;7:65:9:NTW_QUANTUM_STORAGE_14:7000000123:9000000009:true:";
+        var template = new ItemStack(Material.DIAMOND);
+        var display = new ItemStack(Material.PAPER);
+        var first = new NumericPhysicalJournal(backup);
+        first.stage(0, owner + "template", template);
+        first.stage(1, owner + "display", display);
+        first.stage(2, owner + "output", new ItemStack(Material.DIAMOND, 64));
+        var oldReceipt = first.seal().force();
+        var lines = Files.readAllLines(path);
+        Assertions.assertEquals(3, lines.size());
+
+        // Simulate a crash between rows or just before the final newline of the paid output.
+        String prefix = String.join("\n", lines.subList(0, startedRows));
+        boolean tornOutput = startedRows == 3;
+        if (!tornOutput) prefix += "\n";
+        Files.writeString(path, prefix);
+
+        var retry = new NumericPhysicalJournal(new ResourcePackDoctorBackup(backup.directory()));
+        var remaining = new ItemStack(Material.DIAMOND, 7);
+        retry.stage(0, owner + "template", template);
+        retry.stage(1, owner + "display", display);
+        retry.stage(2, owner + "output", remaining);
+        var pending = retry.seal();
+        Assertions.assertThrows(IllegalStateException.class, () -> pending.claim(oldReceipt));
+        if (tornOutput) {
+            Assertions.assertThrows(IOException.class, pending::force);
+            Assertions.assertEquals(prefix, Files.readString(path));
+            return;
+        }
+
+        var receipt = pending.force();
+        pending.claim(receipt);
+        var saved = Files.readAllLines(path);
+        Assertions.assertEquals(startedRows + 3, saved.size());
+        Assertions.assertEquals(lines.subList(0, startedRows), saved.subList(0, startedRows));
+        Assertions.assertEquals(lines.subList(0, 2), saved.subList(startedRows, startedRows + 2));
+        String[] output = saved.getLast().split("\t");
+        String key = new String(Base64.getDecoder().decode(output[0]), StandardCharsets.UTF_8);
+        Assertions.assertEquals(owner + "output", key);
+        Assertions.assertEquals(remaining, DataUtils.deserializeItemStack(Base64.getDecoder().decode(output[2])));
+    }
+
     @Test
     void asynchronousJournalIsDurableBeforeOwnerPublicationAndCountsEachSlotOnce() throws Exception {
         this.mappings.setValue(ID, 2200080);
