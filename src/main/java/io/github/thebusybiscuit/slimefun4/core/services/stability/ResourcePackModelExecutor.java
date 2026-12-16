@@ -28,12 +28,22 @@ import org.bukkit.inventory.meta.ItemMeta;
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private final boolean repair;
+    private final PortableQuantumUpdate quantum;
     private final ItemDoctorTraversalExecutor models;
     private final BeforeChange backup;
     private final ResourcePackDoctorBackup physicalBackup;
 
     ResourcePackModelExecutor(ResourcePackDoctorBackup journal, ItemModelEnableExecutor models) {
-        this(true, journal::item, models, journal);
+        this(journal, models, null);
+    }
+
+    ResourcePackModelExecutor(
+            ResourcePackDoctorBackup journal, ItemModelEnableExecutor models, PortableQuantumUpdate quantum) {
+        this(true, journal::item, models, journal, quantum);
+    }
+
+    boolean hasPortableBridge() {
+        return quantum != null && quantum.active();
     }
 
     ResourcePackDoctorBackup physicalBackup() {
@@ -49,11 +59,16 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     }
 
     ResourcePackModelExecutor(boolean repair, BeforeChange backup, ItemDoctorTraversalExecutor models) {
-        this(repair, backup, models, null);
+        this(repair, backup, models, null, null);
     }
 
     private ResourcePackModelExecutor(
-            boolean repair, BeforeChange backup, ItemDoctorTraversalExecutor models, ResourcePackDoctorBackup journal) {
+            boolean repair,
+            BeforeChange backup,
+            ItemDoctorTraversalExecutor models,
+            ResourcePackDoctorBackup journal,
+            PortableQuantumUpdate quantum) {
+        this.quantum = quantum;
         this.physicalBackup = journal;
         this.repair = repair;
         this.backup = backup;
@@ -200,7 +215,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     item -> inventory.setItem(index, item),
                     report,
                     identity + ":" + index,
-                    visit);
+                    visit,
+                    false);
         }
         // A save snapshots the whole inventory. An earlier change cannot authorize that
         // read after a later slot loses the owner, even if ownership appears to return.
@@ -294,9 +310,27 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     // Keep all Bukkit cloning, model decisions and lossless serialization on this owner.
                     ItemDoctorReport staged = new ItemDoctorReport(true);
                     ItemStack original = live.clone();
-                    if (models.inspectItem(original.clone(), staged) && staged.getFailures() == 0) {
+                    boolean portable = quantum != null
+                            && slots instanceof NumericSlots.Storage
+                            && PortableQuantumUpdate.matches(live);
+                    boolean changed;
+                    if (portable) {
+                        // Yield after one private codec operation. Never carry native items across ticks.
+                        occupied = 4;
+                        ItemStack probe = original.clone();
+                        if (!PortableQuantumUpdate.exact(live, original)
+                                || !PortableQuantumUpdate.exact(original, probe)) {
+                            staged.itemModelReadinessDeferred("portable Quantum Storage clone changed");
+                            changed = false;
+                        } else {
+                            changed = quantum.inspect(probe, staged);
+                        }
+                    } else {
+                        changed = models.inspectItem(original.clone(), staged);
+                    }
+                    if (changed && staged.getFailures() == 0) {
                         try {
-                            journal.stage(slot, slots.identity(slot), original);
+                            journal.stage(slot, slots.identity(slot), original, portable);
                         } catch (IOException | RuntimeException | LinkageError failure) {
                             report.failure();
                             Slimefun.logger()
@@ -355,9 +389,33 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             ItemDoctorReport checked = new ItemDoctorReport(true);
             // Recompute from the live stack. The receipt checks both identity and exact before-image
             // before the existing publication path rechecks the slot, writes and verifies readback.
-            var verified = new ResourcePackModelExecutor(true, entry::verify, models);
-            if (verified.inspectOwnedNumericStack(
-                    owner, () -> slots.read(slot), item -> slots.write(slot, item), checked, slots.identity(slot))) {
+            boolean applied;
+            if (entry.portable()) {
+                if (quantum == null || !(slots instanceof NumericSlots.Storage)) return false;
+                applied = inspectOwnedStack(
+                        () -> owner.getAsBoolean() && quantum.active(),
+                        () -> slots.read(slot),
+                        item -> slots.write(slot, item),
+                        checked,
+                        slots.identity(slot),
+                        (item, staged, key) -> {
+                            try {
+                                entry.verify(key, item);
+                            } catch (NumericPhysicalJournal.SlotChanged moved) {
+                                return false;
+                            } catch (IOException failed) {
+                                staged.failure();
+                                return false;
+                            }
+                            return quantum.inspect(item, staged);
+                        },
+                        true);
+            } else {
+                var verified = new ResourcePackModelExecutor(true, entry::verify, models);
+                applied = verified.inspectOwnedNumericStack(
+                        owner, () -> slots.read(slot), item -> slots.write(slot, item), checked, slots.identity(slot));
+            }
+            if (applied) {
                 report.recordVerifiedItemModelRepairs(checked.getItemModelRepairs(), checked.getRepairedStacks());
             } else if (checked.getFailures() != 0) {
                 report.failure();
@@ -568,7 +626,11 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             Consumer<ItemStack> write,
             ItemDoctorReport report,
             String identity) {
-        return inspectOwnedStack(owner, read, write, report, identity, this::inspectItem);
+        return inspectOwnedStack(owner, read, write, report, identity, this::inspectItem, false);
+    }
+
+    private static boolean matchesSlot(boolean portable, ItemStack expected, ItemStack actual) {
+        return portable ? PortableQuantumUpdate.exact(expected, actual) : sameNumericSlot(expected, actual);
     }
 
     private static boolean inspectOwnedStack(
@@ -577,7 +639,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             Consumer<ItemStack> write,
             ItemDoctorReport report,
             String identity,
-            OwnedVisit visit) {
+            OwnedVisit visit,
+            boolean portable) {
         ItemDoctorReport staged = null;
         ItemStack original = null;
         ItemStack candidate = null;
@@ -590,20 +653,24 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             staged = new ItemDoctorReport(report.isRepairMode());
             original = live.clone();
             candidate = original.clone();
+            if (portable
+                    && (!PortableQuantumUpdate.exact(live, original)
+                            || !PortableQuantumUpdate.exact(original, candidate))) return false;
             if (!visit.inspect(candidate, staged, identity)) return false;
             ItemStack replacement = candidate.clone();
-            if (original.getType() != candidate.getType()
+            if ((portable && !PortableQuantumUpdate.exact(candidate, replacement))
+                    || original.getType() != candidate.getType()
                     || original.getAmount() != candidate.getAmount()
                     || sameNumericSlot(original, candidate)
                     || !owner.getAsBoolean()
-                    || !sameNumericSlot(original, read.get())
+                    || !matchesSlot(portable, original, read.get())
                     || !owner.getAsBoolean()) {
                 throw new IOException("Owned item changed before numeric metadata publication");
             }
             writing = true;
             write.accept(replacement);
             writing = false;
-            if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
+            if (!owner.getAsBoolean() || !matchesSlot(portable, candidate, read.get()) || !owner.getAsBoolean()) {
                 throw new IOException("Owned item rejected the prepared numeric metadata");
             }
             applied = true;
@@ -611,9 +678,14 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             try {
                 // Only an interrupted setter can need compensation. After it returns, lost ownership
                 // or a failed readback ends this visit. A later matching stack may belong to someone else.
-                if (writing && owner.getAsBoolean() && sameNumericSlot(candidate, read.get()) && owner.getAsBoolean()) {
+                if (writing
+                        && owner.getAsBoolean()
+                        && matchesSlot(portable, candidate, read.get())
+                        && owner.getAsBoolean()) {
                     write.accept(original.clone());
-                    if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get()) || !owner.getAsBoolean()) {
+                    if (!owner.getAsBoolean()
+                            || !matchesSlot(portable, original, read.get())
+                            || !owner.getAsBoolean()) {
                         throw new IOException("Owned item restoration could not be verified");
                     }
                 }

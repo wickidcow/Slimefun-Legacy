@@ -1078,6 +1078,15 @@ public final class ItemDoctorService implements Listener {
                     return;
                 }
                 Location owner = target.ownerLocation();
+                if (ownerEntity instanceof Player player
+                        && owner == null
+                        && target.identity == null
+                        && target.saveAction() == null
+                        && traversalExecutor instanceof ResourcePackModelExecutor numeric
+                        && numeric.hasPortableBridge()) {
+                    inspectAutoPlayerSlots(target, player, numeric);
+                    return;
+                }
                 if (owner != null
                         && target.saveAction() == null
                         && target.identity == null
@@ -1164,6 +1173,47 @@ public final class ItemDoctorService implements Listener {
                 report.failure();
                 plugin.getLogger().log(Level.WARNING, "Item doctor failed to inspect an inventory.", ex);
             }
+        }
+
+        private void inspectAutoPlayerSlots(InventoryTarget target, Player player, ResourcePackModelExecutor numeric) {
+            var inventory = target.inventory();
+            var scheduler = Slimefun.getSchedulerService();
+            boolean ender = inventory.equals(player.getEnderChest());
+            String identity = numeric.inventoryIdentity(inventory);
+            BooleanSupplier current = () -> !aborted
+                    && !shuttingDown
+                    && DoctorOpenedInventoryAccess.isPlayerAvailable(player, scheduler)
+                    && inventory.getHolder() == player
+                    && inventory.equals(ender ? player.getEnderChest() : player.getInventory())
+                    && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report);
+            if (!current.getAsBoolean()) {
+                report.itemModelReadinessDeferred("player inventory no longer available");
+                return;
+            }
+            var slots = new NumericSlots.Storage(inventory, identity + ":");
+            var batch = numeric.beginPhysicalJournal();
+            target.nextSlot = numeric.inspectSlotSlice(
+                    slots, report, target.nextSlot, current, System::nanoTime, System.nanoTime(), batch);
+            if (batch.isEmpty()) {
+                if (target.nextSlot > 0 && current.getAsBoolean()) inventories.add(target);
+                return;
+            }
+            var pending = batch.seal();
+            dispatchJournalWork(scheduler::runAsync, () -> {
+                NumericPhysicalJournal.Receipt receipt;
+                try {
+                    receipt = pending.force();
+                } catch (java.io.IOException failure) {
+                    throw new java.io.UncheckedIOException(failure);
+                }
+                dispatchFor(player, () -> {
+                    if (!numeric.publishSlots(slots, report, current, receipt)) {
+                        report.itemModelReadinessDeferred("player inventory retired during backup");
+                    } else if (target.nextSlot > 0 && current.getAsBoolean()) {
+                        inventories.add(target);
+                    }
+                });
+            });
         }
 
         private void flushPhysicalJournal(

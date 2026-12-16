@@ -143,7 +143,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     // Exact owner keys, including malformed/partial records: do not invoke an addon
     // codec from a generic scan or update the outer model independently of its owner.
-    private static @Nullable String privateStorageReason(PersistentDataContainer data) {
+    static @Nullable String privateStorageReason(PersistentDataContainer data) {
         for (NamespacedKey key : DANK_PRIVATE_KEYS) {
             if (data.has(key)) {
                 return "DankTech2 private pack or filter requires owner migration";

@@ -1330,7 +1330,8 @@ public final class ResourcePackDoctorService {
             var models = new ItemModelEnableExecutor(repair, plan, update);
             var journal = repair ? ResourcePackDoctorBackup.create(directory, "server-update") : null;
             var executor = repair
-                    ? new ResourcePackModelExecutor(journal, models)
+                    ? new ResourcePackModelExecutor(
+                            journal, models, automatic && !combined && !later ? new PortableQuantumUpdate(plan) : null)
                     : new ResourcePackModelExecutor(false, (id, item) -> {}, models);
             if (later) {
                 startCatchup(executor, send);

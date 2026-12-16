@@ -1,0 +1,115 @@
+package io.github.thebusybiscuit.slimefun4.core.services.stability;
+
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.function.UnaryOperator;
+import org.bukkit.Bukkit;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.Plugin;
+
+/** Optional Networks bridge for one explicit auto pass. Never decode private PDC in core. */
+final class PortableQuantumUpdate {
+    private static final NamespacedKey CURRENT = new NamespacedKey("networks", "quantum_storage");
+    private static final NamespacedKey LEGACY = new NamespacedKey("networks-changed", "quantum_storage");
+    private final NumericPackRefreshPlan plan;
+    private final Plugin owner;
+    private final Method prepare;
+
+    PortableQuantumUpdate(NumericPackRefreshPlan plan) {
+        this.plan = plan;
+        owner = Bukkit.getPluginManager().getPlugin("Networks");
+        prepare = resolve(owner);
+    }
+
+    private static Method resolve(Plugin plugin) {
+        if (!NetworksDrawerSession.Registration.eligible(plugin)) return null;
+        try {
+            ClassLoader loader = plugin.getClass().getClassLoader();
+            Class<?> bridge = Class.forName(
+                    "io.github.sefiraat.networks.utils.datatypes.PortableQuantumTextureRefresh", false, loader);
+            if (bridge.getClassLoader() != loader) return null;
+            return bridge.getMethod("prepareForDoctor", ItemStack.class, UnaryOperator.class);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError missing) {
+            return null;
+        }
+    }
+
+    static boolean matches(ItemStack item) {
+        var data = item.getPersistentDataContainer();
+        return data.has(CURRENT) || data.has(LEGACY);
+    }
+
+    boolean active() {
+        return prepare != null && NetworksDrawerSession.Registration.eligible(owner);
+    }
+
+    boolean inspect(ItemStack item, ItemDoctorReport report) {
+        report.stackScanned();
+        try {
+            String id = Slimefun.getItemDataService().getItemData(item).orElse("");
+            var definition = id.startsWith("NTW_QUANTUM_STORAGE_") ? SlimefunItem.getById(id) : null;
+            var data = item.getItemMeta().getPersistentDataContainer();
+            if (!active()
+                    || definition == null
+                    || definition.getAddon() != owner
+                    || definition.isDisabled()
+                    || item.getAmount() != 1
+                    || !id.equals(definition.getId())
+                    || data.has(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY)
+                    || data.has(ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY)
+                    || ItemModelEnableExecutor.privateStorageReason(data) != null) {
+                return defer(report);
+            }
+            report.slimefunStackFound();
+            ItemStack detached = item.clone();
+            if (!exact(item, detached)) return defer(report);
+            var policy = new TemplatePolicy();
+            ItemStack result = (ItemStack) prepare.invoke(null, detached, policy);
+            if (result == null || !active() || !exact(item, detached)) return defer(report);
+            if (result == detached && policy.canonical) return false;
+            if (!policy.replacement
+                    || result.getAmount() != 1
+                    || result.getType() != item.getType()
+                    || !id.equals(
+                            Slimefun.getItemDataService().getItemData(result).orElse(null))
+                    || !item.setItemMeta(result.getItemMeta())
+                    || !exact(result, item)) return defer(report);
+            report.itemModelCandidateFound(id);
+            report.itemModelRepaired();
+            report.stackRepaired();
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return defer(report);
+        }
+    }
+
+    private static boolean defer(ItemDoctorReport report) {
+        report.itemModelReadinessDeferred(
+                "portable Quantum Storage requires a verified Networks owner and stable template");
+        return false;
+    }
+
+    static boolean exact(ItemStack expected, ItemStack actual) {
+        return ResourcePackModelExecutor.sameNumericSlot(expected, actual)
+                && Arrays.equals(expected.serializeAsBytes(), actual.serializeAsBytes());
+    }
+
+    private final class TemplatePolicy implements UnaryOperator<ItemStack> {
+        private boolean inspected;
+        private boolean canonical;
+        private boolean replacement;
+
+        @Override
+        public ItemStack apply(ItemStack template) {
+            if (inspected || !active() || matches(template)) return null;
+            inspected = true;
+            var decision = ResourcePackDoctorService.classifyDrawerTemplate(plan, template);
+            canonical = decision.disposition() == NetworksDrawerPreparation.Disposition.ALREADY_CANONICAL;
+            replacement = decision.disposition() == NetworksDrawerPreparation.Disposition.REPLACEMENT;
+            return canonical ? template : decision.replacement();
+        }
+    }
+}

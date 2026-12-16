@@ -40,6 +40,10 @@ final class NumericPhysicalJournal {
     }
 
     void stage(int slot, String identity, ItemStack original) throws IOException {
+        stage(slot, identity, original, false);
+    }
+
+    void stage(int slot, String identity, ItemStack original, boolean portable) throws IOException {
         if (sealed
                 || full()
                 || slot < 0
@@ -47,7 +51,7 @@ final class NumericPhysicalJournal {
             throw new IOException("Invalid physical backup batch");
         }
         String line = ResourcePackDoctorBackup.itemLine(identity, original);
-        entries.add(new Entry(slot, identity, line));
+        entries.add(new Entry(slot, identity, line, portable));
         characters += line.length();
     }
 
@@ -133,7 +137,7 @@ final class NumericPhysicalJournal {
         private static final long serialVersionUID = 1L;
     }
 
-    record Entry(int slot, String identity, String line) {
+    record Entry(int slot, String identity, String line, boolean portable) {
         void verify(String key, ItemStack original) throws IOException {
             if (!identity.equals(key)) throw new IOException("Physical backup identity mismatch");
             if (!line.equals(ResourcePackDoctorBackup.itemLine(key, original))) throw new SlotChanged();

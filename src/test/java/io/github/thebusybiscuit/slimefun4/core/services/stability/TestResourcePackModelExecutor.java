@@ -432,6 +432,55 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((int) 2200080, (int) this.mappings.getInt(ID));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"networks", "networks-changed"})
+    void unavailableQuantumOwnerDefersEvenAnOtherwiseEligibleStack(String namespace) throws IOException {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var executor = new ResourcePackModelExecutor(
+                backup, new ItemModelEnableExecutor(true, plan), new PortableQuantumUpdate(plan));
+        var old = modeled(item(), 2305060.0f);
+        var meta = old.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(new NamespacedKey(namespace, "quantum_storage"), PersistentDataType.STRING, "unreadable");
+        old.setItemMeta(meta);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        inventory.setItem(0, old.clone());
+        inventory.setItem(1, old.clone());
+        var storage = new NumericSlots.Storage(inventory, "test:");
+        var report = new ItemDoctorReport(true);
+        var batch = executor.beginPhysicalJournal();
+        Assertions.assertEquals(1, executor.inspectSlotSlice(storage, report, 0, () -> true, () -> 0L, 0L, batch));
+        Assertions.assertTrue(batch.isEmpty());
+        Assertions.assertEquals(1, report.getItemModelReadinessDeferrals());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertEquals(old, inventory.getItem(0));
+        Assertions.assertFalse(Files.exists(backup.directory().resolve("items.tsv")));
+    }
+
+    @Test
+    void portableReceiptCannotFallBackToGenericRepairWhenBridgeDisappears() throws IOException {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var old = modeled(item(), 2305060.0f);
+        Inventory inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        inventory.setItem(0, old.clone());
+        var storage = new NumericSlots.Storage(inventory, "test:");
+        var report = new ItemDoctorReport(true);
+        var batch = executor.beginPhysicalJournal();
+        batch.stage(0, storage.identity(0), old, true);
+        var receipt = batch.seal().force();
+        Assertions.assertFalse(executor.publishSlots(storage, report, () -> true, receipt));
+        Assertions.assertThrows(IllegalStateException.class, receipt::claim);
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertEquals(old, inventory.getItem(0));
+    }
+
     @Test
     void itemJournalRoundTripPreservesProtectedMetadata() throws IOException {
         ResourcePackDoctorBackup backup = ResourcePackDoctorBackup.create(this.directory, "uninstall");
@@ -1255,8 +1304,8 @@ class TestResourcePackModelExecutor {
         mappings.setValue(ID, 2200080);
         registerTemplate(true);
         var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
-        var executor = new ResourcePackModelExecutor(
-                true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        var executor =
+                new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
         var report = new ItemDoctorReport(true);
         var original = modeled(item(), 2305060F);
         var replacement = modeled(original, MODEL);
