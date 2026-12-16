@@ -80,17 +80,28 @@ source. No original failed run is retroactively called green.
 
 The Paper 26.4 Integrated Preflight workflow uses its PR baseline JAR and the addon archive
 built for the same PR head and test merge. It checks the installed bytes before startup and
-after each of two boots on Paper 26.4 build 64 and Purpur 26.4 build 2664. The existing
+after each of two boots on Paper 26.4 build 64 and Purpur 26.4 build 2665. The existing
 26.3 full-stack release checks keep their original inputs and required job set.
 
 Both the numeric Doctor checks and the full-stack tests use the same
 [launcher pins](../compatibility/resource-pack-doctor-runtimes.json). The
-[numbered Purpur build](https://api.purpurmc.org/v2/purpur/26.4/2664) is experimental.
-Its 58,578,766-byte launcher matches the published MD5. Its locally computed SHA-256 is
-`82932239474549b82a0df2ecdee7239c232c35c6fbd5f0393a7436f0b0049528`.
+[numbered Purpur build](https://api.purpurmc.org/v2/purpur/26.4/2665) is experimental.
+Its 58,579,921-byte launcher matches the published MD5. Its locally computed SHA-256 is
+`73fc943a9bd8aaa5d9c5572310abccb06f4eef12a1e173d34be5d3bb4eeb1a77`.
 The tests use the numbered download because the latest alias can point to a different build.
 
-This separate test uses [EngineHub build 7748](https://builds.enginehub.org/job/worldedit/30836)
+The Doctor numeric migration matrix also tests [Folia 26.3 build 31](https://fill.papermc.io/v3/projects/folia/versions/26.3/builds/31)
+(stable) and [Leaf 26.3 build 39](https://dl.leafmc.one/v3/projects/leaf/versions/26.3/builds/39)
+(alpha). Neither provider listed 26.4 on 2026-12-16. Keep these results scoped to their
+exact versions. Folia requires the region-threaded fixture. Leaf creates its loader configuration
+on first launch and exits. The probe checks the default configuration before starting it again
+and verifies the resulting server and API JARs before loading any plugins.
+
+The four-boot tests exercise numeric model migration, deferred frame repair, cargo filters
+and repeat visits. The existing Paper and Purpur 1.21.11 checks on Java 21 remain the minimum
+version checks. The 26.x probes use Java 25.
+
+The 26.4 full-stack test uses [EngineHub build 7748](https://builds.enginehub.org/job/worldedit/30836)
 from [WorldEdit revision 1eb4453](https://github.com/EngineHub/WorldEdit/commit/1eb44536c08f6a6aec23c46882bbf43bff2e025f).
 The Bukkit descriptor reports `7.4.7-SNAPSHOT+7748-1eb4453`. The server must actually select
 the `v26_4` Paperweight adapter and enable WorldEditSlimefun. A 26.3 adapter can load with

@@ -33,6 +33,35 @@ from scripts.resource_pack_doctor_probe import (
 )
 
 
+class LeafBootstrapTest(unittest.TestCase):
+    def test_only_pinned_leaf_repeats_version_and_checks_materialized_bytes(self):
+        from scripts import resource_pack_doctor_probe as probe
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe.subprocess, "run") as run:
+            root = Path(tmp)
+            (root / "server.jar").write_bytes(b"other")
+            probe.bootstrap_runtime(root, Path("java"), None)
+            self.assertEqual(1, run.call_count)
+            run.reset_mock()
+            digest = hashlib.sha256(b"leaf").hexdigest()
+            (root / "server.jar").write_bytes(b"leaf")
+            with patch.object(probe, "LEAF_39", digest), patch.object(probe, "LEAF_CONFIG", digest), \
+                    patch.object(probe, "LEAF_FILES", {"patched.jar": digest}):
+                with self.assertRaisesRegex(ValueError, "leaf-loader.yml"):
+                    probe.bootstrap_runtime(root, Path("java"), None)
+                self.assertEqual(1, run.call_count)
+                (root / "config").mkdir()
+                (root / "config/leaf-loader.yml").write_bytes(b"leaf")
+                (root / "patched.jar").write_bytes(b"wrong")
+                with self.assertRaisesRegex(ValueError, "patched.jar"):
+                    probe.bootstrap_runtime(root, Path("java"), None)
+                (root / "patched.jar").write_bytes(b"leaf")
+                run.reset_mock()
+                probe.bootstrap_runtime(root, Path("java"), None)
+                self.assertEqual(2, run.call_count)
+                self.assertTrue(all(c.args[0][-1] == "--version" for c in run.call_args_list))
+
+
 class NumericRestartTest(unittest.TestCase):
     def test_restarted_checkpoint_requires_only_manual_passes(self):
         line = "[INFO] Resource-pack Doctor pass: 12 live/backpack stacks scanned\n"
