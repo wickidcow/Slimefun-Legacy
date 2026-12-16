@@ -698,6 +698,71 @@ class UniversalMigrationDurabilityTest {
         assertFalse(controller.hasObservedWriteFailure());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "alias", "amount", "type", "metadata", "baseline"})
+    void doctorRejectsDamagedSlotCopiesBeforeSaving(String fault) throws Exception {
+        var inject = new AtomicBoolean();
+        source = new SlimefunBlockData(location, ID) {
+            @Override
+            public ItemStack[] getMenuContents() {
+                var contents = super.getMenuContents();
+                if (inject.get()) {
+                    contents[8] = faultyStack(contents[8], fault);
+                }
+                return contents;
+            }
+        };
+        chunk.addBlockCacheInternal(source, true);
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var updated = menu.getItemInSlot(8).clone();
+        updated.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("oldaddon", "capacity"), PersistentDataType.LONG, 9_000_000_002L));
+        menu.replaceExistingItem(8, updated, false);
+        inject.set(true);
+        var save = controller.saveCurrentBlockInventoryAsync(source);
+        var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> save.get(5, TimeUnit.SECONDS));
+        reopenObserver();
+        assertOrdinaryRows(location);
+        var cause = assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals(
+                fault.equals("baseline")
+                        ? "Invalid Doctor inventory baseline"
+                        : "Invalid Doctor inventory copy at slot 8",
+                cause.getMessage());
+        assertTrue(menu.isDirty());
+        assertEquals(updated, menu.getItemInSlot(8));
+
+        inject.set(false);
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(updated));
+        assertFalse(menu.isDirty());
+    }
+
+    private static ItemStack faultyStack(ItemStack live, String fault) {
+        return new ItemStack(live) {
+            @Override
+            public ItemStack clone() {
+                return switch (fault) {
+                    case "null" -> null;
+                    case "alias" -> this;
+                    case "amount" -> live.asQuantity(1);
+                    case "type" -> new ItemStack(Material.CHARCOAL, live.getAmount());
+                    case "metadata" -> new ItemStack(live.getType(), live.getAmount());
+                    case "baseline" ->
+                        new ItemStack(live) {
+                            @Override
+                            public ItemStack clone() {
+                                return null;
+                            }
+                        };
+                    default -> throw new AssertionError(fault);
+                };
+            }
+        };
+    }
+
     @Test
     void doctorCannotInterpretMissingMenuAsAnEmptyInventory() throws Exception {
         loadOrdinarySource();

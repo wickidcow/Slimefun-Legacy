@@ -1968,7 +1968,7 @@ public class BlockDataController extends ADataController {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
-            ItemStack[] contents = copyInventoryContents(blockData.getMenuContents());
+            ItemStack[] contents = copyInventoryContents(blockData.getMenuContents(), doctorSave);
             // A missing menu cannot authorize deletion. A real, empty menu still has a slot array.
             if (receipt != null && (menu == null || contents == null)) {
                 receipt.set(BlockInventoryQueueReceipt.SKIPPED_SUPERSEDED_MENU);
@@ -1977,6 +1977,12 @@ public class BlockDataController extends ADataController {
             String snapshotKey = blockData.getKey();
             String chainKey = "block:" + snapshotKey;
             InvSnapshot stagedSnapshot = contents == null ? null : new InvSnapshot(contents);
+            // InvSnapshot clones again. A damaged baseline can hide a later change.
+            if (doctorSave
+                    && stagedSnapshot != null
+                    && !stagedSnapshot.getChangedSlots(contents).isEmpty()) {
+                throw new IllegalStateException("Invalid Doctor inventory baseline");
+            }
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
@@ -2126,7 +2132,7 @@ public class BlockDataController extends ADataController {
             requireCompleteInventoryLoad(universalData.getKey());
             UniversalMenu menu = universalData.getMenu();
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
-            ItemStack[] contents = copyInventoryContents(universalData.getMenuContents());
+            ItemStack[] contents = copyInventoryContents(universalData.getMenuContents(), false);
             String snapshotKey = universalData.getKey();
             String chainKey = "universal:" + snapshotKey;
             InvSnapshot stagedSnapshot = contents == null ? null : new InvSnapshot(contents);
@@ -2303,14 +2309,28 @@ public class BlockDataController extends ADataController {
         return staged;
     }
 
-    @Nullable private ItemStack[] copyInventoryContents(@Nullable ItemStack[] contents) {
+    @Nullable private ItemStack[] copyInventoryContents(@Nullable ItemStack[] contents, boolean doctorSave) {
         if (contents == null) {
             return null;
         }
 
         ItemStack[] copy = new ItemStack[contents.length];
         for (int i = 0; i < contents.length; i++) {
-            copy[i] = contents[i] == null ? null : contents[i].clone();
+            ItemStack item = contents[i];
+            if (item == null) continue;
+            ItemStack detached = item.clone();
+            // A null or empty clone would otherwise stage a deletion. Never hand a live
+            // stack to the Doctor queue or acknowledge a lossy copy as a successful repair.
+            if (doctorSave
+                    && (detached == null
+                            || detached == item
+                            || detached.getType() != item.getType()
+                            || detached.getAmount() != item.getAmount()
+                            || detached.isEmpty() != item.isEmpty()
+                            || !item.equals(detached))) {
+                throw new IllegalStateException("Invalid Doctor inventory copy at slot " + i);
+            }
+            copy[i] = detached;
         }
         return copy;
     }
