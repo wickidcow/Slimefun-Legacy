@@ -28,6 +28,12 @@ Each eligible storage counts once. The journal records original template, displa
 
 Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
 
+### If the menu changes while a save waits
+
+Doctor checks that the same block menu is still attached and its recorded change sequence is unchanged before submitting a queued inventory snapshot. A missing menu, replacement or recorded edit blocks the stale save. A genuinely empty slot in a present menu can still be saved. After submission, a database write may finish even if the menu is replaced. Doctor reports the lost owner and leaves the replacement's unsaved changes alone.
+
+Keep transfers paused and compare the current reserve, output and saved inventory before retrying. A rejected save does not undo a change already made in memory. The check cannot detect edits that bypass menu change tracking or guarantee that the Networks reserve and inventory survive a crash together.
+
 ## Placed storage test results
 
 Local Java 25 builds used the changes to core parent `99901f440fd1e883a53d64facea1e2b6fef443cd` and Networks `8184a5f4f4b3a65106361bc8ad77b310157ffdc9`. Core JAR SHA-256 `3800053e76bca7094e7e4739f942df36cff943f138be10034d67d550de133f5b`. Networks JAR SHA-256 `954e17884580dd1ac90ecd63076ee4858b23021c1254b178510d1a03660c98be`.

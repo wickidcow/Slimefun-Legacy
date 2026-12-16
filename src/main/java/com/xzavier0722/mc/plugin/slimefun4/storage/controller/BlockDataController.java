@@ -1887,8 +1887,9 @@ public class BlockDataController extends ADataController {
     }
 
     /**
-     * Queue a Doctor menu save only for the current block generation. Fail if the owner
-     * retires before the queue finishes, including when the writer skipped this save.
+     * Queue a Doctor save only for the current block and menu. Reject a superseded
+     * snapshot before writer submission. After submission, later mutations stay dirty
+     * and replacing the menu or retiring the block invalidates the receipt.
      * A successful queue completion can include a no-op. It provides neither a fresh
      * database readback nor an exclusive reservation for a subsequent transfer.
      */
@@ -1896,13 +1897,14 @@ public class BlockDataController extends ADataController {
     public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
         return saveBlockInventoryQueueReceiptAsync(blockData).thenAccept(receipt -> {
             if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
-                throw new IllegalStateException("Inventory owner changed during Doctor save: " + receipt);
+                throw new IllegalStateException("Inventory changed during Doctor save: " + receipt);
             }
         });
     }
 
     enum BlockInventoryQueueReceipt {
         SKIPPED_INACTIVE_OWNER,
+        SKIPPED_SUPERSEDED_MENU,
         OWNER_LOST_AT_QUEUE_COMPLETION,
         QUEUE_COMPLETED
     }
@@ -1938,6 +1940,11 @@ public class BlockDataController extends ADataController {
             BlockMenu menu = blockData.getBlockMenu();
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
             ItemStack[] contents = copyInventoryContents(blockData.getMenuContents());
+            // A missing menu cannot authorize deletion. A real, empty menu still has a slot array.
+            if (receipt != null && (menu == null || contents == null)) {
+                receipt.set(BlockInventoryQueueReceipt.SKIPPED_SUPERSEDED_MENU);
+                return CompletableFuture.completedFuture(null);
+            }
             String snapshotKey = blockData.getKey();
             String chainKey = "block:" + snapshotKey;
             InvSnapshot stagedSnapshot = contents == null ? null : new InvSnapshot(contents);
@@ -1950,6 +1957,14 @@ public class BlockDataController extends ADataController {
                         if (receipt != null) {
                             receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
                         }
+                        return CompletableFuture.completedFuture(null);
+                    }
+                    // A predecessor can hold the queue through a transfer or menu swap.
+                    // Only compare identity and the dirty token here. The continuation
+                    // may run on the writer thread and must not read live slots.
+                    if (receipt != null
+                            && (blockData.getBlockMenu() != menu || menu.captureChangeSequence() != changeSequence)) {
+                        receipt.set(BlockInventoryQueueReceipt.SKIPPED_SUPERSEDED_MENU);
                         return CompletableFuture.completedFuture(null);
                     }
                     var persisted = persistInventoryStage(
@@ -1967,7 +1982,7 @@ public class BlockDataController extends ADataController {
                     return persisted.thenRun(() -> {
                         synchronized (blockData.inventoryPersistenceLock()) {
                             receipt.set(
-                                    isInactiveInventoryOwner(blockData, true)
+                                    isInactiveInventoryOwner(blockData, true) || blockData.getBlockMenu() != menu
                                             ? BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION
                                             : BlockInventoryQueueReceipt.QUEUE_COMPLETED);
                         }

@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
 import org.bukkit.Location;
@@ -452,6 +453,120 @@ class UniversalMigrationDurabilityTest {
         assertEquals("existing-mode", source.getData("mode"));
         assertFalse(controller.hasObservedWriteFailure());
         assertEquals(0, controller.getPendingWriteTaskCount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"withdraw", "replace", "detach"})
+    void doctorDoesNotPersistSupersededContentsBehindInventoryBarrier(String change) throws Exception {
+        loadOrdinarySource();
+        var original = source.getBlockMenu();
+        var staged = original.getItemInSlot(8).clone();
+        staged.setAmount(36);
+        var latest = staged.clone();
+        latest.setAmount(35);
+        // Hold just this owner's predecessor. No database writes have been submitted yet.
+        var release = new CompletableFuture<Void>();
+        var barrier = controller.chainInventorySave("block:" + source.getKey(), () -> release);
+        CompletableFuture<Void> doctor;
+        try {
+            original.replaceExistingItem(8, staged, false);
+            doctor = controller.saveCurrentBlockInventoryAsync(source);
+            assertFalse(doctor.isDone());
+            switch (change) {
+                case "withdraw" -> original.replaceExistingItem(8, latest, false);
+                case "replace" -> {
+                    var replacement = new BlockMenu(original.getPreset(), location);
+                    replacement.replaceExistingItem(8, latest, false);
+                    source.setBlockMenu(replacement);
+                }
+                case "detach" -> source.setBlockMenu(null);
+                default -> fail(change);
+            }
+        } finally {
+            release.complete(null);
+        }
+        barrier.get(5, TimeUnit.SECONDS);
+        var result = doctor.handle((ignored, error) -> error).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location);
+        assertNotNull(result, "A superseded Doctor snapshot must not acknowledge a repair");
+        assertTrue(original.isDirty());
+        if (change.equals("detach")) {
+            source.setBlockMenu(original);
+            original.replaceExistingItem(8, latest, false);
+        }
+        var current = source.getBlockMenu();
+        assertEquals(latest, current.getItemInSlot(8));
+        assertTrue(current.isDirty());
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        assertFalse(current.isDirty());
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(controller.hasObservedWriteFailure());
+    }
+
+    @Test
+    void doctorCannotInterpretMissingMenuAsAnEmptyInventory() throws Exception {
+        loadOrdinarySource();
+        var original = source.getBlockMenu();
+        source.setBlockMenu(null);
+        try {
+            var result = controller
+                    .saveCurrentBlockInventoryAsync(source)
+                    .handle((ignored, error) -> error)
+                    .get(5, TimeUnit.SECONDS);
+            reopenObserver();
+            assertOrdinaryRows(location);
+            assertNotNull(result);
+        } finally {
+            source.setBlockMenu(original);
+        }
+    }
+
+    @Test
+    void doctorCanPersistAnEmptiedSlotWhenTheSameMenuRemainsCurrent() throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        menu.replaceExistingItem(8, null, false);
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertEquals(0, count("block_inventory"));
+        assertEquals(1, count("block_record"));
+        assertEquals(1, count("block_data"));
+        assertFalse(menu.isDirty());
+    }
+
+    @Test
+    void doctorCannotCreditAReplacementMenuAfterSubmission() throws Exception {
+        loadOrdinarySource();
+        var original = source.getBlockMenu();
+        var staged = original.getItemInSlot(8).clone();
+        staged.setAmount(36);
+        var replacement = new BlockMenu(original.getPreset(), location);
+        var latest = staged.clone();
+        latest.setAmount(35);
+        replacement.replaceExistingItem(8, latest, false);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        try {
+            original.replaceExistingItem(8, staged, false);
+            var running = controller.saveCurrentBlockInventoryAsync(source);
+            assertFalse(running.isDone());
+            source.setBlockMenu(replacement);
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            assertThrows(java.util.concurrent.ExecutionException.class, () -> running.get(5, TimeUnit.SECONDS));
+            // Already submitted work cannot be undone. Do not rewind or acknowledge the new menu.
+            assertEquals(staged, ItemStackDataCodec.deserialize(storedBytes("block_inventory")));
+            assertEquals(latest, replacement.getItemInSlot(8));
+            assertTrue(replacement.isDirty());
+        } finally {
+            release.countDown();
+        }
+        controller.saveBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(replacement.isDirty());
     }
 
     @Test
