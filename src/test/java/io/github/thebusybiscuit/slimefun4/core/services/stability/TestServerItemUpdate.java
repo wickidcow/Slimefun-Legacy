@@ -55,6 +55,25 @@ class TestServerItemUpdate {
     }
 
     @Test
+    void conflictingReviewDecisionsCannotApproveAnItem() throws IOException {
+        var plan = preview();
+        String token = plan.publish();
+        Path file = plan.review();
+        String original = Files.readString(file);
+        String refusal = "NO " + STYLE + " STEEL_INGOT model\n";
+        Files.writeString(file, original + refusal);
+        assertFalse(plan.authorize(token));
+        Files.writeString(file, refusal + original);
+        assertFalse(plan.authorize(token));
+        Files.writeString(file, original + original);
+        assertFalse(plan.authorize(token));
+        Files.writeString(file, original.replace("old -> new", "edited refusal"));
+        assertFalse(plan.authorize(token));
+        Files.writeString(file, original);
+        assertTrue(plan.authorize(token));
+    }
+
+    @Test
     void exactMenuIdsOnly() {
         assertTrue(ServerItemUpdate.menuPlaceholder("_UI_BACKGROUND"));
         assertTrue(ServerItemUpdate.menuPlaceholder("_UI_OUTPUT_SLOT"));
