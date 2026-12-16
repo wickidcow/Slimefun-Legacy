@@ -564,6 +564,55 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(0, report.getItemModelRepairs());
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "reject",
+                "ignore",
+                "foreign-reject",
+                "foreign-throw",
+                "foreign-success",
+                "installed-throw",
+                "installed-reject",
+                "repeated-throw"
+            })
+    void failedCleanupOnlyRestoresItsOwnInstalledMetadata(String mode) {
+        var original = modeled(item(), MODEL);
+        var foreign = original.clone();
+        var meta = foreign.getItemMeta();
+        meta.setUnbreakable(!meta.isUnbreakable());
+        foreign.setItemMeta(meta);
+        var writes = new AtomicInteger();
+        var interrupted = new IllegalStateException("interrupted");
+        var live = new ModernMetaStack(original) {
+            private boolean ready = true;
+
+            @Override
+            public boolean setItemMeta(ItemMeta supplied) {
+                if (!ready) return super.setItemMeta(supplied);
+                if (writes.incrementAndGet() > 1) {
+                    boolean restored = super.setItemMeta(supplied);
+                    if (mode.equals("repeated-throw")) throw interrupted;
+                    return restored;
+                }
+                if (mode.startsWith("foreign")) super.setItemMeta(foreign.getItemMeta());
+                if (mode.startsWith("installed") || mode.equals("repeated-throw")) super.setItemMeta(supplied);
+                if (mode.endsWith("throw")) throw interrupted;
+                return mode.equals("ignore") || mode.equals("foreign-success");
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(
+                ResourcePackModelExecutor.sameNumericSlot(mode.startsWith("foreign") ? foreign : original, live));
+        Assertions.assertEquals(mode.startsWith("installed") || mode.equals("repeated-throw") ? 2 : 1, writes.get());
+    }
+
     @Test
     void cleanupCannotJournalATruncatedCopy() {
         var original = modeled(item(), MODEL);
