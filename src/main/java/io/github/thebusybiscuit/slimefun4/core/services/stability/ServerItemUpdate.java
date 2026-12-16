@@ -236,7 +236,19 @@ final class ServerItemUpdate {
         } else if (!observe(fingerprint(old, fresh), description)) return conflict(report, id + " (unapproved)");
         report.itemModelCandidateFound(id);
         if (!repair) return false;
-        if ((automaticRules == null && approved == null) || !item.setItemMeta(check.getItemMeta())) {
+        if (automaticRules == null && approved == null) {
+            report.failure();
+            return false;
+        }
+        return applyPresentation(item, check, fresh, report);
+    }
+
+    static boolean applyPresentation(ItemStack item, ItemStack check, ItemStack fresh, ItemDoctorReport report) {
+        // Both the server sweep and Networks classify detached candidates here. Compare the actual
+        // result with the independent, recipe-verified template at the historical stack count.
+        int amount = item.getAmount();
+        fresh.setAmount(amount);
+        if (!item.setItemMeta(check.getItemMeta()) || item.getAmount() != amount || !same(item, fresh)) {
             report.failure();
             return false;
         }

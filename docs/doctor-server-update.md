@@ -16,6 +16,10 @@ The automatic pass accepts formatting changes with the same wording, known numer
 
 ## 🧰 Networks drawers
 
+A normal `/sf doctor update scan` previews eligible inventory items. Its totals exclude the private Networks drawer database, even if it finds Networks items in ordinary inventories. A zero candidate count does not establish that drawer templates are current. Neither confirming the scan nor running catch-up grants access to private drawers.
+
+Both paths verify the applied metadata against the approved recipe template at the original stack count before reporting a repair. A refused or mismatched result counts as a failure. Keep the original journal and investigate the failed item before retrying.
+
 Use the **paired core and Networks builds with drawer item updates** on a restored Paper server first. The original 4.1.84 RC2 pair supports numeric drawer sync only. This separate, one-time command operates on shared templates in an existing `plugins/Networks/CargoStorageUnits.db`. It covers placed and portable drawer stock without iterating through every item in a stack.
 
 1. **Stop and back up the whole server together**, including both plugin folders, worlds, databases and sidecar files. Keep players offline. Install both JARs and keep the intended language, addons and enabled model map in place.

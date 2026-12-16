@@ -8,8 +8,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 
 class TestServerItemUpdate {
     private static final String STYLE = "1".repeat(64);
@@ -23,6 +28,32 @@ class TestServerItemUpdate {
         assertTrue(plan.observe(STYLE, "YESSTEEL_INGOT model"));
         assertTrue(plan.observe(TEXT, "NO STEEL_INGOT old -> new"));
         return plan;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"exact", "ignored", "different-model", "quantity", "private-data", "refused"})
+    void serverAndDrawerRepairsRequireTheReviewedResult(String outcome) {
+        var item = Mockito.mock(ItemStack.class);
+        var check = Mockito.mock(ItemStack.class);
+        var fresh = Mockito.mock(ItemStack.class);
+        var meta = Mockito.mock(ItemMeta.class);
+        Mockito.when(check.getItemMeta()).thenReturn(meta);
+        Mockito.when(item.getAmount()).thenReturn(17);
+        Mockito.when(item.setItemMeta(meta)).thenAnswer(call -> {
+            if (outcome.equals("quantity")) Mockito.when(item.getAmount()).thenReturn(1);
+            return !outcome.equals("refused");
+        });
+        Mockito.when(item.isSimilar(fresh)).thenReturn(!outcome.equals("ignored"));
+        Mockito.when(fresh.isSimilar(item)).thenReturn(!outcome.equals("different-model"));
+        Mockito.when(fresh.serializeAsBytes()).thenReturn(new byte[] {17, 42});
+        Mockito.when(item.serializeAsBytes())
+                .thenReturn(new byte[] {17, (byte) (outcome.equals("private-data") ? 43 : 42)});
+        var report = new ItemDoctorReport(true);
+        boolean accepted = outcome.equals("exact");
+        assertEquals(accepted, ServerItemUpdate.applyPresentation(item, check, fresh, report));
+        Mockito.verify(fresh).setAmount(17);
+        assertEquals(accepted ? 1 : 0, report.getItemModelRepairs());
+        assertEquals(accepted ? 0 : 1, report.getFailures());
     }
 
     @Test
