@@ -505,6 +505,111 @@ class UniversalMigrationDurabilityTest {
         assertFalse(controller.hasObservedWriteFailure());
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,true", "false,true", "true,false", "false,false"})
+    void doctorRecoveryHoldProtectsOriginalRowsUntilFreshRetry(boolean beforeSnapshot, boolean removal)
+            throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var holds = (InventoryRecoveryLocations)
+                field(BlockDataController.class, "inventoryRecoveryLocations").get(controller);
+        var owner = UUID.randomUUID().toString();
+        var other = UUID.randomUUID().toString();
+        // A withdrawal must not become a queued deletion at a disputed location.
+        menu.replaceExistingItem(8, null, false);
+        var release = new CompletableFuture<Void>();
+        var barrier = controller.chainInventorySave("block:" + source.getKey(), () -> release);
+        CompletableFuture<Void> doctor;
+        try {
+            Runnable protect = () -> {
+                if (removal) source.setPendingRemove(true);
+                else holds.remember(owner, source.getKey());
+            };
+            if (beforeSnapshot) protect.run();
+            doctor = controller.saveCurrentBlockInventoryAsync(source);
+            if (beforeSnapshot) {
+                assertTrue(doctor.isCompletedExceptionally());
+            } else {
+                assertFalse(doctor.isDone());
+                protect.run();
+            }
+        } finally {
+            release.complete(null);
+        }
+        barrier.get(5, TimeUnit.SECONDS);
+        var failure = doctor.handle((ignored, error) -> error).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location);
+        assertNotNull(failure);
+        assertTrue(menu.isDirty());
+        assertNull(menu.getItemInSlot(8));
+        assertEquals(removal, source.isPendingRemove());
+        assertEquals(!removal, controller.isInventoryMutationBlocked(location));
+
+        // A different location under recovery must not block a fresh save of the new contents.
+        holds.remember(other, "old_world;11:64:-20");
+        if (removal) source.setPendingRemove(false);
+        else holds.clear(owner);
+        var latest = ItemStackDataCodec.deserialize(savedItem);
+        latest.setAmount(19);
+        menu.replaceExistingItem(8, latest, false);
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(menu.isDirty());
+        assertTrue(holds.containsLocation("old_world;11:64:-20"));
+        assertFalse(controller.hasObservedWriteFailure());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"universal", "block", "retired-chunk", "removal", "unloaded-data"})
+    void doctorRecoveryHoldDuringWriteWithholdsCreditWithoutRestoringOutput(String cause) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var staged = menu.getItemInSlot(8).clone();
+        staged.setAmount(36);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        var credited = new AtomicBoolean();
+        try {
+            menu.replaceExistingItem(8, staged, false);
+            var running = controller.saveCurrentBlockInventoryAsync(source).thenRun(() -> credited.set(true));
+            assertFalse(running.isDone());
+            switch (cause) {
+                case "universal" -> {
+                    var holds =
+                            (InventoryRecoveryLocations) field(BlockDataController.class, "inventoryRecoveryLocations")
+                                    .get(controller);
+                    holds.remember(UUID.randomUUID().toString(), source.getKey());
+                }
+                case "block" -> {
+                    @SuppressWarnings("unchecked")
+                    var loads = (Map<String, Object>) field(BlockDataController.class, "incompleteBlockInventoryLoads")
+                            .get(controller);
+                    loads.put(source.getKey(), new Object());
+                }
+                case "retired-chunk" -> chunk.retirePersistence();
+                case "removal" -> source.setPendingRemove(true);
+                case "unloaded-data" -> source.setIsDataLoaded(false);
+                default -> fail(cause);
+            }
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            var failure = running.handle((ignored, error) -> error).get(5, TimeUnit.SECONDS);
+            // A write already submitted may finish. No synthetic refund, replay or successful repair.
+            reopenObserver();
+            assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(staged));
+            assertEquals(staged, menu.getItemInSlot(8));
+            assertFalse(credited.get());
+            assertNotNull(failure);
+            if (cause.equals("universal") || cause.equals("block")) {
+                assertTrue(controller.isInventoryMutationBlocked(location));
+            }
+        } finally {
+            release.countDown();
+        }
+    }
+
     @Test
     void doctorCannotInterpretMissingMenuAsAnEmptyInventory() throws Exception {
         loadOrdinarySource();

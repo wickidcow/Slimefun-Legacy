@@ -44,6 +44,14 @@ Doctor checks that the same block menu is still attached and its recorded change
 
 Keep transfers paused and compare the current reserve, output and saved inventory before retrying. A rejected save does not undo a change already made in memory. The check cannot detect edits that bypass menu change tracking or guarantee that the Networks reserve and inventory survive a crash together.
 
+### If storage enters recovery during a save
+
+Doctor checks for unloaded block data, pending removal and inventory recovery holds at the same location before taking a snapshot, before submitting it to the writer and when the writer finishes. A hold can belong to a different inventory at that location. The first two checks prevent submission, including deletion of a stored row for an empty slot. At completion, Doctor can withhold success but cannot cancel an already submitted write. These in-memory checks can miss a hold that starts and ends between checks.
+
+Keep the backup and leave recovery holds in place. Pause transfers and compare the live inventory, cached reserve, paid output and saved data before trying a fresh repair after recovery. Doctor does not automatically retry the rejected snapshot.
+
+Nine controlled cases used an ordinary simulated block menu and a file-backed SQLite database to test the shared Doctor save path. They cover blocked deletions, fresh retries and loss of ownership during a write. The following server results are from earlier builds and do not validate this change with live Networks transfers.
+
 ## Placed storage test results
 
 Local Java 25 builds used the changes to core parent `99901f440fd1e883a53d64facea1e2b6fef443cd` and Networks `8184a5f4f4b3a65106361bc8ad77b310157ffdc9`. Core JAR SHA-256 `3800053e76bca7094e7e4739f942df36cff943f138be10034d67d550de133f5b`. Networks JAR SHA-256 `954e17884580dd1ac90ecd63076ee4858b23021c1254b178510d1a03660c98be`.

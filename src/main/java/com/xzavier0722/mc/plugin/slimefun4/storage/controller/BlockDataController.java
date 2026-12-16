@@ -1836,7 +1836,10 @@ public class BlockDataController extends ADataController {
                 && inventoryRecoveryLocations.isEmpty()) {
             return false;
         }
-        String key = LocationUtils.getLocKey(location);
+        return hasInventoryRecoveryHold(LocationUtils.getLocKey(location));
+    }
+
+    private boolean hasInventoryRecoveryHold(String key) {
         return incompleteInventoryLoads.contains(key)
                 || incompleteBlockInventoryLoads.containsKey(key)
                 || inventoryRecoveryLocations.containsLocation(key);
@@ -1888,8 +1891,9 @@ public class BlockDataController extends ADataController {
 
     /**
      * Queue a Doctor save only for the current block and menu. Reject a superseded
-     * snapshot before writer submission. A later tracked edit, menu replacement or
-     * block retirement invalidates Doctor credit even if the staged write succeeds.
+     * snapshot before writer submission. Pending removal, unloaded data and recovery
+     * holds also block submission. These conditions, a tracked edit, menu replacement
+     * or block retirement invalidate Doctor credit even if a staged write succeeds.
      * Later mutations stay dirty for the next save.
      * A successful queue completion can include a no-op. It provides neither a fresh
      * database readback nor an exclusive reservation for a subsequent transfer.
@@ -1923,22 +1927,31 @@ public class BlockDataController extends ADataController {
     }
 
     private CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
-            SlimefunBlockData blockData, boolean requireUnchangedMenu) {
+            SlimefunBlockData blockData, boolean doctorSave) {
         var receipt = new AtomicReference<BlockInventoryQueueReceipt>();
-        return saveBlockInventoryAsync(blockData, receipt, requireUnchangedMenu)
+        return saveBlockInventoryAsync(blockData, receipt, doctorSave)
                 .thenApply(ignored -> java.util.Objects.requireNonNull(receipt.get()));
     }
 
-    private boolean isInactiveInventoryOwner(SlimefunBlockData blockData, boolean requireCurrentOwner) {
-        return blockData.isInventoryPersistenceRetired() || (requireCurrentOwner && !isCurrentBlockData(blockData));
+    private boolean isInactiveInventoryOwner(
+            SlimefunBlockData blockData, boolean requireCurrentOwner, boolean doctorSave) {
+        if (blockData.isInventoryPersistenceRetired() || (requireCurrentOwner && !isCurrentBlockData(blockData))) {
+            return true;
+        }
+        // A cached menu can survive a pending break or a recovery hold for a different
+        // inventory at the same location. Queue callbacks must use only in-memory state.
+        return doctorSave
+                && (!blockData.isDataLoaded()
+                        || blockData.isPendingRemove()
+                        || hasInventoryRecoveryHold(blockData.getKey()));
     }
 
     private CompletableFuture<Void> saveBlockInventoryAsync(
             @Nonnull SlimefunBlockData blockData,
             @Nullable AtomicReference<BlockInventoryQueueReceipt> receipt,
-            boolean requireUnchangedMenu) {
+            boolean doctorSave) {
         boolean requireCurrentOwner = receipt != null;
-        if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+        if (isInactiveInventoryOwner(blockData, requireCurrentOwner, doctorSave)) {
             if (receipt != null) {
                 receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
             }
@@ -1962,7 +1975,7 @@ public class BlockDataController extends ADataController {
 
             return chainInventorySave(chainKey, () -> {
                 synchronized (blockData.inventoryPersistenceLock()) {
-                    if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
+                    if (isInactiveInventoryOwner(blockData, requireCurrentOwner, doctorSave)) {
                         if (receipt != null) {
                             receipt.set(BlockInventoryQueueReceipt.SKIPPED_INACTIVE_OWNER);
                         }
@@ -1990,9 +2003,10 @@ public class BlockDataController extends ADataController {
                     }
                     return persisted.thenRun(() -> {
                         synchronized (blockData.inventoryPersistenceLock()) {
-                            if (isInactiveInventoryOwner(blockData, true) || blockData.getBlockMenu() != menu) {
+                            if (isInactiveInventoryOwner(blockData, true, doctorSave)
+                                    || blockData.getBlockMenu() != menu) {
                                 receipt.set(BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION);
-                            } else if (requireUnchangedMenu && menu.captureChangeSequence() != changeSequence) {
+                            } else if (doctorSave && menu.captureChangeSequence() != changeSequence) {
                                 // The staged write succeeded, but a transfer may already have changed
                                 // the live contents. Never roll it back or clear the newer dirty token.
                                 receipt.set(BlockInventoryQueueReceipt.MENU_CHANGED_AT_QUEUE_COMPLETION);
