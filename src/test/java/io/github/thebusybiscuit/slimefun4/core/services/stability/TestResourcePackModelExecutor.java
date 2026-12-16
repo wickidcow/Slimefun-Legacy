@@ -59,6 +59,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
@@ -528,6 +529,41 @@ class TestResourcePackModelExecutor {
         else Assertions.assertEquals(32, live.get().getAmount());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"snapshot", "working", "metadata", "null"})
+    void cleanupRejectsInexactInitialCopiesBeforeInspection(String fault) {
+        var original = modeled(item(), MODEL);
+        var live = new ModernMetaStack(original) {
+            private int copies;
+
+            @Override
+            public ItemStack clone() {
+                var copy = super.clone();
+                if (++copies == 1) {
+                    if (fault.equals("snapshot")) copy.setAmount(1);
+                } else if (copies == 2) {
+                    if (fault.equals("null")) return null;
+                    if (fault.equals("working")) copy.setAmount(1);
+                    if (fault.equals("metadata")) {
+                        var meta = copy.getItemMeta();
+                        meta.setUnbreakable(!meta.isUnbreakable());
+                        copy.setItemMeta(meta);
+                    }
+                }
+                return copy;
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, live));
+        Assertions.assertEquals(0, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getScannedStacks());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+    }
+
     @Test
     void cleanupCannotJournalATruncatedCopy() {
         var original = modeled(item(), MODEL);
@@ -581,12 +617,16 @@ class TestResourcePackModelExecutor {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void numericSlotsRejectAliasedSnapshotsBeforeStaging(boolean journaled) throws IOException {
+    @CsvSource({"true, alias", "false, alias", "true, null", "false, null", "true, truncated", "false, truncated"})
+    void numericSlotsRejectInvalidSnapshotsBeforeStaging(boolean journaled, String fault) throws IOException {
         var live = new ItemStack(Material.IRON_INGOT, 3) {
             @Override
             public ItemStack clone() {
-                return this;
+                return switch (fault) {
+                    case "alias" -> this;
+                    case "null" -> null;
+                    default -> new ItemStack(Material.IRON_INGOT, 1);
+                };
             }
         };
         var inventory = Mockito.mock(Inventory.class);
