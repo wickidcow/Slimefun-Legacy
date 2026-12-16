@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.PersistedItemStorageMaintenance;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
@@ -798,6 +799,111 @@ class TestResourcePackModelExecutor {
         Assertions.assertThrows(IllegalStateException.class, () -> pending.claim(receipt));
         Assertions.assertEquals(
                 3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "empty", "lost-output", "extra-row", "changed-tail"})
+    void placedQuantumStopsActivePassWhenEarlierBackupEvidenceChanges(String damage) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var path = backup.directory().resolve("items.tsv");
+        String owner = "PLACED_QUANTUM:world;7:65:9:NTW_QUANTUM_STORAGE_14:7000000123:9000000009:true:";
+        var first = new NumericPhysicalJournal(backup);
+        first.stage(0, owner + "template", new ItemStack(Material.DIAMOND));
+        first.stage(1, owner + "display", new ItemStack(Material.PAPER));
+        first.stage(2, owner + "output", new ItemStack(Material.DIAMOND, 64));
+        var awaitingOwner = first.seal();
+        var receipt = awaitingOwner.force();
+        var original = Files.readString(path);
+        var lines = Files.readAllLines(path);
+        switch (damage) {
+            case "missing" -> Files.delete(path);
+            case "empty" -> Files.writeString(path, "");
+            case "lost-output" -> Files.writeString(path, lines.getFirst() + "\n" + lines.get(1) + "\n");
+            case "extra-row" -> Files.writeString(path, original + lines.getFirst() + "\n");
+            case "changed-tail" -> {
+                int offset = original.length() - 8;
+                String changed = original.charAt(offset) == 'A' ? "B" : "A";
+                Files.writeString(path, original.substring(0, offset) + changed + original.substring(offset + 1));
+            }
+            default -> Assertions.fail(damage);
+        }
+        var evidence = Files.exists(path) ? Files.readString(path) : null;
+        var next = new NumericPhysicalJournal(backup);
+        next.stage(0, "player:other:0", new ItemStack(Material.EMERALD));
+        var pending = next.seal();
+        Assertions.assertThrows(IOException.class, pending::force);
+        Assertions.assertEquals(evidence, Files.exists(path) ? Files.readString(path) : null);
+        Assertions.assertThrows(IllegalStateException.class, () -> awaitingOwner.claim(receipt));
+
+        // Restoring the path must not silently reauthorize a failed pass.
+        Files.writeString(path, original);
+        Assertions.assertThrows(IOException.class, () -> backup.item("later", new ItemStack(Material.STONE)));
+        Assertions.assertEquals(original, Files.readString(path));
+    }
+
+    @Test
+    void intactItemBatchesRemainClaimableOutOfOrderAndRowFailuresStaySeparate() throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var item = new ItemStack(Material.DIAMOND, 7);
+        var stored = PersistedItemStorageMaintenance.StoredItemValue.current(item);
+        var first = new NumericPhysicalJournal(backup);
+        first.stage(0, "player:one:0", item);
+        var pending = first.seal();
+        var receipt = pending.force();
+        backup.row("block:one", stored);
+        backup.items(Map.of("block:two", item));
+        var rows = backup.directory().resolve("rows.tsv");
+        Files.delete(rows);
+        Assertions.assertThrows(IOException.class, () -> backup.row("block:three", stored));
+        Assertions.assertFalse(Files.exists(rows));
+
+        var second = new NumericPhysicalJournal(backup);
+        second.stage(1, "player:one:1", item);
+        var other = second.seal();
+        other.claim(other.force());
+        pending.claim(receipt);
+        Assertions.assertEquals(
+                3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
+    }
+
+    @Test
+    void failedAppendRevokesEarlierUnclaimedReceiptsWithoutRequiringAnOwnerDiskRead() throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var journal = new NumericPhysicalJournal(backup);
+        journal.stage(0, "player:one:0", new ItemStack(Material.DIAMOND));
+        var pending = journal.seal();
+        var receipt = pending.force();
+        var path = backup.directory().resolve("items.tsv");
+        Files.writeString(path, "partial", java.nio.file.StandardOpenOption.APPEND);
+        Assertions.assertThrows(IOException.class, () -> backup.item("later", new ItemStack(Material.STONE)));
+        Assertions.assertThrows(IllegalStateException.class, () -> pending.claim(receipt));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void journalFailureBeforeOwnerCallbackCountsFailureWithoutAccessingSlots(boolean player) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var journal = executor.beginPhysicalJournal();
+        journal.stage(0, "pending:0", new ItemStack(Material.DIAMOND));
+        var receipt = journal.seal().force();
+        Files.delete(backup.directory().resolve("items.tsv"));
+        Assertions.assertThrows(IOException.class, () -> backup.item("later", new ItemStack(Material.STONE)));
+
+        var inventory = Mockito.mock(Inventory.class);
+        var report = new ItemDoctorReport(true);
+        var slots = new NumericSlots.Storage(inventory, "pending:");
+        if (player) {
+            Assertions.assertFalse(executor.publishSlots(slots, report, () -> true, receipt));
+        } else {
+            Assertions.assertFalse(
+                    executor.publishPhysical(inventory, new Location(null, 1, 2, 3), report, () -> true, receipt));
+        }
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertThrows(IllegalStateException.class, receipt::claim);
+        Mockito.verifyNoInteractions(inventory);
     }
 
     @ParameterizedTest

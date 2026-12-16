@@ -367,6 +367,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             BooleanSupplier authorized,
             NumericPhysicalJournal.Receipt receipt) {
         var entries = receipt.claim();
+        if (entries == null) {
+            report.failure();
+            return false;
+        }
         if (physicalBackup == null || !isNumericRefresh() || !authorized.getAsBoolean()) return false;
         BooleanSupplier owner = physicalOwner(inventory, location, report, authorized);
         if (!owner.getAsBoolean()) return false;
@@ -378,7 +382,12 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             ItemDoctorReport report,
             BooleanSupplier owner,
             NumericPhysicalJournal.Receipt receipt) {
-        return publishSlots(slots, report, owner, receipt.claim());
+        var entries = receipt.claim();
+        if (entries == null) {
+            report.failure();
+            return false;
+        }
+        return publishSlots(slots, report, owner, entries);
     }
 
     private boolean publishSlots(

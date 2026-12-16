@@ -28,6 +28,12 @@ Each eligible storage counts once. The journal records original template, displa
 
 Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
 
+### If the active backup changes
+
+Keep the backup directory in place throughout the pass. Before another append, the writer checks the previous file length, file identity where available and up to 64 bytes from the end of the last write. Missing or changed evidence stops further appends to that file. A detected item journal failure also invalidates outstanding unclaimed item receipts. Replacing the file does not reset the running writer.
+
+Stop transfers, preserve the journal and full backup, and reconcile any changes already applied on a restored copy. Do not replay output items. The check is local to one writer and runs during appends. It does not scan the full file, watch for edits after the last append or detect every change between restarts. Reopening still checks for an incomplete final line. A fresh batch must journal the current contents again.
+
 ### If the menu changes while a save waits
 
 Doctor checks that the same block menu is still attached and its recorded change sequence is unchanged before submitting a queued inventory snapshot. A missing menu, replacement or recorded edit blocks the stale save. A genuinely empty slot in a present menu can still be saved. After submission, the database can still finish writing the earlier snapshot. If a transfer edits the same menu before acknowledgement, Doctor reports `MENU_CHANGED_AT_QUEUE_COMPLETION` and withholds repair credit, even if the amount returns to its original value. A replacement menu or retired block also prevents credit. Newer changes remain dirty for a subsequent save. Doctor does not replay the transfer or refund output.

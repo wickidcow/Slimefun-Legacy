@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 import org.bukkit.inventory.ItemStack;
 
 /**
@@ -74,7 +75,8 @@ final class NumericPhysicalJournal {
         // A different batch, even one with equal contents, cannot authorize this owner.
         void claim(Receipt receipt) {
             if (receipt.entries != entries) throw new IllegalStateException("Mismatched physical backup receipt");
-            receipt.claim();
+            if (receipt.claim() == null)
+                throw new IllegalStateException("Item backup interrupted. Preserve the journal for review.");
         }
 
         Receipt force() throws IOException {
@@ -82,21 +84,24 @@ final class NumericPhysicalJournal {
             StringBuilder lines = new StringBuilder();
             for (Entry entry : entries) lines.append(entry.line());
             backup.appendPhysical(lines.toString());
-            return new Receipt(entries);
+            return new Receipt(backup, entries);
         }
     }
 
     static final class Receipt {
         private final List<Entry> entries;
+        private final ResourcePackDoctorBackup backup;
         private final AtomicBoolean claimed = new AtomicBoolean();
 
-        private Receipt(List<Entry> entries) {
+        private Receipt(ResourcePackDoctorBackup backup, List<Entry> entries) {
+            this.backup = backup;
             this.entries = entries;
         }
 
-        List<Entry> claim() {
+        // Consume even on failure. A damaged journal cannot be retried by an already queued callback.
+        @Nullable List<Entry> claim() {
             if (!claimed.compareAndSet(false, true)) throw new IllegalStateException("Physical backup already claimed");
-            return entries;
+            return backup.itemJournalFailed() ? null : entries;
         }
     }
 
