@@ -505,7 +505,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport stagedReport = new ItemDoctorReport(this.repair);
         boolean changed = this.models.inspectItem(staged, stagedReport);
         boolean applied = false;
-        boolean writeAttempted = false;
+        boolean writing = false;
         try {
             if (this.repair && changed && stagedReport.getFailures() == 0L) {
                 this.backup.save(identity, verifiedCopy(original, item, staged));
@@ -513,12 +513,13 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 if (!sameNumericSlot(original, item)) {
                     throw new IOException("Item changed during resource-pack backup");
                 }
-                writeAttempted = true;
+                writing = true;
                 if (!item.setItemMeta(prepared)) {
                     throw new IOException("The server rejected repaired item metadata");
                 }
-                if (isNumericRefresh() && !sameNumericSlot(staged, item)) {
-                    throw new IOException("Prepared numeric item metadata could not be verified");
+                writing = false;
+                if (!sameNumericSlot(staged, item)) {
+                    throw new IOException("Prepared item metadata could not be verified");
                 }
                 applied = true;
             }
@@ -526,14 +527,22 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             // No write was attempted. publishPhysical counts one deferral without logging each moving stack.
             return false;
         } catch (IOException | LinkageError | RuntimeException failure) {
-            // Never restore a stale snapshot when this visit has not written anything.
-            if (writeAttempted) item.setItemMeta(original.getItemMeta());
+            // A rejected or interrupted setter may have installed our change or a different plugin's update.
+            // Only compensate an exact match while this write is still unresolved.
+            if (writing) {
+                try {
+                    var restore = original.getItemMeta();
+                    if (sameNumericSlot(staged, item)
+                            && (!item.setItemMeta(restore) || !sameNumericSlot(original, item))) {
+                        throw new IOException("Item metadata restoration could not be verified");
+                    }
+                } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
+                    if (failure != rollbackFailure) failure.addSuppressed(rollbackFailure);
+                }
+            }
             report.failure();
             Slimefun.logger()
-                    .log(
-                            Level.WARNING,
-                            "Resource-pack Doctor preserved an item after a failed backup/repair.",
-                            failure);
+                    .log(Level.WARNING, "Resource-pack Doctor could not verify an item backup or repair.", failure);
         }
         report.mergeItemModels(stagedReport, applied);
         return applied;
