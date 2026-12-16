@@ -569,6 +569,48 @@ class UniversalMigrationDurabilityTest {
         assertFalse(replacement.isDirty());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0, 35, 36})
+    void doctorCannotCreditAnInFlightSaveAfterAnotherTransfer(int remaining) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var staged = menu.getItemInSlot(8).clone();
+        staged.setAmount(36);
+        var latest = staged.clone();
+        latest.setAmount(remaining);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        var credited = new AtomicBoolean();
+        try {
+            menu.replaceExistingItem(8, staged, false);
+            var running = controller.saveCurrentBlockInventoryAsync(source).thenRun(() -> credited.set(true));
+            assertFalse(running.isDone());
+            // A complete withdrawal can be followed by a deposit of even the original amount.
+            menu.replaceExistingItem(8, null, false);
+            if (remaining > 0) menu.replaceExistingItem(8, latest, false);
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            var failure = running.handle((ignored, error) -> error).get(5, TimeUnit.SECONDS);
+            assertEquals(staged, ItemStackDataCodec.deserialize(storedBytes("block_inventory")));
+            assertTrue(menu.isDirty());
+            assertEquals(remaining == 0 ? null : latest, menu.getItemInSlot(8));
+            assertFalse(credited.get(), "A completed older write cannot verify the current repair");
+            assertNotNull(failure);
+        } finally {
+            release.countDown();
+        }
+
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        assertFalse(menu.isDirty());
+        reopenObserver();
+        if (remaining == 0) {
+            assertEquals(0, count("block_inventory"));
+        } else {
+            assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        }
+        assertFalse(controller.hasObservedWriteFailure());
+    }
+
     @Test
     void queueReceiptAcknowledgesOnlyTheStagedInventoryWhenTheMenuChangesAgain() throws Exception {
         loadOrdinarySource();

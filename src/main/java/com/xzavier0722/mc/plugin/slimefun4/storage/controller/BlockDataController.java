@@ -1883,19 +1883,20 @@ public class BlockDataController extends ADataController {
      * evidence of an exact persisted inventory.
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
-        return saveBlockInventoryAsync(blockData, null);
+        return saveBlockInventoryAsync(blockData, null, false);
     }
 
     /**
      * Queue a Doctor save only for the current block and menu. Reject a superseded
-     * snapshot before writer submission. After submission, later mutations stay dirty
-     * and replacing the menu or retiring the block invalidates the receipt.
+     * snapshot before writer submission. A later tracked edit, menu replacement or
+     * block retirement invalidates Doctor credit even if the staged write succeeds.
+     * Later mutations stay dirty for the next save.
      * A successful queue completion can include a no-op. It provides neither a fresh
      * database readback nor an exclusive reservation for a subsequent transfer.
      */
     @ApiStatus.Internal
     public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
-        return saveBlockInventoryQueueReceiptAsync(blockData).thenAccept(receipt -> {
+        return saveBlockInventoryQueueReceiptAsync(blockData, true).thenAccept(receipt -> {
             if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
                 throw new IllegalStateException("Inventory changed during Doctor save: " + receipt);
             }
@@ -1906,6 +1907,7 @@ public class BlockDataController extends ADataController {
         SKIPPED_INACTIVE_OWNER,
         SKIPPED_SUPERSEDED_MENU,
         OWNER_LOST_AT_QUEUE_COMPLETION,
+        MENU_CHANGED_AT_QUEUE_COMPLETION,
         QUEUE_COMPLETED
     }
 
@@ -1917,8 +1919,13 @@ public class BlockDataController extends ADataController {
      */
     CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
             @Nonnull SlimefunBlockData blockData) {
+        return saveBlockInventoryQueueReceiptAsync(blockData, false);
+    }
+
+    private CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
+            SlimefunBlockData blockData, boolean requireUnchangedMenu) {
         var receipt = new AtomicReference<BlockInventoryQueueReceipt>();
-        return saveBlockInventoryAsync(blockData, receipt)
+        return saveBlockInventoryAsync(blockData, receipt, requireUnchangedMenu)
                 .thenApply(ignored -> java.util.Objects.requireNonNull(receipt.get()));
     }
 
@@ -1927,7 +1934,9 @@ public class BlockDataController extends ADataController {
     }
 
     private CompletableFuture<Void> saveBlockInventoryAsync(
-            @Nonnull SlimefunBlockData blockData, @Nullable AtomicReference<BlockInventoryQueueReceipt> receipt) {
+            @Nonnull SlimefunBlockData blockData,
+            @Nullable AtomicReference<BlockInventoryQueueReceipt> receipt,
+            boolean requireUnchangedMenu) {
         boolean requireCurrentOwner = receipt != null;
         if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
             if (receipt != null) {
@@ -1981,10 +1990,15 @@ public class BlockDataController extends ADataController {
                     }
                     return persisted.thenRun(() -> {
                         synchronized (blockData.inventoryPersistenceLock()) {
-                            receipt.set(
-                                    isInactiveInventoryOwner(blockData, true) || blockData.getBlockMenu() != menu
-                                            ? BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION
-                                            : BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                            if (isInactiveInventoryOwner(blockData, true) || blockData.getBlockMenu() != menu) {
+                                receipt.set(BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION);
+                            } else if (requireUnchangedMenu && menu.captureChangeSequence() != changeSequence) {
+                                // The staged write succeeded, but a transfer may already have changed
+                                // the live contents. Never roll it back or clear the newer dirty token.
+                                receipt.set(BlockInventoryQueueReceipt.MENU_CHANGED_AT_QUEUE_COMPLETION);
+                            } else {
+                                receipt.set(BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                            }
                         }
                     });
                 }
