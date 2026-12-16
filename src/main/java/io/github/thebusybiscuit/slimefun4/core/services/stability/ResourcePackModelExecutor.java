@@ -277,8 +277,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     // Keep all Bukkit cloning, model decisions and lossless serialization on this owner.
                     ItemDoctorReport staged = new ItemDoctorReport(true);
                     ItemStack original = live.clone();
-                    ItemStack candidate = original.clone();
-                    if (!independentCopies(live, original, candidate)) {
+                    ItemStack candidate = original == null ? null : original.clone();
+                    if (!exactCopies(live, original, candidate)) {
                         staged.failure();
                     } else if (models.inspectItem(candidate, staged) && staged.getFailures() == 0) {
                         try {
@@ -354,9 +354,13 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         return owner.getAsBoolean();
     }
 
-    // A value-equal clone can still be the live item or an already retained snapshot.
-    private static boolean independentCopies(ItemStack live, ItemStack original, ItemStack candidate) {
-        return live != original && live != candidate && original != candidate;
+    // Reject shared or lossy copies before a model decision can use them or a journal can retain them.
+    private static boolean exactCopies(ItemStack live, ItemStack original, ItemStack candidate) {
+        return live != original
+                && live != candidate
+                && original != candidate
+                && sameNumericSlot(live, original)
+                && sameNumericSlot(live, candidate);
     }
 
     // A late clone can still alias a retained stack, lose metadata or change the count.
@@ -494,7 +498,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         }
         ItemStack original = item.clone();
         ItemStack staged = item.clone();
-        if (!independentCopies(item, original, staged)) {
+        if (!exactCopies(item, original, staged)) {
             report.failure();
             return false;
         }
@@ -602,8 +606,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
             staged = new ItemDoctorReport(report.isRepairMode());
             original = live.clone();
-            candidate = original.clone();
-            if (!independentCopies(live, original, candidate)) {
+            candidate = original == null ? null : original.clone();
+            if (!exactCopies(live, original, candidate)) {
                 throw new IOException("Owned item could not be detached");
             }
             if (!visit.inspect(candidate, staged, identity)) return false;
