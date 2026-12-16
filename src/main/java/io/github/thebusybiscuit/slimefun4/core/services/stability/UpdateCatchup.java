@@ -181,7 +181,9 @@ final class UpdateCatchup {
         if (menu == null) return;
         var inventory = menu.toInventory();
         String identity = "BLOCK_INVENTORY:" + data.getKey();
-        BooleanSupplier owner = () -> loaded(loc)
+        // A later slot can retire the whole menu after an earlier slot changed. Keep that
+        // decision through publication, the save request and the next-slice check.
+        BooleanSupplier owner = ResourcePackModelExecutor.latchOwner(() -> loaded(loc)
                 && data.isDataLoaded()
                 && !data.isPendingRemove()
                 && !controller.isInventoryMutationBlocked(loc)
@@ -189,7 +191,7 @@ final class UpdateCatchup {
                 && data.getBlockMenu() == menu
                 && !menu.locked()
                 && menu.toInventory() == inventory
-                && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, storage);
+                && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, storage));
         var slots = new NumericSlots.Storage(inventory, identity + ":");
         var batch = executor.beginPhysicalJournal();
         int next = executor.inspectSlotSlice(slots, storage, first, owner, System::nanoTime, System.nanoTime(), batch);

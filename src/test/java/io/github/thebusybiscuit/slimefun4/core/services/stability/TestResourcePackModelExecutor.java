@@ -62,6 +62,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
@@ -292,6 +293,83 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((long) 1L, (long) report.getItemModelCandidates());
         Assertions.assertEquals((long) 0L, (long) report.getItemModelRepairs());
         Assertions.assertEquals((long) 1L, (long) report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void backupMustNotOverwriteNewerItemMetadata(boolean failBackup) {
+        ItemStack live = modeled(item(), 2200080.0f);
+        ItemStack newer = modeled(item(), 2305060.0f);
+        var report = new ItemDoctorReport(true);
+        var executor = new ResourcePackModelExecutor(true, (identity, before) -> {
+            Assertions.assertEquals(live, before);
+            Assertions.assertTrue(live.setItemMeta(newer.getItemMeta()));
+            if (failBackup) throw new IOException("disk full");
+        });
+
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(newer, live));
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertEquals(1, report.getFailures());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"accept", "replace", "withdraw", "retire", "ignore", "throw-after"})
+    void cleanupChecksTheLiveSlotAcrossBackupAndReadback(String mode) {
+        var original = modeled(item(), MODEL);
+        var before = original.clone();
+        var replacement = modeled(item(), 2305060.0f);
+        replacement.setAmount(7);
+        var slot = new AtomicReference<ItemStack>(original);
+        var writes = new AtomicInteger();
+        var backups = new AtomicInteger();
+        var retired = new AtomicBoolean();
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getSize()).thenReturn(2);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> slot.get());
+        Mockito.doAnswer(call -> {
+                    int attempt = writes.incrementAndGet();
+                    if (!mode.equals("ignore")) slot.set(call.getArgument(1));
+                    if (mode.equals("throw-after") && attempt == 1) throw new IllegalStateException("partial write");
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var executor = new ResourcePackModelExecutor(true, (identity, snapshot) -> {
+            Assertions.assertEquals("backpack:test:0", identity);
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, snapshot));
+            backups.incrementAndGet();
+            switch (mode) {
+                case "replace" -> slot.set(replacement);
+                case "withdraw" -> slot.set(null);
+                case "retire" -> retired.set(true);
+                default -> {}
+            }
+        });
+        var report = new ItemDoctorReport(true);
+        boolean accepted = mode.equals("accept");
+        Assertions.assertEquals(
+                accepted,
+                executor.inspectInventory(inventory, report, "backpack:test", () -> !retired.getAndSet(false)));
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertEquals(1, report.getItemModelCandidates());
+        Assertions.assertEquals(accepted ? 1 : 0, report.getItemModelRepairs());
+        Assertions.assertEquals(accepted ? 0 : 1, report.getFailures());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, original));
+        switch (mode) {
+            case "replace" -> Assertions.assertSame(replacement, slot.get());
+            case "withdraw" -> Assertions.assertNull(slot.get());
+            case "accept" -> Assertions.assertEquals(item(), slot.get());
+            default -> Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, slot.get()));
+        }
+        if (mode.equals("retire")) Mockito.verify(inventory, Mockito.never()).getItem(1);
+        int expectedWrites =
+                switch (mode) {
+                    case "accept", "ignore" -> 1;
+                    case "throw-after" -> 2;
+                    default -> 0;
+                };
+        Assertions.assertEquals(expectedWrites, writes.get());
     }
 
     @Test
@@ -1197,6 +1275,55 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(owner + "output", key);
         Assertions.assertEquals(
                 remaining, DataUtils.deserializeItemStack(Base64.getDecoder().decode(output[2])));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1, false", "2, false", "3, false", "2, true"})
+    void transientOwnerLossRetiresEntireForcedReceipt(int retirementRead, boolean throwsOnCheck) throws IOException {
+        this.mappings.setValue(ID, 2200080);
+        this.registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan));
+        var batch = executor.beginPhysicalJournal();
+        var original = modeled(item(), 2305060.0f);
+        var contents = new ItemStack[] {original.clone(), original.clone()};
+        var inventory = Mockito.mock(Inventory.class);
+        var slots = new NumericSlots.Storage(inventory, "player:one:");
+        for (int i = 0; i < contents.length; i++) batch.stage(i, slots.identity(i), contents[i]);
+        var receipt = batch.seal().force();
+
+        // Lose the player inventory for just one check after the initial read, comparison or readback.
+        var retired = new AtomicBoolean();
+        var reads = new AtomicInteger();
+        Mockito.when(inventory.getItem(Mockito.anyInt())).thenAnswer(call -> {
+            if (reads.incrementAndGet() == retirementRead) retired.set(true);
+            return contents[(int) call.getArgument(0)];
+        });
+        Mockito.doAnswer(call -> {
+                    contents[(int) call.getArgument(0)] = call.getArgument(1);
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.anyInt(), Mockito.any(ItemStack.class));
+
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.publishSlots(
+                slots,
+                report,
+                () -> {
+                    if (!retired.getAndSet(false)) return true;
+                    if (throwsOnCheck) throw new IllegalStateException("Inventory unavailable");
+                    return false;
+                },
+                receipt));
+        Mockito.verify(inventory, Mockito.never()).getItem(1);
+        Mockito.verify(inventory, Mockito.times(retirementRead == 3 ? 1 : 0))
+                .setItem(Mockito.anyInt(), Mockito.any(ItemStack.class));
+        Assertions.assertEquals(retirementRead == 3 ? modeled(item(), MODEL) : original, contents[0]);
+        Assertions.assertEquals(original, contents[1]);
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertThrows(IllegalStateException.class, () -> receipt.claim(backup));
     }
 
     @ParameterizedTest

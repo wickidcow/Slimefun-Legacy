@@ -3,12 +3,22 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockDataController;
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
+import io.github.thebusybiscuit.slimefun4.core.config.SlimefunDatabaseManager;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.Inventory;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 class TestUpdateCatchup {
@@ -25,6 +35,61 @@ class TestUpdateCatchup {
         when(scheduler.runAtFixedRate(task.capture(), eq(1L), eq(1L))).thenReturn(clock);
         assertTrue(session.start());
         return task.getValue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void menuSaveRequiresUninterruptedOwnership(boolean loseOwnership) throws Exception {
+        var tick = start();
+        var world = mock(World.class);
+        var loc = new Location(world, 48, 64, 16);
+        var owner = ArgumentCaptor.forClass(Runnable.class);
+        var worker = ArgumentCaptor.forClass(Runnable.class);
+        when(scheduler.isOwnedByCurrentRegion(loc)).thenReturn(true);
+        when(world.isChunkLoaded(3, 1)).thenReturn(true);
+        when(scheduler.runAtLater(eq(loc), owner.capture(), eq(1L))).thenReturn(mock(TaskHandle.class));
+        when(scheduler.runAsync(worker.capture())).thenReturn(mock(TaskHandle.class));
+
+        var database = mock(SlimefunDatabaseManager.class);
+        var controller = mock(BlockDataController.class);
+        var data = mock(SlimefunBlockData.class);
+        var menu = mock(BlockMenu.class);
+        var inventory = mock(Inventory.class);
+        when(database.getBlockDataController()).thenReturn(controller);
+        when(controller.getBlockDataFromCache(loc)).thenReturn(data);
+        when(controller.saveCurrentBlockInventoryAsync(data)).thenReturn(CompletableFuture.completedFuture(null));
+        when(data.getLocation()).thenReturn(loc);
+        when(data.isDataLoaded()).thenReturn(true);
+        when(data.getBlockMenu()).thenReturn(menu);
+        when(menu.toInventory()).thenReturn(inventory);
+        var batch = mock(NumericPhysicalJournal.class);
+        var pending = mock(NumericPhysicalJournal.Pending.class);
+        var receipt = mock(NumericPhysicalJournal.Receipt.class);
+        when(executor.beginPhysicalJournal()).thenReturn(batch);
+        when(batch.seal()).thenReturn(pending);
+        when(pending.force()).thenReturn(receipt);
+        when(executor.publishSlots(any(), any(), any(), eq(receipt))).thenAnswer(call -> {
+            ItemDoctorReport staged = call.getArgument(1);
+            staged.recordVerifiedItemModelRepairs(1, 1);
+            // A later slot observes a locked menu once. Unlocking cannot authorize a save.
+            when(menu.locked()).thenReturn(loseOwnership, false);
+            return call.<BooleanSupplier>getArgument(2).getAsBoolean();
+        });
+
+        try (var slimefun = mockStatic(Slimefun.class);
+                var owners = mockStatic(NumericRefreshInventoryOwners.class)) {
+            slimefun.when(Slimefun::getDatabaseManager).thenReturn(database);
+            owners.when(() -> NumericRefreshInventoryOwners.allowsInventory(eq(inventory), anyString(), any()))
+                    .thenReturn(true);
+            session.menu(data);
+            tick.run();
+            owner.getValue().run();
+            worker.getValue().run();
+            owner.getValue().run();
+            verify(executor).publishSlots(any(), any(), any(), eq(receipt));
+            verify(controller, times(loseOwnership ? 0 : 1)).saveCurrentBlockInventoryAsync(data);
+            assertTrue(session.status().contains("storage stacks updated " + (loseOwnership ? 0 : 1)));
+        }
     }
 
     @Test

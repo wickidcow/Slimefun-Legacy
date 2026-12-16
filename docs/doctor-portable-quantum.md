@@ -16,7 +16,7 @@ Only the explicit one-time auto pass uses the portable bridge. Neither catch-up 
 
 Core supplies the configured numeric model policy. Networks validates the registered owner, single template, aliases, ledger and exact native images. Only the first model number of the stored template can change. Private lore, quantity, owner keys, additional model components and unrelated metadata must survive. Unknown models, ambiguous records, active Item Mover data and unstable images are deferred.
 
-A slot slice yields after a portable item. The disk worker receives serialized originals. On return, Doctor checks the original against the forced journal entry and prepares the change again on the owner thread. A moved item, retired owner or failed backup cannot authorize a write. No performance guarantee is inferred from the synthetic test.
+A slot slice yields after a portable item. The disk worker receives serialized originals. On return, Doctor checks the original against the forced journal entry and prepares the change again on the owner thread. A moved item or failed backup cannot authorize a write. If an ownership check fails or throws during publication, Doctor skips the remaining slots on that receipt, even if the inventory becomes available again. A write that Doctor cannot verify receives no repair credit. The separate menu catch-up path also skips the save if a later slot loses ownership after an earlier repair. No performance guarantee is inferred from the synthetic test.
 
 ## Placed storage
 

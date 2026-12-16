@@ -118,15 +118,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             var owner = physicalOwner(inventory, inventory.getLocation(), report, authorized);
             return inspectOwnedInventory(inventory, report, identity, owner);
         }
-        report.inventoryScanned();
-        boolean changed = false;
-        for (int slot = 0; slot < inventory.getSize(); ++slot) {
-            ItemStack item = inventory.getItem(slot);
-            if (!this.inspectItem(item, report, identity + ":" + slot)) continue;
-            inventory.setItem(slot, item);
-            changed = true;
-        }
-        return changed;
+        // A backup callback can replace or empty the slot without changing the old
+        // ItemStack reference. Keep cleanup detached until the live slot is verified.
+        return inspectOwnedInventory(inventory, report, identity, latchOwner(authorized));
     }
 
     /**
@@ -141,19 +135,23 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     private static BooleanSupplier inventoryOwner(
             Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
-        // Latch the first observed loss of owner authorization for this inventory
-        // visit. A later positive check must not resume a retired traversal.
+        return latchOwner(() -> authorized.getAsBoolean()
+                && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report));
+    }
+
+    // A later positive check must never resume a retired inventory visit.
+    static BooleanSupplier latchOwner(BooleanSupplier authorized) {
         return new BooleanSupplier() {
-            private boolean lost;
+            private boolean active = true;
 
             @Override
             public boolean getAsBoolean() {
-                if (!lost
-                        && (!authorized.getAsBoolean()
-                                || !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report))) {
-                    lost = true;
-                }
-                return !lost;
+                if (!active) return false;
+                // An owner check can throw inside a slot visit that catches provider failures.
+                // Keep the visit retired unless this check returns successfully.
+                active = false;
+                active = authorized.getAsBoolean();
+                return active;
             }
         };
     }
@@ -241,19 +239,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     private static BooleanSupplier physicalOwner(
             Inventory inventory, Location location, ItemDoctorReport report, BooleanSupplier authorized) {
-        return new BooleanSupplier() {
-            private boolean lost;
-
-            @Override
-            public boolean getAsBoolean() {
-                if (!lost
-                        && (!authorized.getAsBoolean()
-                                || !NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))) {
-                    lost = true;
-                }
-                return !lost;
-            }
-        };
+        return latchOwner(() -> authorized.getAsBoolean()
+                && NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report));
     }
 
     private static String physicalPrefix(Location location) {
@@ -398,8 +385,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         if (physicalBackup == null || !isNumericRefresh()) return false;
         // Other workers can discover damaged evidence after this receipt was claimed.
         // Include the volatile veto in the final slot comparison and readback, without disk I/O.
-        BooleanSupplier owner = () ->
-                !physicalBackup.itemJournalFailed() && authorized.getAsBoolean() && !physicalBackup.itemJournalFailed();
+        BooleanSupplier owner = latchOwner(() -> !physicalBackup.itemJournalFailed()
+                && authorized.getAsBoolean()
+                && !physicalBackup.itemJournalFailed());
         for (var entry : entries) {
             if (!owner.getAsBoolean()) {
                 if (physicalBackup.itemJournalFailed()) report.failure();
@@ -578,10 +566,16 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         ItemDoctorReport stagedReport = new ItemDoctorReport(this.repair);
         boolean changed = this.models.inspectItem(staged, stagedReport);
         boolean applied = false;
+        boolean writeAttempted = false;
         try {
             if (this.repair && changed && stagedReport.getFailures() == 0L) {
-                this.backup.save(identity, item.clone());
-                if (!item.setItemMeta(staged.getItemMeta())) {
+                this.backup.save(identity, original.clone());
+                var prepared = staged.getItemMeta();
+                if (!sameNumericSlot(original, item)) {
+                    throw new IOException("Item changed during resource-pack backup");
+                }
+                writeAttempted = true;
+                if (!item.setItemMeta(prepared)) {
                     throw new IOException("The server rejected repaired item metadata");
                 }
                 if (isNumericRefresh() && !sameNumericSlot(staged, item)) {
@@ -593,7 +587,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             // No write was attempted. publishPhysical counts one deferral without logging each moving stack.
             return false;
         } catch (IOException | LinkageError | RuntimeException failure) {
-            item.setItemMeta(original.getItemMeta());
+            // Never restore a stale snapshot when this visit has not written anything.
+            if (writeAttempted) item.setItemMeta(original.getItemMeta());
             report.failure();
             Slimefun.logger()
                     .log(
@@ -689,13 +684,13 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     || !owner.getAsBoolean()
                     || !matchesSlot(portable, original, read.get())
                     || !owner.getAsBoolean()) {
-                throw new IOException("Owned item changed before numeric metadata publication");
+                throw new IOException("Owned item changed before metadata publication");
             }
             writing = true;
             write.accept(replacement);
             writing = false;
             if (!owner.getAsBoolean() || !matchesSlot(portable, candidate, read.get()) || !owner.getAsBoolean()) {
-                throw new IOException("Owned item rejected the prepared numeric metadata");
+                throw new IOException("Owned item rejected the prepared metadata");
             }
             applied = true;
         } catch (IOException | RuntimeException | LinkageError failure) {
