@@ -81,6 +81,21 @@ class TestNetworksItemUpdate {
     }
 
     @Test
+    void malformedCheckpointIdentityReturnsARecoveryErrorAndPreservesTheMarker() throws IOException {
+        var items = new NetworksItemUpdate(root, plan(42), "A");
+        Path marker = root.resolve("networks-drawers.pending");
+        for (String name : List.of("0".repeat(36), "-".repeat(36), "123456789-123-1234-1234-123456789abc")) {
+            String damaged = "drawer-items-v1:" + name + ":" + "0".repeat(64);
+            Files.writeString(marker, damaged);
+            var failure = assertThrows(IOException.class, () -> items.checkpoint(root, marker, true));
+            assertTrue(failure.getMessage().contains("/sf doctor rp status"));
+            assertThrows(IOException.class, () -> items.checkpoint(root, marker, false));
+            assertEquals(damaged, Files.readString(marker));
+            assertTrue(Files.notExists(root.resolve("backups")));
+        }
+    }
+
+    @Test
     void unpairedServerCannotCreateCheckpoints() {
         var service = new ResourcePackDoctorService(null, null);
         for (var args : List.of(
