@@ -99,15 +99,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             var owner = physicalOwner(inventory, inventory.getLocation(), report, authorized);
             return inspectOwnedInventory(inventory, report, identity, owner);
         }
-        report.inventoryScanned();
-        boolean changed = false;
-        for (int slot = 0; slot < inventory.getSize(); ++slot) {
-            ItemStack item = inventory.getItem(slot);
-            if (!this.inspectItem(item, report, identity + ":" + slot)) continue;
-            inventory.setItem(slot, item);
-            changed = true;
-        }
-        return changed;
+        // A backup callback can replace or empty the slot without changing the old
+        // ItemStack reference. Keep cleanup detached until the live slot is verified.
+        return inspectOwnedInventory(inventory, report, identity, latchOwner(authorized));
     }
 
     /**
@@ -122,19 +116,19 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     private static BooleanSupplier inventoryOwner(
             Inventory inventory, ItemDoctorReport report, String identity, BooleanSupplier authorized) {
-        // Latch the first observed loss of owner authorization for this inventory
-        // visit. A later positive check must not resume a retired traversal.
+        return latchOwner(() -> authorized.getAsBoolean()
+                && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report));
+    }
+
+    // A later positive check must never resume a retired inventory visit.
+    private static BooleanSupplier latchOwner(BooleanSupplier authorized) {
         return new BooleanSupplier() {
-            private boolean lost;
+            private boolean active = true;
 
             @Override
             public boolean getAsBoolean() {
-                if (!lost
-                        && (!authorized.getAsBoolean()
-                                || !NumericRefreshInventoryOwners.allowsInventory(inventory, identity, report))) {
-                    lost = true;
-                }
-                return !lost;
+                if (active) active = authorized.getAsBoolean();
+                return active;
             }
         };
     }
@@ -221,19 +215,8 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
 
     private static BooleanSupplier physicalOwner(
             Inventory inventory, Location location, ItemDoctorReport report, BooleanSupplier authorized) {
-        return new BooleanSupplier() {
-            private boolean lost;
-
-            @Override
-            public boolean getAsBoolean() {
-                if (!lost
-                        && (!authorized.getAsBoolean()
-                                || !NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report))) {
-                    lost = true;
-                }
-                return !lost;
-            }
-        };
+        return latchOwner(() -> authorized.getAsBoolean()
+                && NumericRefreshInventoryOwners.allowsPhysicalSlice(inventory, location, report));
     }
 
     private static String physicalPrefix(Location location) {
@@ -605,13 +588,13 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     || !owner.getAsBoolean()
                     || !sameNumericSlot(original, read.get())
                     || !owner.getAsBoolean()) {
-                throw new IOException("Owned item changed before numeric metadata publication");
+                throw new IOException("Owned item changed before metadata publication");
             }
             writing = true;
             write.accept(replacement);
             writing = false;
             if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
-                throw new IOException("Owned item rejected the prepared numeric metadata");
+                throw new IOException("Owned item rejected the prepared metadata");
             }
             applied = true;
         } catch (IOException | RuntimeException | LinkageError failure) {
