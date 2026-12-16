@@ -56,6 +56,21 @@
       "sha256": "2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364"
     },
     {
+      "label": "folia-26.3-31-stable",
+      "java": "25",
+      "url": "https://fill-data.papermc.io/v1/objects/c6c4db65d72cad13f3c6b3ebb994298c787db4b71e849ce44153876b349a086e/folia-26.3-31.jar",
+      "sha256": "c6c4db65d72cad13f3c6b3ebb994298c787db4b71e849ce44153876b349a086e",
+      "size": 55612091,
+      "folia": true
+    },
+    {
+      "label": "leaf-26.3-39-alpha",
+      "java": "25",
+      "url": "https://dl-data.leafmc.one/leaf/26.3/39/leaf-26.3-39.jar",
+      "sha256": "97e9325e3e0ce0c81d476db4020d52ce7490a4bb1a8280940fa0ac0c1ce0bbe2",
+      "size": 27144915
+    },
+    {
       "label": "paper-26.4-64-alpha",
       "java": "25",
       "experimental": true,
@@ -64,12 +79,12 @@
       "size": 55684716
     },
     {
-      "label": "purpur-26.4-2664-experimental",
+      "label": "purpur-26.4-2665-experimental",
       "java": "25",
       "experimental": true,
-      "url": "https://api.purpurmc.org/v2/purpur/26.4/2664/download",
-      "sha256": "82932239474549b82a0df2ecdee7239c232c35c6fbd5f0393a7436f0b0049528",
-      "size": 58578766
+      "url": "https://api.purpurmc.org/v2/purpur/26.4/2665/download",
+      "sha256": "73fc943a9bd8aaa5d9c5572310abccb06f4eef12a1e173d34be5d3bb4eeb1a77",
+      "size": 58579921
     }
   ]
 }

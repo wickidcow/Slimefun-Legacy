@@ -6,6 +6,7 @@ import struct
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 
 PATH = Path(__file__).parent / "runtime/numeric_player_upgrade/native_26_4.py"
 SPEC = importlib.util.spec_from_file_location("native_numeric_client", PATH)
@@ -41,6 +42,31 @@ class NativeProtocolTests(unittest.TestCase):
         for bad in (packet[:-1], packet + b"\0", packet[:-1] + b"\1"):
             with self.assertRaises(ValueError):
                 client.teleport_acknowledgement(bad)
+
+    def test_spawn_waits_for_both_chunk_and_position(self):
+        name = client.PLAYERS[0]
+        position = client.varint(300) + struct.pack(">6d2fI", 3.5, -60, -0.5, 0, 0, 0, 45, -10, 0)
+        for first, second in ((74, 47), (47, 74)):
+            with self.subTest(first=first):
+                writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
+                packets = iter((2, 3, 51, first, second, 33))
+
+                async def receive(reader, compressed):
+                    packet = next(packets)
+                    if packet == 2:
+                        profile = writer.write.call_args.args[0][-16:]
+                        return packet, profile + client.string(name)
+                    if packet == second:
+                        self.assertEqual(4, writer.write.call_count)  # Only handshake, login and config
+                    return packet, position if packet == 74 else b""
+
+                with patch.object(client.asyncio, "open_connection", return_value=(None, writer)), \
+                        patch.object(client, "receive", receive):
+                    with self.assertRaisesRegex(RuntimeError, "Unexpected play disconnect"):
+                        asyncio.run(client.client(name, 25565))
+                frames = [client.take_varint(call.args[0])[1] for call in writer.write.call_args_list[4:]]
+                self.assertEqual([client.varint(0) + client.teleport_acknowledgement(position),
+                                  client.varint(44)], frames)
 
     def test_packet_boundaries(self):
         async def read():

@@ -82,6 +82,7 @@ def teleport_acknowledgement(data):
 async def client(name, port):
     reader, writer = await asyncio.open_connection(HOST, port)
     phase = "login"
+    pending_position = None
     compressed = requested = positioned = logged = chunks = loaded = False
 
     def send(packet_id, payload=b""):
@@ -128,11 +129,9 @@ async def client(name, port):
                 logged = True
                 print("LIVE_MONITOR_CLIENT_LOGIN", name, "native 778", flush=True)
             elif packet == 74:
-                # Process position changes on the next client tick. An immediate loopback
-                # reply can reach the server before it has initialized the spawn position.
-                await asyncio.sleep(1 / 20)
-                send(0, teleport_acknowledgement(data))
-                positioned = True
+                if pending_position is not None:
+                    raise RuntimeError("Second position before initial chunk")
+                pending_position = teleport_acknowledgement(data)
             elif packet == 12:
                 send(11, struct.pack(">f", 2.0))  # Chunk batch received
             elif packet == 47:  # Paper can deliver level_chunk_with_light without batch markers.
@@ -143,6 +142,13 @@ async def client(name, port):
                 send(45, data)
             elif packet == 33:
                 raise RuntimeError("Unexpected play disconnect")
+            # A busy server may still be initializing the player after one wall-clock tick.
+            # Wait for actual world data before acknowledging the initial spawn.
+            if logged and chunks and pending_position is not None:
+                await asyncio.sleep(1 / 20)
+                send(0, pending_position)
+                pending_position = None
+                positioned = True
             if not loaded and logged and positioned and chunks:
                 send(44)  # Player loaded
                 loaded = True

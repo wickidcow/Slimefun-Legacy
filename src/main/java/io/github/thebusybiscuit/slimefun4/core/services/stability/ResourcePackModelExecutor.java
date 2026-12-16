@@ -277,7 +277,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     // Keep all Bukkit cloning, model decisions and lossless serialization on this owner.
                     ItemDoctorReport staged = new ItemDoctorReport(true);
                     ItemStack original = live.clone();
-                    if (models.inspectItem(original.clone(), staged) && staged.getFailures() == 0) {
+                    ItemStack candidate = original.clone();
+                    if (!independentCopies(live, original, candidate)) {
+                        staged.failure();
+                    } else if (models.inspectItem(candidate, staged) && staged.getFailures() == 0) {
                         try {
                             journal.stage(slot, slots.identity(slot), original);
                         } catch (IOException | RuntimeException | LinkageError failure) {
@@ -349,6 +352,21 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             }
         }
         return owner.getAsBoolean();
+    }
+
+    // A value-equal clone can still be the live item or an already retained snapshot.
+    private static boolean independentCopies(ItemStack live, ItemStack original, ItemStack candidate) {
+        return live != original && live != candidate && original != candidate;
+    }
+
+    // A late clone can still alias a retained stack, lose metadata or change the count.
+    // Check the exact object handed to a journal or setter before it can escape.
+    private static ItemStack verifiedCopy(ItemStack source, ItemStack live, ItemStack retained) throws IOException {
+        ItemStack copy = source.clone();
+        if (copy == source || copy == live || copy == retained || !sameNumericSlot(source, copy)) {
+            throw new IOException("Resource-pack item copy was shared or changed");
+        }
+        return copy;
     }
 
     // Keep the native equality check and explicitly compare all model lanes;
@@ -476,13 +494,17 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         }
         ItemStack original = item.clone();
         ItemStack staged = item.clone();
+        if (!independentCopies(item, original, staged)) {
+            report.failure();
+            return false;
+        }
         ItemDoctorReport stagedReport = new ItemDoctorReport(this.repair);
         boolean changed = this.models.inspectItem(staged, stagedReport);
         boolean applied = false;
         boolean writeAttempted = false;
         try {
             if (this.repair && changed && stagedReport.getFailures() == 0L) {
-                this.backup.save(identity, original.clone());
+                this.backup.save(identity, verifiedCopy(original, item, staged));
                 var prepared = staged.getItemMeta();
                 if (!sameNumericSlot(original, item)) {
                     throw new IOException("Item changed during resource-pack backup");
@@ -569,19 +591,23 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             String identity,
             OwnedVisit visit) {
         ItemDoctorReport staged = null;
+        ItemStack live = null;
         ItemStack original = null;
         ItemStack candidate = null;
         boolean writing = false;
         boolean applied = false;
         try {
             if (!owner.getAsBoolean()) return false;
-            ItemStack live = read.get();
+            live = read.get();
             if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
             staged = new ItemDoctorReport(report.isRepairMode());
             original = live.clone();
             candidate = original.clone();
+            if (!independentCopies(live, original, candidate)) {
+                throw new IOException("Owned item could not be detached");
+            }
             if (!visit.inspect(candidate, staged, identity)) return false;
-            ItemStack replacement = candidate.clone();
+            ItemStack replacement = verifiedCopy(candidate, live, original);
             if (original.getType() != candidate.getType()
                     || original.getAmount() != candidate.getAmount()
                     || sameNumericSlot(original, candidate)
@@ -602,7 +628,12 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                 // Only an interrupted setter can need compensation. After it returns, lost ownership
                 // or a failed readback ends this visit. A later matching stack may belong to someone else.
                 if (writing && owner.getAsBoolean() && sameNumericSlot(candidate, read.get()) && owner.getAsBoolean()) {
-                    write.accept(original.clone());
+                    ItemStack restore = verifiedCopy(original, live, candidate);
+                    // An addon clone can itself trigger a transfer. Check again after preparing the copy.
+                    if (!owner.getAsBoolean() || !sameNumericSlot(candidate, read.get()) || !owner.getAsBoolean()) {
+                        throw new IOException("Owned item changed before restoration");
+                    }
+                    write.accept(restore);
                     if (!owner.getAsBoolean() || !sameNumericSlot(original, read.get()) || !owner.getAsBoolean()) {
                         throw new IOException("Owned item restoration could not be verified");
                     }

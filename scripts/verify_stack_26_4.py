@@ -9,7 +9,7 @@ from prepare_worldedit_runtime import object_json
 from verify_runtime_configuration import full_stack_failures
 
 PINS = Path(__file__).resolve().parents[1] / "compatibility/resource-pack-doctor-runtimes.json"
-SERVERS = {"paper": ("Paper", "64", "alpha"), "purpur": ("Purpur", "2664", "experimental")}
+SERVERS = {"paper": ("Paper", "64", "alpha"), "purpur": ("Purpur", "2665", "experimental")}
 
 
 def pin(software, path=PINS):

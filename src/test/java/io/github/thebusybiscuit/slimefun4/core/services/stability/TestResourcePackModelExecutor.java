@@ -458,6 +458,184 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((long) 1L, (long) report.getItemModelRepairs());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"amount", "metadata", "alias", "empty", "rollback", "moved"})
+    void numericPublicationValidatesTheActualCopyBeforeCallingTheSetter(String fault) {
+        mappings.setValue(ID, 2200080);
+        registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var armed = new AtomicBoolean();
+        var writes = new AtomicInteger();
+        var backups = new AtomicInteger();
+        var live = new AtomicReference<ItemStack>();
+        var foreign = new ItemStack(Material.DIAMOND, 7);
+        boolean interrupted = fault.equals("rollback") || fault.equals("moved");
+        class LateCopy extends ModernMetaStack {
+            LateCopy(ItemStack source) {
+                super(source);
+            }
+
+            @Override
+            public ItemStack clone() {
+                var copy = new LateCopy(this);
+                if (armed.compareAndSet(true, false)) {
+                    switch (fault) {
+                        case "alias" -> {
+                            return this;
+                        }
+                        case "empty" -> {
+                            return null;
+                        }
+                        case "metadata" -> copy.setItemMeta(new ItemStack(Material.IRON_INGOT).getItemMeta());
+                        case "moved" -> live.set(foreign);
+                        default -> copy.setAmount(1);
+                    }
+                }
+                return copy;
+            }
+        }
+        var original = new LateCopy(modeled(item(), 2305060F));
+        live.set(original);
+        var executor = new ResourcePackModelExecutor(
+                true,
+                (key, before) -> {
+                    backups.incrementAndGet();
+                    armed.set(!interrupted);
+                },
+                new ItemModelEnableExecutor(true, plan));
+        var report = new ItemDoctorReport(true);
+        boolean applied = executor.inspectOwnedNumericStack(
+                () -> true,
+                live::get,
+                replacement -> {
+                    live.set(replacement);
+                    if (writes.incrementAndGet() == 1 && interrupted) {
+                        armed.set(true);
+                        throw new IllegalStateException("setter interrupted after storing candidate");
+                    }
+                },
+                report,
+                "owned-test");
+
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertFalse(armed.get());
+        Assertions.assertEquals(interrupted ? 1 : 0, writes.get());
+        Assertions.assertFalse(applied);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        if (!interrupted) Assertions.assertSame(original, live.get());
+        if (fault.equals("moved")) Assertions.assertSame(foreign, live.get());
+        else Assertions.assertEquals(32, live.get().getAmount());
+    }
+
+    @Test
+    void cleanupCannotJournalATruncatedCopy() {
+        var original = modeled(item(), MODEL);
+        var truncated = original.clone();
+        truncated.setAmount(1);
+        var snapshot = new ModernMetaStack(original) {
+            @Override
+            public ItemStack clone() {
+                return truncated;
+            }
+        };
+        var live = new ModernMetaStack(original) {
+            private boolean first = true;
+
+            @Override
+            public ItemStack clone() {
+                if (!first) return super.clone();
+                first = false;
+                return snapshot;
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertEquals(0, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, live));
+    }
+
+    @Test
+    void cleanupRequiresIndependentOriginalAndStagedCopies() {
+        for (boolean returnsSelf : List.of(true, false)) {
+            var shared = new ItemStack(Material.IRON_INGOT, 3);
+            ItemStack live = new ItemStack(Material.IRON_INGOT, 3) {
+                @Override
+                public ItemStack clone() {
+                    return returnsSelf ? this : shared;
+                }
+            };
+            var models = Mockito.mock(ItemDoctorTraversalExecutor.class);
+            var executor =
+                    new ResourcePackModelExecutor(true, (id, before) -> Assertions.fail("unexpected backup"), models);
+            var report = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(live, report));
+            Mockito.verifyNoInteractions(models);
+            Assertions.assertEquals(1, report.getFailures());
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void numericSlotsRejectAliasedSnapshotsBeforeStaging(boolean journaled) throws IOException {
+        var live = new ItemStack(Material.IRON_INGOT, 3) {
+            @Override
+            public ItemStack clone() {
+                return this;
+            }
+        };
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getSize()).thenReturn(1);
+        Mockito.when(inventory.getItem(0)).thenReturn(live);
+        var report = new ItemDoctorReport(true);
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor =
+                new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, NumericPackRefreshPlan.load()));
+        var journal = executor.beginPhysicalJournal();
+        executor.inspectSlotSlice(
+                new NumericSlots.Storage(inventory, "test:"),
+                report,
+                0,
+                () -> true,
+                () -> 0L,
+                0L,
+                journaled ? journal : null);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(journal.isEmpty());
+        Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+    }
+
+    @Test
+    void nestedInspectionRejectsACloneThatStillReferencesTheSource() {
+        ItemStack exposed = new ItemStack(Material.IRON_INGOT, 3) {
+            @Override
+            public ItemStack clone() {
+                return this;
+            }
+        };
+        var outer = Mockito.mock(ItemStack.class);
+        var bundle = Mockito.mock(BundleMeta.class);
+        Mockito.when(outer.getItemMeta()).thenReturn(bundle);
+        Mockito.when(bundle.hasItems()).thenReturn(true);
+        Mockito.when(bundle.getItems()).thenReturn(List.of(exposed));
+        var report = new ItemDoctorReport(true);
+        Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> NestedModelItems.inspect(outer, report, 1, (child, current, depth) -> {
+                    child.setAmount(1);
+                    return false;
+                }));
+        Assertions.assertEquals(3, exposed.getAmount());
+        Mockito.verify(bundle, Mockito.never()).setItems(Mockito.anyList());
+        Mockito.verify(outer, Mockito.never()).setItemMeta(Mockito.any());
+    }
+
     @Test
     void nestedPreparationCannotEditAnExposedChildBeforeBackup() {
         var exposed = modeled(item(), MODEL);
@@ -3102,7 +3280,7 @@ class TestResourcePackModelExecutor {
     }
 
     /** MockBukkit 4.110 drops modern model lanes on clone; real Paper is checked by the native probe. */
-    private static final class ModernMetaStack extends ItemStack {
+    private static class ModernMetaStack extends ItemStack {
         private ItemMeta modernMeta;
 
         ModernMetaStack(ItemStack source) {
