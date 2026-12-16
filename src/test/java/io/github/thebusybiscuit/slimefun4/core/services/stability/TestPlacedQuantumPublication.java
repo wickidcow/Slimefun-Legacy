@@ -48,6 +48,67 @@ class TestPlacedQuantumPublication {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void absentNativeImagesCannotProveAnExactMatch(boolean missing) {
+        var item = new ItemStack(Material.DIAMOND) {
+            @Override
+            public byte[] serializeAsBytes() {
+                return missing ? null : new byte[0];
+            }
+        };
+        assertFalse(PortableQuantumUpdate.exact(item, item));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sharedEncoderCannotReplaceTheAuthorizedTemplate(boolean mismatch, @TempDir Path directory) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":0:9000000009:false:";
+        var template = new ItemStack(Material.DIAMOND);
+        var image = template.serializeAsBytes();
+        var scratch = new byte[image.length];
+        // Both encoders reuse the same array. Only the authorization image differs.
+        var authorized = new ItemStack(Material.DIAMOND) {
+            @Override
+            public byte[] serializeAsBytes() {
+                System.arraycopy(image, 0, scratch, 0, image.length);
+                if (mismatch) scratch[scratch.length - 1] ^= 1;
+                return scratch;
+            }
+        };
+        var retained = new ItemStack(Material.DIAMOND) {
+            @Override
+            public byte[] serializeAsBytes() {
+                System.arraycopy(image, 0, scratch, 0, image.length);
+                return scratch;
+            }
+        };
+        originals.accept(ledger + "template", new ItemStack(Material.DIAMOND) {
+            @Override
+            public ItemStack clone() {
+                return retained;
+            }
+        });
+        originals.accept(ledger + "display", template.clone());
+        originals.accept(ledger + "output", new ItemStack(Material.DIAMOND, 64));
+        assertEquals(!mismatch, originals.stage(batch, "world;1:64:1", tier, authorized));
+        if (mismatch) {
+            assertTrue(batch.isEmpty());
+            assertThrows(IllegalStateException.class, batch::seal);
+            assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+        } else {
+            var pending = batch.seal();
+            pending.claim(pending.force());
+            assertEquals(
+                    3,
+                    Files.readAllLines(backup.directory().resolve("items.tsv")).size());
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"lost-tag", "lost-flag", "valid", "matching-tag"})
     void outputNormalizationCannotHideDifferentStock(String change, @TempDir Path directory) throws Exception {
         var backup = ResourcePackDoctorBackup.create(directory, "server-update");

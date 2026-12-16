@@ -185,8 +185,13 @@ final class PortableQuantumUpdate {
     }
 
     static boolean exact(ItemStack expected, ItemStack actual) {
-        return ResourcePackModelExecutor.sameNumericSlot(expected, actual)
-                && Arrays.equals(expected.serializeAsBytes(), actual.serializeAsBytes());
+        if (!ResourcePackModelExecutor.sameNumericSlot(expected, actual)) return false;
+        // A provider may reuse one encoder buffer for both stacks. Freeze the first
+        // image before the second call can overwrite the evidence we are comparing.
+        byte[] image = expected.serializeAsBytes();
+        if (image == null || image.length == 0) return false;
+        byte[] frozen = image.clone();
+        return Arrays.equals(frozen, actual.serializeAsBytes());
     }
 
     private final class TemplatePolicy implements UnaryOperator<ItemStack> {

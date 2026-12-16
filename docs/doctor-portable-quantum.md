@@ -80,6 +80,8 @@ Nine controlled cases used an ordinary simulated block menu and a file-backed SQ
 
 ## Placed storage test results
 
+On `fd115db0`, a simulated encoder reused one byte array for the authorized template and the stored template. The second read erased a one-byte difference and Doctor accepted the group. Doctor now copies the first image before reading the second and rejects missing or empty images. The mismatch test leaves no journal rows or sealable batch. The matching control saves all three rows, including 64 paid items at zero reserve. This tests the core comparison in MockBukkit. It does not establish that a live Networks build reuses buffers.
+
 On core parent `78f08ff5`, three simulated cases admitted inconsistent backups. They changed a paid stack from 64 to one during encoding, altered metadata during encoding, or reused the original byte buffer. Regression tests require refusal of the whole group with no sealable receipt or journal rows. The control checks the exact stored bytes of all 64 paid items at zero reserve. These are MockBukkit cases. The earlier server trials below predate this check.
 
 Local Java 25 builds used the changes to core parent `99901f440fd1e883a53d64facea1e2b6fef443cd` and Networks `8184a5f4f4b3a65106361bc8ad77b310157ffdc9`. Core JAR SHA-256 `3800053e76bca7094e7e4739f942df36cff943f138be10034d67d550de133f5b`. Networks JAR SHA-256 `954e17884580dd1ac90ecd63076ee4858b23021c1254b178510d1a03660c98be`.
