@@ -2,6 +2,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -9,11 +10,13 @@ import org.bukkit.inventory.ItemStack;
 
 /** One detached set of Networks originals. Never infer physical stock from the reserve. */
 final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
+    // Same per-stack native image limit as the paired Networks bridge.
+    private static final int MAX_IMAGE_BYTES = 32 * 1024;
     private static final List<String> ROLES = List.of("template", "display", "output");
     private final List<Entry> originals = new ArrayList<>(ROLES.size());
     private boolean rejected;
 
-    private record Entry(String key, ItemStack item) {}
+    private record Entry(String key, ItemStack item, byte[] image) {}
 
     @Override
     public void accept(String key, ItemStack item) {
@@ -21,7 +24,25 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
             rejected = true;
             return;
         }
-        originals.add(new Entry(key, item.clone()));
+        // The storage codec only proves a round trip of the copy. Keep the provider's
+        // original native image as well, especially the paid count before normalization.
+        byte[] image = item.serializeAsBytes();
+        if (image.length == 0 || image.length > MAX_IMAGE_BYTES) {
+            rejected = true;
+            return;
+        }
+        var copy = item.clone();
+        if (copy == item || !ResourcePackModelExecutor.sameNumericSlot(item, copy)) {
+            rejected = true;
+            return;
+        }
+        for (var previous : originals) {
+            if (previous.item() == copy || previous.item() == item) {
+                rejected = true;
+                return;
+            }
+        }
+        originals.add(new Entry(key, copy, image));
     }
 
     boolean isEmpty() {
@@ -52,6 +73,8 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
         try {
             for (int i = 0; i < originals.size(); i++) {
                 var entry = originals.get(i);
+                // A later callback or quantity comparison may have changed a retained copy.
+                if (!Arrays.equals(entry.image(), entry.item().serializeAsBytes())) return false;
                 batch.stage(i, "PLACED_QUANTUM:" + block + ":" + entry.key(), entry.item());
                 if (batch.full()) return false;
             }

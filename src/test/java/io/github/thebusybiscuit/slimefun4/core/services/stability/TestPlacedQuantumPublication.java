@@ -14,8 +14,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,6 +43,69 @@ class TestPlacedQuantumPublication {
         batch.stage(1, key + "display", new ItemStack(Material.DIAMOND));
         batch.stage(2, key + "output", new ItemStack(Material.DIAMOND, 64));
         return batch;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"display-meta", "output-count", "self", "shared", "later-change", "native-bytes", "valid"})
+    void placedCopyMustRetainTheProviderImage(String change, @TempDir Path directory) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":0:9000000009:false:";
+        var template = new ItemStack(Material.DIAMOND);
+        var retained = template.clone();
+        // A provider's copy can still pass the normal type and per-unit output checks.
+        var display = new ItemStack(Material.DIAMOND) {
+            @Override
+            public ItemStack clone() {
+                return switch (change) {
+                    case "self" -> this;
+                    case "shared", "later-change", "display-meta" -> retained;
+                    default -> super.clone();
+                };
+            }
+
+            @Override
+            public byte[] serializeAsBytes() {
+                return change.equals("native-bytes") ? new byte[] {1, 2, 3} : super.serializeAsBytes();
+            }
+        };
+        if (change.equals("display-meta")) {
+            display.editMeta(meta -> meta.getPersistentDataContainer()
+                    .set(NamespacedKey.fromString("addon:capacity"), PersistentDataType.LONG, 9000000009L));
+        }
+        var output = new ItemStack(Material.DIAMOND, 64) {
+            @Override
+            public ItemStack clone() {
+                return change.equals("output-count") ? template.clone() : super.clone();
+            }
+        };
+        originals.accept(ledger + "template", new ItemStack(Material.DIAMOND) {
+            @Override
+            public ItemStack clone() {
+                return change.equals("shared") ? retained : template.clone();
+            }
+        });
+        originals.accept(ledger + "display", display);
+        originals.accept(ledger + "output", output);
+        if (change.equals("later-change")) retained.editMeta(meta -> meta.setUnbreakable(true));
+
+        boolean staged = originals.stage(batch, "world;1:64:1", tier, template);
+        assertEquals(64, output.getAmount());
+        if (change.equals("valid")) {
+            assertTrue(staged);
+            var pending = batch.seal();
+            pending.claim(pending.force());
+            assertEquals(
+                    3,
+                    Files.readAllLines(backup.directory().resolve("items.tsv")).size());
+            return;
+        }
+        assertFalse(staged);
+        assertTrue(batch.isEmpty());
+        assertThrows(IllegalStateException.class, batch::seal);
+        assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
     }
 
     @ParameterizedTest
