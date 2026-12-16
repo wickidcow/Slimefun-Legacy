@@ -45,8 +45,12 @@ final class DoctorContainerEvidenceEnvelope {
 
     record Binding(UUID worldId, int x, int y, int z, String blockData, int slots) {
         Binding {
-            if (worldId == null || blockData == null || blockData.isBlank()
-                    || blockData.length() > MAX_BLOCK_DATA || slots < 1 || slots > MAX_SLOTS) {
+            if (worldId == null
+                    || blockData == null
+                    || blockData.isBlank()
+                    || blockData.length() > MAX_BLOCK_DATA
+                    || slots < 1
+                    || slots > MAX_SLOTS) {
                 throw new IllegalArgumentException("Unsupported physical container binding");
             }
         }
@@ -66,16 +70,24 @@ final class DoctorContainerEvidenceEnvelope {
     }
 
     record Receipt(UUID id, int slots) {}
+
     record Verification(int slots, boolean unchanged) {}
+
     record Assessment(
-            int slots, int mismatched, int eligible, int boundedCandidates, int refused,
-            int blankLoreOnly, int meaningfulText, int functionalMetadata, int unknownIds,
+            int slots,
+            int mismatched,
+            int eligible,
+            int boundedCandidates,
+            int refused,
+            int blankLoreOnly,
+            int meaningfulText,
+            int functionalMetadata,
+            int unknownIds,
             List<Integer> candidateSlots) {}
 
     static Receipt capture(Path pluginFolder, UUID operator, Binding binding, Inventory inventory) throws IOException {
         validateArguments(operator, binding, inventory);
-        DoctorLiveItemUpdate.ContainerPreimage before =
-                DoctorLiveItemUpdate.captureContainerPreimage(inventory);
+        DoctorLiveItemUpdate.ContainerPreimage before = DoctorLiveItemUpdate.captureContainerPreimage(inventory);
         byte[][] originalSlots = DoctorLiveItemUpdate.exactContainerSlots(inventory);
         if (!DoctorLiveItemUpdate.containerUnchanged(inventory, before)) {
             throw new IOException("Physical inventory changed before private container evidence backup");
@@ -106,8 +118,8 @@ final class DoctorContainerEvidenceEnvelope {
      * live inventory is reported, never overwritten. The location, world,
      * block data and slot size must match the original source binding.
      */
-    static Verification verify(
-            Path pluginFolder, UUID operator, UUID receipt, Binding binding, Inventory inventory) throws IOException {
+    static Verification verify(Path pluginFolder, UUID operator, UUID receipt, Binding binding, Inventory inventory)
+            throws IOException {
         validateArguments(operator, binding, inventory);
         Saved saved = read(pluginFolder, operator, receipt);
         if (!saved.binding().equals(binding)) {
@@ -127,8 +139,8 @@ final class DoctorContainerEvidenceEnvelope {
      * The owner, world, block coordinates, block state, and slot count must
      * all match the stored private original receipt.
      */
-    static byte[][] openVerifiedOriginal(
-            Path pluginFolder, UUID operator, UUID receipt, Binding binding) throws IOException {
+    static byte[][] openVerifiedOriginal(Path pluginFolder, UUID operator, UUID receipt, Binding binding)
+            throws IOException {
         if (operator == null || binding == null) {
             throw new IOException("Missing original physical-container owner or binding");
         }
@@ -153,8 +165,13 @@ final class DoctorContainerEvidenceEnvelope {
      * an otherwise matching historical item.
      */
     static Assessment assess(
-            Path pluginFolder, UUID operator, UUID receipt, Binding binding,
-            Inventory inventory, Function<ItemStack, ItemStack> templates) throws IOException {
+            Path pluginFolder,
+            UUID operator,
+            UUID receipt,
+            Binding binding,
+            Inventory inventory,
+            Function<ItemStack, ItemStack> templates)
+            throws IOException {
         validateArguments(operator, binding, inventory);
         if (templates == null) {
             throw new IOException("Missing read-only current-template resolver");
@@ -165,12 +182,10 @@ final class DoctorContainerEvidenceEnvelope {
         }
         var before = DoctorLiveItemUpdate.captureContainerPreimage(inventory);
         byte[][] observed = DoctorLiveItemUpdate.exactContainerSlots(inventory);
-        if (!sameSlots(saved.slots(), observed)
-                || !DoctorLiveItemUpdate.containerUnchanged(inventory, before)) {
+        if (!sameSlots(saved.slots(), observed) || !DoctorLiveItemUpdate.containerUnchanged(inventory, before)) {
             throw new IOException("Physical container no longer matches its private original receipt");
         }
-        DoctorLiveItemUpdate.Preview preview =
-                DoctorLiveItemUpdate.preview(inventory, templates, binding.slots());
+        DoctorLiveItemUpdate.Preview preview = DoctorLiveItemUpdate.preview(inventory, templates, binding.slots());
         if (!DoctorLiveItemUpdate.containerUnchanged(inventory, before)) {
             throw new IOException("Physical container changed during read-only identity assessment");
         }
@@ -188,7 +203,9 @@ final class DoctorContainerEvidenceEnvelope {
     }
 
     private static void validateArguments(UUID operator, Binding binding, Inventory inventory) throws IOException {
-        if (operator == null || binding == null || inventory == null
+        if (operator == null
+                || binding == null
+                || inventory == null
                 || inventory.getSize() != binding.slots()
                 || inventory.getStorageContents().length != binding.slots()) {
             throw new IOException("Invalid private physical container evidence request");
@@ -215,8 +232,7 @@ final class DoctorContainerEvidenceEnvelope {
                 if (item == null) {
                     out.writeInt(-1);
                 } else {
-                    if (item.length == 0 || item.length > MAX_ITEM_BYTES
-                            || total > MAX_NATIVE_BYTES - item.length) {
+                    if (item.length == 0 || item.length > MAX_ITEM_BYTES || total > MAX_NATIVE_BYTES - item.length) {
                         throw new IOException("Oversized private container original");
                     }
                     total += item.length;
@@ -250,10 +266,8 @@ final class DoctorContainerEvidenceEnvelope {
                         sha256(Arrays.copyOf(bytes, payloadLength)))) {
             throw new IOException("Private container evidence digest mismatch");
         }
-        try (DataInputStream in = new DataInputStream(
-                new ByteArrayInputStream(bytes, 0, payloadLength))) {
-            if (in.readInt() != MAGIC || in.readInt() != VERSION
-                    || !owner.equals(readUuid(in))) {
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes, 0, payloadLength))) {
+            if (in.readInt() != MAGIC || in.readInt() != VERSION || !owner.equals(readUuid(in))) {
                 throw new IOException("Private container envelope version or owner mismatch");
             }
             UUID world = readUuid(in);
@@ -279,8 +293,7 @@ final class DoctorContainerEvidenceEnvelope {
                 ItemStack item;
                 try {
                     item = ItemStack.deserializeBytes(original);
-                    if (item == null || item.getType().isAir()
-                            || !Arrays.equals(original, item.serializeAsBytes())) {
+                    if (item == null || item.getType().isAir() || !Arrays.equals(original, item.serializeAsBytes())) {
                         throw new IOException("Native private container stack changed on readback");
                     }
                 } catch (RuntimeException exception) {

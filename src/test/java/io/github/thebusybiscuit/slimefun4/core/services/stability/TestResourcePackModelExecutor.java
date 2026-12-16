@@ -1255,8 +1255,8 @@ class TestResourcePackModelExecutor {
         mappings.setValue(ID, 2200080);
         registerTemplate(true);
         var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
-        var executor = new ResourcePackModelExecutor(
-                true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
+        var executor =
+                new ResourcePackModelExecutor(true, (key, before) -> {}, new ItemModelEnableExecutor(true, plan));
         var report = new ItemDoctorReport(true);
         var original = modeled(item(), 2305060F);
         var replacement = modeled(original, MODEL);

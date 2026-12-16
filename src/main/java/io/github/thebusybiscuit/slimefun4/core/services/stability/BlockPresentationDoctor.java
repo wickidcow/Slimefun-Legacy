@@ -78,7 +78,9 @@ final class BlockPresentationDoctor {
     }
 
     private static String legacyName(Component component) {
-        return component == null ? null : LegacyComponentSerializer.legacySection().serialize(component);
+        return component == null
+                ? null
+                : LegacyComponentSerializer.legacySection().serialize(component);
     }
 
     private void inspectStoredIdentity(Location location, ItemDoctorReport report) {
@@ -92,9 +94,8 @@ final class BlockPresentationDoctor {
             return;
         }
 
-        boolean declaredLegacy = Slimefun.getRegistry()
-                .getLegacySlimefunItemIdTarget(storedId)
-                .isPresent();
+        boolean declaredLegacy =
+                Slimefun.getRegistry().getLegacySlimefunItemIdTarget(storedId).isPresent();
         SlimefunItem resolved = SlimefunItem.getById(storedId);
 
         // Declared mappings are authoritative migration evidence. A live alias is worth

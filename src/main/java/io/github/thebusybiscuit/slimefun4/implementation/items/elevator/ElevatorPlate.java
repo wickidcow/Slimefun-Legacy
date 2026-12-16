@@ -253,14 +253,16 @@ public class ElevatorPlate extends SimpleSlimefunItem<BlockUseHandler> {
                     return;
                 }
 
-                Slimefun.runSyncFor(player, () -> player.showTitle(Title.title(
-                        LegacyComponentSerializer.legacySection()
-                                .deserialize(ChatColors.color("&f" + floor.getName())),
-                        Component.empty(),
-                        Title.Times.times(
-                                Duration.ofMillis(1000L),
-                                Duration.ofMillis(3000L),
-                                Duration.ofMillis(1000L)))));
+                Slimefun.runSyncFor(
+                        player,
+                        () -> player.showTitle(Title.title(
+                                LegacyComponentSerializer.legacySection()
+                                        .deserialize(ChatColors.color("&f" + floor.getName())),
+                                Component.empty(),
+                                Title.Times.times(
+                                        Duration.ofMillis(1000L),
+                                        Duration.ofMillis(3000L),
+                                        Duration.ofMillis(1000L)))));
             });
         });
     }

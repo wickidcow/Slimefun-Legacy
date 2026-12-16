@@ -38,7 +38,8 @@ public class PortableDustbin extends SimpleSlimefunItem<ItemUseHandler> implemen
             e.cancel();
 
             Player p = e.getPlayer();
-            var dustbin = Bukkit.createInventory(null, 9 * 3, Component.text("Portable Dustbin", NamedTextColor.DARK_RED));
+            var dustbin =
+                    Bukkit.createInventory(null, 9 * 3, Component.text("Portable Dustbin", NamedTextColor.DARK_RED));
             InventoryUtil.openInventory(p, dustbin);
             SoundEffect.PORTABLE_DUSTBIN_OPEN_SOUND.playFor(p);
         };

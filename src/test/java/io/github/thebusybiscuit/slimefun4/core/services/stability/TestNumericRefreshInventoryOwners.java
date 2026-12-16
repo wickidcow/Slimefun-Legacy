@@ -12,26 +12,24 @@ class TestNumericRefreshInventoryOwners {
     void privateStoragePolicyUsesReviewedImplementationsNotBroadItemNameMatches() {
         assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
                 "net.guizhanss.infinityexpansion2.implementation.items.storage.StorageUnit"));
-        assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
-                "io.ncbpfluffybear.fluffymachines.items.Barrel"));
+        assertTrue(NumericRefreshInventoryOwners.isManagedClassName("io.ncbpfluffybear.fluffymachines.items.Barrel"));
         assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
                 "io.github.sefiraat.networks.slimefun.network.NetworkQuantumStorage"));
         assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
                 "com.ytdd9527.networksexpansion.implementation.machines.unit.NetworksDrawer"));
         assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
                 "net.guizhanss.infinityexpansion2.implementation.items.mobsim.MobSimulationChamber"));
-        assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
-                "io.ncbpfluffybear.fluffymachines.items.BarrelOther"));
-        assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
-                "io.github.sefiraat.networksOther.Example"));
-        assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
-                "me.mmmjjkx.betterChests.items.chests.SimpleDrawer"));
+        assertFalse(
+                NumericRefreshInventoryOwners.isManagedClassName("io.ncbpfluffybear.fluffymachines.items.BarrelOther"));
+        assertFalse(NumericRefreshInventoryOwners.isManagedClassName("io.github.sefiraat.networksOther.Example"));
+        assertTrue(
+                NumericRefreshInventoryOwners.isManagedClassName("me.mmmjjkx.betterChests.items.chests.SimpleDrawer"));
         assertTrue(NumericRefreshInventoryOwners.isManagedClassName(
                 "me.mmmjjkx.betterChests.items.chests.ie.IEStorageUnit"));
         assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
                 "me.mmmjjkx.betterChests.items.chests.SimpleDrawerOther"));
-        assertFalse(NumericRefreshInventoryOwners.isManagedClassName(
-                "me.mmmjjkx.betterChests.items.chests.OrdinaryChest"));
+        assertFalse(
+                NumericRefreshInventoryOwners.isManagedClassName("me.mmmjjkx.betterChests.items.chests.OrdinaryChest"));
     }
 
     @Test

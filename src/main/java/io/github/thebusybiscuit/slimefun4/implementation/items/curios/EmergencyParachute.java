@@ -57,8 +57,7 @@ public final class EmergencyParachute extends SlimefunItem implements Listener {
         player.setFallDistance(0.0F);
         player.setCooldown(Material.PHANTOM_MEMBRANE, DEPLOY_COOLDOWN_TICKS);
         player.playSound(player.getLocation(), Sound.ENTITY_PHANTOM_FLAP, 1.0F, 1.45F);
-        message(player, "&b" + "Emergency Parachute " + "&7"
-                + "• Deployed just before impact! Fall damage prevented.");
+        message(player, "&b" + "Emergency Parachute " + "&7" + "• Deployed just before impact! Fall damage prevented.");
     }
 
     private ItemStack findCarriedParachute(Player player) {
@@ -75,8 +74,8 @@ public final class EmergencyParachute extends SlimefunItem implements Listener {
 
         return null;
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

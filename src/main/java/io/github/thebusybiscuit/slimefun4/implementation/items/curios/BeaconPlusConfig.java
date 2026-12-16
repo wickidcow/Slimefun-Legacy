@@ -22,8 +22,7 @@ final class BeaconPlusConfig {
         config.setDefaultValue(ROOT + ".enabled", true);
         config.setDefaultValue(ROOT + ".chunk-loading-enabled", true);
         config.setDefaultValue(
-                ROOT + ".chunk-loading-mode",
-                config.getBoolean(ROOT + ".chunk-loading-enabled") ? "ONLINE" : "OFF");
+                ROOT + ".chunk-loading-mode", config.getBoolean(ROOT + ".chunk-loading-enabled") ? "ONLINE" : "OFF");
         config.setDefaultValue(ROOT + ".electric-operation.enabled", true);
         config.setDefaultValue(ROOT + ".electric-operation.capacity", 4096);
         config.setDefaultValue(ROOT + ".electric-operation.base-joules-per-pulse", 16);
@@ -89,15 +88,11 @@ final class BeaconPlusConfig {
     }
 
     static int getEnergyBaseCostPerPulse() {
-        return Math.max(
-                0,
-                CuriositiesConfig.getConfig().getInt(ROOT + ".electric-operation.base-joules-per-pulse"));
+        return Math.max(0, CuriositiesConfig.getConfig().getInt(ROOT + ".electric-operation.base-joules-per-pulse"));
     }
 
     static int getEnergyTierCostPerPulse() {
-        return Math.max(
-                0,
-                CuriositiesConfig.getConfig().getInt(ROOT + ".electric-operation.tier-joules-per-pulse"));
+        return Math.max(0, CuriositiesConfig.getConfig().getInt(ROOT + ".electric-operation.tier-joules-per-pulse"));
     }
 
     static int getEnergyActivatorTierSurchargePerPulse() {
@@ -124,8 +119,7 @@ final class BeaconPlusConfig {
     }
 
     static boolean shouldImportExistingBeaconData() {
-        return isBeaconDataEnabled()
-                && CuriositiesConfig.getConfig().getBoolean(BEACON_DATA_ROOT + ".import-existing");
+        return isBeaconDataEnabled() && CuriositiesConfig.getConfig().getBoolean(BEACON_DATA_ROOT + ".import-existing");
     }
 
     static boolean shouldMirrorBeaconData() {
@@ -157,11 +151,10 @@ final class BeaconPlusConfig {
     }
 
     static PaymentMode getPaymentMode(BeaconPlusEffect effect) {
-        PaymentMode mode = PaymentMode.parse(
-                CuriositiesConfig.getConfig().getString(powerPath(effect) + ".payment-mode"));
+        PaymentMode mode =
+                PaymentMode.parse(CuriositiesConfig.getConfig().getString(powerPath(effect) + ".payment-mode"));
         if (mode == PaymentMode.INHERIT) {
-            mode = PaymentMode.parse(
-                    CuriositiesConfig.getConfig().getString(ROOT + ".progression.payment-mode"));
+            mode = PaymentMode.parse(CuriositiesConfig.getConfig().getString(ROOT + ".progression.payment-mode"));
         }
         return mode == PaymentMode.MONEY ? PaymentMode.MONEY : PaymentMode.EXPERIENCE;
     }
@@ -169,17 +162,13 @@ final class BeaconPlusConfig {
     static int getExperienceCost(BeaconPlusEffect effect, int tier) {
         int safeTier = clamp(tier, 1, getMaxTier());
         return Math.max(
-                0,
-                CuriositiesConfig.getConfig()
-                        .getInt(powerPath(effect) + ".experience-costs.tier-" + safeTier));
+                0, CuriositiesConfig.getConfig().getInt(powerPath(effect) + ".experience-costs.tier-" + safeTier));
     }
 
     static double getMoneyCost(BeaconPlusEffect effect, int tier) {
         int safeTier = clamp(tier, 1, getMaxTier());
         return Math.max(
-                0.0D,
-                CuriositiesConfig.getConfig()
-                        .getDouble(powerPath(effect) + ".money-costs.tier-" + safeTier));
+                0.0D, CuriositiesConfig.getConfig().getDouble(powerPath(effect) + ".money-costs.tier-" + safeTier));
     }
 
     static double getMaterialPower(Material material) {
@@ -187,8 +176,7 @@ final class BeaconPlusConfig {
             return 0.0D;
         }
         return Math.max(
-                0.0D,
-                CuriositiesConfig.getConfig().getDouble(ROOT + ".pyramid.material-power." + material.name()));
+                0.0D, CuriositiesConfig.getConfig().getDouble(ROOT + ".pyramid.material-power." + material.name()));
     }
 
     static int getRequiredPyramidTier(int tier) {

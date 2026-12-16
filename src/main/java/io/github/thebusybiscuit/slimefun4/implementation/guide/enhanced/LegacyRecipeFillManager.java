@@ -415,13 +415,13 @@ public final class LegacyRecipeFillManager implements Listener {
         if (settings.shouldPrepareAltarCatalystInHand()) {
             send(
                     player,
-                    "&a" + "Prepared all eight Ancient Pedestals and selected " + "&f"
-                            + catalystName + "&a" + ". Right-click the altar to begin.");
+                    "&a" + "Prepared all eight Ancient Pedestals and selected " + "&f" + catalystName + "&a"
+                            + ". Right-click the altar to begin.");
         } else {
             send(
                     player,
-                    "&a" + "Prepared all eight Ancient Pedestals. Hold " + "&f" + catalystName
-                            + "&a" + " and right-click the altar.");
+                    "&a" + "Prepared all eight Ancient Pedestals. Hold " + "&f" + catalystName + "&a"
+                            + " and right-click the altar.");
         }
         closeAfterSuccess(player);
     }
@@ -513,29 +513,26 @@ public final class LegacyRecipeFillManager implements Listener {
                 1,
                 LegacyGuideSettings.get().shouldPrepareAltarCatalystInHand());
 
-        send(
-                player,
-                "&6" + "Ingredient report for " + "&f"
-                        + context.item().getItemName());
+        send(player, "&6" + "Ingredient report for " + "&f" + context.item().getItemName());
         for (IngredientStatus status : report.statuses()) {
             String color = status.missing() == 0 ? "&a" : "&c";
-            player.sendMessage(LEGACY_AMPERSAND.deserialize(
-                    "&8 • " + color + status.available() + "/" + status.required()
-                            + "&7 " + ItemUtils.getItemName(status.expected())));
+            player.sendMessage(LEGACY_AMPERSAND.deserialize("&8 • " + color + status.available() + "/"
+                    + status.required() + "&7 " + ItemUtils.getItemName(status.expected())));
             if (status.missing() > 0
                     && status.craftable()
                     && LegacyGuideSettings.get().shouldShowSubRecipeHints()) {
                 SlimefunItem ingredient = SlimefunItem.getByItem(status.expected());
                 if (ingredient != null) {
-                    player.sendMessage(LEGACY_AMPERSAND.deserialize(
-                            "&8   ↳ &7Sub-recipe available: &f" + ingredient.getId()));
+                    player.sendMessage(
+                            LEGACY_AMPERSAND.deserialize("&8   ↳ &7Sub-recipe available: &f" + ingredient.getId()));
                 }
             }
         }
         if (report.ready()) {
             player.sendMessage(LEGACY_AMPERSAND.deserialize("&2All required ingredients are available."));
         } else {
-            player.sendMessage(LEGACY_AMPERSAND.deserialize("&4Missing " + report.totalMissing() + " ingredient item(s)."));
+            player.sendMessage(
+                    LEGACY_AMPERSAND.deserialize("&4Missing " + report.totalMissing() + " ingredient item(s)."));
         }
     }
 
@@ -553,7 +550,8 @@ public final class LegacyRecipeFillManager implements Listener {
                     "&8 • &c" + status.missing() + "x &7" + ItemUtils.getItemName(status.expected())));
         }
         if (missingFromPlan.size() > limit) {
-            player.sendMessage(LEGACY_AMPERSAND.deserialize("&8 • &7Right-click the guide button for the full report."));
+            player.sendMessage(
+                    LEGACY_AMPERSAND.deserialize("&8 • &7Right-click the guide button for the full report."));
         } else if (LegacyGuideSettings.get().shouldShowSubRecipeHints()) {
             boolean hasSubRecipe = missingFromPlan.stream().anyMatch(IngredientStatus::craftable);
             if (hasSubRecipe) {

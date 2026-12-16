@@ -68,8 +68,10 @@ public final class FieldRepairKit extends SimpleSlimefunItem<ItemUseHandler> {
             target.setItemMeta(meta);
 
             player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.55F, 1.35F);
-            message(player, "&a" + "Field repair restored " + (damage - newDamage)
-                    + "&7" + " durability using 1 " + humanize(repairMaterial) + ".");
+            message(
+                    player,
+                    "&a" + "Field repair restored " + (damage - newDamage) + "&7" + " durability using 1 "
+                            + humanize(repairMaterial) + ".");
         };
     }
 
@@ -103,8 +105,8 @@ public final class FieldRepairKit extends SimpleSlimefunItem<ItemUseHandler> {
     private static String humanize(Material material) {
         return material.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ');
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

@@ -22,10 +22,7 @@ class TestUpdateCommand {
         assertTrue(UpdateCommand.compareVersions("0.42.1-26.2-test.8", "0.42.1-26.2-test.7") > 0);
         assertTrue(UpdateCommand.compareVersions("2.0.5-IE2-26.2-Albion.2", "2.0.5-IE2-26.2-Albion.1") > 0);
         assertTrue(UpdateCommand.compareVersions("2.0.5-IE2-26.2-Albion.1", "2.0.5-IE2-26.2-Albion.2") < 0);
-        assertEquals(
-                0,
-                UpdateCommand.compareVersions(
-                        "2.0.5-IE2-26.2-Albion", "2.0.5-IE2-26.2-Albion"));
+        assertEquals(0, UpdateCommand.compareVersions("2.0.5-IE2-26.2-Albion", "2.0.5-IE2-26.2-Albion"));
     }
 
     @Test

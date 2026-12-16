@@ -130,12 +130,12 @@ public final class LegacyRecipeUsageBrowser implements Listener {
 
         UUID worldId = player.getWorld().getUID();
         UsageIndex cached = indexes.get(worldId);
-        Integer cachedCount = cached == null ? null : cached.usages().getOrDefault(targetKey, List.of()).size();
+        Integer cachedCount = cached == null
+                ? null
+                : cached.usages().getOrDefault(targetKey, List.of()).size();
         IndexBuildState build = builds.get(worldId);
         long expiresAt = System.currentTimeMillis() + LegacyGuideSettings.get().getRecipeFillSessionSeconds() * 1000L;
-        contexts.put(
-                player.getUniqueId(),
-                new ButtonContext(inventory, profile, guide, target, buttonSlot, expiresAt));
+        contexts.put(player.getUniqueId(), new ButtonContext(inventory, profile, guide, target, buttonSlot, expiresAt));
         inventory.setItem(buttonSlot, build == null ? createButton(cachedCount) : createBuildingButton(build));
     }
 
@@ -223,8 +223,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
         if (existing != null) {
             existing.waiters.put(player.getUniqueId(), request);
             refreshBuildingButton(player, context, existing);
-            sendLegacy(player, "&7" + "Recipe usage index is still building ("
-                    + existing.progressPercent() + "%).");
+            sendLegacy(player, "&7" + "Recipe usage index is still building (" + existing.progressPercent() + "%).");
             return;
         }
 
@@ -240,19 +239,21 @@ public final class LegacyRecipeUsageBrowser implements Listener {
             state = created;
             state.waiters.put(player.getUniqueId(), request);
             refreshBuildingButton(player, context, state);
-            sendLegacy(player, "&7"
-                    + "Building recipe usages gradually to protect server tick time. You can keep using the guide.");
+            sendLegacy(
+                    player,
+                    "&7"
+                            + "Building recipe usages gradually to protect server tick time. You can keep using the guide.");
             scheduleNextBatch(state);
         } else {
             state.waiters.put(player.getUniqueId(), request);
             refreshBuildingButton(player, context, state);
-            sendLegacy(player, "&7" + "Recipe usage index is already building ("
-                    + state.progressPercent() + "%).");
+            sendLegacy(player, "&7" + "Recipe usage index is already building (" + state.progressPercent() + "%).");
         }
     }
 
     private void scheduleNextBatch(@Nonnull IndexBuildState state) {
-        if (builds.get(state.world.getUID()) != state || !Slimefun.getSchedulerService().isAcceptingTasks()) {
+        if (builds.get(state.world.getUID()) != state
+                || !Slimefun.getSchedulerService().isAcceptingTasks()) {
             builds.remove(state.world.getUID(), state);
             return;
         }
@@ -424,19 +425,20 @@ public final class LegacyRecipeUsageBrowser implements Listener {
 
     private void deliverCompletedIndex(@Nonnull IndexRequest request, @Nonnull UsageIndex index) {
         try {
-            Slimefun.getSchedulerService().runFor(
-                    request.player,
-                    () -> {
-                        Player player = request.player;
-                        ButtonContext current = contexts.get(player.getUniqueId());
-                        if (current != request.context
-                                || current.expiresAt() < System.currentTimeMillis()
-                                || player.getOpenInventory().getTopInventory() != current.guideInventory()) {
-                            return;
-                        }
-                        openCachedUsages(player, current, request.targetKey, index);
-                    },
-                    () -> contexts.remove(request.player.getUniqueId(), request.context));
+            Slimefun.getSchedulerService()
+                    .runFor(
+                            request.player,
+                            () -> {
+                                Player player = request.player;
+                                ButtonContext current = contexts.get(player.getUniqueId());
+                                if (current != request.context
+                                        || current.expiresAt() < System.currentTimeMillis()
+                                        || player.getOpenInventory().getTopInventory() != current.guideInventory()) {
+                                    return;
+                                }
+                                openCachedUsages(player, current, request.targetKey, index);
+                            },
+                            () -> contexts.remove(request.player.getUniqueId(), request.context));
         } catch (RuntimeException exception) {
             plugin.getLogger().log(Level.FINE, "Could not deliver completed recipe-usage index", exception);
         }
@@ -453,15 +455,14 @@ public final class LegacyRecipeUsageBrowser implements Listener {
                 context.guideInventory().setItem(context.buttonSlot(), createButton(0));
                 player.updateInventory();
             }
-            sendLegacy(player, "&7" + "No known Slimefun or machine recipes use "
-                    + readableName(context.target()) + ".");
+            sendLegacy(
+                    player, "&7" + "No known Slimefun or machine recipes use " + readableName(context.target()) + ".");
             return;
         }
         openUsageList(player, context, usages, 1);
     }
 
-    private static @Nonnull UsageIndex freezeUsageIndex(
-            @Nonnull Map<IngredientKey, List<UsageEntry>> usages) {
+    private static @Nonnull UsageIndex freezeUsageIndex(@Nonnull Map<IngredientKey, List<UsageEntry>> usages) {
         Map<IngredientKey, List<UsageEntry>> frozen = new HashMap<>(usages.size());
         for (Map.Entry<IngredientKey, List<UsageEntry>> entry : usages.entrySet()) {
             List<UsageEntry> sorted = entry.getValue();
@@ -541,8 +542,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
                 49,
                 createMenuItem(
                         Material.PAPER,
-                        "&f" + "Page " + "&e" + page + "&7" + " / "
-                                + "&e" + pages,
+                        "&f" + "Page " + "&e" + page + "&7" + " / " + "&e" + pages,
                         List.of("&7" + "" + usages.size() + " known recipe usages")));
         menu.addMenuClickHandler(49, ChestMenuUtils.getEmptyClickHandler());
         menu.replaceExistingItem(52, ChestMenuUtils.getNextButton(player, page, pages));
@@ -580,8 +580,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
         lore.add("");
         lore.add("&e" + "Click to browse usages");
 
-        ItemStack button = createMenuItem(
-                Material.HOPPER, "&6" + "" + "&l" + "Recipes Using This Item", lore);
+        ItemStack button = createMenuItem(Material.HOPPER, "&6" + "" + "&l" + "Recipes Using This Item", lore);
         markButton(button);
         return button;
     }
@@ -593,8 +592,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
                 List.of(
                         "",
                         "&7" + "Progress: " + "&f" + state.progressPercent() + "%",
-                        "&7" + "Processed: " + "&f" + state.nextItem + "&7" + "/"
-                                + "&f" + state.itemLimit,
+                        "&7" + "Processed: " + "&f" + state.nextItem + "&7" + "/" + "&f" + state.itemLimit,
                         "",
                         "&8" + "Work is split across ticks to protect TPS.",
                         "&e" + "Click for current progress"));
@@ -655,11 +653,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
     }
 
     private @Nonnull ItemStack targetHeader(@Nonnull SlimefunItem target, int usageCount) {
-        return addLore(
-                target.getItem(),
-                "",
-                "&7" + "Known recipe usages: " + "&f" + usageCount,
-                "&8" + target.getId());
+        return addLore(target.getItem(), "", "&7" + "Known recipe usages: " + "&f" + usageCount, "&8" + target.getId());
     }
 
     private static void addUsage(
@@ -712,9 +706,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static void sendLegacy(@Nonnull Player player, @Nonnull String message) {
@@ -755,7 +747,8 @@ public final class LegacyRecipeUsageBrowser implements Listener {
         MACHINE_RECIPE
     }
 
-    private record IngredientKey(@Nullable String slimefunId, @Nullable ItemStack normalizedItem) {}
+    private record IngredientKey(
+            @Nullable String slimefunId, @Nullable ItemStack normalizedItem) {}
 
     private record UsageIndex(Map<IngredientKey, List<UsageEntry>> usages) {}
 
@@ -779,8 +772,7 @@ public final class LegacyRecipeUsageBrowser implements Listener {
                 @Nonnull MachineRecipeDisplay recipe,
                 int recipeIndex,
                 int requiredAmount) {
-            return new UsageEntry(
-                    UsageKind.MACHINE_RECIPE, machine, providerKey, recipe, recipeIndex, requiredAmount);
+            return new UsageEntry(UsageKind.MACHINE_RECIPE, machine, providerKey, recipe, recipeIndex, requiredAmount);
         }
     }
 

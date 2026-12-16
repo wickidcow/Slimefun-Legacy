@@ -159,9 +159,7 @@ public class MultiTool extends SlimefunItem implements Rechargeable {
         return (e, item, offhand) -> {
             // Fixes #2217 - Prevent them from being used to shear entities
             EntityType type = e.getRightClicked().getType();
-            if (type == EntityType.MOOSHROOM
-                    || type == EntityType.SNOW_GOLEM
-                    || type == EntityType.SHEEP) {
+            if (type == EntityType.MOOSHROOM || type == EntityType.SNOW_GOLEM || type == EntityType.SHEEP) {
                 Slimefun.getLocalization().sendMessage(e.getPlayer(), "messages.multi-tool.not-shears");
                 e.setCancelled(true);
             }

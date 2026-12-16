@@ -88,7 +88,9 @@ public class SlimefunBackpack extends SimpleSlimefunItem<ItemUseHandler> impleme
     }
 
     private static java.util.List<String> legacyLore(java.util.List<Component> lore) {
-        return lore.stream().map(LegacyComponentSerializer.legacySection()::serialize).toList();
+        return lore.stream()
+                .map(LegacyComponentSerializer.legacySection()::serialize)
+                .toList();
     }
 
     @Override
@@ -105,7 +107,8 @@ public class SlimefunBackpack extends SimpleSlimefunItem<ItemUseHandler> impleme
         List<Component> itemLore = itemMetaTwo.lore();
         List<Component> slimefunLore = itemMetaOne.lore();
 
-        if (itemLore != null && slimefunLore != null
+        if (itemLore != null
+                && slimefunLore != null
                 && SlimefunUtils.equalsLore(legacyLore(itemLore), legacyLore(slimefunLore))) {
             return true;
         }

@@ -35,14 +35,17 @@ class StorageIntegrityScannerTest {
     void samplesAreSortedAndBounded() {
         Set<String> owners = Set.of("k", "j", "i", "h", "g", "f", "e", "d", "c", "b", "a");
 
-        assertEquals(StorageIntegrityScanner.SAMPLE_LIMIT, StorageIntegrityScanner.sample(owners).size());
+        assertEquals(
+                StorageIntegrityScanner.SAMPLE_LIMIT,
+                StorageIntegrityScanner.sample(owners).size());
         assertEquals("a", StorageIntegrityScanner.sample(owners).get(0));
         assertEquals("j", StorageIntegrityScanner.sample(owners).get(9));
     }
 
     @Test
     void cleanOwnershipProducesNoCandidates() {
-        assertTrue(StorageIntegrityScanner.findOrphans(Set.of("one", "two"), Set.of("one", "two", "three")).isEmpty());
+        assertTrue(StorageIntegrityScanner.findOrphans(Set.of("one", "two"), Set.of("one", "two", "three"))
+                .isEmpty());
     }
 
     @Test

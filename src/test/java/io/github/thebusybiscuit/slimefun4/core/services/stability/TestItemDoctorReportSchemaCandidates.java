@@ -62,10 +62,14 @@ class TestItemDoctorReportSchemaCandidates {
 
         List<LegacyItemSchemaCandidateSummary> summaries = report.getSchemaMigrationCandidateSummaries();
         assertEquals(2, summaries.size());
-        LegacyItemSchemaCandidateSummary withoutClaim =
-                summaries.stream().filter(summary -> !summary.hasItemLocalClaim()).findFirst().orElseThrow();
-        LegacyItemSchemaCandidateSummary withClaim =
-                summaries.stream().filter(LegacyItemSchemaCandidateSummary::hasItemLocalClaim).findFirst().orElseThrow();
+        LegacyItemSchemaCandidateSummary withoutClaim = summaries.stream()
+                .filter(summary -> !summary.hasItemLocalClaim())
+                .findFirst()
+                .orElseThrow();
+        LegacyItemSchemaCandidateSummary withClaim = summaries.stream()
+                .filter(LegacyItemSchemaCandidateSummary::hasItemLocalClaim)
+                .findFirst()
+                .orElseThrow();
         assertFalse(withoutClaim.hasItemLocalClaim());
         assertEquals(1L, withoutClaim.getCount());
         assertTrue(withClaim.hasItemLocalClaim());
@@ -80,16 +84,15 @@ class TestItemDoctorReportSchemaCandidates {
                 "Dolly migration",
                 "DOLLY",
                 "legacy-dolly-binding",
-                new LegacyItemSchemaValidation(
-                        LegacyItemSchemaValidation.Status.VERIFIED,
-                        "Backing state matches."),
+                new LegacyItemSchemaValidation(LegacyItemSchemaValidation.Status.VERIFIED, "Backing state matches."),
                 3L);
 
         assertEquals(3L, report.getSchemaValidatedCandidates());
         List<LegacyItemSchemaValidationSummary> summaries = report.getSchemaValidationSummaries();
         assertEquals(1, summaries.size());
         assertEquals("DOLLY", summaries.getFirst().getSlimefunId());
-        assertEquals(LegacyItemSchemaValidation.Status.VERIFIED, summaries.getFirst().getStatus());
+        assertEquals(
+                LegacyItemSchemaValidation.Status.VERIFIED, summaries.getFirst().getStatus());
         assertEquals(3L, summaries.getFirst().getCount());
     }
 
@@ -111,6 +114,7 @@ class TestItemDoctorReportSchemaCandidates {
                 "CURRENT_ITEM",
                 new LegacyItemSchemaCandidate("legacy-item", Readiness.READY, "Recognized old metadata"));
         assertEquals(1L, snapshot.getFirst().getCount());
-        assertEquals(2L, report.getSchemaMigrationCandidateSummaries().getFirst().getCount());
+        assertEquals(
+                2L, report.getSchemaMigrationCandidateSummaries().getFirst().getCount());
     }
 }

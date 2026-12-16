@@ -122,10 +122,7 @@ public final class GuideSearchIndex {
             sortedByName.sort(Comparator.comparing(Entry::name));
 
             Snapshot rebuilt = new Snapshot(
-                    enabledItems.size(),
-                    List.copyOf(registryOrder),
-                    List.copyOf(sortedByName),
-                    entriesByItem);
+                    enabledItems.size(), List.copyOf(registryOrder), List.copyOf(sortedByName), entriesByItem);
             snapshot = rebuilt;
             return rebuilt;
         }
@@ -308,9 +305,7 @@ public final class GuideSearchIndex {
                 return filtered(Filter.RECIPE, normalized.substring(7));
             }
             return new SearchQuery(
-                    Filter.ANY,
-                    normalized,
-                    normalized.isBlank() ? new String[0] : normalized.split("\\s+"));
+                    Filter.ANY, normalized, normalized.isBlank() ? new String[0] : normalized.split("\\s+"));
         }
 
         private static @Nonnull SearchQuery filtered(@Nonnull Filter filter, @Nonnull String value) {

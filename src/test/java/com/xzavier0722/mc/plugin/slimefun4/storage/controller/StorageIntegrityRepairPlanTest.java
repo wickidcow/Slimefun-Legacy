@@ -23,15 +23,13 @@ class StorageIntegrityRepairPlanTest {
         tracker.record(candidates, true, START);
         assertNull(tracker.createRepairPlan(START + 1L));
 
-        tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
+        tracker.record(candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
 
         StorageIntegrityRepairPlan plan = tracker.createRepairPlan(START + 40_000L);
         assertNotNull(plan);
         assertEquals(4, plan.getTotalCandidateReferences());
-        assertEquals(START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS,
+        assertEquals(
+                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS,
                 plan.getConfirmedAtMillis());
         assertFalse(plan.isEmpty());
     }
@@ -41,10 +39,7 @@ class StorageIntegrityRepairPlanTest {
         var tracker = new StorageIntegrityConfirmationTracker();
         var candidates = candidates();
         tracker.record(candidates, true, START);
-        tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
+        tracker.record(candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
 
         StorageIntegrityRepairPlan plan = tracker.createRepairPlan(START + 40_000L);
         assertNotNull(plan);
@@ -52,7 +47,9 @@ class StorageIntegrityRepairPlanTest {
         assertEquals(java.util.List.of("block-inventory"), plan.getBlockInventoryOwners());
         assertEquals(java.util.List.of("universal-data"), plan.getUniversalDataOwners());
         assertTrue(plan.getUniversalInventoryOwners().isEmpty());
-        assertThrows(UnsupportedOperationException.class, () -> plan.getBlockDataOwners().add("mutate"));
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> plan.getBlockDataOwners().add("mutate"));
     }
 
     @Test
@@ -60,10 +57,7 @@ class StorageIntegrityRepairPlanTest {
         var tracker = new StorageIntegrityConfirmationTracker();
         var candidates = candidates();
         tracker.record(candidates, true, START);
-        tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
+        tracker.record(candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
 
         StorageIntegrityRepairPlan first = tracker.createRepairPlan(START + 40_000L);
         StorageIntegrityRepairPlan second = tracker.createRepairPlan(START + 50_000L);
@@ -79,10 +73,7 @@ class StorageIntegrityRepairPlanTest {
         var tracker = new StorageIntegrityConfirmationTracker();
         var candidates = candidates();
         tracker.record(candidates, true, START);
-        tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
+        tracker.record(candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
         assertNotNull(tracker.createRepairPlan(START + 40_000L));
 
         tracker.record(candidates, false, START + 50_000L);

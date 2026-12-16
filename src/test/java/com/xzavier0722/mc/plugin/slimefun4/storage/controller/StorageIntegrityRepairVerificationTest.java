@@ -18,21 +18,18 @@ class StorageIntegrityRepairVerificationTest {
     void successfulVerificationIsShortLived() {
         StorageIntegritySnapshot scan = quietSnapshot();
         var verification = new StorageIntegrityRepairVerification(
-                StorageIntegrityRepairVerification.Status.VERIFIED,
-                FINGERPRINT,
-                FINGERPRINT,
-                scan,
-                COMPLETED);
+                StorageIntegrityRepairVerification.Status.VERIFIED, FINGERPRINT, FINGERPRINT, scan, COMPLETED);
 
         assertTrue(verification.isVerified());
         assertTrue(verification.isCurrent(COMPLETED));
         assertTrue(verification.isCurrent(COMPLETED + StorageIntegrityRepairVerification.VALIDITY_MILLIS - 1L));
         assertFalse(verification.isCurrent(COMPLETED + StorageIntegrityRepairVerification.VALIDITY_MILLIS));
         assertEquals(
-                StorageIntegrityRepairVerification.VALIDITY_MILLIS,
-                verification.getRemainingValidityMillis(COMPLETED));
-        assertEquals(0L, verification.getRemainingValidityMillis(
-                COMPLETED + StorageIntegrityRepairVerification.VALIDITY_MILLIS));
+                StorageIntegrityRepairVerification.VALIDITY_MILLIS, verification.getRemainingValidityMillis(COMPLETED));
+        assertEquals(
+                0L,
+                verification.getRemainingValidityMillis(
+                        COMPLETED + StorageIntegrityRepairVerification.VALIDITY_MILLIS));
         assertSame(scan, verification.getVerificationScan());
     }
 
@@ -55,11 +52,7 @@ class StorageIntegrityRepairVerificationTest {
     void rejectedFingerprintRetainsExpectedAndObservedValues() {
         String observed = "c".repeat(64);
         var verification = new StorageIntegrityRepairVerification(
-                StorageIntegrityRepairVerification.Status.FINGERPRINT_REJECTED,
-                FINGERPRINT,
-                observed,
-                null,
-                COMPLETED);
+                StorageIntegrityRepairVerification.Status.FINGERPRINT_REJECTED, FINGERPRINT, observed, null, COMPLETED);
 
         assertEquals(FINGERPRINT, verification.getExpectedFingerprint());
         assertEquals(observed, verification.getObservedFingerprint());

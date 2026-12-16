@@ -41,8 +41,8 @@ class BlockInventorySaveChainTest {
             assertFalse(nextRan.get());
             assertFalse(next.isDone());
 
-            var independent = workers.submit(() -> controller.chainInventorySave(
-                            "block:other", () -> CompletableFuture.completedFuture(null)))
+            var independent = workers.submit(() ->
+                            controller.chainInventorySave("block:other", () -> CompletableFuture.completedFuture(null)))
                     .get(5, TimeUnit.SECONDS);
             independent.get(5, TimeUnit.SECONDS);
             assertFalse(nextRan.get());
@@ -109,7 +109,8 @@ class BlockInventorySaveChainTest {
         assertThrows(CompletionException.class, first::join);
         assertThrows(CompletionException.class, second::join);
         third.join();
-        controller.chainInventorySave("block:first", () -> CompletableFuture.completedFuture(null))
+        controller
+                .chainInventorySave("block:first", () -> CompletableFuture.completedFuture(null))
                 .join();
     }
 

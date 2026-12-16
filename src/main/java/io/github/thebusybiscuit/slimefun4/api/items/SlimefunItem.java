@@ -40,8 +40,6 @@ import java.util.logging.Logger;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -1209,7 +1207,11 @@ public class SlimefunItem implements Placeable {
                                 p,
                                 "messages.disabled-item",
                                 true,
-                                msg -> msg.replace("%item_name%", PlainTextComponentSerializer.plainText().serialize(LegacyComponentSerializer.legacySection().deserialize(getItemName()))));
+                                msg -> msg.replace(
+                                        "%item_name%",
+                                        PlainTextComponentSerializer.plainText()
+                                                .serialize(LegacyComponentSerializer.legacySection()
+                                                        .deserialize(getItemName()))));
             }
 
             return false;
@@ -1221,7 +1223,11 @@ public class SlimefunItem implements Placeable {
                                 p,
                                 "messages.disabled-in-world",
                                 true,
-                                msg -> msg.replace("%item_name%", PlainTextComponentSerializer.plainText().serialize(LegacyComponentSerializer.legacySection().deserialize(getItemName()))));
+                                msg -> msg.replace(
+                                        "%item_name%",
+                                        PlainTextComponentSerializer.plainText()
+                                                .serialize(LegacyComponentSerializer.legacySection()
+                                                        .deserialize(getItemName()))));
             }
 
             return false;

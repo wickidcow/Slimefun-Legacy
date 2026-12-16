@@ -61,10 +61,10 @@ class PerformanceSummary {
                 .append(Component.text(
                         tickRate + " ticks (" + NumberUtils.roundDecimalNumber(tickRate / 20.0) + "s at 20 TPS)",
                         NamedTextColor.YELLOW))));
-        sender.sendMessage(legacy(Component.text("Performance rating: ", NamedTextColor.GOLD)
-                .append(getPerformanceRating())));
-        sender.sendMessage(legacy(Component.text(
-                "Sampled Slimefun work only; not full-server MSPT or TPS.", NamedTextColor.GRAY)));
+        sender.sendMessage(legacy(
+                Component.text("Performance rating: ", NamedTextColor.GOLD).append(getPerformanceRating())));
+        sender.sendMessage(legacy(
+                Component.text("Sampled Slimefun work only; not full-server MSPT or TPS.", NamedTextColor.GRAY)));
         sender.sendMessage("");
 
         summarizeTimings(totalTickedBlocks, "block", sender, items, profiler::getBlocksOfId, entry -> {
@@ -72,8 +72,8 @@ class PerformanceSummary {
             String time = NumberUtils.getAsMillis(entry.getValue());
             String message = entry.getKey() + " - " + count + "x (%s)";
             SlimefunProfiler.ItemTimingStats stats = profiler.getItemTimingStats(entry.getKey());
-            String distribution = " | P95: " + NumberUtils.getAsMillis(stats.p95Nanos())
-                    + " | Max: " + NumberUtils.getAsMillis(stats.maxNanos());
+            String distribution = " | P95: " + NumberUtils.getAsMillis(stats.p95Nanos()) + " | Max: "
+                    + NumberUtils.getAsMillis(stats.maxNanos());
             if (!stats.hottestLocation().isEmpty()) {
                 distribution += " @ " + stats.hottestLocation();
             }
@@ -153,8 +153,7 @@ class PerformanceSummary {
                         .append(Component.text(phase.samples() + "x", NamedTextColor.GRAY))
                         .append(Component.text(" | ", NamedTextColor.DARK_GRAY))
                         .append(Component.text(
-                                "avg " + NumberUtils.getAsMillis(phase.totalNanos() / samples),
-                                NamedTextColor.GRAY))));
+                                "avg " + NumberUtils.getAsMillis(phase.totalNanos() / samples), NamedTextColor.GRAY))));
             }
         }
     }
@@ -249,9 +248,8 @@ class PerformanceSummary {
                 if (inspector.isVerbose()
                         || (shownEntries < MAX_ITEMS
                                 && (shownEntries < MIN_ITEMS || entry.getValue() > VISIBILITY_THRESHOLD))) {
-                    builder.append(legacy(Component.text(
-                            "\n  " + plainLegacy(formatter.apply(entry)),
-                            NamedTextColor.YELLOW)));
+                    builder.append(legacy(
+                            Component.text("\n  " + plainLegacy(formatter.apply(entry)), NamedTextColor.YELLOW)));
                     shownEntries++;
                 } else {
                     hiddenEntries++;
@@ -259,9 +257,7 @@ class PerformanceSummary {
             }
 
             if (hiddenEntries > 0) {
-                builder.append(legacy(Component.text(
-                        "\n+ " + hiddenEntries + " more...",
-                        NamedTextColor.YELLOW)));
+                builder.append(legacy(Component.text("\n+ " + hiddenEntries + " more...", NamedTextColor.YELLOW)));
             }
         }
 
@@ -276,9 +272,7 @@ class PerformanceSummary {
         return Component.text(":".repeat(filled), percentageColor(100 - Math.min(percentage, 100)))
                 .append(Component.text(":".repeat(rest) + " - ", NamedTextColor.DARK_GRAY))
                 .append(Component.text(ChatUtils.humanize(rating.name()), ratingColor(rating)))
-                .append(Component.text(
-                        " (" + NumberUtils.roundDecimalNumber(percentage) + "%)",
-                        NamedTextColor.GRAY));
+                .append(Component.text(" (" + NumberUtils.roundDecimalNumber(percentage) + "%)", NamedTextColor.GRAY));
     }
 
     private static NamedTextColor percentageColor(float percentage) {

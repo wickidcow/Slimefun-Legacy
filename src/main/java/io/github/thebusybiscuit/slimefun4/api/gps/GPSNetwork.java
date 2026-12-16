@@ -2,7 +2,6 @@ package io.github.thebusybiscuit.slimefun4.api.gps;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageCacheUtils;
 import io.github.bakedlibs.dough.chat.ChatInput;
-import io.github.bakedlibs.dough.common.ChatColors;
 import io.github.bakedlibs.dough.items.CustomItemStack;
 import io.github.thebusybiscuit.slimefun4.api.annotations.SlimefunAPI;
 import io.github.thebusybiscuit.slimefun4.api.events.WaypointCreateEvent;
@@ -156,8 +155,8 @@ public class GPSNetwork {
      *            The {@link Player}
      */
     public void openTransmitterControlPanel(@Nonnull Player p) {
-        ChestMenu menu = new ChestMenu(
-                "&9" + Slimefun.getLocalization().getMessage(p, "machines.GPS_CONTROL_PANEL.title"));
+        ChestMenu menu =
+                new ChestMenu("&9" + Slimefun.getLocalization().getMessage(p, "machines.GPS_CONTROL_PANEL.title"));
 
         for (int slot : border) {
             menu.addItem(slot, ChestMenuUtils.getBackground(), ChestMenuUtils.getEmptyClickHandler());
@@ -190,8 +189,7 @@ public class GPSNetwork {
                         HeadTexture.GLOBE_OVERWORLD.getAsItemStack(),
                         "&7" + Slimefun.getLocalization().getMessage(p, "machines.GPS_CONTROL_PANEL.waypoints"),
                         "",
-                        "&7\u21E8 "
-                                + Slimefun.getLocalization().getMessage(p, "guide.tooltips.open-itemgroup")));
+                        "&7\u21E8 " + Slimefun.getLocalization().getMessage(p, "guide.tooltips.open-itemgroup")));
         menu.addMenuClickHandler(6, (pl, slot, item, action) -> {
             openWaypointControlPanel(pl);
             return false;
@@ -271,8 +269,8 @@ public class GPSNetwork {
 
     public void openWaypointControlPanel(@Nonnull Player p) {
         PlayerProfile.get(p, profile -> {
-            ChestMenu menu = new ChestMenu(
-                    "&9" + Slimefun.getLocalization().getMessage(p, "machines.GPS_CONTROL_PANEL.title"));
+            ChestMenu menu =
+                    new ChestMenu("&9" + Slimefun.getLocalization().getMessage(p, "machines.GPS_CONTROL_PANEL.title"));
 
             menu.addMenuCloseHandler((pl) -> {
                 pages.remove(pl.getUniqueId());
@@ -288,8 +286,7 @@ public class GPSNetwork {
                             SlimefunItems.GPS_TRANSMITTER,
                             "&7" + Slimefun.getLocalization().getMessage(p, "machines.GPS_CONTROL_PANEL.transmitters"),
                             "",
-                            "&7\u21E8 "
-                                    + Slimefun.getLocalization().getMessage(p, "guide.tooltips.open-itemgroup")));
+                            "&7\u21E8 " + Slimefun.getLocalization().getMessage(p, "guide.tooltips.open-itemgroup")));
             menu.addMenuClickHandler(2, (pl, slot, item, action) -> {
                 openTransmitterControlPanel(pl);
                 return false;

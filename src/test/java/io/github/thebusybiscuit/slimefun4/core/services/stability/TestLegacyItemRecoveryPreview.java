@@ -19,49 +19,66 @@ import org.mockito.MockedStatic;
 class TestLegacyItemRecoveryPreview {
 
     private static Optional<Hint> known(String id) {
-        String source = switch (id) {
-            case "SHULKER_HELMET", "PANDA_HELMET" -> "EnderPanda (balugaq/EnderPanda) historical item";
-            case "PIGLIN_TALISMAN", "ENDER_PIGLIN_TALISMAN" ->
-                    "InfernalExpansion (NotKirzu/InfernalExpansion) historical talisman";
-            case "LUCKY_BLOCK" -> "Slimefun LuckyBlocks (community) historical block";
-            case "DIGITAL_MINER" -> "Slimefun4 Digital Miner -> Industrial Miner replacement";
-            default -> null;
-        };
-        return source == null ? Optional.empty() : Optional.of(
-                new Hint(id, id, source, Evidence.DOCUMENTED_ITEM_ID));
+        String source =
+                switch (id) {
+                    case "SHULKER_HELMET", "PANDA_HELMET" -> "EnderPanda (balugaq/EnderPanda) historical item";
+                    case "PIGLIN_TALISMAN", "ENDER_PIGLIN_TALISMAN" ->
+                        "InfernalExpansion (NotKirzu/InfernalExpansion) historical talisman";
+                    case "LUCKY_BLOCK" -> "Slimefun LuckyBlocks (community) historical block";
+                    case "DIGITAL_MINER" -> "Slimefun4 Digital Miner -> Industrial Miner replacement";
+                    default -> null;
+                };
+        return source == null ? Optional.empty() : Optional.of(new Hint(id, id, source, Evidence.DOCUMENTED_ITEM_ID));
     }
 
     @Test
     void groupsByOriginalAddonWithoutInventingExactSampleCounts() {
         var results = LegacyItemRecoveryPreview.build(
                 Map.of("DECLARED_OLD", 3L),
-                List.of("LUCKY_BLOCK", "SHULKER_HELMET", "PANDA_HELMET", "MYSTERY_ID",
-                        "DECLARED_OLD", "SHULKER_HELMET"),
+                List.of(
+                        "LUCKY_BLOCK",
+                        "SHULKER_HELMET",
+                        "PANDA_HELMET",
+                        "MYSTERY_ID",
+                        "DECLARED_OLD",
+                        "SHULKER_HELMET"),
                 Map.of("DECLARED_OLD", "NEW_ITEM"),
                 TestLegacyItemRecoveryPreview::known,
                 "NEW_ITEM"::equals);
 
         assertEquals(5, results.size());
-        assertEquals(List.of("EnderPanda", "EnderPanda", "LuckyBlocks",
-                        "Unattributed declared mapping", "Unknown addon"),
+        assertEquals(
+                List.of("EnderPanda", "EnderPanda", "LuckyBlocks", "Unattributed declared mapping", "Unknown addon"),
                 results.stream().map(LegacyItemRecoveryPreview.Entry::addon).toList());
 
-        var declared = results.stream().filter(e -> e.itemId().equals("DECLARED_OLD")).findFirst().orElseThrow();
+        var declared = results.stream()
+                .filter(e -> e.itemId().equals("DECLARED_OLD"))
+                .findFirst()
+                .orElseThrow();
         assertTrue(declared.exactCount());
         assertEquals(3L, declared.stackCount());
         assertEquals("DECLARED TARGET READY", declared.status());
         assertEquals("NEW_ITEM", declared.targetId());
 
-        var shulker = results.stream().filter(e -> e.itemId().equals("SHULKER_HELMET")).findFirst().orElseThrow();
+        var shulker = results.stream()
+                .filter(e -> e.itemId().equals("SHULKER_HELMET"))
+                .findFirst()
+                .orElseThrow();
         assertFalse(shulker.exactCount());
         assertEquals(0L, shulker.stackCount());
         assertEquals("HISTORICAL ONLY", shulker.status());
         assertTrue(shulker.nextStep().contains("restored helmet ID"));
 
-        var lucky = results.stream().filter(e -> e.itemId().equals("LUCKY_BLOCK")).findFirst().orElseThrow();
+        var lucky = results.stream()
+                .filter(e -> e.itemId().equals("LUCKY_BLOCK"))
+                .findFirst()
+                .orElseThrow();
         assertTrue(lucky.nextStep().contains("SF_LuckyBlocks v1.0.4+"));
 
-        var mystery = results.stream().filter(e -> e.itemId().equals("MYSTERY_ID")).findFirst().orElseThrow();
+        var mystery = results.stream()
+                .filter(e -> e.itemId().equals("MYSTERY_ID"))
+                .findFirst()
+                .orElseThrow();
         assertEquals("UNIDENTIFIED", mystery.status());
         assertTrue(mystery.nextStep().contains("do not guess"));
 
@@ -140,11 +157,7 @@ class TestLegacyItemRecoveryPreview {
     @Test
     void identifiesMissingDeclaredTargetsWithoutPerformingRepair() {
         var results = LegacyItemRecoveryPreview.build(
-                Map.of("OLD", 17L),
-                List.of("OLD"),
-                Map.of("OLD", "GONE"),
-                ignored -> Optional.empty(),
-                id -> false);
+                Map.of("OLD", 17L), List.of("OLD"), Map.of("OLD", "GONE"), ignored -> Optional.empty(), id -> false);
 
         assertEquals(1, results.size());
         var entry = results.getFirst();

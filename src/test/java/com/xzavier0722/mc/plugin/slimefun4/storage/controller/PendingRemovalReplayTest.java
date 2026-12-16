@@ -238,8 +238,7 @@ class PendingRemovalReplayTest {
         var data = interleavedSeed();
         data.setPendingRemove(true);
 
-        runInterleaved(
-                data, PausePoint.CAPTURE, () -> data.removeData("recipe"), () -> data.setPendingRemove(false));
+        runInterleaved(data, PausePoint.CAPTURE, () -> data.removeData("recipe"), () -> data.setPendingRemove(false));
 
         assertNull(data.getData("recipe"));
         assertEquals(data.getAllData(), data.submitted);
@@ -420,14 +419,16 @@ class PendingRemovalReplayTest {
         private final Thread thread;
 
         ConcurrentCall(String name, Runnable operation) {
-            thread = new Thread(() -> {
-                started.countDown();
-                try {
-                    operation.run();
-                } catch (Throwable thrown) {
-                    failure.set(thrown);
-                }
-            }, name);
+            thread = new Thread(
+                    () -> {
+                        started.countDown();
+                        try {
+                            operation.run();
+                        } catch (Throwable thrown) {
+                            failure.set(thrown);
+                        }
+                    },
+                    name);
             thread.setDaemon(true);
         }
 

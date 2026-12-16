@@ -90,8 +90,7 @@ public final class LegacyGuideBookmarks implements Listener {
     }
 
     private @Nonnull LinkedHashSet<String> read(@Nonnull UUID playerId) {
-        return bookmarks.computeIfAbsent(
-                playerId, id -> new LinkedHashSet<>(data.getStringList(id.toString())));
+        return bookmarks.computeIfAbsent(playerId, id -> new LinkedHashSet<>(data.getStringList(id.toString())));
     }
 
     private void save() {

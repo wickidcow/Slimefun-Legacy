@@ -46,8 +46,8 @@ final class IrradiatedArsenalSetup {
         }
 
         registered = true;
-        SubItemGroup arsenal = new SubItemGroup(
-                new NamespacedKey(plugin, "irradiated_arsenal"), curios, createArsenalIcon(), 2);
+        SubItemGroup arsenal =
+                new SubItemGroup(new NamespacedKey(plugin, "irradiated_arsenal"), curios, createArsenalIcon(), 2);
 
         SlimefunItemStack glowbiteBlade = new SlimefunItemStack(
                 "IRRADIATED_GLOWBITE_BLADE",
@@ -205,8 +205,8 @@ final class IrradiatedArsenalSetup {
     private static ItemStack createArsenalIcon() {
         ItemStack icon = new ItemStack(Material.NETHERITE_SWORD);
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Irradiated Arsenal", NamedTextColor.GREEN)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                Component.text("Irradiated Arsenal", NamedTextColor.GREEN).decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
                 Component.text("Blistering-alloy weapons with radioactive payloads", NamedTextColor.GRAY)
                         .decoration(TextDecoration.ITALIC, false),

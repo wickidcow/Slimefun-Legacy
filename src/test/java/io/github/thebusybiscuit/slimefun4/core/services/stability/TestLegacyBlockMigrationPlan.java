@@ -31,10 +31,10 @@ class TestLegacyBlockMigrationPlan {
         LegacyBlockMigrationCandidate a = candidate(WORLD_A, 10, 64, 20, "OLD_A", "NEW_A", "claim-a");
         LegacyBlockMigrationCandidate b = candidate(WORLD_A, -5, 70, 4, "OLD_B", "NEW_B", "claim-b");
 
-        LegacyBlockMigrationPlan first = new LegacyBlockMigrationPlan(
-                "DynaTech", "1.0.0", 1000L, 2000L, firstMappings, List.of(a, b));
-        LegacyBlockMigrationPlan second = new LegacyBlockMigrationPlan(
-                "DynaTech", "1.0.0", 1000L, 2000L, secondMappings, List.of(b, a));
+        LegacyBlockMigrationPlan first =
+                new LegacyBlockMigrationPlan("DynaTech", "1.0.0", 1000L, 2000L, firstMappings, List.of(a, b));
+        LegacyBlockMigrationPlan second =
+                new LegacyBlockMigrationPlan("DynaTech", "1.0.0", 1000L, 2000L, secondMappings, List.of(b, a));
 
         assertEquals(first.getFingerprint(), second.getFingerprint());
         assertEquals(first.getShortFingerprint(), second.getShortFingerprint());
@@ -44,12 +44,10 @@ class TestLegacyBlockMigrationPlan {
     void fingerprintBindsMachineStateAndExactLocation() {
         Map<String, String> mappings = Map.of("OLD", "NEW");
         LegacyBlockMigrationPlan base = plan(candidate(WORLD_A, 1, 64, 2, "OLD", "NEW", "claim-1"), mappings);
-        LegacyBlockMigrationPlan changedState = plan(
-                candidate(WORLD_A, 1, 64, 2, "OLD", "NEW", "claim-2"), mappings);
-        LegacyBlockMigrationPlan changedCoordinate = plan(
-                candidate(WORLD_A, 2, 64, 2, "OLD", "NEW", "claim-1"), mappings);
-        LegacyBlockMigrationPlan changedWorld = plan(
-                candidate(WORLD_B, 1, 64, 2, "OLD", "NEW", "claim-1"), mappings);
+        LegacyBlockMigrationPlan changedState = plan(candidate(WORLD_A, 1, 64, 2, "OLD", "NEW", "claim-2"), mappings);
+        LegacyBlockMigrationPlan changedCoordinate =
+                plan(candidate(WORLD_A, 2, 64, 2, "OLD", "NEW", "claim-1"), mappings);
+        LegacyBlockMigrationPlan changedWorld = plan(candidate(WORLD_B, 1, 64, 2, "OLD", "NEW", "claim-1"), mappings);
 
         assertNotEquals(base.getFingerprint(), changedState.getFingerprint());
         assertNotEquals(base.getFingerprint(), changedCoordinate.getFingerprint());
@@ -75,8 +73,10 @@ class TestLegacyBlockMigrationPlan {
         LegacyBlockMigrationCandidate candidate = candidate(WORLD_A, 1, 64, 2, "OLD", "NEW", "claim");
         LegacyBlockMigrationPlan plan = plan(candidate, Map.of("OLD", "NEW"));
 
-        assertThrows(UnsupportedOperationException.class, () -> plan.getMappings().put("A", "B"));
-        assertThrows(UnsupportedOperationException.class, () -> plan.getCandidates().add(candidate));
+        assertThrows(
+                UnsupportedOperationException.class, () -> plan.getMappings().put("A", "B"));
+        assertThrows(
+                UnsupportedOperationException.class, () -> plan.getCandidates().add(candidate));
         assertTrue(plan.matchesFingerprint(plan.getFingerprint()));
         assertTrue(plan.matchesFingerprint(plan.getShortFingerprint()));
         assertFalse(plan.matchesFingerprint("deadbeefdead"));
@@ -89,13 +89,7 @@ class TestLegacyBlockMigrationPlan {
     }
 
     private LegacyBlockMigrationCandidate candidate(
-            UUID world,
-            int x,
-            int y,
-            int z,
-            String source,
-            String target,
-            String claim) {
+            UUID world, int x, int y, int z, String source, String target, String claim) {
         return new LegacyBlockMigrationCandidate(world, x, y, z, source, target, claim);
     }
 }

@@ -46,7 +46,8 @@ public final class StorageIntegrityScanner {
      * @param controller active block data controller
      * @return the new scan future, or {@code null} if another scan, verification or repair is already active
      */
-    public static @Nullable CompletableFuture<StorageIntegritySnapshot> startScan(@Nonnull BlockDataController controller) {
+    public static @Nullable CompletableFuture<StorageIntegritySnapshot> startScan(
+            @Nonnull BlockDataController controller) {
         CompletableFuture<StorageIntegritySnapshot> future;
         synchronized (SCAN_LOCK) {
             if (hasActiveOperation()) {
@@ -342,11 +343,7 @@ public final class StorageIntegrityScanner {
             }
 
             StorageIntegrityRepairVerification verification = new StorageIntegrityRepairVerification(
-                    status,
-                    expectedFingerprint,
-                    observedFingerprint,
-                    snapshot,
-                    snapshot.getCompletedAtMillis());
+                    status, expectedFingerprint, observedFingerprint, snapshot, snapshot.getCompletedAtMillis());
             lastRepairVerification = verification;
             future.complete(verification);
         } catch (Throwable failure) {
@@ -364,16 +361,17 @@ public final class StorageIntegrityScanner {
             Path backupDirectory,
             CompletableFuture<StorageIntegrityRepairExecution> future) {
         try {
-            StorageIntegrityRepairExecution result = attemptRepairWithBarriers(
-                    controller, plan, fingerprint, backupDirectory);
+            StorageIntegrityRepairExecution result =
+                    attemptRepairWithBarriers(controller, plan, fingerprint, backupDirectory);
             lastRepairExecution = result;
             future.complete(result);
         } catch (Throwable failure) {
             CONFIRMATION_TRACKER.invalidate(System.currentTimeMillis());
-            Slimefun.logger().log(
-                    Level.SEVERE,
-                    "Storage integrity repair failed unexpectedly for fingerprint " + fingerprint,
-                    failure);
+            Slimefun.logger()
+                    .log(
+                            Level.SEVERE,
+                            "Storage integrity repair failed unexpectedly for fingerprint " + fingerprint,
+                            failure);
             future.completeExceptionally(failure);
         } finally {
             clearActiveOperation(future);
@@ -387,8 +385,8 @@ public final class StorageIntegrityScanner {
         // Inventory maintenance and chunk eviction also hold the write gate while acquiring the read gate.
         // Reversing that order lets each task hold the monitor needed by the other.
         boolean writesIdle = controller.runIfAllWriteWorkIdle(() -> {
-            boolean readIdle = controller.runIfReadExecutorIdle(() -> result.set(
-                    executeRepairCriticalSection(controller, plan, fingerprint, backupDirectory)));
+            boolean readIdle = controller.runIfReadExecutorIdle(
+                    () -> result.set(executeRepairCriticalSection(controller, plan, fingerprint, backupDirectory)));
             if (!readIdle) {
                 result.set(execution(
                         StorageIntegrityRepairExecution.Status.STORAGE_BUSY,
@@ -439,7 +437,8 @@ public final class StorageIntegrityScanner {
 
         ScanResult preDelete = scanBackend(controller);
         lastSnapshot = preDelete.snapshot();
-        StorageIntegrityRepairPlan observedPlan = preDelete.candidates()
+        StorageIntegrityRepairPlan observedPlan = preDelete
+                .candidates()
                 .toRepairPlan(
                         preDelete.snapshot().getCompletedAtMillis(),
                         plan.getConfirmedAtMillis(),
@@ -471,22 +470,20 @@ public final class StorageIntegrityScanner {
             backup = StorageIntegrityRepairBackup.create(controller, plan, backupDirectory);
         } catch (IOException | RuntimeException failure) {
             CONFIRMATION_TRACKER.invalidate(System.currentTimeMillis());
-            Slimefun.logger().log(
-                    Level.SEVERE,
-                    "Storage integrity repair backup failed for fingerprint " + fingerprint,
-                    failure);
+            Slimefun.logger()
+                    .log(
+                            Level.SEVERE,
+                            "Storage integrity repair backup failed for fingerprint " + fingerprint,
+                            failure);
             return execution(
-                    StorageIntegrityRepairExecution.Status.BACKUP_FAILED,
-                    fingerprint,
-                    null,
-                    failure.getMessage(),
-                    0);
+                    StorageIntegrityRepairExecution.Status.BACKUP_FAILED, fingerprint, null, failure.getMessage(), 0);
         }
 
         try {
             deleteOwnerRows(controller, DataScope.BLOCK_DATA, FieldKey.LOCATION, plan.getBlockDataOwners());
             deleteOwnerRows(controller, DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, plan.getBlockInventoryOwners());
-            deleteOwnerRows(controller, DataScope.UNIVERSAL_DATA, FieldKey.UNIVERSAL_UUID, plan.getUniversalDataOwners());
+            deleteOwnerRows(
+                    controller, DataScope.UNIVERSAL_DATA, FieldKey.UNIVERSAL_UUID, plan.getUniversalDataOwners());
             deleteOwnerRows(
                     controller,
                     DataScope.UNIVERSAL_INVENTORY,
@@ -495,8 +492,9 @@ public final class StorageIntegrityScanner {
 
             if (plannedOwnersRemain(controller, plan)) {
                 CONFIRMATION_TRACKER.invalidate(System.currentTimeMillis());
-                Slimefun.logger().severe("Storage integrity repair left one or more targeted rows behind. Backup: "
-                        + backup.path());
+                Slimefun.logger()
+                        .severe("Storage integrity repair left one or more targeted rows behind. Backup: "
+                                + backup.path());
                 return execution(
                         StorageIntegrityRepairExecution.Status.DELETE_FAILED,
                         fingerprint,
@@ -509,27 +507,20 @@ public final class StorageIntegrityScanner {
             lastSnapshot = postDelete.snapshot();
             CONFIRMATION_TRACKER.invalidate(postDelete.snapshot().getCompletedAtMillis());
 
-            Slimefun.logger().info("Storage integrity repair completed for fingerprint " + fingerprint + ". Removed "
-                    + backup.totalRows() + " secondary row(s). Backup: " + backup.path());
-            return execution(
-                    StorageIntegrityRepairExecution.Status.REPAIRED,
-                    fingerprint,
-                    backup,
-                    null,
-                    0);
+            Slimefun.logger()
+                    .info("Storage integrity repair completed for fingerprint " + fingerprint + ". Removed "
+                            + backup.totalRows() + " secondary row(s). Backup: " + backup.path());
+            return execution(StorageIntegrityRepairExecution.Status.REPAIRED, fingerprint, backup, null, 0);
         } catch (Throwable failure) {
             CONFIRMATION_TRACKER.invalidate(System.currentTimeMillis());
-            Slimefun.logger().log(
-                    Level.SEVERE,
-                    "Storage integrity repair may have partially modified secondary rows. Mandatory backup: "
-                            + backup.path(),
-                    failure);
+            Slimefun.logger()
+                    .log(
+                            Level.SEVERE,
+                            "Storage integrity repair may have partially modified secondary rows. Mandatory backup: "
+                                    + backup.path(),
+                            failure);
             return execution(
-                    StorageIntegrityRepairExecution.Status.DELETE_FAILED,
-                    fingerprint,
-                    backup,
-                    failure.getMessage(),
-                    0);
+                    StorageIntegrityRepairExecution.Status.DELETE_FAILED, fingerprint, backup, failure.getMessage(), 0);
         }
     }
 
@@ -540,11 +531,13 @@ public final class StorageIntegrityScanner {
         universalOwners.addAll(plan.getUniversalInventoryOwners());
         Set<String> cached = new HashSet<>();
 
-        controller.getAllLoadedChunkData().forEach(chunk -> chunk.getAllBlockData().forEach(data -> {
-            if (blockOwners.contains(data.getKey())) {
-                cached.add("block:" + data.getKey());
-            }
-        }));
+        controller
+                .getAllLoadedChunkData()
+                .forEach(chunk -> chunk.getAllBlockData().forEach(data -> {
+                    if (blockOwners.contains(data.getKey())) {
+                        cached.add("block:" + data.getKey());
+                    }
+                }));
         controller.getAllLoadedUniversalData().forEach(data -> {
             if (universalOwners.contains(data.getKey())) {
                 cached.add("universal:" + data.getKey());
@@ -649,10 +642,7 @@ public final class StorageIntegrityScanner {
 
         StorageIntegrityConfirmationTracker.CandidateSet candidates =
                 new StorageIntegrityConfirmationTracker.CandidateSet(
-                        orphanBlockData,
-                        orphanBlockInventories,
-                        orphanUniversalData,
-                        orphanUniversalInventories);
+                        orphanBlockData, orphanBlockInventories, orphanUniversalData, orphanUniversalInventories);
         return new ScanResult(snapshot, candidates);
     }
 

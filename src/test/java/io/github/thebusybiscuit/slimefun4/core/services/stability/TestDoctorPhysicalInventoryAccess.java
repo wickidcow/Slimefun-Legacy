@@ -57,8 +57,7 @@ class TestDoctorPhysicalInventoryAccess {
         for (boolean valid : new boolean[] {false, true}) {
             AtomicInteger checks = new AtomicInteger();
             Entity entity = (Entity) Proxy.newProxyInstance(
-                    Entity.class.getClassLoader(), new Class<?>[] {Entity.class},
-                    (proxy, method, args) -> {
+                    Entity.class.getClassLoader(), new Class<?>[] {Entity.class}, (proxy, method, args) -> {
                         if (method.getName().equals("isValid")) {
                             checks.incrementAndGet();
                             return valid;
@@ -94,9 +93,8 @@ class TestDoctorPhysicalInventoryAccess {
     }
 
     private static <T> T proxy(Class<T> type) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
-                (proxy, method, args) -> {
-                    throw new AssertionError("Unexpected access: " + method.getName());
-                }));
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+            throw new AssertionError("Unexpected access: " + method.getName());
+        }));
     }
 }

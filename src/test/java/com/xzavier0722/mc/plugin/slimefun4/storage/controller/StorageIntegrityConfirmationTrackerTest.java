@@ -21,7 +21,8 @@ class StorageIntegrityConfirmationTrackerTest {
         assertFalse(status.isConfirmed());
         assertTrue(status.wasLastScanQuiet());
         assertEquals(1, status.getCandidateOwners());
-        assertEquals(StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS,
+        assertEquals(
+                StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS,
                 status.getRemainingWaitMillis(START));
     }
 
@@ -32,9 +33,7 @@ class StorageIntegrityConfirmationTrackerTest {
         tracker.record(candidates, true, START);
 
         var status = tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS - 1L);
+                candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS - 1L);
 
         assertEquals(1, status.getQuietPasses());
         assertFalse(status.isConfirmed());
@@ -48,9 +47,7 @@ class StorageIntegrityConfirmationTrackerTest {
         tracker.record(candidates, true, START);
 
         var status = tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
+                candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
 
         assertEquals(2, status.getQuietPasses());
         assertTrue(status.isConfirmed());
@@ -71,7 +68,8 @@ class StorageIntegrityConfirmationTrackerTest {
         assertFalse(status.isConfirmed());
         assertTrue(status.didCandidateSetChange());
         assertEquals(1, status.getCandidateOwners());
-        assertEquals(START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS,
+        assertEquals(
+                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS,
                 status.getFirstPassCompletedAtMillis());
     }
 
@@ -80,10 +78,7 @@ class StorageIntegrityConfirmationTrackerTest {
         var tracker = new StorageIntegrityConfirmationTracker();
         var candidates = candidates("block-a");
         tracker.record(candidates, true, START);
-        tracker.record(
-                candidates,
-                true,
-                START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
+        tracker.record(candidates, true, START + StorageIntegrityConfirmationTracker.MIN_CONFIRMATION_INTERVAL_MILLIS);
 
         var status = tracker.record(candidates, false, START + 60_000L);
 

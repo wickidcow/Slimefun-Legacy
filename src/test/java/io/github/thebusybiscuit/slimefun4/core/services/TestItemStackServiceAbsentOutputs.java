@@ -47,8 +47,8 @@ class TestItemStackServiceAbsentOutputs {
         assertTrue(service.fitAll(inventory, new ItemStack[] {null}, InventoryContext.MACHINE_OUTPUT, 0));
         assertTrue(service.fitAll(
                 inventory, new ItemStack[] {new ItemStack(Material.AIR)}, InventoryContext.MACHINE_OUTPUT, 0));
-        assertTrue(service.fitAll(inventory, new ItemStack[] {null, new ItemStack(Material.AIR)},
-                InventoryContext.MACHINE_OUTPUT, 0));
+        assertTrue(service.fitAll(
+                inventory, new ItemStack[] {null, new ItemStack(Material.AIR)}, InventoryContext.MACHINE_OUTPUT, 0));
         assertTrue(service.fitAll(inventory, new ItemStack[0], InventoryContext.MACHINE_OUTPUT, 0));
         assertArrayEquals(before, inventory.getContents(), "No-op preflight must preserve inventory contents");
     }
@@ -77,10 +77,13 @@ class TestItemStackServiceAbsentOutputs {
         assertFalse(service.fitAll(inventory, new ItemStack[] {null}, InventoryContext.MACHINE_OUTPUT, -1));
         assertFalse(service.fitAll(
                 inventory, new ItemStack[] {new ItemStack(Material.AIR)}, InventoryContext.MACHINE_OUTPUT, 18));
+        assertFalse(service.fitAll(inventory, new ItemStack[0], InventoryContext.MACHINE_OUTPUT, 0, 18));
         assertFalse(service.fitAll(
-                inventory, new ItemStack[0], InventoryContext.MACHINE_OUTPUT, 0, 18));
-        assertFalse(service.fitAll(inventory, new ItemStack[] {null, new ItemStack(Material.STONE, 1)},
-                InventoryContext.MACHINE_OUTPUT, 0, 18));
+                inventory,
+                new ItemStack[] {null, new ItemStack(Material.STONE, 1)},
+                InventoryContext.MACHINE_OUTPUT,
+                0,
+                18));
         assertArrayEquals(before, inventory.getContents(), "Invalid selections must not touch inventory");
     }
 
@@ -91,10 +94,8 @@ class TestItemStackServiceAbsentOutputs {
         ItemStack oversized = new ItemStack(Material.COBBLESTONE, 65);
         ItemStackService service = new ItemStackService();
 
-        assertFalse(service.fitAll(inventory, new ItemStack[] {null, oversized},
-                InventoryContext.MACHINE_OUTPUT, 0));
-        assertTrue(service.fitAll(inventory, new ItemStack[] {null, oversized},
-                InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(service.fitAll(inventory, new ItemStack[] {null, oversized}, InventoryContext.MACHINE_OUTPUT, 0));
+        assertTrue(service.fitAll(inventory, new ItemStack[] {null, oversized}, InventoryContext.MACHINE_OUTPUT, 0, 1));
         assertArrayEquals(before, inventory.getContents(), "Oversized output preflight must not mutate slots");
         assertEquals(65, oversized.getAmount());
     }

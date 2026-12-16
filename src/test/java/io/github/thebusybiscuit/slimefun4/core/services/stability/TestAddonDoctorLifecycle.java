@@ -101,7 +101,8 @@ class TestAddonDoctorLifecycle {
         changing.onName = call -> server.getPluginManager().disablePlugin(addon);
 
         List<AddonDoctor> listed = service.getProviders().stream()
-                .map(registration -> registration.getProvider()).toList();
+                .map(registration -> registration.getProvider())
+                .toList();
 
         assertFalse(addon.isEnabled());
         assertEquals(List.of(healthy), listed);

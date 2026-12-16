@@ -57,7 +57,10 @@ public final class WayfarersLodestone extends SimpleSlimefunItem<ItemUseHandler>
     private void bind(Player player, ItemStack item, CompassMeta meta) {
         Location location = player.getLocation();
         PersistentDataContainer data = meta.getPersistentDataContainer();
-        data.set(worldKey, PersistentDataType.STRING, location.getWorld().getUID().toString());
+        data.set(
+                worldKey,
+                PersistentDataType.STRING,
+                location.getWorld().getUID().toString());
         data.set(xKey, PersistentDataType.DOUBLE, location.getX());
         data.set(yKey, PersistentDataType.DOUBLE, location.getY());
         data.set(zKey, PersistentDataType.DOUBLE, location.getZ());
@@ -66,9 +69,11 @@ public final class WayfarersLodestone extends SimpleSlimefunItem<ItemUseHandler>
         item.setItemMeta(meta);
 
         player.playSound(location, Sound.BLOCK_LODESTONE_PLACE, 0.8F, 1.25F);
-        message(player, "&6" + "Wayfarer's Lodestone bound to this expedition point at "
-                + "&e" + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ()
-                + "&7" + ". It does not create a home or teleport point.");
+        message(
+                player,
+                "&6" + "Wayfarer's Lodestone bound to this expedition point at "
+                        + "&e" + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ()
+                        + "&7" + ". It does not create a home or teleport point.");
     }
 
     private void pointHome(Player player, ItemStack item, CompassMeta meta) {
@@ -102,17 +107,21 @@ public final class WayfarersLodestone extends SimpleSlimefunItem<ItemUseHandler>
         item.setItemMeta(meta);
 
         if (!player.getWorld().getUID().equals(worldId)) {
-            message(player, "&6" + "Wayfarer's Lodestone: " + "&7"
-                    + "your expedition point is in " + "&b" + targetWorld.getName() + "&7" + ".");
+            message(
+                    player,
+                    "&6" + "Wayfarer's Lodestone: " + "&7" + "your expedition point is in " + "&b"
+                            + targetWorld.getName() + "&7" + ".");
             return;
         }
 
         Location origin = player.getLocation();
         int distance = (int) Math.round(Math.sqrt(origin.distanceSquared(target)));
         player.playSound(origin, Sound.BLOCK_LODESTONE_PLACE, 0.6F, 1.45F);
-        message(player, "&6" + "Wayfarer's Lodestone: " + "&7" + "about "
-                + "&e" + distance + "&7" + " blocks " + "&b"
-                + cardinalDirection(origin, target) + "&7" + ". Follow the compass needle back.");
+        message(
+                player,
+                "&6" + "Wayfarer's Lodestone: " + "&7" + "about "
+                        + "&e" + distance + "&7" + " blocks " + "&b"
+                        + cardinalDirection(origin, target) + "&7" + ". Follow the compass needle back.");
     }
 
     private static String cardinalDirection(Location from, Location to) {
@@ -131,8 +140,8 @@ public final class WayfarersLodestone extends SimpleSlimefunItem<ItemUseHandler>
             default -> "southeast";
         };
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

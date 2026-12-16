@@ -63,8 +63,9 @@ public final class EmergencyFlare extends SimpleSlimefunItem<ItemUseHandler> {
 
             long remaining = getCooldownRemainingMillis(player);
             if (remaining > 0L) {
-                message(player, "&c" + "Emergency Flare is recharging for " + formatSeconds(remaining)
-                        + " more seconds.");
+                message(
+                        player,
+                        "&c" + "Emergency Flare is recharging for " + formatSeconds(remaining) + " more seconds.");
                 return;
             }
 
@@ -101,9 +102,11 @@ public final class EmergencyFlare extends SimpleSlimefunItem<ItemUseHandler> {
         firework.setFireworkMeta(fireworkMeta);
 
         player.playSound(playerLocation, Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, 1.0F, 1.0F);
-        message(player, "&6" + "Emergency Flare: " + mode.chatColor() + mode.displayName() + "&7"
-                + " launched at " + "&e" + x + ", " + z + "&7"
-                + ". The marker remains visible for about 20 seconds.");
+        message(
+                player,
+                "&6" + "Emergency Flare: " + mode.chatColor() + mode.displayName() + "&7"
+                        + " launched at " + "&e" + x + ", " + z + "&7"
+                        + ". The marker remains visible for about 20 seconds.");
         emitPulse(flareLocation, mode, FLARE_PULSES);
     }
 
@@ -183,8 +186,8 @@ public final class EmergencyFlare extends SimpleSlimefunItem<ItemUseHandler> {
             }
         }
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

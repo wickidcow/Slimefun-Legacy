@@ -30,8 +30,6 @@ public class LocationKey extends ScopeKey {
     @Override
     public boolean equals(Object obj) {
         return obj == this
-                || (obj instanceof LocationKey other
-                        && scope == other.scope
-                        && locationKey.equals(other.locationKey));
+                || (obj instanceof LocationKey other && scope == other.scope && locationKey.equals(other.locationKey));
     }
 }

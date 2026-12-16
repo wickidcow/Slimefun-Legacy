@@ -72,7 +72,10 @@ public final class ChunkCacheEvictionService {
             awaitCurrentIo(controller, worldRef, chunkX, chunkZ, chunkKey, expectedCache, 0);
         } catch (RuntimeException | LinkageError failure) {
             Slimefun.logger()
-                    .log(Level.WARNING, "Keeping Slimefun chunk cache after unload preparation failed: " + chunkKey, failure);
+                    .log(
+                            Level.WARNING,
+                            "Keeping Slimefun chunk cache after unload preparation failed: " + chunkKey,
+                            failure);
             finish(chunkKey);
         }
     }
@@ -88,7 +91,10 @@ public final class ChunkCacheEvictionService {
             return flushDelayedWrites(controller, chunkKey);
         } catch (RuntimeException | LinkageError failure) {
             Slimefun.logger()
-                    .log(Level.WARNING, "Keeping Slimefun chunk cache after save preparation failed: " + chunkKey, failure);
+                    .log(
+                            Level.WARNING,
+                            "Keeping Slimefun chunk cache after save preparation failed: " + chunkKey,
+                            failure);
             return false;
         }
     }
@@ -180,12 +186,14 @@ public final class ChunkCacheEvictionService {
             Location anchor = new Location(world, chunkX << 4, 0, chunkZ << 4);
             Slimefun.runSyncAt(
                     anchor,
-                    () -> finalCheckOnOwner(
-                            controller, worldRef, chunkX, chunkZ, chunkKey, expectedCache, retry),
+                    () -> finalCheckOnOwner(controller, worldRef, chunkX, chunkZ, chunkKey, expectedCache, retry),
                     1L);
         } catch (RuntimeException | LinkageError failure) {
             Slimefun.logger()
-                    .log(Level.WARNING, "Keeping Slimefun chunk cache after scheduler handoff failed: " + chunkKey, failure);
+                    .log(
+                            Level.WARNING,
+                            "Keeping Slimefun chunk cache after scheduler handoff failed: " + chunkKey,
+                            failure);
             finish(chunkKey);
         }
     }
@@ -202,7 +210,10 @@ public final class ChunkCacheEvictionService {
             doFinalCheckOnOwner(controller, worldRef, chunkX, chunkZ, chunkKey, expectedCache, retry);
         } catch (RuntimeException | LinkageError failure) {
             Slimefun.logger()
-                    .log(Level.WARNING, "Keeping Slimefun chunk cache after final eviction check failed: " + chunkKey, failure);
+                    .log(
+                            Level.WARNING,
+                            "Keeping Slimefun chunk cache after final eviction check failed: " + chunkKey,
+                            failure);
             finish(chunkKey);
         }
     }
@@ -267,11 +278,11 @@ public final class ChunkCacheEvictionService {
             if (hasMatchingDelayedWrite(delayedWrites, chunkKey)) {
                 retryNeeded.set(true);
             } else {
-                boolean writesIdle = controller.runIfWriteScopesIdle(
-                        scope -> ChunkScopeMatcher.matches(scope, chunkKey),
-                        () -> {
+                boolean writesIdle =
+                        controller.runIfWriteScopesIdle(scope -> ChunkScopeMatcher.matches(scope, chunkKey), () -> {
                             boolean readsIdle = controller.runIfReadExecutorIdle(() -> {
-                                if (world.isChunkLoaded(chunkX, chunkZ) || loadedChunks.get(chunkKey) != expectedCache) {
+                                if (world.isChunkLoaded(chunkX, chunkZ)
+                                        || loadedChunks.get(chunkKey) != expectedCache) {
                                     cancelled.set(true);
                                     return;
                                 }
@@ -352,7 +363,8 @@ public final class ChunkCacheEvictionService {
                 Slimefun.logger()
                         .log(
                                 Level.SEVERE,
-                                "Failed to restore a ticker after Slimefun chunk-cache eviction was cancelled: " + chunkKey,
+                                "Failed to restore a ticker after Slimefun chunk-cache eviction was cancelled: "
+                                        + chunkKey,
                                 failure);
             }
         }

@@ -53,7 +53,9 @@ class TeleporterCommand extends SubCommand {
                                                 .openTeleporterGUI(
                                                         player,
                                                         targetUuid,
-                                                        player.getLocation().getBlock().getRelative(BlockFace.DOWN),
+                                                        player.getLocation()
+                                                                .getBlock()
+                                                                .getRelative(BlockFace.DOWN),
                                                         999999999);
                                     },
                                     ThreadUtils.getEntityDelayedExecutor(player));

@@ -33,7 +33,9 @@ class NetworkVisualizer implements Runnable {
     private final Network network;
 
     private final boolean energyNetwork;
+
     @Nullable private final Player viewer;
+
     private final int maxParticles;
     private int spawnedParticles;
 
@@ -148,16 +150,7 @@ class NetworkVisualizer implements Runnable {
                         ENERGY_PARTICLE_OPTIONS);
             } else {
                 viewer.spawnParticle(
-                        Particle.DUST,
-                        l.getX() + 0.5,
-                        l.getY() + 0.5,
-                        l.getZ() + 0.5,
-                        1,
-                        0,
-                        0,
-                        0,
-                        1,
-                        particleOptions);
+                        Particle.DUST, l.getX() + 0.5, l.getY() + 0.5, l.getZ() + 0.5, 1, 0, 0, 0, 1, particleOptions);
             }
         }
 

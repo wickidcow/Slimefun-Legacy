@@ -37,7 +37,8 @@ public class HeavyCream extends SimpleSlimefunItem<ItemUseHandler> {
         return e -> {
             Optional<Block> block = e.getClickedBlock();
 
-            if (!block.isPresent() || !LegacyBukkitCompatibility.isInteractable(block.get().getType())) {
+            if (!block.isPresent()
+                    || !LegacyBukkitCompatibility.isInteractable(block.get().getType())) {
                 e.cancel();
             }
         };

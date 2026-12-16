@@ -141,8 +141,8 @@ class TestTickerTaskDispatch {
         }
 
         assertEquals(1, ticks.get());
-        assertEquals(1, tickerLookups.get(),
-                "Resolve the handler once and use that same instance for update and execution");
+        assertEquals(
+                1, tickerLookups.get(), "Resolve the handler once and use that same instance for update and execution");
         assertFalse(queued.contains(position));
     }
 

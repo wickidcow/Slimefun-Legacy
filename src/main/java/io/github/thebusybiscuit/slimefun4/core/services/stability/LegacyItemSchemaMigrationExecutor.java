@@ -29,7 +29,8 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
     private final LegacyItemSchemaMigrationPlan plan;
     private final Map<String, LegacyItemSchemaProbe> probesByItemId;
     private final Map<String, LegacyItemSchemaMigrator> migratorsByType;
-    private final Map<LegacyItemSchemaMigrationPlan.Authorization, AtomicLong> remainingAuthorizations = new HashMap<>();
+    private final Map<LegacyItemSchemaMigrationPlan.Authorization, AtomicLong> remainingAuthorizations =
+            new HashMap<>();
     private final AtomicLong authorizedCandidates = new AtomicLong();
     private final AtomicLong migrated = new AtomicLong();
     private final AtomicLong skipped = new AtomicLong();
@@ -47,11 +48,25 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
         }
     }
 
-    public @Nonnull LegacyItemSchemaMigrationPlan getPlan() { return plan; }
-    public long getAuthorizedCandidates() { return authorizedCandidates.get(); }
-    public long getMigrated() { return migrated.get(); }
-    public long getSkipped() { return skipped.get(); }
-    public long getFailures() { return failures.get(); }
+    public @Nonnull LegacyItemSchemaMigrationPlan getPlan() {
+        return plan;
+    }
+
+    public long getAuthorizedCandidates() {
+        return authorizedCandidates.get();
+    }
+
+    public long getMigrated() {
+        return migrated.get();
+    }
+
+    public long getSkipped() {
+        return skipped.get();
+    }
+
+    public long getFailures() {
+        return failures.get();
+    }
 
     @Override
     boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report) {
@@ -136,8 +151,8 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
         LegacyItemSchemaCandidate candidate = probe.probeItem(item.clone(), slimefunId);
         if (candidate == null || candidate.getValidationClaim() == null) return false;
 
-        LegacyItemSchemaMigrationPlan.Authorization authorization = plan.findAuthorization(
-                slimefunId, candidate.getCandidateType(), candidate.getValidationClaim());
+        LegacyItemSchemaMigrationPlan.Authorization authorization =
+                plan.findAuthorization(slimefunId, candidate.getCandidateType(), candidate.getValidationClaim());
         if (authorization == null || !consumeAuthorization(authorization)) {
             skipped.incrementAndGet();
             return false;
@@ -169,8 +184,9 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
                 restore(item, original);
                 failures.incrementAndGet();
                 report.failure();
-                Slimefun.logger().warning(
-                        "Addon schema migrator violated the same-ID ItemStack contract; the original item was restored.");
+                Slimefun.logger()
+                        .warning(
+                                "Addon schema migrator violated the same-ID ItemStack contract; the original item was restored.");
                 return false;
             }
 
@@ -186,10 +202,11 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
             restore(item, original);
             failures.incrementAndGet();
             report.failure();
-            Slimefun.logger().log(
-                    Level.WARNING,
-                    "Addon schema migrator failed; the original live ItemStack was restored.",
-                    exception);
+            Slimefun.logger()
+                    .log(
+                            Level.WARNING,
+                            "Addon schema migrator failed; the original live ItemStack was restored.",
+                            exception);
             return false;
         }
     }

@@ -31,8 +31,8 @@ class LegacyRecipeChoiceRepresentativeTest {
         var first = new ItemStack(Material.DIAMOND, 7);
         var meta = first.getItemMeta();
         meta.displayName(Component.text("Old addon recipe"));
-        meta.getPersistentDataContainer().set(NamespacedKey.fromString("oldaddon:identity"),
-                PersistentDataType.STRING, "keep-me");
+        meta.getPersistentDataContainer()
+                .set(NamespacedKey.fromString("oldaddon:identity"), PersistentDataType.STRING, "keep-me");
         first.setItemMeta(meta);
         var choice = new RecipeChoice.ExactChoice(List.of(first, new ItemStack(Material.EMERALD)));
         var expected = choice.getItemStack();
@@ -51,7 +51,8 @@ class LegacyRecipeChoiceRepresentativeTest {
     @Test
     @SuppressWarnings("deprecation") // MaterialChoice's multi-choice wildcard remains compatibility behavior.
     void materialChoicesRetainSingleAndWildcardRepresentatives() {
-        for (var choice : List.of(new RecipeChoice.MaterialChoice(Material.STONE),
+        for (var choice : List.of(
+                new RecipeChoice.MaterialChoice(Material.STONE),
                 new RecipeChoice.MaterialChoice(Material.STONE, Material.COAL))) {
             assertEquals(choice.getItemStack(), LegacyBukkitCompatibility.getRecipeChoiceRepresentative(choice));
         }

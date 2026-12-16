@@ -3,7 +3,6 @@ package io.github.thebusybiscuit.slimefun4.core.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
@@ -34,9 +33,7 @@ class CraftingRestrictionEnforcementTest {
         Slimefun plugin = mock(Slimefun.class);
         when(plugin.getDataFolder()).thenReturn(pluginFolder.toFile());
         when(plugin.getLogger()).thenReturn(Logger.getLogger("CraftingRestrictionEnforcementTest"));
-        Files.writeString(
-                pluginFolder.resolve("CraftingRestrictions.yml"),
-                """
+        Files.writeString(pluginFolder.resolve("CraftingRestrictions.yml"), """
                 enabled: true
                 default-message: "&cCrafting denied for %item% (%id%)"
                 items:
@@ -81,9 +78,7 @@ class CraftingRestrictionEnforcementTest {
         when(plugin.getLogger()).thenReturn(Logger.getLogger("CraftingRestrictionEnforcementTest"));
 
         Path policy = pluginFolder.resolve("CraftingRestrictions.yml");
-        Files.writeString(
-                policy,
-                """
+        Files.writeString(policy, """
                 items:
                   ADDON_ITEM:
                     crafting-enabled: false

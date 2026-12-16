@@ -374,13 +374,14 @@ public class PlayerBackpack extends SlimefunInventoryHolder {
     }
 
     private static void setLegacyLore(@Nonnull ItemMeta meta, @Nullable List<String> lore) {
-        meta.lore(lore == null ? null : lore.stream().map(PlayerBackpack::legacyText).toList());
+        meta.lore(
+                lore == null
+                        ? null
+                        : lore.stream().map(PlayerBackpack::legacyText).toList());
     }
 
     private static @Nonnull Component legacyText(@Nonnull String value) {
-        return LegacyComponentSerializer.legacySection()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacySection().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static @Nonnull String legacyString(@Nonnull Component value) {
@@ -552,7 +553,8 @@ public class PlayerBackpack extends SlimefunInventoryHolder {
      */
     private Inventory newInv() {
         String title = (name.isEmpty() ? "Backpack" : ChatColors.color(name + "&r")) + " [Size " + size + "]";
-        return Bukkit.createInventory(this, size, LegacyComponentSerializer.legacySection().deserialize(title));
+        return Bukkit.createInventory(
+                this, size, LegacyComponentSerializer.legacySection().deserialize(title));
     }
 
     private void updateInv() {

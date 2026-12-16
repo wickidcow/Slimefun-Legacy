@@ -71,8 +71,8 @@ final class AdventurersCuriosSetup {
         SubItemGroup fieldCuriosities = new SubItemGroup(
                 new NamespacedKey(plugin, "adventurers_curios_field"), curios, createCuriositiesIcon(), 2);
         // Keep the original key so existing guide data and integrations remain compatible.
-        SubItemGroup armor = new SubItemGroup(
-                new NamespacedKey(plugin, "containment_armor"), curios, createArmorIcon(), 2);
+        SubItemGroup armor =
+                new SubItemGroup(new NamespacedKey(plugin, "containment_armor"), curios, createArmorIcon(), 2);
 
         SlimefunItemStack wayfindersCompass = new SlimefunItemStack(
                 "ADVENTURERS_WAYFINDERS_COMPASS",
@@ -483,10 +483,7 @@ final class AdventurersCuriosSetup {
                 .register(plugin);
 
         EmergencyParachute parachute = new EmergencyParachute(
-                fieldCuriosities,
-                emergencyParachute,
-                RecipeType.ENHANCED_CRAFTING_TABLE,
-                new ItemStack[] {
+                fieldCuriosities, emergencyParachute, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
                     new ItemStack(Material.PHANTOM_MEMBRANE),
                     new ItemStack(Material.STRING),
                     new ItemStack(Material.PHANTOM_MEMBRANE),
@@ -647,17 +644,18 @@ final class AdventurersCuriosSetup {
                 })
                 .register(plugin);
 
-        new WayfarersLodestone(fieldCuriosities, wayfarersLodestone, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
-                    new ItemStack(Material.AMETHYST_SHARD),
-                    new ItemStack(Material.GOLD_INGOT),
-                    new ItemStack(Material.AMETHYST_SHARD),
-                    new ItemStack(Material.COMPASS),
-                    new ItemStack(Material.LODESTONE),
-                    new ItemStack(Material.COMPASS),
-                    new ItemStack(Material.ECHO_SHARD),
-                    new ItemStack(Material.REDSTONE),
-                    new ItemStack(Material.ECHO_SHARD)
-                })
+        new WayfarersLodestone(
+                        fieldCuriosities, wayfarersLodestone, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
+                            new ItemStack(Material.AMETHYST_SHARD),
+                            new ItemStack(Material.GOLD_INGOT),
+                            new ItemStack(Material.AMETHYST_SHARD),
+                            new ItemStack(Material.COMPASS),
+                            new ItemStack(Material.LODESTONE),
+                            new ItemStack(Material.COMPASS),
+                            new ItemStack(Material.ECHO_SHARD),
+                            new ItemStack(Material.REDSTONE),
+                            new ItemStack(Material.ECHO_SHARD)
+                        })
                 .register(plugin);
 
         new BastionResonator(fieldCuriosities, bastionResonator, RecipeType.ENHANCED_CRAFTING_TABLE, new ItemStack[] {
@@ -784,8 +782,8 @@ final class AdventurersCuriosSetup {
     private static ItemStack createCategoryIcon() {
         ItemStack icon = new ItemStack(Material.RECOVERY_COMPASS);
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Adventurer's Curios", NamedTextColor.GOLD)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                Component.text("Adventurer's Curios", NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
                 Component.text("Exploration tools, navigation,", NamedTextColor.GRAY)
                         .decoration(TextDecoration.ITALIC, false),
@@ -798,8 +796,7 @@ final class AdventurersCuriosSetup {
     private static ItemStack createCuriositiesIcon() {
         ItemStack icon = new ItemStack(Material.SPYGLASS);
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Curiosities", NamedTextColor.GOLD)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(Component.text("Curiosities", NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
                 Component.text("Exploration tools, navigation,", NamedTextColor.GRAY)
                         .decoration(TextDecoration.ITALIC, false),
@@ -812,8 +809,7 @@ final class AdventurersCuriosSetup {
     private static ItemStack createArmorIcon() {
         ItemStack icon = new ItemStack(Material.NETHERITE_CHESTPLATE);
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Armor", NamedTextColor.GOLD)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(Component.text("Armor", NamedTextColor.GOLD).decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
                 Component.text("Advanced Hazmat and Netherite Containment", NamedTextColor.GRAY)
                         .decoration(TextDecoration.ITALIC, false),

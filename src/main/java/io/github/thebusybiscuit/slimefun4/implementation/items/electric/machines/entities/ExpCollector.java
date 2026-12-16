@@ -175,8 +175,7 @@ public class ExpCollector extends SlimefunItem implements InventoryBlock, Energy
             StorageCacheUtils.setData(location, DATA_KEY, String.valueOf(nextBalance));
 
             try {
-                ItemStack remainder =
-                        menu.pushItem(SlimefunItems.FILLED_FLASK_OF_KNOWLEDGE.clone(), outputSlots);
+                ItemStack remainder = menu.pushItem(SlimefunItems.FILLED_FLASK_OF_KNOWLEDGE.clone(), outputSlots);
                 if (remainder != null) {
                     restoreSlots(menu, outputSlots, outputSnapshot);
                     StorageCacheUtils.setData(location, DATA_KEY, String.valueOf(remainingExperience));

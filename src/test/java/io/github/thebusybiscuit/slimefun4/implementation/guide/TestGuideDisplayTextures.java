@@ -70,7 +70,9 @@ class TestGuideDisplayTextures {
         meta.setCustomModelDataComponent(component);
         reactor.setItemMeta(meta);
         ItemStack before = reactor.clone();
-        assertEquals(List.of(2301717F, 7F), before.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(2301717F, 7F),
+                before.getItemMeta().getCustomModelDataComponent().getFloats());
 
         ItemStack display = SurvivalSlimefunGuide.copyWithConfiguredTexture(reactor, itemData, textures);
 
@@ -80,8 +82,11 @@ class TestGuideDisplayTextures {
         assertEquals(List.of("external:retained"), textures.lastStrings);
         assertEquals(List.of(true, false), textures.lastFlags);
         assertEquals(List.of(Color.RED), textures.lastColors);
-        assertEquals(List.of(2301717F, 7F), reactor.getItemMeta().getCustomModelDataComponent().getFloats());
-        assertEquals("IE_ADVANCED_NETHER_STAR_REACTOR", itemData.getItemData(display).orElseThrow());
+        assertEquals(
+                List.of(2301717F, 7F),
+                reactor.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                "IE_ADVANCED_NETHER_STAR_REACTOR", itemData.getItemData(display).orElseThrow());
     }
 
     @Test
@@ -120,7 +125,9 @@ class TestGuideDisplayTextures {
         assertEquals("GPS_TRANSMITTER", textures.lastId);
         assertEquals(List.of(2200387F, 7F), textures.lastFloats);
         assertEquals(List.of("other:component"), textures.lastStrings);
-        assertEquals(List.of(19F, 7F), source.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(19F, 7F),
+                source.getItemMeta().getCustomModelDataComponent().getFloats());
     }
 
     @Test
@@ -131,7 +138,8 @@ class TestGuideDisplayTextures {
         component.setFloats(List.of(9123F));
         meta.setCustomModelDataComponent(component);
         icon.setItemMeta(meta);
-        assertEquals(List.of(9123F), icon.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(9123F), icon.getItemMeta().getCustomModelDataComponent().getFloats());
         ItemStack unidentified = SurvivalSlimefunGuide.copyWithConfiguredTexture(icon, itemData, textures);
         assertNotSame(icon, unidentified);
         assertEquals(ItemStack.class, unidentified.getClass());
@@ -141,7 +149,8 @@ class TestGuideDisplayTextures {
         assertEquals("IE_UNMAPPED", itemData.getItemData(unmapped).orElseThrow());
         assertEquals("IE_UNMAPPED", textures.lastId);
         assertEquals(List.of(9123F), textures.lastFloats);
-        assertEquals(List.of(9123F), icon.getItemMeta().getCustomModelDataComponent().getFloats());
+        assertEquals(
+                List.of(9123F), icon.getItemMeta().getCustomModelDataComponent().getFloats());
         assertNull(SurvivalSlimefunGuide.copyWithConfiguredTexture(null, itemData, textures));
     }
 

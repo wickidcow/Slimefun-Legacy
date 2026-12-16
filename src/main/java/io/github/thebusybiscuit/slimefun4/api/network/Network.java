@@ -260,8 +260,7 @@ public abstract class Network {
                 continue;
             }
 
-            if (l.getWorld().isChunkLoaded(l.getBlockX() >> 4, l.getBlockZ() >> 4)
-                    && deferredLocations.remove(l)) {
+            if (l.getWorld().isChunkLoaded(l.getBlockX() >> 4, l.getBlockZ() >> 4) && deferredLocations.remove(l)) {
                 nodeQueue.offer(l.clone());
             }
         }

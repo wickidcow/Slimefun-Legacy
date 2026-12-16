@@ -6,7 +6,8 @@ import javax.annotation.Nonnull;
 
 /** Immutable result for one exact legacy placed-block migration attempt. */
 @SlimefunAPI
-public record LegacyBlockMigrationResult(@Nonnull Status status, @Nonnull String detail) {
+public record LegacyBlockMigrationResult(
+        @Nonnull Status status, @Nonnull String detail) {
 
     public LegacyBlockMigrationResult {
         Objects.requireNonNull(status, "status");

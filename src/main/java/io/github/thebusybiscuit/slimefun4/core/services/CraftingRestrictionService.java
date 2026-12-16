@@ -56,7 +56,8 @@ public final class CraftingRestrictionService {
             snapshot = loaded;
             return true;
         } catch (IOException | InvalidConfigurationException | IllegalArgumentException exception) {
-            plugin.getLogger().log(Level.SEVERE, "Unable to load " + FILE_NAME + "; retaining previous policy", exception);
+            plugin.getLogger()
+                    .log(Level.SEVERE, "Unable to load " + FILE_NAME + "; retaining previous policy", exception);
             return false;
         }
     }
@@ -97,11 +98,7 @@ public final class CraftingRestrictionService {
             try {
                 Files.writeString(temporary, yaml.saveToString(), StandardCharsets.UTF_8);
                 try {
-                    Files.move(
-                            temporary,
-                            target,
-                            StandardCopyOption.ATOMIC_MOVE,
-                            StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 } catch (AtomicMoveNotSupportedException ignored) {
                     Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
                 }
@@ -112,7 +109,8 @@ public final class CraftingRestrictionService {
             snapshot = updated;
             return true;
         } catch (IOException | InvalidConfigurationException | IllegalArgumentException exception) {
-            plugin.getLogger().log(Level.SEVERE, "Unable to update " + FILE_NAME + "; retaining previous policy", exception);
+            plugin.getLogger()
+                    .log(Level.SEVERE, "Unable to update " + FILE_NAME + "; retaining previous policy", exception);
             return false;
         }
     }

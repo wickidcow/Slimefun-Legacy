@@ -152,7 +152,9 @@ final class DoctorProxyCommand {
         sendLine(
                 sender,
                 "&7Persistence research candidate: &f"
-                        + candidate.map(research -> research.getKey().toString()).orElse("<none>"));
+                        + candidate
+                                .map(research -> research.getKey().toString())
+                                .orElse("<none>"));
     }
 
     private static String mode(ProxyDiagnosticsSnapshot snapshot) {

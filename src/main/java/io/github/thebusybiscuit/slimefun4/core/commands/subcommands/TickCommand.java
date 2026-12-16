@@ -72,10 +72,14 @@ final class TickCommand extends SubCommand {
         send(sender, "Registered machine locations: " + machineCount);
         send(sender, "Registered machine chunks: " + locations.size());
         send(sender, "Target-paused machine locations: " + ticker.getTargetedPausedMachineCount());
-        send(sender, "Target-paused item types: " + ticker.getTargetedPausedItemIds().size());
+        send(
+                sender,
+                "Target-paused item types: " + ticker.getTargetedPausedItemIds().size());
         send(sender, "Paused machine circuits: " + ticker.getPausedMachineCount());
         send(sender, "Failing machines: " + ticker.getFailingMachineCount());
-        send(sender, "Use /sf tick frozen to list targeted pauses, /sf tick top for profiler data, or /sf tick at on a machine.");
+        send(
+                sender,
+                "Use /sf tick frozen to list targeted pauses, /sf tick top for profiler data, or /sf tick at on a machine.");
     }
 
     private void freeze(CommandSender sender, String[] args) {
@@ -87,7 +91,9 @@ final class TickCommand extends SubCommand {
             }
 
             ticker.setPaused(true);
-            send(sender, "Slimefun machine ticker frozen. Already-dispatched work may finish, but new ticker cycles are paused.");
+            send(
+                    sender,
+                    "Slimefun machine ticker frozen. Already-dispatched work may finish, but new ticker cycles are paused.");
             return;
         }
 
@@ -109,7 +115,9 @@ final class TickCommand extends SubCommand {
 
         if (ticker.pauseItemTicker(item.getId())) {
             send(sender, "Paused ticker callbacks for every registered " + item.getId() + " machine.");
-            send(sender, "Already-running callbacks may finish; future ticker callbacks for this item type are skipped.");
+            send(
+                    sender,
+                    "Already-running callbacks may finish; future ticker callbacks for this item type are skipped.");
         } else {
             send(sender, item.getId() + " is already target-paused by item type.");
         }
@@ -175,11 +183,15 @@ final class TickCommand extends SubCommand {
         if (changed) {
             send(sender, (pause ? "Paused " : "Resumed ") + item.getId() + " at " + formatLocation(location) + ".");
             if (pause) {
-                send(sender, "Already-running work may finish; future callbacks for this machine location are skipped.");
+                send(
+                        sender,
+                        "Already-running work may finish; future callbacks for this machine location are skipped.");
             }
         } else {
-            send(sender, item.getId() + " at " + formatLocation(location) + " is already "
-                    + (pause ? "target-paused." : "not location-paused."));
+            send(
+                    sender,
+                    item.getId() + " at " + formatLocation(location) + " is already "
+                            + (pause ? "target-paused." : "not location-paused."));
         }
     }
 
@@ -275,8 +287,14 @@ final class TickCommand extends SubCommand {
 
         send(sender, "Ticker item " + item.getId());
         send(sender, "Mode: " + (item.getBlockTicker().isSynchronized() ? "synchronized" : "asynchronous"));
-        send(sender, "Target-paused by item type: " + (Slimefun.getTickerTask().isItemTickerPaused(item.getId()) ? "yes" : "no"));
-        send(sender, "Use /sf tick freeze " + item.getId() + " to pause this machine type or /sf tick top for live timing data.");
+        send(
+                sender,
+                "Target-paused by item type: "
+                        + (Slimefun.getTickerTask().isItemTickerPaused(item.getId()) ? "yes" : "no"));
+        send(
+                sender,
+                "Use /sf tick freeze " + item.getId()
+                        + " to pause this machine type or /sf tick top for live timing data.");
     }
 
     private SlimefunItem resolveTickerItem(String itemId) {
@@ -301,7 +319,8 @@ final class TickCommand extends SubCommand {
     }
 
     private void sendUsage(CommandSender sender) {
-        send(sender,
+        send(
+                sender,
                 "Usage: /sf tick [query|show|at|freeze [at|<item>]|unfreeze [at|<item>]|frozen|top|rate|<Slimefun item ID>]");
     }
 

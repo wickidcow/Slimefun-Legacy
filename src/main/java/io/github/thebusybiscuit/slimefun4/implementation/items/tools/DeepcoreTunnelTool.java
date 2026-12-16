@@ -96,7 +96,8 @@ public final class DeepcoreTunnelTool extends ExplosiveTool implements Listener 
 
         event.getPlayer()
                 .getInventory()
-                .setItemInMainHand(item.withType(effectivePaxelMaterial(event.getBlock().getType())));
+                .setItemInMainHand(
+                        item.withType(effectivePaxelMaterial(event.getBlock().getType())));
     }
 
     @Override

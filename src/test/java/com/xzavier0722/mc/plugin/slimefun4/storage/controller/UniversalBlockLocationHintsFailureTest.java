@@ -45,11 +45,14 @@ class UniversalBlockLocationHintsFailureTest {
             hints.remember(key, replacement);
             release.countDown();
             assertTrue(lookup.get(5, TimeUnit.SECONDS).isEmpty());
-            assertEquals(replacement, hints.resolve(
-                    key,
-                    id -> id.equals(replacement) ? Optional.of(id) : Optional.empty(),
-                    () -> fail("The old validator evicted the newer identity"),
-                    id -> id).orElseThrow());
+            assertEquals(
+                    replacement,
+                    hints.resolve(
+                                    key,
+                                    id -> id.equals(replacement) ? Optional.of(id) : Optional.empty(),
+                                    () -> fail("The old validator evicted the newer identity"),
+                                    id -> id)
+                            .orElseThrow());
         } finally {
             release.countDown();
             executor.shutdownNow();
@@ -63,11 +66,15 @@ class UniversalBlockLocationHintsFailureTest {
         UUID id = UUID.randomUUID();
         hints.remember("key", id);
         var expected = new IllegalStateException("Live validation failed");
-        var actual = assertThrows(IllegalStateException.class, () -> hints.resolve(
-                "key",
-                candidate -> { throw expected; },
-                () -> fail("A validation failure must not be replaced by a successful fallback"),
-                record -> id));
+        var actual = assertThrows(
+                IllegalStateException.class,
+                () -> hints.resolve(
+                        "key",
+                        candidate -> {
+                            throw expected;
+                        },
+                        () -> fail("A validation failure must not be replaced by a successful fallback"),
+                        record -> id));
         assertSame(expected, actual);
     }
 
@@ -77,18 +84,29 @@ class UniversalBlockLocationHintsFailureTest {
         UUID id = UUID.randomUUID();
         var attempts = new AtomicInteger();
         var expected = new IllegalStateException("Original read failed");
-        var actual = assertThrows(IllegalStateException.class, () -> hints.resolve(
-                "key",
-                candidate -> Optional.empty(),
-                () -> { attempts.incrementAndGet(); throw expected; },
-                record -> id));
+        var actual = assertThrows(
+                IllegalStateException.class,
+                () -> hints.resolve(
+                        "key",
+                        candidate -> Optional.empty(),
+                        () -> {
+                            attempts.incrementAndGet();
+                            throw expected;
+                        },
+                        record -> id));
         assertSame(expected, actual);
         assertEquals(0, hints.size());
-        assertEquals(id, hints.resolve(
-                "key",
-                candidate -> Optional.empty(),
-                () -> { attempts.incrementAndGet(); return Optional.of(id); },
-                record -> record).orElseThrow());
+        assertEquals(
+                id,
+                hints.resolve(
+                                "key",
+                                candidate -> Optional.empty(),
+                                () -> {
+                                    attempts.incrementAndGet();
+                                    return Optional.of(id);
+                                },
+                                record -> record)
+                        .orElseThrow());
         assertEquals(2, attempts.get());
     }
 
@@ -98,11 +116,17 @@ class UniversalBlockLocationHintsFailureTest {
         var scans = new AtomicInteger();
         String key = "world;21:64:32";
         for (int i = 0; i < 3; i++) {
-            assertEquals("recovered", hints.resolve(
-                    key,
-                    id -> fail("No hint may be published for a record without UUID"),
-                    () -> { scans.incrementAndGet(); return Optional.of("recovered"); },
-                    record -> null).orElseThrow());
+            assertEquals(
+                    "recovered",
+                    hints.resolve(
+                                    key,
+                                    id -> fail("No hint may be published for a record without UUID"),
+                                    () -> {
+                                        scans.incrementAndGet();
+                                        return Optional.of("recovered");
+                                    },
+                                    record -> null)
+                            .orElseThrow());
         }
         assertEquals(3, scans.get(), "A missing UUID must leave the historic scan authoritative");
         assertEquals(0, hints.size(), "Do not cache an unidentifiable legacy record");
@@ -115,11 +139,20 @@ class UniversalBlockLocationHintsFailureTest {
         String key = "world;21:64:33";
         hints.remember(key, stale);
         var scans = new AtomicInteger();
-        assertEquals("recovered", hints.resolve(
-                key,
-                id -> { assertEquals(stale, id); return Optional.<String>empty(); },
-                () -> { scans.incrementAndGet(); return Optional.of("recovered"); },
-                record -> null).orElseThrow());
+        assertEquals(
+                "recovered",
+                hints.resolve(
+                                key,
+                                id -> {
+                                    assertEquals(stale, id);
+                                    return Optional.<String>empty();
+                                },
+                                () -> {
+                                    scans.incrementAndGet();
+                                    return Optional.of("recovered");
+                                },
+                                record -> null)
+                        .orElseThrow());
         assertEquals(1, scans.get());
         assertEquals(0, hints.size(), "A stale UUID must not persist as a valid hint");
     }
@@ -130,11 +163,17 @@ class UniversalBlockLocationHintsFailureTest {
         UUID id = UUID.randomUUID();
         var scans = new AtomicInteger();
         for (int i = 0; i < 3; i++) {
-            assertEquals(id, hints.resolve(
-                    null,
-                    candidate -> fail("A null-world lookup must not validate a cached identity"),
-                    () -> { scans.incrementAndGet(); return Optional.of(id); },
-                    record -> fail("A null-world lookup must not construct an acceleration hint")).orElseThrow());
+            assertEquals(
+                    id,
+                    hints.resolve(
+                                    null,
+                                    candidate -> fail("A null-world lookup must not validate a cached identity"),
+                                    () -> {
+                                        scans.incrementAndGet();
+                                        return Optional.of(id);
+                                    },
+                                    record -> fail("A null-world lookup must not construct an acceleration hint"))
+                            .orElseThrow());
         }
         assertEquals(3, scans.get());
         assertEquals(0, hints.size());
@@ -158,14 +197,12 @@ class UniversalBlockLocationHintsFailureTest {
             for (var task : results) {
                 task.get(10, TimeUnit.SECONDS);
             }
-            assertTrue(hints.size() <= 4,
-                    "Concurrent cache warmups must not overshoot the configured hint cap");
+            assertTrue(hints.size() <= 4, "Concurrent cache warmups must not overshoot the configured hint cap");
             assertTrue(hints.size() > 0);
         } finally {
             start.countDown();
             pool.shutdownNow();
-            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS),
-                    "Concurrent hint warmup workers leaked");
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "Concurrent hint warmup workers leaked");
         }
     }
 

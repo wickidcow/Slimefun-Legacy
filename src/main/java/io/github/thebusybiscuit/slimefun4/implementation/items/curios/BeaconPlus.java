@@ -153,15 +153,16 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
             }
 
             if (!manager.isRegistryHealthy()) {
-                message(player, "&c" + "Resonance Beacon owner registry could not be loaded. "
-                        + "&7" + "Configuration is blocked to protect saved unlocks and ownership.");
+                message(
+                        player,
+                        "&c" + "Resonance Beacon owner registry could not be loaded. " + "&7"
+                                + "Configuration is blocked to protect saved unlocks and ownership.");
                 return;
             }
 
             UUID owner = manager.getOwner(block.getLocation());
             if (!canConfigure(player, owner)) {
-                message(player, 
-                        "&c" + "Only this Resonance Beacon owner or a server operator can configure it.");
+                message(player, "&c" + "Only this Resonance Beacon owner or a server operator can configure it.");
                 return;
             }
 
@@ -231,8 +232,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
             int slot = EFFECT_SLOTS[index];
             menu.addItem(
                     slot,
-                    createEffectItem(
-                            block, effect, enabled.contains(effect), profile, potentialTiers, operational));
+                    createEffectItem(block, effect, enabled.contains(effect), profile, potentialTiers, operational));
             menu.addMenuClickHandler(slot, (pl, clickedSlot, item, action) -> {
                 handleEffectClick(pl, block, owner, effect, action.isRightClicked(), action.isShiftClicked());
                 return false;
@@ -308,8 +308,10 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
 
         if (shiftClick) {
             if (legacyImported) {
-                message(player, "&e" + "This is a legacy-imported beacon. " + "&7"
-                        + "Its old BeaconData unlock levels are grandfathered and cannot be purchased again.");
+                message(
+                        player,
+                        "&e" + "This is a legacy-imported beacon. " + "&7"
+                                + "Its old BeaconData unlock levels are grandfathered and cannot be purchased again.");
                 openMenu(player, block, owner);
                 return;
             }
@@ -333,8 +335,10 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
             BeaconPlusRuntime.setConfiguredEffects(block.getLocation(), enabled);
             BeaconPlusRuntime.refreshPlayerState(player);
             player.playSound(block.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 0.65F, 1.0F);
-            message(player, "&6" + "Resonance Beacon: " + "&f" + effect.getDisplayName()
-                    + "&7" + " is now " + "&c" + "DISABLED" + "&7" + ".");
+            message(
+                    player,
+                    "&6" + "Resonance Beacon: " + "&f" + effect.getDisplayName() + "&7" + " is now " + "&c" + "DISABLED"
+                            + "&7" + ".");
             openMenu(player, block, owner);
             return;
         }
@@ -358,8 +362,10 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
             message(player, "&c" + "The Resonance Beacon chunk-loader safety cap would be exceeded.");
         } else {
             player.playSound(block.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 0.65F, 1.35F);
-            message(player, "&6" + "Resonance Beacon: " + "&f" + effect.getDisplayName()
-                    + "&7" + " is now " + "&a" + "ENABLED" + "&7" + ".");
+            message(
+                    player,
+                    "&6" + "Resonance Beacon: " + "&f" + effect.getDisplayName() + "&7" + " is now " + "&a" + "ENABLED"
+                            + "&7" + ".");
         }
         openMenu(player, block, owner);
     }
@@ -382,11 +388,13 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
         }
 
         player.playSound(block.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 0.8F, 1.45F);
-        message(player, "&a" + "Unlocked " + "&f" + effect.getDisplayName() + "&a"
-                + " Tier " + result.newTier() + "&7" + "."
-                + (activatorAccepted
-                        ? " It is enabled."
-                        : " Unlock kept; Activator stayed disabled because of the loader cap."));
+        message(
+                player,
+                "&a" + "Unlocked " + "&f" + effect.getDisplayName() + "&a"
+                        + " Tier " + result.newTier() + "&7" + "."
+                        + (activatorAccepted
+                                ? " It is enabled."
+                                : " Unlock kept; Activator stayed disabled because of the loader cap."));
         openMenu(player, block, owner);
     }
 
@@ -413,8 +421,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
             return;
         }
         if (!BeaconPlusConfig.isElectricOperationEnabled()) {
-            message(player, 
-                    "&c" + "Electric Resonance Beacon operation is disabled by the server administrator.");
+            message(player, "&c" + "Electric Resonance Beacon operation is disabled by the server administrator.");
             openMenu(player, block, owner);
             return;
         }
@@ -428,12 +435,14 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
                 enabled ? Sound.BLOCK_BEACON_POWER_SELECT : Sound.BLOCK_BEACON_DEACTIVATE,
                 0.65F,
                 enabled ? 1.55F : 1.0F);
-        message(player, "&6" + "Resonance Beacon electric operation: "
-                + (enabled ? "&a" + "ON" : "&c" + "OFF")
-                + "&7"
-                + (enabled
-                        ? ". Powers now require Slimefun energy."
-                        : ". Powers now use normal pyramid-only operation."));
+        message(
+                player,
+                "&6" + "Resonance Beacon electric operation: "
+                        + (enabled ? "&a" + "ON" : "&c" + "OFF")
+                        + "&7"
+                        + (enabled
+                                ? ". Powers now require Slimefun energy."
+                                : ". Powers now use normal pyramid-only operation."));
         openMenu(player, block, owner);
     }
 
@@ -462,10 +471,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
             BeaconPlusChunkMode chunkMode) {
         List<String> lore = new ArrayList<>();
         int baseSize = profile.completedLayers() <= 0 ? 0 : profile.completedLayers() * 2 + 1;
-        lore.add("&7" + "Physical pyramid: "
-                + (baseSize > 0
-                        ? "&a" + baseSize + "x" + baseSize
-                        : "&c" + "Incomplete"));
+        lore.add("&7" + "Physical pyramid: " + (baseSize > 0 ? "&a" + baseSize + "x" + baseSize : "&c" + "Incomplete"));
         lore.add("&7" + "Natural power tier: " + tierColor(profile.naturalPowerTier())
                 + roman(profile.naturalPowerTier()));
         lore.add("&7" + "Dominant mineral: " + "&b" + profile.dominantMaterialName());
@@ -510,21 +516,19 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
         List<String> lore = new ArrayList<>();
         lore.add("&7" + effect.getDescription());
         lore.add("");
-        lore.add("&7" + "Server: "
-                + (serverEnabled ? "&a" + "AVAILABLE" : "&c" + "DISABLED"));
+        lore.add("&7" + "Server: " + (serverEnabled ? "&a" + "AVAILABLE" : "&c" + "DISABLED"));
         lore.add("&7" + "Unlocked: " + tierColor(unlocked) + roman(unlocked) + "&8" + "/III");
         if (BeaconPlusLegacyDataStore.isLegacyImported(block.getLocation()) && selected > 0) {
             lore.add("&7" + "Legacy selected tier: " + tierColor(selected) + roman(selected));
         }
-        lore.add("&7" + "Pyramid ceiling: " + tierColor(profile.naturalPowerTier())
-                + roman(profile.naturalPowerTier()));
+        lore.add(
+                "&7" + "Pyramid ceiling: " + tierColor(profile.naturalPowerTier()) + roman(profile.naturalPowerTier()));
         lore.add("&7" + "Status: " + (active ? "&a" + "ENABLED" : "&c" + "DISABLED"));
         if (active) {
             lore.add("&7" + "Effective tier: "
                     + (effective > 0 ? tierColor(effective) + roman(effective) : "&c" + "DORMANT"));
             if (effective > 0) {
-                lore.add("&7" + "Runtime: "
-                        + (operational ? "&a" + "ACTIVE" : "&c" + "DORMANT (ENERGY)"));
+                lore.add("&7" + "Runtime: " + (operational ? "&a" + "ACTIVE" : "&c" + "DORMANT (ENERGY)"));
             }
         }
         if (effect == BeaconPlusEffect.ACTIVATOR) {
@@ -536,8 +540,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
         if (serverEnabled && unlocked < maximum && !BeaconPlusLegacyDataStore.isLegacyImported(block.getLocation())) {
             lore.add("");
             lore.add("&6" + "Next Tier: " + roman(unlocked + 1));
-            lore.add("&7" + "Cost: " + "&e"
-                    + BeaconPlusProgression.describeCost(effect, unlocked + 1));
+            lore.add("&7" + "Cost: " + "&e" + BeaconPlusProgression.describeCost(effect, unlocked + 1));
         }
 
         lore.add("");
@@ -555,11 +558,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
         }
 
         Material icon = serverEnabled ? effect.getIcon() : Material.BARRIER;
-        String nameColor = !serverEnabled
-                ? "&8"
-                : active
-                        ? "&a"
-                        : unlocked > 0 ? "&6" : "&c";
+        String nameColor = !serverEnabled ? "&8" : active ? "&a" : unlocked > 0 ? "&6" : "&c";
         return createMenuItem(icon, nameColor + effect.getDisplayName(), lore);
     }
 
@@ -577,8 +576,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
         lore.add("&7" + "Mode: " + (selected ? "&a" + "ON" : "&c" + "OFF"));
         lore.add("&7" + "Charge: " + "&b" + charge + "&7" + "/" + capacity + " J");
         lore.add("&7" + "Current draw: " + "&e" + demand + " J/second");
-        lore.add("&7" + "Power state: "
-                + (powered ? "&a" + "READY" : "&c" + "INSUFFICIENT ENERGY"));
+        lore.add("&7" + "Power state: " + (powered ? "&a" + "READY" : "&c" + "INSUFFICIENT ENERGY"));
         lore.add("");
         if (!available) {
             lore.add("&c" + "Disabled by server configuration.");
@@ -638,9 +636,7 @@ public final class BeaconPlus extends SlimefunItem implements EnergyNetComponent
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
     private static boolean canConfigure(Player player, UUID owner) {

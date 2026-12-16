@@ -67,7 +67,8 @@ public final class LegacyGuideSettings {
         displayAddon = config.getBoolean("features.display-addon", true);
         recipeUsages = config.getBoolean("features.recipe-usages.enabled", true);
         recipeUsageIndexItemsPerTick = clamp(config.getInt("features.recipe-usages.index-items-per-tick", 6), 1, 16);
-        recipeUsageIndexBudgetMicros = clamp(config.getInt("features.recipe-usages.index-budget-micros", 1500), 250, 5000);
+        recipeUsageIndexBudgetMicros =
+                clamp(config.getInt("features.recipe-usages.index-budget-micros", 1500), 250, 5000);
         machineRecipeBrowser = config.getBoolean("features.machine-recipes.enabled", true);
         machineInputFill = config.getBoolean("features.machine-input-fill.enabled", true);
         closeGuideAfterMachineInputFill = config.getBoolean("features.machine-input-fill.close-guide-on-success", true);

@@ -113,7 +113,8 @@ public final class ArachnidWardTorch extends SlimefunItem implements Listener {
             }
         }
 
-        Map<Long, Set<WardBlock>> worldWards = placedWards.computeIfAbsent(worldId, ignored -> new ConcurrentHashMap<>());
+        Map<Long, Set<WardBlock>> worldWards =
+                placedWards.computeIfAbsent(worldId, ignored -> new ConcurrentHashMap<>());
         if (wards.isEmpty()) {
             worldWards.remove(chunkKey);
             if (worldWards.isEmpty()) {
@@ -245,7 +246,8 @@ public final class ArachnidWardTorch extends SlimefunItem implements Listener {
             }
 
             Location spiderLocation = spider.getLocation();
-            if (spiderLocation.getWorld() != center.getWorld() || spiderLocation.distanceSquared(center) > radiusSquared) {
+            if (spiderLocation.getWorld() != center.getWorld()
+                    || spiderLocation.distanceSquared(center) > radiusSquared) {
                 continue;
             }
 
@@ -299,7 +301,8 @@ public final class ArachnidWardTorch extends SlimefunItem implements Listener {
         if (heldRadius <= 0) {
             return false;
         }
-        return isItem(player.getInventory().getItemInMainHand()) || isItem(player.getInventory().getItemInOffHand());
+        return isItem(player.getInventory().getItemInMainHand())
+                || isItem(player.getInventory().getItemInOffHand());
     }
 
     private @Nullable WardBlock findNearestPlacedWard(Location location) {
@@ -307,7 +310,8 @@ public final class ArachnidWardTorch extends SlimefunItem implements Listener {
             return null;
         }
 
-        Map<Long, Set<WardBlock>> worldWards = placedWards.get(location.getWorld().getUID());
+        Map<Long, Set<WardBlock>> worldWards =
+                placedWards.get(location.getWorld().getUID());
         if (worldWards == null || worldWards.isEmpty()) {
             return null;
         }

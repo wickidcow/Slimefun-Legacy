@@ -26,32 +26,51 @@ final class DoctorPersistedItemIdMigrationCommand {
     private void scan(CommandSender sender) {
         var result = service.preparePlan();
         if (result.busy()) {
-            send(sender, "&eMachine storage is currently busy. No persisted Item-ID plan was created; try again after pending reads/writes drain.");
+            send(
+                    sender,
+                    "&eMachine storage is currently busy. No persisted Item-ID plan was created; try again after pending reads/writes drain.");
             return;
         }
 
         PersistedItemIdMigrationPlan plan = result.plan();
         send(sender, "&6Slimefun Doctor Persisted Item-ID Plan");
         send(sender, "&7Unloaded machine inventory rows scanned: &e" + plan.getScannedRecords());
-        send(sender, "&7Canonical Slimefun IDs: &a" + plan.getCanonicalRecords()
-                + " &8| &7non-Slimefun rows: &f" + plan.getNonSlimefunRecords());
-        send(sender, "&7Declared legacy-ID rewrites: &e" + plan.getRewriteCount()
-                + " &8| &7unknown/unmapped IDs: &c" + plan.getUnknownIdRecords());
-        send(sender, "&7Missing canonical targets: &c" + plan.getMissingTargetRecords()
-                + " &8| &7unreadable/unsafe rows: &c" + plan.getUnreadableRecords());
+        send(
+                sender,
+                "&7Canonical Slimefun IDs: &a" + plan.getCanonicalRecords() + " &8| &7non-Slimefun rows: &f"
+                        + plan.getNonSlimefunRecords());
+        send(
+                sender,
+                "&7Declared legacy-ID rewrites: &e" + plan.getRewriteCount() + " &8| &7unknown/unmapped IDs: &c"
+                        + plan.getUnknownIdRecords());
+        send(
+                sender,
+                "&7Missing canonical targets: &c" + plan.getMissingTargetRecords() + " &8| &7unreadable/unsafe rows: &c"
+                        + plan.getUnreadableRecords());
 
-        if (plan.getUnknownIdRecords() > 0L || plan.getMissingTargetRecords() > 0L || plan.getUnreadableRecords() > 0L) {
-            send(sender, "&eUnresolved rows are preserved unchanged. Doctor never guesses an Item ID from names, lore or historical hints.");
+        if (plan.getUnknownIdRecords() > 0L
+                || plan.getMissingTargetRecords() > 0L
+                || plan.getUnreadableRecords() > 0L) {
+            send(
+                    sender,
+                    "&eUnresolved rows are preserved unchanged. Doctor never guesses an Item ID from names, lore or historical hints.");
         }
         if (plan.getRewriteCount() == 0) {
-            send(sender, "&aNo registered legacy Slimefun Item IDs require rewriting in currently unloaded machine storage.");
+            send(
+                    sender,
+                    "&aNo registered legacy Slimefun Item IDs require rewriting in currently unloaded machine storage.");
             return;
         }
 
         send(sender, "&7Fingerprint: &b" + plan.getShortFingerprint());
         send(sender, "&7Execute: &6/sf doctor migrations schemas storage ids execute " + plan.getShortFingerprint());
-        send(sender, "&7Plan expires after &e" + Math.max(1L, service.getPlanTtlMillis() / 60_000L) + " minute(s)&7 and is single-use.");
-        send(sender, "&eLoaded machines are intentionally excluded. Unload their chunks and re-scan to sweep their persisted rows.");
+        send(
+                sender,
+                "&7Plan expires after &e" + Math.max(1L, service.getPlanTtlMillis() / 60_000L)
+                        + " minute(s)&7 and is single-use.");
+        send(
+                sender,
+                "&eLoaded machines are intentionally excluded. Unload their chunks and re-scan to sweep their persisted rows.");
         send(sender, "&eMake an offline backup before executing persisted Item-ID migration.");
     }
 
@@ -64,12 +83,14 @@ final class DoctorPersistedItemIdMigrationCommand {
             return;
         }
         long secondsLeft = Math.max(0L, (plan.getExpiresAtMillis() - System.currentTimeMillis()) / 1000L);
-        send(sender, "&7Candidates: &e" + plan.getRewriteCount()
-                + " &8| &7unknown: &c" + plan.getUnknownIdRecords()
-                + " &8| &7missing targets: &c" + plan.getMissingTargetRecords()
-                + " &8| &7unreadable: &c" + plan.getUnreadableRecords()
-                + " &8| &7expires: &e" + secondsLeft + "s"
-                + " &8| &7fingerprint: &b" + plan.getShortFingerprint());
+        send(
+                sender,
+                "&7Candidates: &e" + plan.getRewriteCount()
+                        + " &8| &7unknown: &c" + plan.getUnknownIdRecords()
+                        + " &8| &7missing targets: &c" + plan.getMissingTargetRecords()
+                        + " &8| &7unreadable: &c" + plan.getUnreadableRecords()
+                        + " &8| &7expires: &e" + secondsLeft + "s"
+                        + " &8| &7fingerprint: &b" + plan.getShortFingerprint());
     }
 
     private void executePlan(CommandSender sender, String[] args) {
@@ -88,7 +109,9 @@ final class DoctorPersistedItemIdMigrationCommand {
             return;
         }
         if (result.status() == ExecutionStatus.STORAGE_BUSY) {
-            send(sender, "&eStorage became busy before execution. The single-use plan is consumed; run a fresh scan later.");
+            send(
+                    sender,
+                    "&eStorage became busy before execution. The single-use plan is consumed; run a fresh scan later.");
             return;
         }
         if (result.status() == ExecutionStatus.STALE) {
@@ -99,18 +122,26 @@ final class DoctorPersistedItemIdMigrationCommand {
         if (result.status() == ExecutionStatus.FAILED) {
             var summary = result.summary();
             send(sender, "&cA storage write failed during persisted Item-ID migration.");
-            send(sender, summary != null && summary.rollbackComplete()
-                    ? "&aAlready-applied rewrites were rolled back to their exact original payloads."
-                    : "&cRollback could not be proven complete; restore the offline backup before continuing.");
+            send(
+                    sender,
+                    summary != null && summary.rollbackComplete()
+                            ? "&aAlready-applied rewrites were rolled back to their exact original payloads."
+                            : "&cRollback could not be proven complete; restore the offline backup before continuing.");
             return;
         }
 
         var summary = result.summary();
         send(sender, "&6Slimefun Doctor Persisted Item-ID Execution Report");
         send(sender, "&7Legacy Item IDs rewritten: &a" + summary.rewritten());
-        send(sender, "&7Only the Slimefun Item-ID PDC is intentionally changed; all candidates passed semantic round-trip verification.");
-        send(sender, "&7Changed rows are reserialized in the current SF2/Paper format. Unmapped/unknown rows remain untouched.");
-        send(sender, "&7The execution fingerprint is consumed. Re-scan after unloading other machine chunks to continue the sweep.");
+        send(
+                sender,
+                "&7Only the Slimefun Item-ID PDC is intentionally changed; all candidates passed semantic round-trip verification.");
+        send(
+                sender,
+                "&7Changed rows are reserialized in the current SF2/Paper format. Unmapped/unknown rows remain untouched.");
+        send(
+                sender,
+                "&7The execution fingerprint is consumed. Re-scan after unloading other machine chunks to continue the sweep.");
     }
 
     private void sendUsage(CommandSender sender) {

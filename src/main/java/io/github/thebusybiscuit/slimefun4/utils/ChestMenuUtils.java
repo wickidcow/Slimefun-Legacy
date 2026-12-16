@@ -95,12 +95,15 @@ public final class ChestMenuUtils {
 
     public static @Nonnull ItemStack getSearchButton(@Nonnull Player p) {
         return new CustomItemStack(SEARCH_BUTTON, meta -> {
-            meta.displayName(legacyText(ChatColors.color(
-                    Slimefun.getLocalization().getMessage(p, "guide.search.name"))));
+            meta.displayName(
+                    legacyText(ChatColors.color(Slimefun.getLocalization().getMessage(p, "guide.search.name"))));
 
             List<String> lore = Arrays.asList(
                     "", "&7" + "\u21E8 " + Slimefun.getLocalization().getMessage(p, "guide.search.tooltip"));
-            meta.lore(lore.stream().map(ChatColors::color).map(ChestMenuUtils::legacyText).toList());
+            meta.lore(lore.stream()
+                    .map(ChatColors::color)
+                    .map(ChestMenuUtils::legacyText)
+                    .toList());
         });
     }
 
@@ -111,19 +114,15 @@ public final class ChestMenuUtils {
     public static @Nonnull ItemStack getPreviousButton(@Nonnull Player p, int page, int pages) {
         if (pages == 1 || page == 1) {
             return new CustomItemStack(PREV_BUTTON_INACTIVE, meta -> {
-                meta.displayName(legacyText(
-                        "&8\u21E6 " + Slimefun.getLocalization().getMessage(p, "guide.pages.previous")));
-                meta.lore(List.of(
-                        Component.empty(),
-                        legacyText("&7" + "(" + page + " / " + pages + ")")));
+                meta.displayName(
+                        legacyText("&8\u21E6 " + Slimefun.getLocalization().getMessage(p, "guide.pages.previous")));
+                meta.lore(List.of(Component.empty(), legacyText("&7" + "(" + page + " / " + pages + ")")));
             });
         } else {
             return new CustomItemStack(PREV_BUTTON_ACTIVE, meta -> {
                 meta.displayName(legacyText(
                         "&f" + "\u21E6 " + Slimefun.getLocalization().getMessage(p, "guide.pages.previous")));
-                meta.lore(List.of(
-                        Component.empty(),
-                        legacyText("&7" + "(" + page + " / " + pages + ")")));
+                meta.lore(List.of(Component.empty(), legacyText("&7" + "(" + page + " / " + pages + ")")));
             });
         }
     }
@@ -131,19 +130,15 @@ public final class ChestMenuUtils {
     public static @Nonnull ItemStack getNextButton(@Nonnull Player p, int page, int pages) {
         if (pages == 1 || page == pages) {
             return new CustomItemStack(NEXT_BUTTON_INACTIVE, meta -> {
-                meta.displayName(legacyText(
-                        "&8" + Slimefun.getLocalization().getMessage(p, "guide.pages.next") + " \u21E8"));
-                meta.lore(List.of(
-                        Component.empty(),
-                        legacyText("&7" + "(" + page + " / " + pages + ")")));
+                meta.displayName(
+                        legacyText("&8" + Slimefun.getLocalization().getMessage(p, "guide.pages.next") + " \u21E8"));
+                meta.lore(List.of(Component.empty(), legacyText("&7" + "(" + page + " / " + pages + ")")));
             });
         } else {
             return new CustomItemStack(NEXT_BUTTON_ACTIVE, meta -> {
-                meta.displayName(legacyText(
-                        "&f" + Slimefun.getLocalization().getMessage(p, "guide.pages.next") + " \u21E8"));
-                meta.lore(List.of(
-                        Component.empty(),
-                        legacyText("&7" + "(" + page + " / " + pages + ")")));
+                meta.displayName(
+                        legacyText("&f" + Slimefun.getLocalization().getMessage(p, "guide.pages.next") + " \u21E8"));
+                meta.lore(List.of(Component.empty(), legacyText("&7" + "(" + page + " / " + pages + ")")));
             });
         }
     }

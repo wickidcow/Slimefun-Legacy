@@ -54,7 +54,8 @@ public final class RescueWhistle extends SimpleSlimefunItem<ItemUseHandler> {
                     if (other.getUniqueId().equals(callerId)) {
                         continue;
                     }
-                    Slimefun.getSchedulerService().runFor(other, () -> inspectResponder(other, callerId, worldId, origin), () -> {});
+                    Slimefun.getSchedulerService()
+                            .runFor(other, () -> inspectResponder(other, callerId, worldId, origin), () -> {});
                 }
             });
         };
@@ -74,14 +75,20 @@ public final class RescueWhistle extends SimpleSlimefunItem<ItemUseHandler> {
         int distance = (int) Math.round(Math.sqrt(distanceSquared));
         String direction = cardinalDirection(origin, responseLocation);
         responder.playSound(responder.getLocation(), Sound.ITEM_GOAT_HORN_SOUND_0, 0.6F, 0.85F);
-        message(responder, "&e" + "A Rescue Whistle is calling nearby (about " + distance + " blocks away)." );
+        message(responder, "&e" + "A Rescue Whistle is calling nearby (about " + distance + " blocks away).");
 
         Player caller = Bukkit.getPlayer(callerId);
         if (caller != null) {
             String responderName = responder.getName();
-            Slimefun.getSchedulerService().runFor(caller, () -> message(caller, "&a" + responderName
-                    + "&7" + " is about " + "&e" + distance + "&7" + " blocks "
-                    + "&b" + direction + "&7" + "."), () -> {});
+            Slimefun.getSchedulerService()
+                    .runFor(
+                            caller,
+                            () -> message(
+                                    caller,
+                                    "&a" + responderName
+                                            + "&7" + " is about " + "&e" + distance + "&7" + " blocks "
+                                            + "&b" + direction + "&7" + "."),
+                            () -> {});
         }
     }
 
@@ -91,7 +98,8 @@ public final class RescueWhistle extends SimpleSlimefunItem<ItemUseHandler> {
     }
 
     private void startCooldown(Player player) {
-        player.getPersistentDataContainer().set(cooldownKey, PersistentDataType.LONG, System.currentTimeMillis() + COOLDOWN_MILLIS);
+        player.getPersistentDataContainer()
+                .set(cooldownKey, PersistentDataType.LONG, System.currentTimeMillis() + COOLDOWN_MILLIS);
     }
 
     private static long seconds(long millis) {
@@ -114,8 +122,8 @@ public final class RescueWhistle extends SimpleSlimefunItem<ItemUseHandler> {
             default -> "southeast";
         };
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

@@ -43,8 +43,7 @@ class SlimefunItemStackNativeStackingParityTest {
         MockBukkit.unmock();
     }
 
-    private static ItemStack make(
-            Material material, String id, Component name, List<Component> lore) {
+    private static ItemStack make(Material material, String id, Component name, List<Component> lore) {
         ItemStack item = new ItemStack(material);
         item.editMeta(meta -> {
             meta.displayName(name);
@@ -54,22 +53,25 @@ class SlimefunItemStackNativeStackingParityTest {
         return item;
     }
 
-    private static ItemStack freshlyConstructed(
-            Material material, String id, String name, String... lore) {
-        return make(material, id, SlimefunItemStack.legacyText(name),
+    private static ItemStack freshlyConstructed(Material material, String id, String name, String... lore) {
+        return make(
+                material,
+                id,
+                SlimefunItemStack.legacyText(name),
                 java.util.Arrays.stream(lore).map(SlimefunItemStack::legacyText).toList());
     }
 
     private static void checkStacking(
-            Material material, String id, String name, List<Component> releasedNameAndLore,
-            String... legacyLore) {
+            Material material, String id, String name, List<Component> releasedNameAndLore, String... legacyLore) {
         Component releasedName = releasedNameAndLore.getFirst();
         List<Component> releasedLore = releasedNameAndLore.subList(1, releasedNameAndLore.size());
         ItemStack released = make(material, id, releasedName, releasedLore);
         ItemStack freshlyMade = freshlyConstructed(material, id, name, legacyLore);
         byte[] releasedBytes = released.serializeAsBytes();
         byte[] newBytes = freshlyMade.serializeAsBytes();
-        assertArrayEquals(releasedBytes, newBytes,
+        assertArrayEquals(
+                releasedBytes,
+                newBytes,
                 "A deprecated-text API refactor changed the released native metadata for " + id);
         assertTrue(released.isSimilar(freshlyMade), "Released and current " + id + " must stack");
         assertEquals(released.getItemMeta(), freshlyMade.getItemMeta());
@@ -80,7 +82,8 @@ class SlimefunItemStackNativeStackingParityTest {
         assertTrue(fromSavedWorld.isSimilar(currentFromCommand));
 
         Inventory merged = Bukkit.createInventory(null, 9);
-        assertTrue(merged.addItem(fromSavedWorld, currentFromCommand).isEmpty(),
+        assertTrue(
+                merged.addItem(fromSavedWorld, currentFromCommand).isEmpty(),
                 "63 old plus one fresh " + id + " must fit without leftovers");
         assertEquals(64, merged.getItem(0).getAmount());
         assertNull(merged.getItem(1));
@@ -96,8 +99,7 @@ class SlimefunItemStackNativeStackingParityTest {
         List<Component> released = List.of(
                 name,
                 Component.empty().decoration(TextDecoration.ITALIC, false),
-                Component.text("Black Diamond", NamedTextColor.GRAY)
-                        .decoration(TextDecoration.ITALIC, false));
+                Component.text("Black Diamond", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false));
         checkStacking(Material.PAPER, "CARBONADO", "&b&lCarbonado", released, "", "&7Black Diamond");
     }
 
@@ -107,23 +109,27 @@ class SlimefunItemStackNativeStackingParityTest {
                 .decoration(TextDecoration.ITALIC, false)
                 .append(Component.text("Gold Ingot ", NamedTextColor.WHITE))
                 .append(Component.text("(18-Carat)", NamedTextColor.GRAY));
-        checkStacking(Material.GOLD_INGOT, "GOLD_18K", "&fGold Ingot &7(18-Carat)",
-                List.of(name, Component.text("Refined gold", NamedTextColor.GRAY)
-                        .decoration(TextDecoration.ITALIC, false)), "&7Refined gold");
+        checkStacking(
+                Material.GOLD_INGOT,
+                "GOLD_18K",
+                "&fGold Ingot &7(18-Carat)",
+                List.of(
+                        name,
+                        Component.text("Refined gold", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false)),
+                "&7Refined gold");
     }
 
     @Test
     void sameMaterialWithDifferentSlimefunIdOrTypedPdcNeverStacks() {
-        ItemStack reference = freshlyConstructed(Material.PAPER, "CARBONADO", "&b&lCarbonado",
-                "", "&7Black Diamond");
+        ItemStack reference = freshlyConstructed(Material.PAPER, "CARBONADO", "&b&lCarbonado", "", "&7Black Diamond");
         ItemStack differentId = ItemStack.deserializeBytes(reference.serializeAsBytes());
-        differentId.editMeta(meta -> meta.getPersistentDataContainer()
-                .set(ITEM_ID, PersistentDataType.STRING, "CARBON_CHUNK"));
+        differentId.editMeta(
+                meta -> meta.getPersistentDataContainer().set(ITEM_ID, PersistentDataType.STRING, "CARBON_CHUNK"));
         assertFalse(reference.isSimilar(differentId));
         ItemStack differentTypedMetadata = ItemStack.deserializeBytes(reference.serializeAsBytes());
         NamespacedKey owner = new NamespacedKey("addon", "stored_owner");
-        differentTypedMetadata.editMeta(meta -> meta.getPersistentDataContainer()
-                .set(owner, PersistentDataType.INTEGER, 737));
+        differentTypedMetadata.editMeta(
+                meta -> meta.getPersistentDataContainer().set(owner, PersistentDataType.INTEGER, 737));
         assertFalse(reference.isSimilar(differentTypedMetadata));
         byte[] exactReference = reference.serializeAsBytes();
         assertArrayEquals(exactReference, reference.serializeAsBytes());

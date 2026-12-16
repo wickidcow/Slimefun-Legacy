@@ -92,9 +92,7 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
             menu.addItem(
                     slot,
                     decorateIndexedItem(
-                            player,
-                            item,
-                            LegacyGuideBookmarks.get().contains(player.getUniqueId(), item.getId())));
+                            player, item, LegacyGuideBookmarks.get().contains(player.getUniqueId(), item.getId())));
             menu.addMenuClickHandler(slot, (clickedPlayer, clickedSlot, clickedItem, action) -> {
                 if (action.isShiftClicked() && LegacyGuideSettings.get().hasBookmarks()) {
                     toggleIndexedBookmark(clickedPlayer, item);
@@ -119,23 +117,19 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
             return cached;
         }
 
-        List<SlimefunItem> matches = List.copyOf(GuideSearchIndex.get().searchSmart(
-                player,
-                searchTerm,
-                item -> !item.isHidden()
-                        && !item.isDisabledIn(player.getWorld())
-                        && isItemGroupAccessible(player, item)));
+        List<SlimefunItem> matches = List.copyOf(GuideSearchIndex.get()
+                .searchSmart(
+                        player,
+                        searchTerm,
+                        item -> !item.isHidden()
+                                && !item.isDisabledIn(player.getWorld())
+                                && isItemGroupAccessible(player, item)));
         cache.put(cacheKey, matches);
         return matches;
     }
 
     private void addSearchControls(
-            ChestMenu menu,
-            PlayerProfile profile,
-            List<String> format,
-            int page,
-            int pages,
-            String input) {
+            ChestMenu menu, PlayerProfile profile, List<String> format, int page, int pages, String input) {
         Player player = profile.getPlayer();
         if (player == null) {
             return;
@@ -180,10 +174,7 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
                     int count = LegacyGuideBookmarks.get().size(player.getUniqueId());
                     menu.addItem(slot, createBookmarksButton(count));
                     menu.addMenuClickHandler(slot, (clickedPlayer, clickedSlot, item, action) -> {
-                        runIndexedPage(
-                                profile,
-                                "open enhanced bookmarks page 1",
-                                () -> openBookmarks(profile, 1));
+                        runIndexedPage(profile, "open enhanced bookmarks page 1", () -> openBookmarks(profile, 1));
                         return false;
                     });
                 } else {
@@ -246,12 +237,7 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
             meta.displayName(legacyText("&6" + "" + "&l" + "Bookmarks"));
-            meta.lore(List.of(
-                            "",
-                            "&7" + "Saved items: " + "&f" + count,
-                            "",
-                            "&e" + "Click to open")
-                    .stream()
+            meta.lore(List.of("", "&7" + "Saved items: " + "&f" + count, "", "&e" + "Click to open").stream()
                     .map(IndexedEnhancedSurvivalSlimefunGuide::legacyText)
                     .toList());
             item.setItemMeta(meta);
@@ -262,8 +248,8 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
     private void requestIndexedSearch(Player player, PlayerProfile profile) {
         player.closeInventory();
         if (LegacyGuideSettings.get().hasSmartSearch()) {
-            player.sendMessage(legacyText(
-                    "&aEnter a search term. &7Optional filters: id:, addon:, category:, group:, recipe:"));
+            player.sendMessage(
+                    legacyText("&aEnter a search term. &7Optional filters: id:, addon:, category:, group:, recipe:"));
         } else {
             player.sendMessage(legacyText("&aEnter a search term."));
         }
@@ -273,8 +259,7 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
                         message -> SlimefunGuide.openSearch(profile, message, getMode(), isSurvivalMode()));
     }
 
-    private void addIndexedBackButton(
-            ChestMenu menu, List<String> format, Player player, PlayerProfile profile) {
+    private void addIndexedBackButton(ChestMenu menu, List<String> format, Player player, PlayerProfile profile) {
         List<Integer> slots = LegacyGuideSettings.get().findSlots(format, 'b');
         if (slots.isEmpty()) {
             return;
@@ -318,16 +303,13 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
         List<Component> currentLore = meta.lore();
         List<Component> lore = currentLore == null ? new ArrayList<>() : new ArrayList<>(currentLore);
         lore.add(Component.empty());
-        lore.add(legacyText("&8" + "Group: " + "&f"
-                + item.getItemGroup().getDisplayName(player)));
+        lore.add(legacyText("&8" + "Group: " + "&f" + item.getItemGroup().getDisplayName(player)));
         String categoryId = item.getItemGroup().getCategoryId();
         if (categoryId != null && !categoryId.isBlank()) {
-            lore.add(legacyText("&8" + "Guide Category: " + "&f"
-                    + categoryId.replace('_', ' ')));
+            lore.add(legacyText("&8" + "Guide Category: " + "&f" + categoryId.replace('_', ' ')));
         }
         if (LegacyGuideSettings.get().shouldDisplayAddon()) {
-            lore.add(legacyText(
-                    "&8" + "Addon: " + "&f" + GuideSearchIndex.getAddonName(item)));
+            lore.add(legacyText("&8" + "Addon: " + "&f" + GuideSearchIndex.getAddonName(item)));
         }
         if (LegacyGuideSettings.get().shouldDisplayItemId()) {
             lore.add(legacyText("&8" + "ID: " + "&7" + item.getId()));
@@ -339,9 +321,7 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
         }
         if (LegacyGuideSettings.get().hasBookmarks()) {
             lore.add(Component.empty());
-            lore.add(legacyText(bookmarked
-                    ? "&6" + "★ Bookmarked"
-                    : "&e" + "Shift-click to bookmark"));
+            lore.add(legacyText(bookmarked ? "&6" + "★ Bookmarked" : "&e" + "Shift-click to bookmark"));
             if (bookmarked) {
                 lore.add(legacyText("&7" + "Shift-click to remove bookmark"));
             }
@@ -353,13 +333,10 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
     }
 
     private static Component legacyText(String value) {
-        return LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(value)
-                .decoration(TextDecoration.ITALIC, false);
+        return LegacyComponentSerializer.legacyAmpersand().deserialize(value).decoration(TextDecoration.ITALIC, false);
     }
 
-    private void openIndexedItem(
-            PlayerProfile profile, Player player, SlimefunItem item, boolean fullStack) {
+    private void openIndexedItem(PlayerProfile profile, Player player, SlimefunItem item, boolean fullStack) {
         try {
             if (isSurvivalMode()) {
                 SlimefunGuide.displayItem(profile, item, true);
@@ -387,10 +364,8 @@ public class IndexedEnhancedSurvivalSlimefunGuide extends EnhancedSurvivalSlimef
         boolean added = LegacyGuideBookmarks.get().toggle(player.getUniqueId(), item.getId());
         player.sendMessage(legacyText(
                 added
-                        ? "&6★ Added &f" + ChatUtils.removeColorCodes(item.getItemName())
-                                + "&6 to your bookmarks."
-                        : "&eRemoved &f" + ChatUtils.removeColorCodes(item.getItemName())
-                                + "&e from your bookmarks."));
+                        ? "&6★ Added &f" + ChatUtils.removeColorCodes(item.getItemName()) + "&6 to your bookmarks."
+                        : "&eRemoved &f" + ChatUtils.removeColorCodes(item.getItemName()) + "&e from your bookmarks."));
     }
 
     private boolean isItemGroupAccessible(Player player, SlimefunItem item) {

@@ -47,7 +47,8 @@ public final class LegacyItemSchemaCandidate {
         this.detail = requireDetail(detail);
         this.validationClaim = normalizeClaim(validationClaim);
         if (readiness == Readiness.VALIDATION_REQUIRED && this.validationClaim == null) {
-            throw new IllegalArgumentException("VALIDATION_REQUIRED candidates must provide an opaque validation claim");
+            throw new IllegalArgumentException(
+                    "VALIDATION_REQUIRED candidates must provide an opaque validation claim");
         }
     }
 
@@ -105,7 +106,8 @@ public final class LegacyItemSchemaCandidate {
             throw new IllegalArgumentException("validationClaim cannot be blank");
         }
         if (claim.length() > MAX_VALIDATION_CLAIM_LENGTH) {
-            throw new IllegalArgumentException("validationClaim exceeds " + MAX_VALIDATION_CLAIM_LENGTH + " characters");
+            throw new IllegalArgumentException(
+                    "validationClaim exceeds " + MAX_VALIDATION_CLAIM_LENGTH + " characters");
         }
         return claim;
     }

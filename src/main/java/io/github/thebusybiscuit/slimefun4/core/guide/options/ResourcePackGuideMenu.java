@@ -8,11 +8,11 @@ import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
 import java.util.Arrays;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -32,8 +32,7 @@ final class ResourcePackGuideMenu {
     private ResourcePackGuideMenu() {}
 
     static void open(@Nonnull Player player, @Nullable ItemStack guide) {
-        ItemStack returnGuide =
-                guide == null ? SlimefunGuide.getItem(SlimefunGuideMode.SURVIVAL_MODE) : guide.clone();
+        ItemStack returnGuide = guide == null ? SlimefunGuide.getItem(SlimefunGuideMode.SURVIVAL_MODE) : guide.clone();
         ExternalResourcePackService service = new ExternalResourcePackService(Slimefun.instance());
 
         ChestMenu menu = new ChestMenu("&2&lSlimefun Resource Pack");
@@ -70,13 +69,7 @@ final class ResourcePackGuideMenu {
     }
 
     private static void addBackButton(@Nonnull ChestMenu menu, @Nonnull ItemStack guide) {
-        menu.addItem(
-                18,
-                menuItem(
-                        Material.ARROW,
-                        "&fBack to Slimefun Guide",
-                        "",
-                        "&7Return to the current guide."));
+        menu.addItem(18, menuItem(Material.ARROW, "&fBack to Slimefun Guide", "", "&7Return to the current guide."));
         menu.addMenuClickHandler(18, (player, slot, item, action) -> {
             SlimefunGuide.openGuide(player, guide);
             return false;
@@ -134,7 +127,8 @@ final class ResourcePackGuideMenu {
 
         menu.addMenuClickHandler(10, (clickedPlayer, slot, item, action) -> {
             if (service.isRequired()) {
-                clickedPlayer.sendMessage(Component.text("The Slimefun Legacy resource pack is required by this server.", NamedTextColor.RED));
+                clickedPlayer.sendMessage(Component.text(
+                        "The Slimefun Legacy resource pack is required by this server.", NamedTextColor.RED));
                 return false;
             }
 
@@ -142,14 +136,16 @@ final class ResourcePackGuideMenu {
             service.setPlayerEnabled(clickedPlayer, next);
             if (next) {
                 if (service.isDeliveryEnabled()) {
-                    clickedPlayer.sendMessage(Component.text("Slimefun Legacy resource-pack auto-load enabled.", NamedTextColor.GREEN));
+                    clickedPlayer.sendMessage(
+                            Component.text("Slimefun Legacy resource-pack auto-load enabled.", NamedTextColor.GREEN));
                 } else {
                     clickedPlayer.sendMessage(Component.text(
                             "Auto-load preference enabled, but the server's Slimefun Legacy pack sender is disabled.",
                             NamedTextColor.YELLOW));
                 }
             } else {
-                clickedPlayer.sendMessage(Component.text("Slimefun Legacy resource pack disabled for you.", NamedTextColor.YELLOW));
+                clickedPlayer.sendMessage(
+                        Component.text("Slimefun Legacy resource pack disabled for you.", NamedTextColor.YELLOW));
             }
 
             open(clickedPlayer, returnGuide);
@@ -180,12 +176,12 @@ final class ResourcePackGuideMenu {
         menu.addMenuClickHandler(12, (clickedPlayer, slot, item, action) -> {
             if (!service.reloadForPlayer(clickedPlayer)) {
                 clickedPlayer.sendMessage(Component.text(
-                        "Slimefun Legacy's resource-pack sender is disabled or unavailable.",
-                        NamedTextColor.RED));
+                        "Slimefun Legacy's resource-pack sender is disabled or unavailable.", NamedTextColor.RED));
                 return false;
             }
 
-            clickedPlayer.sendMessage(Component.text("Slimefun Legacy resource pack requested again.", NamedTextColor.GREEN));
+            clickedPlayer.sendMessage(
+                    Component.text("Slimefun Legacy resource pack requested again.", NamedTextColor.GREEN));
             open(clickedPlayer, returnGuide);
             return false;
         });
@@ -220,9 +216,8 @@ final class ResourcePackGuideMenu {
     private static ItemStack menuItem(@Nonnull Material material, @Nonnull String name, @Nonnull String... lore) {
         ItemStack item = new ItemStack(material);
         ItemMeta meta = item.getItemMeta();
-        meta.displayName(LegacyComponentSerializer.legacyAmpersand()
-                .deserialize(name)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                LegacyComponentSerializer.legacyAmpersand().deserialize(name).decoration(TextDecoration.ITALIC, false));
         meta.lore(Arrays.stream(lore)
                 .map(line -> LegacyComponentSerializer.legacyAmpersand()
                         .deserialize(line)
@@ -231,5 +226,4 @@ final class ResourcePackGuideMenu {
         item.setItemMeta(meta);
         return item;
     }
-
 }

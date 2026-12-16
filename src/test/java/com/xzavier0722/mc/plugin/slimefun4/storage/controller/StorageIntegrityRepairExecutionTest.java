@@ -13,15 +13,7 @@ class StorageIntegrityRepairExecutionTest {
     void repairedResultReportsExactRowCountsAndBackup() {
         Path backup = Path.of("storage-repair-backups", "repair-test.sfbak");
         var result = new StorageIntegrityRepairExecution(
-                StorageIntegrityRepairExecution.Status.REPAIRED,
-                "a".repeat(64),
-                backup,
-                2,
-                3,
-                5,
-                7,
-                0,
-                null);
+                StorageIntegrityRepairExecution.Status.REPAIRED, "a".repeat(64), backup, 2, 3, 5, 7, 0, null);
 
         assertTrue(result.isRepaired());
         assertEquals(2, result.getBlockDataRows());

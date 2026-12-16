@@ -174,16 +174,16 @@ public final class AdvancedEnchantmentsIntegration {
         data.set(BOOK_SUCCESS_KEY, PersistentDataType.INTEGER, book.successChance());
         data.set(BOOK_FAILURE_KEY, PersistentDataType.INTEGER, book.destroyChance());
 
-        meta.displayName(Component.text(formatName(book.enchantment()) + ' ' + formatLevel(book.level()), NamedTextColor.GOLD)
-                .decorate(TextDecoration.BOLD)
-                .decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                Component.text(formatName(book.enchantment()) + ' ' + formatLevel(book.level()), NamedTextColor.GOLD)
+                        .decorate(TextDecoration.BOLD)
+                        .decoration(TextDecoration.ITALIC, false));
         meta.lore(List.of(
                 Component.text(book.successChance() + "% Success Rate", NamedTextColor.GREEN)
                         .decoration(TextDecoration.ITALIC, false),
                 Component.text(book.destroyChance() + "% Destroy Rate", NamedTextColor.RED)
                         .decoration(TextDecoration.ITALIC, false),
-                Component.text("Advanced Enchantment", NamedTextColor.GRAY)
-                        .decoration(TextDecoration.ITALIC, false),
+                Component.text("Advanced Enchantment", NamedTextColor.GRAY).decoration(TextDecoration.ITALIC, false),
                 Component.text("Drag n' drop onto item to enchant", NamedTextColor.GRAY)
                         .decoration(TextDecoration.ITALIC, false)));
         item.setItemMeta(meta);

@@ -45,8 +45,7 @@ class BlockDataConfigWrapperTest {
         assertDoesNotThrow(() -> config.setValue("recipe", null));
 
         assertEquals(
-                Map.of("owner", "00000000-0000-0000-0000-000000000001", "energy-charge", "1200"),
-                data.getAllData());
+                Map.of("owner", "00000000-0000-0000-0000-000000000001", "energy-charge", "1200"), data.getAllData());
         assertEquals(List.of("recipe"), data.updates);
         assertEquals("ELECTRIC_FURNACE", data.getSfId());
         assertEquals("world;10:64:-20", data.getKey());

@@ -53,7 +53,8 @@ public final class Magic8BallItems {
     private static ItemStack createItemGroupIcon() {
         ItemStack icon = MAGIC_8_BALL.clone();
         ItemMeta meta = icon.getItemMeta();
-        meta.displayName(Component.text("Magic 8 Ball", NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
+        meta.displayName(
+                Component.text("Magic 8 Ball", NamedTextColor.YELLOW).decoration(TextDecoration.ITALIC, false));
         icon.setItemMeta(meta);
         return icon;
     }

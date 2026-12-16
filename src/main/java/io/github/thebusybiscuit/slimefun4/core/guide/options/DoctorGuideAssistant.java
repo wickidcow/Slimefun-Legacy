@@ -5,8 +5,8 @@ import io.github.thebusybiscuit.slimefun4.api.runtime.MachineRuntimeSnapshot;
 import io.github.thebusybiscuit.slimefun4.api.storage.StorageRuntimeSnapshot;
 import io.github.thebusybiscuit.slimefun4.core.services.ExternalResourcePackService;
 import io.github.thebusybiscuit.slimefun4.core.services.ResourcePackOwnershipMode;
-import io.github.thebusybiscuit.slimefun4.core.services.compatibility.ProxyDiagnosticsService;
 import io.github.thebusybiscuit.slimefun4.core.services.compatibility.PluginDependencyDiagnosticsService;
+import io.github.thebusybiscuit.slimefun4.core.services.compatibility.ProxyDiagnosticsService;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
@@ -42,7 +42,11 @@ final class DoctorGuideAssistant {
         NONE
     }
 
-    record Recommendation(@Nonnull Action action, @Nonnull String title, @Nonnull String detail, long issueCount) {}
+    record Recommendation(
+            @Nonnull Action action,
+            @Nonnull String title,
+            @Nonnull String detail,
+            long issueCount) {}
 
     private static final List<String> KNOWN_PACK_MANAGERS = List.of("ItemsAdder", "Oraxen", "Nexo", "CraftEngine");
 
@@ -62,7 +66,8 @@ final class DoctorGuideAssistant {
             return new Recommendation(
                     Action.SHOW_STATUS,
                     "Doctor Scan Running",
-                    "A server-wide " + current.getModeName() + " is already running. Review progress before starting another repair.",
+                    "A server-wide " + current.getModeName()
+                            + " is already running. Review progress before starting another repair.",
                     1);
         }
 
@@ -71,7 +76,8 @@ final class DoctorGuideAssistant {
             return new Recommendation(
                     Action.STORAGE_HEALTH,
                     "Wait for Database Writes",
-                    storage.getPendingWrites() + " Slimefun database write(s) are still pending. Review persistence health before restarting.",
+                    storage.getPendingWrites()
+                            + " Slimefun database write(s) are still pending. Review persistence health before restarting.",
                     storage.getPendingWrites());
         }
 
@@ -98,7 +104,8 @@ final class DoctorGuideAssistant {
                     activeMappings);
         }
 
-        if (packs.isDeliveryEnabled() && packEnableCandidates > 0
+        if (packs.isDeliveryEnabled()
+                && packEnableCandidates > 0
                 && (last == null || !last.isRepairMode() && !last.hasModelCandidatesToReview())) {
             return new Recommendation(
                     Action.UPGRADE_PACK_ITEMS,
@@ -137,7 +144,8 @@ final class DoctorGuideAssistant {
             return new Recommendation(
                     Action.SUPPORT_SUMMARY,
                     "Review Doctor Failures",
-                    last.getFailures() + " traversal failure(s) were recorded. Review the support summary before repairing.",
+                    last.getFailures()
+                            + " traversal failure(s) were recorded. Review the support summary before repairing.",
                     last.getFailures());
         }
 
@@ -183,9 +191,7 @@ final class DoctorGuideAssistant {
         }
 
         if (last.isRepairMode()
-                && (last.getUnresolvedTemplates() > 0
-                        || last.getUnknownIds() > 0
-                        || last.getUnknownBlockIds() > 0)) {
+                && (last.getUnresolvedTemplates() > 0 || last.getUnknownIds() > 0 || last.getUnknownBlockIds() > 0)) {
             return new Recommendation(
                     Action.RUN_SCAN,
                     "Re-scan Remaining Protected Data",
@@ -264,9 +270,10 @@ final class DoctorGuideAssistant {
     }
 
     static long dependencyProblemCount() {
-        return new PluginDependencyDiagnosticsService(Slimefun.instance()).getSnapshots().stream()
-                .mapToLong(snapshot -> snapshot.getRequiredDependencyProblemCount())
-                .sum();
+        return new PluginDependencyDiagnosticsService(Slimefun.instance())
+                .getSnapshots().stream()
+                        .mapToLong(snapshot -> snapshot.getRequiredDependencyProblemCount())
+                        .sum();
     }
 
     static @Nonnull String detectedPackManagers() {

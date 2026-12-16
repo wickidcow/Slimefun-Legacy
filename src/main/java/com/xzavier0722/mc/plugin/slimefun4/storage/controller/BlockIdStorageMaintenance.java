@@ -45,8 +45,8 @@ public final class BlockIdStorageMaintenance {
         AtomicReference<List<PersistedBlockIdentity>> snapshot = new AtomicReference<>();
         AtomicBoolean readGateAcquired = new AtomicBoolean();
 
-        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(
-                controller.runIfReadExecutorIdle(() -> snapshot.set(readAllIdentities()))));
+        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(
+                () -> readGateAcquired.set(controller.runIfReadExecutorIdle(() -> snapshot.set(readAllIdentities()))));
 
         if (!writeGateAcquired || !readGateAcquired.get()) {
             return new SnapshotResult(false, List.of());
@@ -70,8 +70,8 @@ public final class BlockIdStorageMaintenance {
 
         AtomicReference<RewriteSummary> result = new AtomicReference<>();
         AtomicBoolean readGateAcquired = new AtomicBoolean();
-        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(
-                controller.runIfReadExecutorIdle(() -> result.set(rewriteWhileGated(requests)))));
+        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() ->
+                readGateAcquired.set(controller.runIfReadExecutorIdle(() -> result.set(rewriteWhileGated(requests)))));
 
         if (!writeGateAcquired || !readGateAcquired.get()) {
             return RewriteSummary.busyResult();
@@ -131,11 +131,7 @@ public final class BlockIdStorageMaintenance {
             }
 
             result.add(new PersistedBlockIdentity(
-                    UNIVERSAL_SCOPE,
-                    uuid,
-                    null,
-                    slimefunId,
-                    controller.getUniversalDataFromCache(parsedUuid) != null));
+                    UNIVERSAL_SCOPE, uuid, null, slimefunId, controller.getUniversalDataFromCache(parsedUuid) != null));
         }
     }
 
@@ -220,18 +216,13 @@ public final class BlockIdStorageMaintenance {
         return storageScope + '\u0000' + recordKey;
     }
 
-    @Nullable
-    private static String stringValue(RecordSet record, FieldKey key) {
+    @Nullable private static String stringValue(RecordSet record, FieldKey key) {
         Object value = record.getValue(key);
         return value == null ? null : String.valueOf(value);
     }
 
     public record PersistedBlockIdentity(
-            String storageScope,
-            String recordKey,
-            @Nullable String chunkKey,
-            String slimefunId,
-            boolean loaded) {
+            String storageScope, String recordKey, @Nullable String chunkKey, String slimefunId, boolean loaded) {
         public PersistedBlockIdentity {
             storageScope = Objects.requireNonNull(storageScope, "storageScope");
             recordKey = Objects.requireNonNull(recordKey, "recordKey");
@@ -276,13 +267,7 @@ public final class BlockIdStorageMaintenance {
     }
 
     public record RewriteSummary(
-            boolean busy,
-            int rewritten,
-            int stale,
-            int loaded,
-            int missing,
-            int failures,
-            boolean rollbackComplete) {
+            boolean busy, int rewritten, int stale, int loaded, int missing, int failures, boolean rollbackComplete) {
         static RewriteSummary busyResult() {
             return new RewriteSummary(true, 0, 0, 0, 0, 0, true);
         }

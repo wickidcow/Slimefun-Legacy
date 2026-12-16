@@ -48,19 +48,24 @@ public final class LegacyItemSchemaProbeService {
                 if (migrationName == null || migrationName.isBlank()) migrationName = providerId;
                 else migrationName = migrationName.trim();
                 Set<String> supportedIds = provider.getSupportedItemIds();
-                if (supportedIds == null) throw new IllegalStateException("Schema probe returned null supported item IDs");
+                if (supportedIds == null)
+                    throw new IllegalStateException("Schema probe returned null supported item IDs");
                 ProbeRegistration probe = new ProbeRegistration(providerId, migrationName, provider);
                 boolean registeredAny = false;
                 for (String supportedId : supportedIds) {
                     if (supportedId == null || supportedId.isBlank()) continue;
-                    byItemId.computeIfAbsent(supportedId.trim(), ignored -> new ArrayList<>()).add(probe);
+                    byItemId.computeIfAbsent(supportedId.trim(), ignored -> new ArrayList<>())
+                            .add(probe);
                     registeredAny = true;
                 }
                 if (registeredAny) providers++;
             } catch (Throwable throwable) {
                 report.failure();
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not initialize legacy item schema probe from " + providerId + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not initialize legacy item schema probe from " + providerId + '.',
+                                throwable);
             }
         }
 
@@ -71,7 +76,8 @@ public final class LegacyItemSchemaProbeService {
             LegacyItemSchemaValidator provider = registration.getProvider();
             try {
                 Set<String> candidateTypes = provider.getSupportedCandidateTypes();
-                if (candidateTypes == null) throw new IllegalStateException("Schema validator returned null supported candidate types");
+                if (candidateTypes == null)
+                    throw new IllegalStateException("Schema validator returned null supported candidate types");
                 for (String candidateType : candidateTypes) {
                     if (candidateType == null || candidateType.isBlank()) continue;
                     ValidatorKey key = new ValidatorKey(providerId, candidateType.trim());
@@ -79,14 +85,18 @@ public final class LegacyItemSchemaProbeService {
                     if (previous != null) {
                         validators.remove(key);
                         report.failure();
-                        plugin.getLogger().warning("Ignoring ambiguous duplicate legacy schema validators from "
-                                + providerId + " for candidate type " + candidateType.trim() + '.');
+                        plugin.getLogger()
+                                .warning("Ignoring ambiguous duplicate legacy schema validators from " + providerId
+                                        + " for candidate type " + candidateType.trim() + '.');
                     }
                 }
             } catch (Throwable throwable) {
                 report.failure();
-                plugin.getLogger().log(Level.WARNING,
-                        "Could not initialize legacy item schema validator from " + providerId + '.', throwable);
+                plugin.getLogger()
+                        .log(
+                                Level.WARNING,
+                                "Could not initialize legacy item schema validator from " + providerId + '.',
+                                throwable);
             }
         }
 
@@ -103,18 +113,24 @@ public final class LegacyItemSchemaProbeService {
         private final Map<ValidatorKey, ValidatorRegistration> validators;
         private final Map<ValidationRequestKey, AtomicLong> validationRequests = new ConcurrentHashMap<>();
         private final Map<ValidationRequestKey, AtomicLong> readyRequests = new ConcurrentHashMap<>();
-        private final Map<ValidationRequestKey, VerifiedAuthorization> verifiedAuthorizations = new ConcurrentHashMap<>();
+        private final Map<ValidationRequestKey, VerifiedAuthorization> verifiedAuthorizations =
+                new ConcurrentHashMap<>();
         private final int providerCount;
 
-        private Session(JavaPlugin plugin, Map<String, List<ProbeRegistration>> byItemId,
-                        Map<ValidatorKey, ValidatorRegistration> validators, int providerCount) {
+        private Session(
+                JavaPlugin plugin,
+                Map<String, List<ProbeRegistration>> byItemId,
+                Map<ValidatorKey, ValidatorRegistration> validators,
+                int providerCount) {
             this.plugin = plugin;
             this.byItemId = byItemId;
             this.validators = validators;
             this.providerCount = providerCount;
         }
 
-        int getProviderCount() { return providerCount; }
+        int getProviderCount() {
+            return providerCount;
+        }
 
         void inspect(@Nonnull ItemStack item, @Nonnull String slimefunId, @Nonnull ItemDoctorReport report) {
             List<ProbeRegistration> probes = byItemId.get(slimefunId);
@@ -122,7 +138,8 @@ public final class LegacyItemSchemaProbeService {
 
             for (ProbeRegistration registration : probes) {
                 try {
-                    LegacyItemSchemaCandidate candidate = registration.provider().probeItem(item.clone(), slimefunId);
+                    LegacyItemSchemaCandidate candidate =
+                            registration.provider().probeItem(item.clone(), slimefunId);
                     if (candidate == null) continue;
                     report.schemaMigrationCandidateFound(
                             registration.providerId(), registration.migrationName(), slimefunId, candidate);
@@ -133,16 +150,23 @@ public final class LegacyItemSchemaProbeService {
                             continue;
                         }
                         ValidationRequestKey key = key(registration, slimefunId, candidate, claim);
-                        validationRequests.computeIfAbsent(key, ignored -> new AtomicLong()).incrementAndGet();
+                        validationRequests
+                                .computeIfAbsent(key, ignored -> new AtomicLong())
+                                .incrementAndGet();
                     } else if (candidate.getReadiness() == LegacyItemSchemaCandidate.Readiness.READY && claim != null) {
                         ValidationRequestKey key = key(registration, slimefunId, candidate, claim);
-                        readyRequests.computeIfAbsent(key, ignored -> new AtomicLong()).incrementAndGet();
+                        readyRequests
+                                .computeIfAbsent(key, ignored -> new AtomicLong())
+                                .incrementAndGet();
                     }
                 } catch (Throwable throwable) {
                     report.failure();
-                    plugin.getLogger().log(Level.WARNING,
-                            "Legacy item schema probe failed for " + registration.providerId()
-                                    + " on Slimefun item " + slimefunId + '.', throwable);
+                    plugin.getLogger()
+                            .log(
+                                    Level.WARNING,
+                                    "Legacy item schema probe failed for " + registration.providerId()
+                                            + " on Slimefun item " + slimefunId + '.',
+                                    throwable);
                 }
             }
         }
@@ -150,8 +174,11 @@ public final class LegacyItemSchemaProbeService {
         private ValidationRequestKey key(
                 ProbeRegistration registration, String slimefunId, LegacyItemSchemaCandidate candidate, String claim) {
             return new ValidationRequestKey(
-                    registration.providerId(), registration.migrationName(), slimefunId,
-                    candidate.getCandidateType(), claim);
+                    registration.providerId(),
+                    registration.migrationName(),
+                    slimefunId,
+                    candidate.getCandidateType(),
+                    claim);
         }
 
         /** Runs deduplicated read-only persistent-state validation after item discovery has finished. */
@@ -163,52 +190,88 @@ public final class LegacyItemSchemaProbeService {
             for (Map.Entry<ValidationRequestKey, AtomicLong> entry : validationRequests.entrySet()) {
                 ValidationRequestKey request = entry.getKey();
                 long count = entry.getValue().get();
-                ValidatorRegistration registration = validators.get(new ValidatorKey(request.providerId(), request.candidateType()));
+                ValidatorRegistration registration =
+                        validators.get(new ValidatorKey(request.providerId(), request.candidateType()));
                 if (registration == null) {
                     report.schemaValidationFound(
-                            request.providerId(), request.migrationName(), request.slimefunId(), request.candidateType(),
-                            new LegacyItemSchemaValidation(LegacyItemSchemaValidation.Status.MANUAL_ONLY,
-                                    "The addon did not register a persistent-state validator for this legacy format."), count);
+                            request.providerId(),
+                            request.migrationName(),
+                            request.slimefunId(),
+                            request.candidateType(),
+                            new LegacyItemSchemaValidation(
+                                    LegacyItemSchemaValidation.Status.MANUAL_ONLY,
+                                    "The addon did not register a persistent-state validator for this legacy format."),
+                            count);
                     continue;
                 }
 
                 try {
-                    CompletionStage<LegacyItemSchemaValidation> stage = registration.provider().validateCandidate(
-                            request.candidateType(), request.validationClaim());
-                    if (stage == null) throw new IllegalStateException("Schema validator returned null CompletionStage");
+                    CompletionStage<LegacyItemSchemaValidation> stage = registration
+                            .provider()
+                            .validateCandidate(request.candidateType(), request.validationClaim());
+                    if (stage == null)
+                        throw new IllegalStateException("Schema validator returned null CompletionStage");
                     CompletableFuture<Void> future = stage.handle((validation, error) -> {
-                        if (error != null || validation == null) {
-                            report.failure();
-                            report.schemaValidationFound(
-                                    request.providerId(), request.migrationName(), request.slimefunId(), request.candidateType(),
-                                    new LegacyItemSchemaValidation(LegacyItemSchemaValidation.Status.MANUAL_ONLY,
-                                            "Addon validation failed safely; no migration was authorized."), count);
-                        } else {
-                            report.schemaValidationFound(
-                                    request.providerId(), request.migrationName(), request.slimefunId(), request.candidateType(),
-                                    validation, count);
-                            String payload = validation.getMigrationPayload();
-                            if (validation.getStatus() == LegacyItemSchemaValidation.Status.VERIFIED && payload != null) {
-                                verifiedAuthorizations.put(request, new VerifiedAuthorization(
-                                        request.providerId(), request.migrationName(), request.slimefunId(),
-                                        request.candidateType(), request.validationClaim(), payload, count));
-                            }
-                        }
-                        return (Void) null;
-                    }).toCompletableFuture();
+                                if (error != null || validation == null) {
+                                    report.failure();
+                                    report.schemaValidationFound(
+                                            request.providerId(),
+                                            request.migrationName(),
+                                            request.slimefunId(),
+                                            request.candidateType(),
+                                            new LegacyItemSchemaValidation(
+                                                    LegacyItemSchemaValidation.Status.MANUAL_ONLY,
+                                                    "Addon validation failed safely; no migration was authorized."),
+                                            count);
+                                } else {
+                                    report.schemaValidationFound(
+                                            request.providerId(),
+                                            request.migrationName(),
+                                            request.slimefunId(),
+                                            request.candidateType(),
+                                            validation,
+                                            count);
+                                    String payload = validation.getMigrationPayload();
+                                    if (validation.getStatus() == LegacyItemSchemaValidation.Status.VERIFIED
+                                            && payload != null) {
+                                        verifiedAuthorizations.put(
+                                                request,
+                                                new VerifiedAuthorization(
+                                                        request.providerId(),
+                                                        request.migrationName(),
+                                                        request.slimefunId(),
+                                                        request.candidateType(),
+                                                        request.validationClaim(),
+                                                        payload,
+                                                        count));
+                                    }
+                                }
+                                return (Void) null;
+                            })
+                            .toCompletableFuture();
                     pending.add(future);
                 } catch (Throwable throwable) {
                     report.failure();
-                    plugin.getLogger().log(Level.WARNING,
-                            "Legacy item schema validation failed to start for " + request.providerId()
-                                    + " candidate " + request.candidateType() + ". Claim contents were not logged.", throwable);
+                    plugin.getLogger()
+                            .log(
+                                    Level.WARNING,
+                                    "Legacy item schema validation failed to start for " + request.providerId()
+                                            + " candidate " + request.candidateType()
+                                            + ". Claim contents were not logged.",
+                                    throwable);
                     report.schemaValidationFound(
-                            request.providerId(), request.migrationName(), request.slimefunId(), request.candidateType(),
-                            new LegacyItemSchemaValidation(LegacyItemSchemaValidation.Status.MANUAL_ONLY,
-                                    "Addon validation failed safely; no migration was authorized."), count);
+                            request.providerId(),
+                            request.migrationName(),
+                            request.slimefunId(),
+                            request.candidateType(),
+                            new LegacyItemSchemaValidation(
+                                    LegacyItemSchemaValidation.Status.MANUAL_ONLY,
+                                    "Addon validation failed safely; no migration was authorized."),
+                            count);
                 }
             }
-            return pending.isEmpty() ? CompletableFuture.completedFuture(null)
+            return pending.isEmpty()
+                    ? CompletableFuture.completedFuture(null)
                     : CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new));
         }
 
@@ -227,8 +290,12 @@ public final class LegacyItemSchemaProbeService {
             for (Map.Entry<ValidationRequestKey, AtomicLong> entry : readyRequests.entrySet()) {
                 ValidationRequestKey request = entry.getKey();
                 snapshot.add(new ReadyAuthorization(
-                        request.providerId(), request.migrationName(), request.slimefunId(), request.candidateType(),
-                        request.validationClaim(), entry.getValue().get()));
+                        request.providerId(),
+                        request.migrationName(),
+                        request.slimefunId(),
+                        request.candidateType(),
+                        request.validationClaim(),
+                        entry.getValue().get()));
             }
             snapshot.sort(Comparator.comparing(ReadyAuthorization::providerId)
                     .thenComparing(ReadyAuthorization::slimefunId)
@@ -238,16 +305,28 @@ public final class LegacyItemSchemaProbeService {
     }
 
     private record ProbeRegistration(String providerId, String migrationName, LegacyItemSchemaProbe provider) {}
+
     private record ValidatorKey(String providerId, String candidateType) {}
+
     private record ValidatorRegistration(LegacyItemSchemaValidator provider) {}
+
     private record ValidationRequestKey(
             String providerId, String migrationName, String slimefunId, String candidateType, String validationClaim) {}
 
     static record VerifiedAuthorization(
-            String providerId, String migrationName, String slimefunId, String candidateType,
-            String validationClaim, String migrationPayload, long candidateCount) {}
+            String providerId,
+            String migrationName,
+            String slimefunId,
+            String candidateType,
+            String validationClaim,
+            String migrationPayload,
+            long candidateCount) {}
 
     static record ReadyAuthorization(
-            String providerId, String migrationName, String slimefunId, String candidateType,
-            String validationClaim, long candidateCount) {}
+            String providerId,
+            String migrationName,
+            String slimefunId,
+            String candidateType,
+            String validationClaim,
+            long candidateCount) {}
 }

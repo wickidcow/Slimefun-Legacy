@@ -233,7 +233,8 @@ class ADataControllerExecutionReceiptTest {
                 assertFalse(controller.moveScopeIdle("world;32:64:0", "world;64:64:0"));
                 assertTrue(controller.moveScopeIdle("world;96:64:0", "world;128:64:0"));
                 release.countDown();
-                assertEquals(State.RETURNED, busy.outcome().get(5, TimeUnit.SECONDS).state());
+                assertEquals(
+                        State.RETURNED, busy.outcome().get(5, TimeUnit.SECONDS).state());
                 controller.drain("world;32:64:0");
                 assertTrue(controller.moveScopeIdle("world;0:64:0", "world;32:64:0"));
             } finally {
@@ -394,7 +395,8 @@ class ADataControllerExecutionReceiptTest {
 
     @Test
     void foreignControllerCannotPoisonValidFence() throws Exception {
-        try (var owner = new TestController(false); var foreign = new TestController(false)) {
+        try (var owner = new TestController(false);
+                var foreign = new TestController(false)) {
             var ownerAdapter =
                     mock(IDataSourceAdapter.class, withSettings().extraInterfaces(OrdinaryRelocationStore.class));
             var foreignAdapter =

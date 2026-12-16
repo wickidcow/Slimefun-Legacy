@@ -54,8 +54,7 @@ class TestLegacyMaintainedAddonCatalog {
         for (String pluginName : maintainedRepositoryAliases) {
             KnownAddonCompatibilityRegistry.KnownAddonSupport support = registry.find(pluginName)
                     .orElseThrow(() -> new AssertionError("Missing maintained alias: " + pluginName));
-            assertTrue(
-                    support.isLegacyMaintained(), () -> pluginName + " should resolve to a Legacy-maintained fork");
+            assertTrue(support.isLegacyMaintained(), () -> pluginName + " should resolve to a Legacy-maintained fork");
         }
     }
 

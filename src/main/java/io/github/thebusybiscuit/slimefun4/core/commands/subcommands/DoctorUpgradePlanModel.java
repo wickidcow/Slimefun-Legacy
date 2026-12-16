@@ -17,7 +17,8 @@ final class DoctorUpgradePlanModel {
     }
 }
 
-record DoctorUpgradeSchemaCounts(long readyClaimed, long readyDiagnosticOnly, long validationRequired, long manualOnly) {
+record DoctorUpgradeSchemaCounts(
+        long readyClaimed, long readyDiagnosticOnly, long validationRequired, long manualOnly) {
 
     static DoctorUpgradeSchemaCounts empty() {
         return new DoctorUpgradeSchemaCounts(0L, 0L, 0L, 0L);
@@ -30,13 +31,18 @@ record DoctorUpgradeSchemaCounts(long readyClaimed, long readyDiagnosticOnly, lo
     DoctorUpgradeSchemaCounts add(
             LegacyItemSchemaCandidate.Readiness readiness, boolean itemLocalClaimPresent, long count) {
         return switch (readiness) {
-            case READY -> itemLocalClaimPresent
-                    ? new DoctorUpgradeSchemaCounts(readyClaimed + count, readyDiagnosticOnly, validationRequired, manualOnly)
-                    : new DoctorUpgradeSchemaCounts(readyClaimed, readyDiagnosticOnly + count, validationRequired, manualOnly);
+            case READY ->
+                itemLocalClaimPresent
+                        ? new DoctorUpgradeSchemaCounts(
+                                readyClaimed + count, readyDiagnosticOnly, validationRequired, manualOnly)
+                        : new DoctorUpgradeSchemaCounts(
+                                readyClaimed, readyDiagnosticOnly + count, validationRequired, manualOnly);
             case VALIDATION_REQUIRED ->
-                new DoctorUpgradeSchemaCounts(readyClaimed, readyDiagnosticOnly, validationRequired + count, manualOnly);
+                new DoctorUpgradeSchemaCounts(
+                        readyClaimed, readyDiagnosticOnly, validationRequired + count, manualOnly);
             case MANUAL_ONLY ->
-                new DoctorUpgradeSchemaCounts(readyClaimed, readyDiagnosticOnly, validationRequired, manualOnly + count);
+                new DoctorUpgradeSchemaCounts(
+                        readyClaimed, readyDiagnosticOnly, validationRequired, manualOnly + count);
         };
     }
 }

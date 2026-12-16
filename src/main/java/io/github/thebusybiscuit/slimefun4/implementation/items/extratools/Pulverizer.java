@@ -8,25 +8,43 @@ import org.bukkit.inventory.ItemStack;
 public final class Pulverizer extends ExtraToolsContainer {
 
     public Pulverizer() {
-        super(
-                ExtraToolsItems.PULVERIZER,
-                new ItemStack[] {
-                    SlimefunItems.SILICON, SlimefunItems.HARDENED_METAL_INGOT, SlimefunItems.SILICON,
-                    SlimefunItems.ELECTRIC_MOTOR, SlimefunItems.STEEL_PLATE, SlimefunItems.ELECTRIC_MOTOR,
-                    new ItemStack(Material.IRON_PICKAXE), SlimefunItems.MEDIUM_CAPACITOR, new ItemStack(Material.IRON_PICKAXE)
-                });
+        super(ExtraToolsItems.PULVERIZER, new ItemStack[] {
+            SlimefunItems.SILICON,
+            SlimefunItems.HARDENED_METAL_INGOT,
+            SlimefunItems.SILICON,
+            SlimefunItems.ELECTRIC_MOTOR,
+            SlimefunItems.STEEL_PLATE,
+            SlimefunItems.ELECTRIC_MOTOR,
+            new ItemStack(Material.IRON_PICKAXE),
+            SlimefunItems.MEDIUM_CAPACITOR,
+            new ItemStack(Material.IRON_PICKAXE)
+        });
     }
 
     @Override
     protected void registerDefaultRecipes() {
         for (Material material : new Material[] {
-            Material.STONE, Material.GRANITE, Material.DIORITE, Material.ANDESITE, Material.COBBLESTONE,
-            Material.DEEPSLATE, Material.COBBLED_DEEPSLATE, Material.TUFF, Material.CALCITE,
-            Material.GRAVEL, Material.GRASS_BLOCK, Material.DIRT, Material.COARSE_DIRT, Material.PODZOL
+            Material.STONE,
+            Material.GRANITE,
+            Material.DIORITE,
+            Material.ANDESITE,
+            Material.COBBLESTONE,
+            Material.DEEPSLATE,
+            Material.COBBLED_DEEPSLATE,
+            Material.TUFF,
+            Material.CALCITE,
+            Material.GRAVEL,
+            Material.GRASS_BLOCK,
+            Material.DIRT,
+            Material.COARSE_DIRT,
+            Material.PODZOL
         }) {
-            registerRecipe(8, new ItemStack[] {new ItemStack(material, 4)}, new ItemStack[] {new ItemStack(Material.SAND)});
+            registerRecipe(
+                    8, new ItemStack[] {new ItemStack(material, 4)}, new ItemStack[] {new ItemStack(Material.SAND)});
         }
-        registerRecipe(8, new ItemStack[] {new ItemStack(Material.NETHERRACK, 4)}, new ItemStack[] {new ItemStack(Material.SOUL_SAND)});
+        registerRecipe(8, new ItemStack[] {new ItemStack(Material.NETHERRACK, 4)}, new ItemStack[] {
+            new ItemStack(Material.SOUL_SAND)
+        });
     }
 
     @Override

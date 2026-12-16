@@ -1039,9 +1039,10 @@ public final class SlimefunItems {
     static {
         ItemMeta helmetMeta = SCUBA_HELMET.getItemMeta();
         List<Component> helmetCurrentLore = helmetMeta.lore();
-        List<Component> helmetLore =
-                helmetCurrentLore == null ? new ArrayList<>() : new ArrayList<>(helmetCurrentLore);
-        helmetLore.addAll(hazmatLore.stream().map(LegacyComponentSerializer.legacyAmpersand()::deserialize).toList());
+        List<Component> helmetLore = helmetCurrentLore == null ? new ArrayList<>() : new ArrayList<>(helmetCurrentLore);
+        helmetLore.addAll(hazmatLore.stream()
+                .map(LegacyComponentSerializer.legacyAmpersand()::deserialize)
+                .toList());
         helmetMeta.lore(helmetLore);
         SCUBA_HELMET.setItemMeta(helmetMeta);
 
@@ -1049,8 +1050,9 @@ public final class SlimefunItems {
         List<Component> chestplateCurrentLore = chestplateMeta.lore();
         List<Component> chestplateLore =
                 chestplateCurrentLore == null ? new ArrayList<>() : new ArrayList<>(chestplateCurrentLore);
-        chestplateLore.addAll(
-                hazmatLore.stream().map(LegacyComponentSerializer.legacyAmpersand()::deserialize).toList());
+        chestplateLore.addAll(hazmatLore.stream()
+                .map(LegacyComponentSerializer.legacyAmpersand()::deserialize)
+                .toList());
         chestplateMeta.lore(chestplateLore);
         HAZMAT_CHESTPLATE.setItemMeta(chestplateMeta);
     }
@@ -2927,25 +2929,22 @@ public final class SlimefunItems {
 
     public static final SlimefunItemStack ORGANIC_FOOD =
             new SlimefunItemStack("ORGANIC_FOOD", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9???");
-    public static final SlimefunItemStack WHEAT_ORGANIC_FOOD = new SlimefunItemStack(
-            "ORGANIC_FOOD_WHEAT", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Wheat");
+    public static final SlimefunItemStack WHEAT_ORGANIC_FOOD =
+            new SlimefunItemStack("ORGANIC_FOOD_WHEAT", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Wheat");
     public static final SlimefunItemStack CARROT_ORGANIC_FOOD = new SlimefunItemStack(
             "ORGANIC_FOOD_CARROT", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Carrots");
     public static final SlimefunItemStack POTATO_ORGANIC_FOOD = new SlimefunItemStack(
             "ORGANIC_FOOD_POTATO", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Potatoes");
-    public static final SlimefunItemStack SEEDS_ORGANIC_FOOD = new SlimefunItemStack(
-            "ORGANIC_FOOD_SEEDS", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Seeds");
+    public static final SlimefunItemStack SEEDS_ORGANIC_FOOD =
+            new SlimefunItemStack("ORGANIC_FOOD_SEEDS", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Seeds");
     public static final SlimefunItemStack BEETROOT_ORGANIC_FOOD = new SlimefunItemStack(
             "ORGANIC_FOOD_BEETROOT", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Beetroot");
-    public static final SlimefunItemStack MELON_ORGANIC_FOOD = new SlimefunItemStack(
-            "ORGANIC_FOOD_MELON", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Melon");
-    public static final SlimefunItemStack APPLE_ORGANIC_FOOD = new SlimefunItemStack(
-            "ORGANIC_FOOD_APPLE", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Apple");
+    public static final SlimefunItemStack MELON_ORGANIC_FOOD =
+            new SlimefunItemStack("ORGANIC_FOOD_MELON", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Melon");
+    public static final SlimefunItemStack APPLE_ORGANIC_FOOD =
+            new SlimefunItemStack("ORGANIC_FOOD_APPLE", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Apple");
     public static final SlimefunItemStack SWEET_BERRIES_ORGANIC_FOOD = new SlimefunItemStack(
-            "ORGANIC_FOOD_SWEET_BERRIES",
-            HeadTexture.FILLED_CAN,
-            "&aOrganic Food",
-            "&7Content: &9Sweet Berries");
+            "ORGANIC_FOOD_SWEET_BERRIES", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Sweet Berries");
     public static final SlimefunItemStack KELP_ORGANIC_FOOD = new SlimefunItemStack(
             "ORGANIC_FOOD_KELP", HeadTexture.FILLED_CAN, "&aOrganic Food", "&7Content: &9Dried Kelp");
     public static final SlimefunItemStack COCOA_ORGANIC_FOOD = new SlimefunItemStack(
@@ -2970,10 +2969,7 @@ public final class SlimefunItems {
     public static final SlimefunItemStack APPLE_FERTILIZER = new SlimefunItemStack(
             "FERTILIZER_APPLE", HeadTexture.FILLED_CAN, "&aOrganic Fertilizer", "&7Content: &9Apple");
     public static final SlimefunItemStack SWEET_BERRIES_FERTILIZER = new SlimefunItemStack(
-            "FERTILIZER_SWEET_BERRIES",
-            HeadTexture.FILLED_CAN,
-            "&aOrganic Fertilizer",
-            "&7Content: &9Sweet Berries");
+            "FERTILIZER_SWEET_BERRIES", HeadTexture.FILLED_CAN, "&aOrganic Fertilizer", "&7Content: &9Sweet Berries");
     public static final SlimefunItemStack KELP_FERTILIZER = new SlimefunItemStack(
             "FERTILIZER_KELP", HeadTexture.FILLED_CAN, "&aOrganic Fertilizer", "&7Content: &9Dried Kelp");
     public static final SlimefunItemStack COCOA_FERTILIZER = new SlimefunItemStack(

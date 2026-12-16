@@ -54,23 +54,26 @@ class TestItemDoctorReportItemModels {
 
         Assertions.assertEquals(3L, report.getItemModelCandidates());
         Assertions.assertEquals(2L, report.getItemModelRepairs());
-        Assertions.assertEquals(
-                Map.of("COPPER_INGOT", 1L, "STEEL_INGOT", 2L),
-                report.getItemModelCandidateCounts());
+        Assertions.assertEquals(Map.of("COPPER_INGOT", 1L, "STEEL_INGOT", 2L), report.getItemModelCandidateCounts());
     }
 
     @Test
     void persistedRepairsCountOnlyVerifiedRowsIncludingNestedModels() {
         ItemDoctorReport report = new ItemDoctorReport(true);
-        var prepared = Map.of("written", new ResourcePackDoctorService.PreparedRepairCounts(3L, 2L),
-                "stale", new ResourcePackDoctorService.PreparedRepairCounts(9L, 5L),
-                "failed", new ResourcePackDoctorService.PreparedRepairCounts(7L, 4L));
+        var prepared = Map.of(
+                "written",
+                new ResourcePackDoctorService.PreparedRepairCounts(3L, 2L),
+                "stale",
+                new ResourcePackDoctorService.PreparedRepairCounts(9L, 5L),
+                "failed",
+                new ResourcePackDoctorService.PreparedRepairCounts(7L, 4L));
         for (int i = 0; i < 19; i++) report.itemModelCandidateFound("STEEL_INGOT");
 
         ResourcePackDoctorService.accountVerifiedPersistedRepairs(report, prepared, java.util.Set.of());
         Assertions.assertEquals(0L, report.getItemModelRepairs());
-        Assertions.assertThrows(IllegalStateException.class, () ->
-                ResourcePackDoctorService.accountVerifiedPersistedRepairs(
+        Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> ResourcePackDoctorService.accountVerifiedPersistedRepairs(
                         report, prepared, java.util.Set.of("written", "unknown")));
         Assertions.assertEquals(0L, report.getItemModelRepairs());
         ResourcePackDoctorService.accountVerifiedPersistedRepairs(report, prepared, java.util.Set.of("written"));
@@ -84,16 +87,25 @@ class TestItemDoctorReportItemModels {
     void numericPersistedCodecFailureDoesNotPreventLaterRowsFromPreparing() {
         var operations = List.<ResourcePackDoctorService.NumericRowOperation<String>>of(
                 () -> "first",
-                () -> { throw new IllegalArgumentException("corrupt legacy row"); },
+                () -> {
+                    throw new IllegalArgumentException("corrupt legacy row");
+                },
                 () -> null,
-                () -> { throw new IOException("round-trip mismatch"); },
-                () -> { throw new LinkageError("incompatible codec"); },
+                () -> {
+                    throw new IOException("round-trip mismatch");
+                },
+                () -> {
+                    throw new LinkageError("incompatible codec");
+                },
                 () -> "last");
-        var results = operations.stream().map(ResourcePackDoctorService::attemptNumericRow).toList();
+        var results = operations.stream()
+                .map(ResourcePackDoctorService::attemptNumericRow)
+                .toList();
 
         Assertions.assertEquals("first", results.get(0).value());
         Assertions.assertNull(results.get(0).failure());
-        Assertions.assertInstanceOf(IllegalArgumentException.class, results.get(1).failure());
+        Assertions.assertInstanceOf(
+                IllegalArgumentException.class, results.get(1).failure());
         Assertions.assertNull(results.get(1).value());
         Assertions.assertNull(results.get(2).value());
         Assertions.assertNull(results.get(2).failure());
@@ -105,9 +117,11 @@ class TestItemDoctorReportItemModels {
 
     @Test
     void numericPersistedCodecIsolationDoesNotSwallowFatalErrors() {
-        Assertions.assertThrows(AssertionError.class, () -> ResourcePackDoctorService.attemptNumericRow(() -> {
-            throw new AssertionError("fatal invariant failure");
-        }));
+        Assertions.assertThrows(
+                AssertionError.class,
+                () -> ResourcePackDoctorService.attemptNumericRow(() -> {
+                    throw new AssertionError("fatal invariant failure");
+                }));
     }
 
     @Test
@@ -119,8 +133,6 @@ class TestItemDoctorReportItemModels {
         report.itemModelConflictFound("COPPER_INGOT");
 
         Assertions.assertEquals(3L, report.getItemModelConflicts());
-        Assertions.assertEquals(
-                Map.of("COPPER_INGOT", 1L, "STEEL_INGOT", 2L),
-                report.getItemModelConflictCounts());
+        Assertions.assertEquals(Map.of("COPPER_INGOT", 1L, "STEEL_INGOT", 2L), report.getItemModelConflictCounts());
     }
 }

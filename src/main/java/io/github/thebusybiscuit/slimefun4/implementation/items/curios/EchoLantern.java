@@ -53,12 +53,14 @@ public final class EchoLantern extends SimpleSlimefunItem<ItemUseHandler> {
 
             player.setCooldown(Material.SOUL_LANTERN, COOLDOWN_TICKS);
             player.playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.65F, 1.55F);
-            message(player, "&b" + "Echo Lantern pulse: " + "&f" + revealed
-                    + "&7" + (revealed == 1 ? " hostile revealed." : " hostiles revealed."));
+            message(
+                    player,
+                    "&b" + "Echo Lantern pulse: " + "&f" + revealed + "&7"
+                            + (revealed == 1 ? " hostile revealed." : " hostiles revealed."));
         };
     }
+
     private static void message(Player player, String value) {
         player.sendMessage(LegacyComponentSerializer.legacyAmpersand().deserialize(value));
     }
-
 }

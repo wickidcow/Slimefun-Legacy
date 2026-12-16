@@ -125,7 +125,6 @@ public final class SlimefunExtended {
         VaultIntegration.register(sf);
 
         migrateListener.register(sf);
-
     }
 
     public static void shutdown() {

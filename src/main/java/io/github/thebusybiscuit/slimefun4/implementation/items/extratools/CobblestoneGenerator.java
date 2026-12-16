@@ -13,14 +13,14 @@ import io.github.thebusybiscuit.slimefun4.implementation.SlimefunItems;
 import io.github.thebusybiscuit.slimefun4.implementation.items.SimpleSlimefunItem;
 import io.github.thebusybiscuit.slimefun4.utils.ChestMenuUtils;
 import java.util.List;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.TextDecoration;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ChestMenu;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.ClickAction;
 import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import me.mrCookieSlime.Slimefun.api.item_transport.ItemTransportFlow;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
@@ -34,8 +34,8 @@ public final class CobblestoneGenerator extends SimpleSlimefunItem<BlockTicker> 
 
     private static final int ENERGY_CONSUMPTION = 32;
     private static final int[] BORDER = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 36, 37,
-        38, 39, 40, 41, 42, 43, 44
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 36, 37, 38, 39, 40, 41,
+        42, 43, 44
     };
     private static final int[] OUTPUT_BORDER = {14, 15, 16, 17, 23, 26, 32, 33, 34, 35};
 
@@ -67,10 +67,16 @@ public final class CobblestoneGenerator extends SimpleSlimefunItem<BlockTicker> 
             @Override
             public void init() {
                 for (int slot : BORDER) {
-                    addItem(slot, createMenuPane(Material.GRAY_STAINED_GLASS_PANE), ChestMenuUtils.getEmptyClickHandler());
+                    addItem(
+                            slot,
+                            createMenuPane(Material.GRAY_STAINED_GLASS_PANE),
+                            ChestMenuUtils.getEmptyClickHandler());
                 }
                 for (int slot : OUTPUT_BORDER) {
-                    addItem(slot, createMenuPane(Material.ORANGE_STAINED_GLASS_PANE), ChestMenuUtils.getEmptyClickHandler());
+                    addItem(
+                            slot,
+                            createMenuPane(Material.ORANGE_STAINED_GLASS_PANE),
+                            ChestMenuUtils.getEmptyClickHandler());
                 }
                 for (int slot : getOutputSlots()) {
                     addMenuClickHandler(slot, new ChestMenu.AdvancedMenuClickHandler() {
@@ -146,7 +152,8 @@ public final class CobblestoneGenerator extends SimpleSlimefunItem<BlockTicker> 
 
             @Override
             public void tick(Block block, SlimefunItem item, SlimefunBlockData data) {
-                if (decrement != 2 || getChargeLong(block.getLocation(), (ASlimefunDataContainer) data) < ENERGY_CONSUMPTION) {
+                if (decrement != 2
+                        || getChargeLong(block.getLocation(), (ASlimefunDataContainer) data) < ENERGY_CONSUMPTION) {
                     return;
                 }
 

@@ -42,8 +42,8 @@ public final class PersistedBackpackItemStorageMaintenance {
 
         AtomicReference<SnapshotResult> snapshot = new AtomicReference<>();
         AtomicBoolean readGateAcquired = new AtomicBoolean();
-        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(
-                controller.runIfReadExecutorIdle(() -> {
+        boolean writeGateAcquired =
+                controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(controller.runIfReadExecutorIdle(() -> {
                     if (BackpackCache.hasActiveControllerCache()) {
                         snapshot.set(readUncachedItems());
                     }
@@ -71,8 +71,8 @@ public final class PersistedBackpackItemStorageMaintenance {
 
         AtomicReference<RewriteSummary> result = new AtomicReference<>();
         AtomicBoolean readGateAcquired = new AtomicBoolean();
-        boolean writeGateAcquired = controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(
-                controller.runIfReadExecutorIdle(() -> {
+        boolean writeGateAcquired =
+                controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(controller.runIfReadExecutorIdle(() -> {
                     if (BackpackCache.hasActiveControllerCache()) {
                         result.set(rewriteWhileGated(requests));
                     }
@@ -200,8 +200,7 @@ public final class PersistedBackpackItemStorageMaintenance {
         controller.setData(key, data);
     }
 
-    @Nullable
-    private static String stringValue(RecordSet record, FieldKey key) {
+    @Nullable private static String stringValue(RecordSet record, FieldKey key) {
         Object value = record.getValue(key);
         return value == null ? null : String.valueOf(value);
     }
@@ -232,10 +231,7 @@ public final class PersistedBackpackItemStorageMaintenance {
     }
 
     public record SnapshotResult(
-            boolean available,
-            List<BackpackItemRecord> records,
-            int cachedRecords,
-            int unreadableRecords) {
+            boolean available, List<BackpackItemRecord> records, int cachedRecords, int unreadableRecords) {
         public SnapshotResult {
             records = List.copyOf(records);
         }
@@ -246,13 +242,7 @@ public final class PersistedBackpackItemStorageMaintenance {
     }
 
     public record RewriteSummary(
-            boolean busy,
-            int rewritten,
-            int stale,
-            int cached,
-            int missing,
-            int failures,
-            boolean rollbackComplete) {
+            boolean busy, int rewritten, int stale, int cached, int missing, int failures, boolean rollbackComplete) {
         static RewriteSummary busyResult() {
             return new RewriteSummary(true, 0, 0, 0, 0, 0, true);
         }

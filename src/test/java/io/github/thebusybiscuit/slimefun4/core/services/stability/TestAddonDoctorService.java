@@ -94,7 +94,8 @@ class TestAddonDoctorService {
             assertEquals(1, provider.nameCalls);
         }
         for (RegisteredServiceProvider<AddonDoctor> registration : registrations) {
-            assertEquals(registration.getProvider() == valid ? "Good" : plugin.getName(),
+            assertEquals(
+                    registration.getProvider() == valid ? "Good" : plugin.getName(),
                     service.getProviderName(registration));
         }
     }
@@ -107,7 +108,9 @@ class TestAddonDoctorService {
         List<AddonDoctorReport> scan = service.runAll(false);
         List<AddonDoctorReport> repair = service.runAll(true);
 
-        assertEquals(List.of("Alpha", "Beta"), scan.stream().map(AddonDoctorReport::getAddonName).toList());
+        assertEquals(
+                List.of("Alpha", "Beta"),
+                scan.stream().map(AddonDoctorReport::getAddonName).toList());
         assertEquals(List.of(false, true), alpha.modes);
         assertEquals(List.of(false, true), beta.modes);
         assertTrue(scan.stream().noneMatch(AddonDoctorReport::isRepairMode));
@@ -128,10 +131,16 @@ class TestAddonDoctorService {
         assertEquals(List.of(false), broken.modes);
         assertEquals(List.of(false), missing.modes);
         assertEquals(List.of(false), healthy.modes);
-        assertEquals(2, reports.stream().filter(r -> r.getDetails().stream()
-                .anyMatch(line -> line.startsWith("Provider threw"))).count());
-        assertFalse(reports.stream().filter(r -> r.getAddonName().equals("Healthy"))
-                .findFirst().orElseThrow().isRepairMode());
+        assertEquals(
+                2,
+                reports.stream()
+                        .filter(r -> r.getDetails().stream().anyMatch(line -> line.startsWith("Provider threw")))
+                        .count());
+        assertFalse(reports.stream()
+                .filter(r -> r.getAddonName().equals("Healthy"))
+                .findFirst()
+                .orElseThrow()
+                .isRepairMode());
     }
 
     private TestProvider register(String name) {
@@ -141,7 +150,9 @@ class TestAddonDoctorService {
     }
 
     private static List<AddonDoctor> providers(List<RegisteredServiceProvider<AddonDoctor>> registrations) {
-        return registrations.stream().map(RegisteredServiceProvider::getProvider).toList();
+        return registrations.stream()
+                .map(RegisteredServiceProvider::getProvider)
+                .toList();
     }
 
     private static final class TestProvider implements AddonDoctor {

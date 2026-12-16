@@ -42,12 +42,18 @@ final class DoctorHistoricalStackEvidenceAudit {
                     DoctorHistoricalStackEvidenceAudit::registeredTemplate);
             send(player, "&6Historical Doctor Evidence Replay &8(read-only, private receipts)");
             send(player, "&7Saved historical item vs saved reference: &e" + assessment.savedDifference());
-            send(player, "&7Saved reference still matches live registration: "
-                    + flag(assessment.savedReferenceStillRegistered()));
-            send(player, "&7Saved historical item already matches live registration: "
-                    + flag(assessment.historicalMatchesCurrent()));
-            send(player, "&7Strict style-only candidate against unchanged live registration: "
-                    + flag(assessment.strictStyleOnlyCandidate()));
+            send(
+                    player,
+                    "&7Saved reference still matches live registration: "
+                            + flag(assessment.savedReferenceStillRegistered()));
+            send(
+                    player,
+                    "&7Saved historical item already matches live registration: "
+                            + flag(assessment.historicalMatchesCurrent()));
+            send(
+                    player,
+                    "&7Strict style-only candidate against unchanged live registration: "
+                            + flag(assessment.strictStyleOnlyCandidate()));
             send(player, "&cNo item or shop changed. This is NOT approval to repair a chest or QuickShop snapshot.");
         } catch (IOException | RuntimeException exception) {
             send(sender, "&cUnable to verify both private, operator-owned original receipts. No data changed.");
@@ -63,10 +69,17 @@ final class DoctorHistoricalStackEvidenceAudit {
      * live repair when registration has changed since the receipt was written.
      */
     static Assessment inspect(
-            Path pluginFolder, UUID owner, UUID originalReceipt, UUID templateReceipt,
-            Function<ItemStack, ItemStack> currentTemplates) throws IOException {
-        if (owner == null || originalReceipt == null || templateReceipt == null
-                || originalReceipt.equals(templateReceipt) || currentTemplates == null) {
+            Path pluginFolder,
+            UUID owner,
+            UUID originalReceipt,
+            UUID templateReceipt,
+            Function<ItemStack, ItemStack> currentTemplates)
+            throws IOException {
+        if (owner == null
+                || originalReceipt == null
+                || templateReceipt == null
+                || originalReceipt.equals(templateReceipt)
+                || currentTemplates == null) {
             throw new IOException("Evidence replay requires two distinct operator-owned receipts");
         }
         ItemStack original = DoctorHistoricalStackRepair.readVerifiedBackup(pluginFolder, owner, originalReceipt);
@@ -93,8 +106,7 @@ final class DoctorHistoricalStackEvidenceAudit {
         }
         boolean savedReferenceStillRegistered =
                 DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(savedReference, current);
-        boolean historicalMatchesCurrent =
-                DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(original, current);
+        boolean historicalMatchesCurrent = DoctorHistoricalStackRepair.sameNativeBytesIgnoringAmount(original, current);
         boolean strictStyleOnlyCandidate = savedReferenceStillRegistered
                 && savedDifference == Difference.STYLE_ONLY_CANDIDATE
                 && DoctorHistoricalStackRepair.prepare(original, current, current) != null;
@@ -111,9 +123,7 @@ final class DoctorHistoricalStackEvidenceAudit {
             return Difference.FUNCTIONAL_METADATA;
         }
         var plain = DoctorIdentityCommand.inspectPlainPresentation(original, reference);
-        if (plain.nameSame()
-                && !plain.loreSame()
-                && DoctorIdentityCommand.sameNonblankPlainLore(original, reference)) {
+        if (plain.nameSame() && !plain.loreSame() && DoctorIdentityCommand.sameNonblankPlainLore(original, reference)) {
             return Difference.BLANK_LORE_LAYOUT;
         }
         if (!presentation.plainTextSame()) {
@@ -126,13 +136,13 @@ final class DoctorHistoricalStackEvidenceAudit {
 
     private static ItemStack registeredTemplate(ItemStack old) {
         SlimefunItem registered = SlimefunItem.getByItem(old);
-        return registered != null && Objects.equals(registered.getId(), itemId(old))
-                ? registered.getItem()
-                : null;
+        return registered != null && Objects.equals(registered.getId(), itemId(old)) ? registered.getItem() : null;
     }
 
     private static boolean sameRegisteredIdentity(ItemStack original, ItemStack reference) {
-        return original != null && reference != null && !original.getType().isAir()
+        return original != null
+                && reference != null
+                && !original.getType().isAir()
                 && original.getType() == reference.getType()
                 && itemId(original) != null
                 && Objects.equals(itemId(original), itemId(reference));

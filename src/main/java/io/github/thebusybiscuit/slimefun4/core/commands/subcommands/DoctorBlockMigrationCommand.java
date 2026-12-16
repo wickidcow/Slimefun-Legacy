@@ -37,18 +37,23 @@ final class DoctorBlockMigrationCommand {
         send(sender, "&6Slimefun Doctor Legacy Machine Providers");
         if (providers.isEmpty()) {
             send(sender, "&7No enabled addon has registered an exact placed-machine migration provider.");
-            send(sender, "&8Older broad legacy-item providers may still exist, but they are not treated as exact block authorization.");
+            send(
+                    sender,
+                    "&8Older broad legacy-item providers may still exist, but they are not treated as exact block authorization.");
             return;
         }
 
         for (RegisteredServiceProvider<LegacyBlockMigrationProvider> registration : providers) {
             String providerId = migrationService.getProviderId(registration);
             Map<String, String> mappings = migrationService.getMappings(registration);
-            LegacyBlockMigrationPlan plan = migrationService.getPreparedPlan(providerId).orElse(null);
-            send(sender, "&8- &f" + providerId
-                    + " &8| &7" + migrationService.getProviderName(registration)
-                    + " &8| &7mappings &e" + mappings.size()
-                    + (plan == null ? "" : " &8| &bplan " + plan.getShortFingerprint()));
+            LegacyBlockMigrationPlan plan =
+                    migrationService.getPreparedPlan(providerId).orElse(null);
+            send(
+                    sender,
+                    "&8- &f" + providerId
+                            + " &8| &7" + migrationService.getProviderName(registration)
+                            + " &8| &7mappings &e" + mappings.size()
+                            + (plan == null ? "" : " &8| &bplan " + plan.getShortFingerprint()));
         }
         send(sender, "&7Plan exact loaded machines: &e/sf doctor migrations blocks scan <plugin>");
         send(sender, "&7Execute: &e/sf doctor migrations blocks execute <plugin> <fingerprint>");
@@ -66,7 +71,9 @@ final class DoctorBlockMigrationCommand {
                 migrationService.findProvider(providerId).orElse(null);
         if (registration == null) {
             migrationService.invalidatePreparedPlan(providerId);
-            send(sender, "&cNo enabled exact machine migration provider is registered by plugin '&f" + providerId + "&c'.");
+            send(
+                    sender,
+                    "&cNo enabled exact machine migration provider is registered by plugin '&f" + providerId + "&c'.");
             return;
         }
 
@@ -77,8 +84,10 @@ final class DoctorBlockMigrationCommand {
         }
 
         send(sender, "&6Slimefun Doctor Legacy Machine Plan");
-        send(sender, "&7Provider: &e" + migrationService.getProviderId(registration)
-                + " &8| &7" + migrationService.getProviderName(registration));
+        send(
+                sender,
+                "&7Provider: &e" + migrationService.getProviderId(registration) + " &8| &7"
+                        + migrationService.getProviderName(registration));
         send(sender, "&7Scanning the addon's currently loaded supported scope read-only...");
 
         LegacyBlockMigrationService.Preparation preparation = migrationService.preparePlan(registration);
@@ -98,12 +107,16 @@ final class DoctorBlockMigrationCommand {
 
         LegacyBlockMigrationPlan plan = preparation.plan();
         long ttlMinutes = Math.max(1L, migrationService.getPlanTtlMillis() / 60_000L);
-        send(sender, "&7Exact authorized machines: &e" + plan.getCandidates().size()
-                + " &8| &7mappings: &e" + plan.getMappings().size()
-                + " &8| &7addon version: &e" + plan.getProviderVersion());
+        send(
+                sender,
+                "&7Exact authorized machines: &e" + plan.getCandidates().size()
+                        + " &8| &7mappings: &e" + plan.getMappings().size()
+                        + " &8| &7addon version: &e" + plan.getProviderVersion());
         send(sender, "&7Fingerprint: &b" + plan.getShortFingerprint());
-        send(sender, "&7Execute: &6/sf doctor migrations blocks execute "
-                + plan.getProviderId() + " " + plan.getShortFingerprint());
+        send(
+                sender,
+                "&7Execute: &6/sf doctor migrations blocks execute " + plan.getProviderId() + " "
+                        + plan.getShortFingerprint());
         send(sender, "&7Plan expires after &e" + ttlMinutes + " minute(s)&7 and is single-use.");
         send(sender, "&eAny machine state change before execution causes that exact candidate to be skipped.");
         send(sender, "&eMake an offline backup before executing placed-machine migrations.");
@@ -121,11 +134,14 @@ final class DoctorBlockMigrationCommand {
                 migrationService.findProvider(providerId).orElse(null);
         if (registration == null) {
             migrationService.invalidatePreparedPlan(providerId);
-            send(sender, "&cNo enabled exact machine migration provider is registered by plugin '&f" + providerId + "&c'.");
+            send(
+                    sender,
+                    "&cNo enabled exact machine migration provider is registered by plugin '&f" + providerId + "&c'.");
             return;
         }
 
-        LegacyBlockMigrationPlan plan = migrationService.getPreparedPlan(providerId).orElse(null);
+        LegacyBlockMigrationPlan plan =
+                migrationService.getPreparedPlan(providerId).orElse(null);
         if (plan == null) {
             send(sender, "&cNo active machine migration plan exists for '&f" + providerId + "&c', or it expired.");
             send(sender, "&7Create a fresh plan with &e/sf doctor migrations blocks scan " + providerId + "&7.");
@@ -143,23 +159,33 @@ final class DoctorBlockMigrationCommand {
             return;
         }
 
-        send(sender, "&eConsuming the single-use machine plan and revalidating every exact candidate before mutation...");
+        send(
+                sender,
+                "&eConsuming the single-use machine plan and revalidating every exact candidate before mutation...");
         LegacyBlockMigrationExecutionReport report = migrationService.execute(registration, plan);
         send(sender, "&6Slimefun Doctor Legacy Machine Execution Report");
-        send(sender, "&7Authorized: &e" + report.authorized()
-                + " &8| &7revalidated: &a" + report.revalidated()
-                + " &8| &7migrated: &a" + report.migrated());
-        send(sender, "&7Changed/unloaded skipped: &e" + report.skippedChanged()
-                + " &8| &7blocked: &c" + report.blocked()
-                + " &8| &7failures: &c" + report.failures());
+        send(
+                sender,
+                "&7Authorized: &e" + report.authorized()
+                        + " &8| &7revalidated: &a" + report.revalidated()
+                        + " &8| &7migrated: &a" + report.migrated());
+        send(
+                sender,
+                "&7Changed/unloaded skipped: &e" + report.skippedChanged()
+                        + " &8| &7blocked: &c" + report.blocked()
+                        + " &8| &7failures: &c" + report.failures());
         for (String detail : report.details()) {
             send(sender, "&8- &7" + detail);
         }
         if (report.failures() > 0L) {
-            send(sender, "&cOne or more addon migrations failed. Review console logs and verify rollback before continuing.");
+            send(
+                    sender,
+                    "&cOne or more addon migrations failed. Review console logs and verify rollback before continuing.");
         }
         if (report.skippedChanged() > 0L) {
-            send(sender, "&eChanged or unloaded machines were left untouched; create a fresh plan before retrying them.");
+            send(
+                    sender,
+                    "&eChanged or unloaded machines were left untouched; create a fresh plan before retrying them.");
         }
         send(sender, "&7The execution fingerprint is consumed regardless of outcome.");
         send(sender, "&8Run a fresh machine scan after loading additional old-server regions.");

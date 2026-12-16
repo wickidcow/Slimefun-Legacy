@@ -60,16 +60,23 @@ class PerformanceSummaryHeaderTest {
                 }
             });
 
-            assertTrue(lines.stream().anyMatch(line -> line.contains("Total sampled ticker work: ")
-                    && line.contains("51.37")), "Cumulative work should preserve its measured total");
-            assertTrue(lines.stream().anyMatch(line -> line.contains("Ticker interval: ")
-                    && line.contains("10 ticks")
-                    && line.contains("at 20 TPS")), "Configured tick cadence is not measured runtime");
+            assertTrue(
+                    lines.stream()
+                            .anyMatch(line -> line.contains("Total sampled ticker work: ") && line.contains("51.37")),
+                    "Cumulative work should preserve its measured total");
+            assertTrue(
+                    lines.stream()
+                            .anyMatch(line -> line.contains("Ticker interval: ")
+                                    && line.contains("10 ticks")
+                                    && line.contains("at 20 TPS")),
+                    "Configured tick cadence is not measured runtime");
             assertTrue(lines.stream().anyMatch(line -> line.contains("not full-server MSPT or TPS")));
-            assertTrue(lines.stream().anyMatch(line -> line.contains("Performance rating: ")),
+            assertTrue(
+                    lines.stream().anyMatch(line -> line.contains("Performance rating: ")),
                     "Existing performance rating remains available");
-            assertFalse(lines.stream().anyMatch(line -> line.contains("Total tick time: ")
-                    || line.contains("Ticker runtime: ")),
+            assertFalse(
+                    lines.stream()
+                            .anyMatch(line -> line.contains("Total tick time: ") || line.contains("Ticker runtime: ")),
                     "Ambiguous historical headers must not be reintroduced");
         } finally {
             profiler.kill();

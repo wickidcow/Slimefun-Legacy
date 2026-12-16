@@ -55,11 +55,7 @@ class TestSlimefunTabCompleter {
             Assertions.assertEquals(
                     List.of("ADDON_REWARD"),
                     new SlimefunTabCompleter(command)
-                            .onTabComplete(
-                                    sender,
-                                    bukkitCommand,
-                                    "sf",
-                                    new String[] {"admin", "crafting", "addon_"}));
+                            .onTabComplete(sender, bukkitCommand, "sf", new String[] {"admin", "crafting", "addon_"}));
         }
     }
 

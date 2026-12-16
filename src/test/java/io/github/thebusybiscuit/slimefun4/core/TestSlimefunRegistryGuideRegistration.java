@@ -37,13 +37,11 @@ class TestSlimefunRegistryGuideRegistration {
         registry.registerSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE, original);
         registry.registerSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE, installed);
 
-        assertTrue(registry.compareAndSetSlimefunGuide(
-                SlimefunGuideMode.SURVIVAL_MODE, installed, original));
+        assertTrue(registry.compareAndSetSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE, installed, original));
         assertSame(original, registry.getSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE));
 
         registry.registerSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE, otherAddon);
-        assertFalse(registry.compareAndSetSlimefunGuide(
-                SlimefunGuideMode.SURVIVAL_MODE, installed, original));
+        assertFalse(registry.compareAndSetSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE, installed, original));
         assertSame(otherAddon, registry.getSlimefunGuide(SlimefunGuideMode.SURVIVAL_MODE));
     }
 
@@ -70,24 +68,19 @@ class TestSlimefunRegistryGuideRegistration {
             }
 
             @Override
-            public void openMainMenu(PlayerProfile profile, int page) {
-            }
+            public void openMainMenu(PlayerProfile profile, int page) {}
 
             @Override
-            public void openItemGroup(PlayerProfile profile, ItemGroup group, int page) {
-            }
+            public void openItemGroup(PlayerProfile profile, ItemGroup group, int page) {}
 
             @Override
-            public void openSearch(PlayerProfile profile, String input, boolean addToHistory) {
-            }
+            public void openSearch(PlayerProfile profile, String input, boolean addToHistory) {}
 
             @Override
-            public void displayItem(PlayerProfile profile, ItemStack item, int index, boolean addToHistory) {
-            }
+            public void displayItem(PlayerProfile profile, ItemStack item, int index, boolean addToHistory) {}
 
             @Override
-            public void displayItem(PlayerProfile profile, SlimefunItem item, boolean addToHistory) {
-            }
+            public void displayItem(PlayerProfile profile, SlimefunItem item, boolean addToHistory) {}
         };
     }
 }

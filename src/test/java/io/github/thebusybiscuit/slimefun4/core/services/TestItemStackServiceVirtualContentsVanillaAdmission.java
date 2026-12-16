@@ -35,8 +35,7 @@ class TestItemStackServiceVirtualContentsVanillaAdmission {
         fixture = new InventoryReadTestPlugin(MockBukkit.mock());
         SlimefunItem definition = new SlimefunItem(
                 new ItemGroup(
-                        new NamespacedKey("slimefun", "virtual_contents_fit_fixture"),
-                        new ItemStack(Material.BOOK)),
+                        new NamespacedKey("slimefun", "virtual_contents_fit_fixture"), new ItemStack(Material.BOOK)),
                 new SlimefunItemStack(VIRTUAL_ID, Material.DIAMOND, "Virtual contents fixture"),
                 RecipeType.ENHANCED_CRAFTING_TABLE,
                 new ItemStack[9]);
@@ -74,8 +73,7 @@ class TestItemStackServiceVirtualContentsVanillaAdmission {
         assertFalse(service.fits(inventory, forbidden, InventoryContext.MACHINE_OUTPUT));
         assertFalse(service.fits(inventory, forbidden, InventoryContext.MACHINE_OUTPUT, 0, 1));
         assertFalse(service.fits(inventory, forbidden, InventoryContext.MACHINE_OUTPUT, 0, 0, 1));
-        assertFalse(service.fitAll(inventory, new ItemStack[] {forbidden},
-                InventoryContext.MACHINE_OUTPUT, 0, 1));
+        assertFalse(service.fitAll(inventory, new ItemStack[] {forbidden}, InventoryContext.MACHINE_OUTPUT, 0, 1));
         assertEquals(forbidden, service.addItem(inventory, forbidden, InventoryContext.MACHINE_OUTPUT, 0, 1));
         assertArrayEquals(before, inventory.getContents(), "Preflight and insertion must both preserve contents");
     }

@@ -26,7 +26,9 @@ final class DoctorBackpackItemIdMigrationCommand {
     private void scan(CommandSender sender) {
         var result = service.preparePlan();
         if (result.busy()) {
-            send(sender, "&eProfile storage is currently busy. No backpack Item-ID plan was created; try again after pending reads/writes drain.");
+            send(
+                    sender,
+                    "&eProfile storage is currently busy. No backpack Item-ID plan was created; try again after pending reads/writes drain.");
             return;
         }
 
@@ -34,18 +36,30 @@ final class DoctorBackpackItemIdMigrationCommand {
         send(sender, "&6Slimefun Doctor Backpack Item-ID Plan");
         send(sender, "&7Persisted backpack rows observed: &e" + plan.getScannedRecords());
         send(sender, "&7Deferred because backpack is cached/live: &e" + plan.getCachedRecords());
-        send(sender, "&7Canonical Slimefun IDs: &a" + plan.getCanonicalRecords()
-                + " &8| &7non-Slimefun rows: &f" + plan.getNonSlimefunRecords());
-        send(sender, "&7Declared legacy-ID rewrites: &e" + plan.getRewriteCount()
-                + " &8| &7unknown/unmapped IDs: &c" + plan.getUnknownIdRecords());
-        send(sender, "&7Missing canonical targets: &c" + plan.getMissingTargetRecords()
-                + " &8| &7unreadable/unsafe rows: &c" + plan.getUnreadableRecords());
+        send(
+                sender,
+                "&7Canonical Slimefun IDs: &a" + plan.getCanonicalRecords() + " &8| &7non-Slimefun rows: &f"
+                        + plan.getNonSlimefunRecords());
+        send(
+                sender,
+                "&7Declared legacy-ID rewrites: &e" + plan.getRewriteCount() + " &8| &7unknown/unmapped IDs: &c"
+                        + plan.getUnknownIdRecords());
+        send(
+                sender,
+                "&7Missing canonical targets: &c" + plan.getMissingTargetRecords() + " &8| &7unreadable/unsafe rows: &c"
+                        + plan.getUnreadableRecords());
 
-        if (plan.getUnknownIdRecords() > 0L || plan.getMissingTargetRecords() > 0L || plan.getUnreadableRecords() > 0L) {
-            send(sender, "&eUnresolved rows are preserved unchanged. Doctor never guesses an Item ID from names, lore or historical hints.");
+        if (plan.getUnknownIdRecords() > 0L
+                || plan.getMissingTargetRecords() > 0L
+                || plan.getUnreadableRecords() > 0L) {
+            send(
+                    sender,
+                    "&eUnresolved rows are preserved unchanged. Doctor never guesses an Item ID from names, lore or historical hints.");
         }
         if (plan.getCachedRecords() > 0L) {
-            send(sender, "&eCached backpacks were not inspected for direct persistence migration. Close/unload them and re-scan later.");
+            send(
+                    sender,
+                    "&eCached backpacks were not inspected for direct persistence migration. Close/unload them and re-scan later.");
         }
         if (plan.getRewriteCount() == 0) {
             send(sender, "&aNo registered legacy Slimefun Item IDs require rewriting in currently uncached backpacks.");
@@ -54,7 +68,10 @@ final class DoctorBackpackItemIdMigrationCommand {
 
         send(sender, "&7Fingerprint: &b" + plan.getShortFingerprint());
         send(sender, "&7Execute: &6/sf doctor migrate schemas storage backpacks execute " + plan.getShortFingerprint());
-        send(sender, "&7Plan expires after &e" + Math.max(1L, service.getPlanTtlMillis() / 60_000L) + " minute(s)&7 and is single-use.");
+        send(
+                sender,
+                "&7Plan expires after &e" + Math.max(1L, service.getPlanTtlMillis() / 60_000L)
+                        + " minute(s)&7 and is single-use.");
         send(sender, "&eMake an offline backup before executing persisted backpack Item-ID migration.");
     }
 
@@ -67,13 +84,15 @@ final class DoctorBackpackItemIdMigrationCommand {
             return;
         }
         long secondsLeft = Math.max(0L, (plan.getExpiresAtMillis() - System.currentTimeMillis()) / 1000L);
-        send(sender, "&7Candidates: &e" + plan.getRewriteCount()
-                + " &8| &7cached/deferred: &e" + plan.getCachedRecords()
-                + " &8| &7unknown: &c" + plan.getUnknownIdRecords()
-                + " &8| &7missing targets: &c" + plan.getMissingTargetRecords()
-                + " &8| &7unreadable: &c" + plan.getUnreadableRecords()
-                + " &8| &7expires: &e" + secondsLeft + "s"
-                + " &8| &7fingerprint: &b" + plan.getShortFingerprint());
+        send(
+                sender,
+                "&7Candidates: &e" + plan.getRewriteCount()
+                        + " &8| &7cached/deferred: &e" + plan.getCachedRecords()
+                        + " &8| &7unknown: &c" + plan.getUnknownIdRecords()
+                        + " &8| &7missing targets: &c" + plan.getMissingTargetRecords()
+                        + " &8| &7unreadable: &c" + plan.getUnreadableRecords()
+                        + " &8| &7expires: &e" + secondsLeft + "s"
+                        + " &8| &7fingerprint: &b" + plan.getShortFingerprint());
     }
 
     private void executePlan(CommandSender sender, String[] args) {
@@ -92,33 +111,45 @@ final class DoctorBackpackItemIdMigrationCommand {
             return;
         }
         if (result.status() == ExecutionStatus.STORAGE_BUSY) {
-            send(sender, "&eProfile storage became busy before execution. The single-use plan is consumed; run a fresh scan later.");
+            send(
+                    sender,
+                    "&eProfile storage became busy before execution. The single-use plan is consumed; run a fresh scan later.");
             return;
         }
         if (result.status() == ExecutionStatus.STALE) {
-            send(sender, "&eStored backpack state, cache ownership, mapping or target registration changed since the scan.");
+            send(
+                    sender,
+                    "&eStored backpack state, cache ownership, mapping or target registration changed since the scan.");
             send(sender, "&7Migration stopped safely. The plan is consumed; run a fresh scan before retrying.");
             return;
         }
         if (result.status() == ExecutionStatus.FAILED) {
             var summary = result.summary();
             send(sender, "&cA storage write failed during backpack Item-ID migration.");
-            send(sender, summary != null && summary.rollbackComplete()
-                    ? "&aAlready-applied rewrites were rolled back to their exact original payloads."
-                    : "&cRollback could not be proven complete; restore the offline backup before continuing.");
+            send(
+                    sender,
+                    summary != null && summary.rollbackComplete()
+                            ? "&aAlready-applied rewrites were rolled back to their exact original payloads."
+                            : "&cRollback could not be proven complete; restore the offline backup before continuing.");
             return;
         }
 
         var summary = result.summary();
         send(sender, "&6Slimefun Doctor Backpack Item-ID Execution Report");
         send(sender, "&7Legacy Item IDs rewritten: &a" + summary.rewritten());
-        send(sender, "&7Only the Slimefun Item-ID PDC is intentionally changed; all candidates passed semantic round-trip verification.");
-        send(sender, "&7The execution fingerprint is consumed. Re-scan later for backpacks that were cached during the earlier scan.");
+        send(
+                sender,
+                "&7Only the Slimefun Item-ID PDC is intentionally changed; all candidates passed semantic round-trip verification.");
+        send(
+                sender,
+                "&7The execution fingerprint is consumed. Re-scan later for backpacks that were cached during the earlier scan.");
     }
 
     private void sendUsage(CommandSender sender) {
         send(sender, "&eUsage: /sf doctor migrate schemas storage backpacks <status|scan|execute>");
-        send(sender, "&7Scan is read-only. Cached/live backpacks are deferred. Execute requires the fresh scan fingerprint.");
+        send(
+                sender,
+                "&7Scan is read-only. Cached/live backpacks are deferred. Execute requires the fresh scan fingerprint.");
     }
 
     private void send(CommandSender sender, String message) {

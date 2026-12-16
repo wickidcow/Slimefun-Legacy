@@ -65,7 +65,9 @@ class CraftingRestrictionListenerTest {
             verify(crafter).setCancelled(true);
         }
 
-        verify(pluginManager).registerEvents(org.mockito.ArgumentMatchers.any(CraftingRestrictionListener.class),
-                org.mockito.ArgumentMatchers.eq(plugin));
+        verify(pluginManager)
+                .registerEvents(
+                        org.mockito.ArgumentMatchers.any(CraftingRestrictionListener.class),
+                        org.mockito.ArgumentMatchers.eq(plugin));
     }
 }

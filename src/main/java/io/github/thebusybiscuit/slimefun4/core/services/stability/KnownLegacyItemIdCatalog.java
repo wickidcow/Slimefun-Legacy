@@ -22,7 +22,8 @@ public final class KnownLegacyItemIdCatalog {
     private static final String ENDER_PANDA_SOURCE = "EnderPanda (balugaq/EnderPanda) historical item";
     private static final String INFERNAL_EXPANSION_SOURCE =
             "InfernalExpansion (NotKirzu/InfernalExpansion) historical talisman";
-    private static final String LUCKY_BLOCKS_SOURCE = "Slimefun LuckyBlocks (Slimefun-Addon-Community/luckyblocks) historical block";
+    private static final String LUCKY_BLOCKS_SOURCE =
+            "Slimefun LuckyBlocks (Slimefun-Addon-Community/luckyblocks) historical block";
     private static final Map<String, Hint> EXACT_HINTS = createExactHints();
 
     private KnownLegacyItemIdCatalog() {}
@@ -50,20 +51,14 @@ public final class KnownLegacyItemIdCatalog {
 
         if (legacyId.endsWith("_DATA_CARD") && !legacyId.equals("EMPTY_DATA_CARD")) {
             String mob = legacyId.substring(0, legacyId.length() - "_DATA_CARD".length());
-            return Optional.of(new Hint(
-                    legacyId,
-                    "IE_MOB_DATA_CARD_" + mob,
-                    IE1_SOURCE,
-                    Evidence.VERIFIED_COMPATIBILITY_PATTERN));
+            return Optional.of(
+                    new Hint(legacyId, "IE_MOB_DATA_CARD_" + mob, IE1_SOURCE, Evidence.VERIFIED_COMPATIBILITY_PATTERN));
         }
 
         if (legacyId.startsWith("QUARRY_OSCILLATOR_") && legacyId.length() > "QUARRY_OSCILLATOR_".length()) {
             String resource = legacyId.substring("QUARRY_OSCILLATOR_".length());
             return Optional.of(new Hint(
-                    legacyId,
-                    "IE_OSCILLATOR_" + resource,
-                    IE1_SOURCE,
-                    Evidence.VERIFIED_COMPATIBILITY_PATTERN));
+                    legacyId, "IE_OSCILLATOR_" + resource, IE1_SOURCE, Evidence.VERIFIED_COMPATIBILITY_PATTERN));
         }
 
         // IE2 itself uses this post-registration compatibility rule for the common IE1 FOO -> IE_FOO transition.
@@ -71,8 +66,8 @@ public final class KnownLegacyItemIdCatalog {
         // treating arbitrary unknown addon IDs as InfinityExpansion history.
         String prefixedTarget = "IE_" + legacyId;
         if (SlimefunItem.getById(prefixedTarget) != null) {
-            return Optional.of(new Hint(
-                    legacyId, prefixedTarget, IE1_SOURCE, Evidence.RUNTIME_VERIFIED_COMPATIBILITY_RULE));
+            return Optional.of(
+                    new Hint(legacyId, prefixedTarget, IE1_SOURCE, Evidence.RUNTIME_VERIFIED_COMPATIBILITY_RULE));
         }
 
         return Optional.empty();
@@ -88,8 +83,15 @@ public final class KnownLegacyItemIdCatalog {
         // Exact historical IDs confirmed from EnderPanda's Items.java and registration code.
         // These are identity hints, NOT replacements: installing the restored addon is the safe path.
         for (String id : new String[] {
-            "SHULKER_HELMET", "PANDA_HELMET", "PANDA_CHESTPLATE", "PANDA_LEGGINGS",
-            "PANDA_BOOTS", "PANDA_FRAGMENT", "SPECIAL_BAMBOO", "ENDER_REPLACER", "ENDER_GENERATOR"
+            "SHULKER_HELMET",
+            "PANDA_HELMET",
+            "PANDA_CHESTPLATE",
+            "PANDA_LEGGINGS",
+            "PANDA_BOOTS",
+            "PANDA_FRAGMENT",
+            "SPECIAL_BAMBOO",
+            "ENDER_REPLACER",
+            "ENDER_GENERATOR"
         }) {
             add(hints, id, id, ENDER_PANDA_SOURCE, Evidence.DOCUMENTED_ITEM_ID);
         }
@@ -103,9 +105,7 @@ public final class KnownLegacyItemIdCatalog {
 
         // Only the four LuckyBlocks block variants have Slimefun IDs.
         // Lucky armor, tools and weapons are enchanted vanilla drops, not registrable IDs.
-        for (String id : new String[] {
-            "LUCKY_BLOCK", "LUCKY_BLOCK_LUCKY", "LUCKY_BLOCK_UNLUCKY", "PANDORAS_BOX"
-        }) {
+        for (String id : new String[] {"LUCKY_BLOCK", "LUCKY_BLOCK_LUCKY", "LUCKY_BLOCK_UNLUCKY", "PANDORAS_BOX"}) {
             add(hints, id, id, LUCKY_BLOCKS_SOURCE, Evidence.DOCUMENTED_ITEM_ID);
         }
 
@@ -202,5 +202,9 @@ public final class KnownLegacyItemIdCatalog {
         }
     }
 
-    public record Hint(@Nonnull String legacyId, @Nonnull String targetId, @Nonnull String source, @Nonnull Evidence evidence) {}
+    public record Hint(
+            @Nonnull String legacyId,
+            @Nonnull String targetId,
+            @Nonnull String source,
+            @Nonnull Evidence evidence) {}
 }

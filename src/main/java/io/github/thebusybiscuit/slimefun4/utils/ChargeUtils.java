@@ -54,15 +54,16 @@ public final class ChargeUtils {
             String line = LegacyComponentSerializer.legacySection().serialize(lore.get(i));
 
             if (REGEX.matcher(line).matches()) {
-                lore.set(i, LegacyComponentSerializer.legacySection()
-                        .deserialize(LORE_PREFIX + value + " / " + capacity + " J"));
+                lore.set(
+                        i,
+                        LegacyComponentSerializer.legacySection()
+                                .deserialize(LORE_PREFIX + value + " / " + capacity + " J"));
                 meta.lore(lore);
                 return;
             }
         }
 
-        lore.add(LegacyComponentSerializer.legacySection()
-                .deserialize(LORE_PREFIX + value + " / " + capacity + " J"));
+        lore.add(LegacyComponentSerializer.legacySection().deserialize(LORE_PREFIX + value + " / " + capacity + " J"));
         meta.lore(lore);
     }
 

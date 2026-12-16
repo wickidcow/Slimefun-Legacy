@@ -273,8 +273,7 @@ public class IntegrationsManager {
         }
 
         return ProtectionCompatibility.isAllowed(false, true, () -> {
-            protectionManager.logAction(
-                    player, block, io.github.bakedlibs.dough.protection.Interaction.BREAK_BLOCK);
+            protectionManager.logAction(player, block, io.github.bakedlibs.dough.protection.Interaction.BREAK_BLOCK);
             return true;
         });
     }

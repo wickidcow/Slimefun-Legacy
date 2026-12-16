@@ -5,13 +5,13 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -81,8 +81,9 @@ public final class BeaconPlusManager {
 
     public synchronized void register(@Nonnull Location location, @Nonnull UUID owner) {
         if (!registryHealthy) {
-            plugin.getLogger().severe("Refusing new Resonance Beacon registration while saved owner "
-                    + "registry is unreadable; restore the file before allowing placements.");
+            plugin.getLogger()
+                    .severe("Refusing new Resonance Beacon registration while saved owner "
+                            + "registry is unreadable; restore the file before allowing placements.");
             return;
         }
         LocationKey key = LocationKey.from(location);
@@ -320,7 +321,6 @@ public final class BeaconPlusManager {
                 restoredActive++;
             }
         }
-
     }
 
     private void scheduleValidation() {
@@ -387,13 +387,14 @@ public final class BeaconPlusManager {
     }
 
     private boolean acquireCoverage(BeaconRecord record) {
-        if (!BeaconPlusChunkLoadingControl.shouldHoldTickets() || !record.chunkMode().isActive()) {
+        if (!BeaconPlusChunkLoadingControl.shouldHoldTickets()
+                || !record.chunkMode().isActive()) {
             suspended.remove(record.location());
             return true;
         }
 
-        boolean acquired = ticketReferences.acquire(
-                record.location(), coverage(record), this::addTicket, this::removeTicket);
+        boolean acquired =
+                ticketReferences.acquire(record.location(), coverage(record), this::addTicket, this::removeTicket);
         if (acquired) {
             suspended.remove(record.location());
         } else {
@@ -488,7 +489,9 @@ public final class BeaconPlusManager {
                 BeaconPlusChunkMode.valueOf(savedChunkMode);
             }
             BeaconPlusSupportMode.valueOf(parts[2].trim().toUpperCase(Locale.ROOT));
-            BeaconRecord record = new BeaconRecord(location, UUID.fromString(parts[0]),
+            BeaconRecord record = new BeaconRecord(
+                    location,
+                    UUID.fromString(parts[0]),
                     BeaconPlusChunkMode.fromStored(parts[1]),
                     BeaconPlusSupportMode.fromStored(parts[2]));
             if (parsed.putIfAbsent(location, record) != null) {
@@ -507,8 +510,9 @@ public final class BeaconPlusManager {
         if (!Files.isRegularFile(registryPath)) {
             if (Files.exists(registryPath)) {
                 registryHealthy = false;
-                plugin.getLogger().severe("Beacon Plus owner registry is not a regular file: "
-                        + registryPath + ". Refusing to overwrite it.");
+                plugin.getLogger()
+                        .severe("Beacon Plus owner registry is not a regular file: " + registryPath
+                                + ". Refusing to overwrite it.");
             }
             return;
         }
@@ -520,10 +524,13 @@ public final class BeaconPlusManager {
         } catch (IOException | IllegalArgumentException exception) {
             records.clear();
             registryHealthy = false;
-            plugin.getLogger().log(Level.SEVERE,
-                    "Could not safely load Beacon Plus saved owners/Activator selections from "
-                            + registryPath + ". Refusing placements, breaks and registry rewrites "
-                            + "until the original file is recovered.", exception);
+            plugin.getLogger()
+                    .log(
+                            Level.SEVERE,
+                            "Could not safely load Beacon Plus saved owners/Activator selections from "
+                                    + registryPath + ". Refusing placements, breaks and registry rewrites "
+                                    + "until the original file is recovered.",
+                            exception);
         }
     }
 
@@ -548,8 +555,8 @@ public final class BeaconPlusManager {
                     properties.store(output, "Slimefun Legacy Adventurer's Curios - Beacon Plus registry");
                 }
                 try {
-                    Files.move(pending, registryPath,
-                            StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    Files.move(
+                            pending, registryPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException unsupported) {
                     Files.move(pending, registryPath, StandardCopyOption.REPLACE_EXISTING);
                 }
@@ -560,8 +567,11 @@ public final class BeaconPlusManager {
             // Never truncate the original registry before its replacement is
             // completely written. Failed writes preserve saved owner and
             // Activator selections for operator recovery.
-            plugin.getLogger().log(Level.SEVERE,
-                    "Could not safely save Beacon Plus owner registry; original file retained.", exception);
+            plugin.getLogger()
+                    .log(
+                            Level.SEVERE,
+                            "Could not safely save Beacon Plus owner registry; original file retained.",
+                            exception);
         }
     }
 
