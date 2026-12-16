@@ -24,4 +24,4 @@ class JavaLayoutTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(argv=["test_java_layout.py"])  # verify_legacy supplies a repository path.
