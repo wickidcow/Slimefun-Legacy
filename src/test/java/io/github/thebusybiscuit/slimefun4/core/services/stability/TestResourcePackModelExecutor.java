@@ -865,6 +865,61 @@ class TestResourcePackModelExecutor {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void placedQuantumRefusesUnstableStorageBytesAtAnyRow(int unstable) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":0:9000000009:true:";
+        var template = item().asQuantity(1);
+        var rows = List.of(template, template.clone(), template.asQuantity(64));
+        originals.accept(ledger + "template", rows.get(0));
+        originals.accept(ledger + "display", rows.get(1));
+        originals.accept(ledger + "output", rows.get(2));
+
+        // Simulate a codec that reconstructs equal stacks but changes opaque bytes on re-encode.
+        var decoded = rows.get(unstable).clone();
+        var index = new AtomicInteger();
+        try (var codec = Mockito.mockStatic(DataUtils.class, Mockito.CALLS_REAL_METHODS)) {
+            codec.when(() -> DataUtils.deserializeItemStack(Mockito.any(byte[].class)))
+                    .thenAnswer(call -> {
+                        if (index.getAndIncrement() == unstable) return decoded;
+                        return call.callRealMethod();
+                    });
+            codec.when(() -> DataUtils.serializeItemStackBytesForStorage(Mockito.same(decoded)))
+                    .thenReturn(new byte[] {1, 2, 3});
+            Assertions.assertThrows(IOException.class, () -> originals.stage(batch, "world;7:65:9", tier, template));
+        }
+        Assertions.assertEquals(unstable + 1, index.get());
+        Assertions.assertTrue(batch.isEmpty());
+        Assertions.assertThrows(IllegalStateException.class, batch::seal);
+        Assertions.assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+    }
+
+    @Test
+    void placedQuantumRefusesDisplayModelLossDuringBackup() throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":7000000123:9000000009:false:";
+        var template = item().asQuantity(1);
+        var display = modeled(template, MODEL);
+        var decoded = DataUtils.deserializeItemStack(DataUtils.serializeItemStackBytesForStorage(display));
+        Assertions.assertEquals(display, decoded);
+        Assertions.assertFalse(ResourcePackModelExecutor.sameNumericSlot(display, decoded));
+        originals.accept(ledger + "template", template);
+        originals.accept(ledger + "display", display);
+        originals.accept(ledger + "output", template.asQuantity(64));
+
+        Assertions.assertThrows(IOException.class, () -> originals.stage(batch, "world;7:65:9", tier, template));
+        Assertions.assertTrue(batch.isEmpty());
+        Assertions.assertThrows(IllegalStateException.class, batch::seal);
+        Assertions.assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void placedQuantumJournalKeepsDetachedImagesAndPaidOutputSeparateFromReserve(boolean paid) throws IOException {
         var backup = ResourcePackDoctorBackup.create(directory, "refresh");

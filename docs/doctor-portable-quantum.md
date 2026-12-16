@@ -30,6 +30,8 @@ Core checks the template and display together with any paid output before submit
 
 Doctor stages the template, display and optional paid output as one group. If their combined encoded journal rows reach 256 KiB, Doctor defers that storage without submitting any of its rows or changing the cache or inventory. This limit counts the encoded identities and payloads, including separators. It does not depend on the reserve quantity. If encoding fails, Doctor discards the partial group and reports a failure. Keep the full backup and review the original metadata. Repeating the command with the same oversized records will defer them again.
 
+Before submitting the group, Doctor decodes each placed backup row and checks the item and its model components against the original. Encoding that copy again must produce identical storage bytes. A mismatch in any row stops the whole group before the cache or paid output can change. Even a harmless change in encoding order can trigger this safeguard. Preserve the backup and investigate on a restored copy. This adds at most three re-encodes per placed storage, independent of the reserve count.
+
 Closed, initialized menus must belong to the exact cached block. Unloaded or unstable owners, externally backed or locked menus, mismatched stock, active viewers and unverified private data stay protected. If a save fails, stop transfers and investigate with the full backup and journal before further writes. Never restore an old reserve on top of later transfers.
 
 ### If the cached block or chunk retires

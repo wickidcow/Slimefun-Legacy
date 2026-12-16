@@ -75,11 +75,19 @@ final class ResourcePackDoctorBackup {
     static String itemLine(String identity, ItemStack original) throws IOException {
         byte[] bytes = DataUtils.serializeItemStackBytesForStorage(original);
         ItemStack roundTrip = DataUtils.deserializeItemStack(bytes);
-        if (bytes.length == 0 || roundTrip == null || !original.equals((Object) roundTrip)) {
+        if (bytes.length == 0 || roundTrip == null || !preservesItem(identity, original, roundTrip, bytes)) {
             throw new IOException("Item backup did not preserve the original stack: " + identity);
         }
         return ResourcePackDoctorBackup.encode(identity.getBytes(StandardCharsets.UTF_8)) + "\tB\t"
                 + ResourcePackDoctorBackup.encode(bytes) + "\n";
+    }
+
+    private static boolean preservesItem(String identity, ItemStack original, ItemStack decoded, byte[] bytes) {
+        if (!identity.startsWith("PLACED_QUANTUM:")) return original.equals(decoded);
+        // Bukkit equality can miss model loss. Verify each of the at most three
+        // ledger rows against both the original model lanes and the encoded image.
+        return ResourcePackModelExecutor.sameNumericSlot(original, decoded)
+                && Arrays.equals(bytes, DataUtils.serializeItemStackBytesForStorage(decoded));
     }
 
     void row(String identity, PersistedItemStorageMaintenance.StoredItemValue original) throws IOException {
