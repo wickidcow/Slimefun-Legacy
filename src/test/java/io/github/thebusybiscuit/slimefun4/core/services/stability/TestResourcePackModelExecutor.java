@@ -458,6 +458,107 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((long) 1L, (long) report.getItemModelRepairs());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"amount", "metadata", "alias", "empty", "rollback", "moved"})
+    void numericPublicationValidatesTheActualCopyBeforeCallingTheSetter(String fault) {
+        mappings.setValue(ID, 2200080);
+        registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var armed = new AtomicBoolean();
+        var writes = new AtomicInteger();
+        var backups = new AtomicInteger();
+        var live = new AtomicReference<ItemStack>();
+        var foreign = new ItemStack(Material.DIAMOND, 7);
+        boolean interrupted = fault.equals("rollback") || fault.equals("moved");
+        class LateCopy extends ModernMetaStack {
+            LateCopy(ItemStack source) {
+                super(source);
+            }
+
+            @Override
+            public ItemStack clone() {
+                var copy = new LateCopy(this);
+                if (armed.compareAndSet(true, false)) {
+                    switch (fault) {
+                        case "alias" -> {
+                            return this;
+                        }
+                        case "empty" -> {
+                            return null;
+                        }
+                        case "metadata" -> copy.setItemMeta(new ItemStack(Material.IRON_INGOT).getItemMeta());
+                        case "moved" -> live.set(foreign);
+                        default -> copy.setAmount(1);
+                    }
+                }
+                return copy;
+            }
+        }
+        var original = new LateCopy(modeled(item(), 2305060F));
+        live.set(original);
+        var executor = new ResourcePackModelExecutor(
+                true,
+                (key, before) -> {
+                    backups.incrementAndGet();
+                    armed.set(!interrupted);
+                },
+                new ItemModelEnableExecutor(true, plan));
+        var report = new ItemDoctorReport(true);
+        boolean applied = executor.inspectOwnedNumericStack(
+                () -> true,
+                live::get,
+                replacement -> {
+                    live.set(replacement);
+                    if (writes.incrementAndGet() == 1 && interrupted) {
+                        armed.set(true);
+                        throw new IllegalStateException("setter interrupted after storing candidate");
+                    }
+                },
+                report,
+                "owned-test");
+
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertFalse(armed.get());
+        Assertions.assertEquals(interrupted ? 1 : 0, writes.get());
+        Assertions.assertFalse(applied);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        if (!interrupted) Assertions.assertSame(original, live.get());
+        if (fault.equals("moved")) Assertions.assertSame(foreign, live.get());
+        else Assertions.assertEquals(32, live.get().getAmount());
+    }
+
+    @Test
+    void cleanupCannotJournalATruncatedCopy() {
+        var original = modeled(item(), MODEL);
+        var truncated = original.clone();
+        truncated.setAmount(1);
+        var snapshot = new ModernMetaStack(original) {
+            @Override
+            public ItemStack clone() {
+                return truncated;
+            }
+        };
+        var live = new ModernMetaStack(original) {
+            private boolean first = true;
+
+            @Override
+            public ItemStack clone() {
+                if (!first) return super.clone();
+                first = false;
+                return snapshot;
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertEquals(0, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, live));
+    }
+
     @Test
     void cleanupRequiresIndependentOriginalAndStagedCopies() {
         for (boolean returnsSelf : List.of(true, false)) {
@@ -3179,7 +3280,7 @@ class TestResourcePackModelExecutor {
     }
 
     /** MockBukkit 4.110 drops modern model lanes on clone; real Paper is checked by the native probe. */
-    private static final class ModernMetaStack extends ItemStack {
+    private static class ModernMetaStack extends ItemStack {
         private ItemMeta modernMeta;
 
         ModernMetaStack(ItemStack source) {

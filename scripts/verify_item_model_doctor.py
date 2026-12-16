@@ -66,10 +66,10 @@ require('if (!this.job.phase().equals("active"))' in pack_doctor,
         "active cleanup resumes must preserve later sender/ownership/URL choices")
 require("PersistedItemStorageMaintenance" in pack_doctor and "maintenance.rewrite(requests)" in pack_doctor,
         "unloaded inventory rewrites must use the guarded storage gateway")
-require(pack_executor.index("backup.save(identity, original.clone())")
+require(pack_executor.index("backup.save(identity, verifiedCopy(original, item, staged))")
         < pack_executor.index("if (!sameNumericSlot(original, item))")
         < pack_executor.index("item.setItemMeta(prepared)"),
-        "live model cleanup must back up and recheck the original before publishing metadata")
+        "live model cleanup must verify the backup copy and recheck the original before publishing metadata")
 require("channel.force(true)" in pack_backup and "original.equals" in pack_backup,
         "item journals require durable, round-trip-checked original payloads")
 require("service.deferredExecutor()" in pack_listener and "new ResourcePackModelExecutor(true" in pack_doctor,
