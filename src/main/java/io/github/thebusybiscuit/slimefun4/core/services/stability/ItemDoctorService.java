@@ -1222,21 +1222,23 @@ public final class ItemDoctorService implements Listener {
                 report.itemModelReadinessDeferred("placed Quantum menu retired");
                 return;
             }
-            var batch = models.beginPhysicalJournal();
-            var commit = models.quantum().preparePlaced(data, report, batch);
-            if (commit == null) return;
-            var pending = batch.seal();
+            var publication = models.quantum()
+                    .preparePlaced(
+                            data,
+                            report,
+                            models.beginPhysicalJournal(),
+                            () -> !aborted && !shuttingDown && activeRun == this && ownsLoadedChunk(owner));
+            if (publication == null) return;
             var scheduler = Slimefun.getSchedulerService();
             dispatchJournalWork(scheduler::runAsync, () -> {
                 NumericPhysicalJournal.Receipt receipt;
                 try {
-                    receipt = pending.force();
+                    receipt = publication.force();
                 } catch (java.io.IOException failure) {
                     throw new java.io.UncheckedIOException(failure);
                 }
                 dispatchJournalWork(task -> scheduler.runAt(owner, task), () -> {
-                    pending.claim(receipt);
-                    if (!ownsLoadedChunk(owner) || !models.hasPortableBridge() || !commit.getAsBoolean()) {
+                    if (!publication.publish(receipt)) {
                         report.itemModelReadinessDeferred("placed Quantum changed during backup");
                         return;
                     }

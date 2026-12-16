@@ -17,7 +17,7 @@ final class NumericInventorySave {
             if (backup.itemJournalFailed()) {
                 report.failure();
             } else {
-                report.recordVerifiedItemModelRepairs(1, 1);
+                report.creditInventorySaveIfOpen(1, 1);
             }
         });
     }
@@ -53,7 +53,7 @@ final class NumericInventorySave {
             if (!authorized.getAsBoolean()) {
                 throw new IllegalStateException("Numeric inventory owner retired before save");
             }
-            return save.get().thenRun(() -> report.recordVerifiedItemModelRepairs(models, stacks));
+            return save.get().thenRun(() -> report.creditInventorySaveIfOpen(models, stacks));
         } catch (RuntimeException | LinkageError failure) {
             return CompletableFuture.failedFuture(failure);
         }

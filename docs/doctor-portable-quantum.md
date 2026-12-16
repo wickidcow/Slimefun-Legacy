@@ -36,6 +36,12 @@ A menu can still appear in the cache after its block or chunk has stopped accept
 
 The check uses in-memory state and does not reserve a slot or lock out transfers. If retirement happens after an edit, keep the backup and follow the save failure guidance below. Never copy the old output back into a running machine.
 
+### If Doctor stops during a repair
+
+Doctor binds each placed storage update to its own backup receipt. On the inventory thread it checks that the same run is active and the chunk and menu are still current, both before and after checking the model policy. Networks repeats the guard under its cache lock. A stopped run cannot reuse a receipt to retry a deferred update.
+
+If the edit already happened, let the save finish. A late save acknowledgement cannot clear a candidate from a completed report. A review count alone cannot tell you whether the edit reached disk. Preserve the journal and compare the saved reserve, display and paid output on a restored copy before retrying. Do not refund items from the journal.
+
 ### If the active backup changes
 
 Keep the backup directory in place throughout the pass. Before another append, the writer checks the previous file length, file identity where available and up to 64 bytes from the end of the last write. Missing or changed evidence stops further appends to that file. Receipts belong to the writer that forced the backup. Reopening the same path cannot authorize an old receipt. Replacing the file does not reset the running writer.

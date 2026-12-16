@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import org.bukkit.inventory.ItemStack;
 
 /** One detached set of Networks originals. Never infer physical stock from the reserve. */
@@ -49,6 +50,34 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
             batch.stage(i, "PLACED_QUANTUM:" + block + ":" + entry.key(), entry.item());
         }
         return true;
+    }
+
+    /** Bind one sealed set of originals to the only action it may authorize. */
+    static final class Publication {
+        private final NumericPhysicalJournal.Pending pending;
+        private final BooleanSupplier current;
+        private final BooleanSupplier policy;
+        private final BooleanSupplier apply;
+
+        Publication(
+                NumericPhysicalJournal batch, BooleanSupplier current, BooleanSupplier policy, BooleanSupplier apply) {
+            this.pending = batch.seal();
+            this.current = current;
+            this.policy = policy;
+            this.apply = apply;
+        }
+
+        // Worker thread. Only immutable journal rows are accessed here.
+        NumericPhysicalJournal.Receipt force() throws IOException {
+            return pending.force();
+        }
+
+        // Owner thread. Consume even on a veto. Model resolution can itself retire
+        // the run or menu. Networks repeats the same guard under its cache lock.
+        boolean publish(NumericPhysicalJournal.Receipt receipt) {
+            pending.claim(receipt);
+            return current.getAsBoolean() && policy.getAsBoolean() && current.getAsBoolean() && apply.getAsBoolean();
+        }
     }
 
     private boolean sameLedger(String tier) {

@@ -239,8 +239,18 @@ public final class ItemDoctorReport {
     }
 
     void markComplete() {
-        if (complete.compareAndSet(false, true)) {
+        synchronized (complete) {
+            if (complete.get()) return;
             completedAtNanos = System.nanoTime();
+            complete.set(true);
+        }
+    }
+
+    // Abort can close the report while an already submitted save finishes.
+    // Serialize only the two counters with completion, never the save itself.
+    void creditInventorySaveIfOpen(long models, long stacks) {
+        synchronized (complete) {
+            if (!complete.get()) recordVerifiedItemModelRepairs(models, stacks);
         }
     }
 

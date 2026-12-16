@@ -71,7 +71,11 @@ final class PortableQuantumUpdate {
                 && batch.intact();
     }
 
-    BooleanSupplier preparePlaced(SlimefunBlockData data, ItemDoctorReport report, NumericPhysicalJournal batch) {
+    PlacedQuantumJournal.Publication preparePlaced(
+            SlimefunBlockData data,
+            ItemDoctorReport report,
+            NumericPhysicalJournal batch,
+            BooleanSupplier runOwnsChunk) {
         report.inventoryScanned();
         try {
             var definition = SlimefunItem.getById(data.getSfId());
@@ -94,7 +98,7 @@ final class PortableQuantumUpdate {
                     BiConsumer.class,
                     BooleanSupplier.class);
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
-            var ownsMenu = placedMenuGuard(controller, data, batch, this::active);
+            var ownsMenu = placedMenuGuard(controller, data, batch, () -> runOwnsChunk.getAsBoolean() && active());
             if (!ownsMenu.getAsBoolean()) {
                 report.itemModelReadinessDeferred("placed Quantum requires its own unlocked menu");
                 return null;
@@ -109,12 +113,15 @@ final class PortableQuantumUpdate {
                 if (policy.canonical && originals.isEmpty()) return null;
                 if (policy.replacement && originals.stage(batch, data.getKey(), data.getSfId(), policy.original)) {
                     report.itemModelCandidateFound(data.getSfId());
-                    return () -> {
-                        if (!ownsMenu.getAsBoolean()) return false;
-                        var recheck = new TemplatePolicy();
-                        var replacement = recheck.apply(policy.original.clone());
-                        return recheck.replacement && exact(policy.approved, replacement) && action.getAsBoolean();
-                    };
+                    return new PlacedQuantumJournal.Publication(
+                            batch,
+                            ownsMenu,
+                            () -> {
+                                var recheck = new TemplatePolicy();
+                                var replacement = recheck.apply(policy.original.clone());
+                                return recheck.replacement && exact(policy.approved, replacement);
+                            },
+                            action);
                 }
             }
         } catch (java.io.IOException failure) {

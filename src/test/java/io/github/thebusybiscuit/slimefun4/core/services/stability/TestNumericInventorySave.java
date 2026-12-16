@@ -2,10 +2,13 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class TestNumericInventorySave {
     private static boolean visit(ItemDoctorReport staged) {
@@ -104,5 +107,39 @@ class TestNumericInventorySave {
         assertEquals(2, report.getItemModelCandidates());
         assertEquals(0, report.getItemModelRepairs());
         assertEquals(0, report.getRepairedStacks());
+    }
+
+    @Test
+    void latePlacedSaveCannotClearReviewAfterAbort(@TempDir Path directory) throws IOException {
+        var report = new ItemDoctorReport(true);
+        var journal = ResourcePackDoctorBackup.create(directory, "server-update");
+        var owner = new CompletableFuture<Void>();
+        report.itemModelCandidateFound("NTW_QUANTUM_STORAGE_14");
+        var tracked = NumericInventorySave.placedQuantum(report, journal, owner);
+        report.markComplete();
+        assertTrue(report.hasModelCandidatesToReview());
+        assertTrue(owner.complete(null));
+        tracked.join();
+        assertTrue(report.hasModelCandidatesToReview());
+        assertEquals(0, report.getItemModelRepairs());
+        assertEquals(0, report.getRepairedStacks());
+    }
+
+    @Test
+    void lateMenuSavePreservesEarlierAcknowledgedRepairs() {
+        var report = new ItemDoctorReport(true);
+        var first = new CompletableFuture<Void>();
+        var second = new CompletableFuture<Void>();
+        var earlier = NumericInventorySave.inspect(report, TestNumericInventorySave::visit, () -> first);
+        var later = NumericInventorySave.inspect(report, TestNumericInventorySave::visit, () -> second);
+        first.complete(null);
+        earlier.join();
+        report.markComplete();
+        assertTrue(second.complete(null));
+        later.join();
+        assertEquals(4, report.getItemModelCandidates());
+        assertEquals(2, report.getItemModelRepairs());
+        assertEquals(1, report.getRepairedStacks());
+        assertTrue(report.hasModelCandidatesToReview());
     }
 }
