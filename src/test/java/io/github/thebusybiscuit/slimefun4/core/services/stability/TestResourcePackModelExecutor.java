@@ -459,6 +459,83 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void cleanupRequiresIndependentOriginalAndStagedCopies() {
+        for (boolean returnsSelf : List.of(true, false)) {
+            var shared = new ItemStack(Material.IRON_INGOT, 3);
+            ItemStack live = new ItemStack(Material.IRON_INGOT, 3) {
+                @Override
+                public ItemStack clone() {
+                    return returnsSelf ? this : shared;
+                }
+            };
+            var models = Mockito.mock(ItemDoctorTraversalExecutor.class);
+            var executor =
+                    new ResourcePackModelExecutor(true, (id, before) -> Assertions.fail("unexpected backup"), models);
+            var report = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(live, report));
+            Mockito.verifyNoInteractions(models);
+            Assertions.assertEquals(1, report.getFailures());
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void numericSlotsRejectAliasedSnapshotsBeforeStaging(boolean journaled) throws IOException {
+        var live = new ItemStack(Material.IRON_INGOT, 3) {
+            @Override
+            public ItemStack clone() {
+                return this;
+            }
+        };
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getSize()).thenReturn(1);
+        Mockito.when(inventory.getItem(0)).thenReturn(live);
+        var report = new ItemDoctorReport(true);
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor =
+                new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, NumericPackRefreshPlan.load()));
+        var journal = executor.beginPhysicalJournal();
+        executor.inspectSlotSlice(
+                new NumericSlots.Storage(inventory, "test:"),
+                report,
+                0,
+                () -> true,
+                () -> 0L,
+                0L,
+                journaled ? journal : null);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(journal.isEmpty());
+        Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+    }
+
+    @Test
+    void nestedInspectionRejectsACloneThatStillReferencesTheSource() {
+        ItemStack exposed = new ItemStack(Material.IRON_INGOT, 3) {
+            @Override
+            public ItemStack clone() {
+                return this;
+            }
+        };
+        var outer = Mockito.mock(ItemStack.class);
+        var bundle = Mockito.mock(BundleMeta.class);
+        Mockito.when(outer.getItemMeta()).thenReturn(bundle);
+        Mockito.when(bundle.hasItems()).thenReturn(true);
+        Mockito.when(bundle.getItems()).thenReturn(List.of(exposed));
+        var report = new ItemDoctorReport(true);
+        Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> NestedModelItems.inspect(outer, report, 1, (child, current, depth) -> {
+                    child.setAmount(1);
+                    return false;
+                }));
+        Assertions.assertEquals(3, exposed.getAmount());
+        Mockito.verify(bundle, Mockito.never()).setItems(Mockito.anyList());
+        Mockito.verify(outer, Mockito.never()).setItemMeta(Mockito.any());
+    }
+
+    @Test
     void nestedPreparationCannotEditAnExposedChildBeforeBackup() {
         var exposed = modeled(item(), MODEL);
         var before = exposed.clone();

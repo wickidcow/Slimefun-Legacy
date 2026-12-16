@@ -277,7 +277,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     // Keep all Bukkit cloning, model decisions and lossless serialization on this owner.
                     ItemDoctorReport staged = new ItemDoctorReport(true);
                     ItemStack original = live.clone();
-                    if (models.inspectItem(original.clone(), staged) && staged.getFailures() == 0) {
+                    ItemStack candidate = original.clone();
+                    if (!independentCopies(live, original, candidate)) {
+                        staged.failure();
+                    } else if (models.inspectItem(candidate, staged) && staged.getFailures() == 0) {
                         try {
                             journal.stage(slot, slots.identity(slot), original);
                         } catch (IOException | RuntimeException | LinkageError failure) {
@@ -349,6 +352,11 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             }
         }
         return owner.getAsBoolean();
+    }
+
+    // A value-equal clone can still be the live item or an already retained snapshot.
+    private static boolean independentCopies(ItemStack live, ItemStack original, ItemStack candidate) {
+        return live != original && live != candidate && original != candidate;
     }
 
     // Keep the native equality check and explicitly compare all model lanes;
@@ -476,6 +484,10 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         }
         ItemStack original = item.clone();
         ItemStack staged = item.clone();
+        if (!independentCopies(item, original, staged)) {
+            report.failure();
+            return false;
+        }
         ItemDoctorReport stagedReport = new ItemDoctorReport(this.repair);
         boolean changed = this.models.inspectItem(staged, stagedReport);
         boolean applied = false;
@@ -580,6 +592,9 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             staged = new ItemDoctorReport(report.isRepairMode());
             original = live.clone();
             candidate = original.clone();
+            if (!independentCopies(live, original, candidate)) {
+                throw new IOException("Owned item could not be detached");
+            }
             if (!visit.inspect(candidate, staged, identity)) return false;
             ItemStack replacement = candidate.clone();
             if (original.getType() != candidate.getType()
