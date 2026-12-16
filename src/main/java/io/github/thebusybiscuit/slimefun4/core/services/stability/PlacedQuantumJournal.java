@@ -64,8 +64,12 @@ final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
         // Paid output may still be present at zero reserve. Only compare its per-item identity.
         if (originals.size() == 3) {
             var output = originals.getLast().item();
+            // asQuantity clones the stack. A lossy clone could make different paid stock look
+            // identical to the template even while the journal faithfully preserves the mismatch.
             if (output.getAmount() <= 0
                     || output.getAmount() > output.getMaxStackSize()
+                    || !template.isSimilar(output)
+                    || !ResourcePackModelExecutor.sameNumericMeta(template.getItemMeta(), output.getItemMeta(), 0)
                     || !PortableQuantumUpdate.exact(template, output.asQuantity(1))) return false;
         }
         // Unlike independent inventory slots, these rows cannot be split across ticks.

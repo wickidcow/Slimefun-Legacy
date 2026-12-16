@@ -48,6 +48,57 @@ class TestPlacedQuantumPublication {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"lost-tag", "lost-flag", "valid", "matching-tag"})
+    void outputNormalizationCannotHideDifferentStock(String change, @TempDir Path directory) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = new NumericPhysicalJournal(backup);
+        var originals = new PlacedQuantumJournal();
+        String tier = "NTW_QUANTUM_STORAGE_14";
+        String ledger = tier + ":0:9000000009:false:";
+        var template = new ItemStack(Material.DIAMOND);
+        var retained = new ItemStack(Material.DIAMOND, 64) {
+            @Override
+            public ItemStack clone() {
+                // The second clone made by asQuantity loses the paid stack's metadata.
+                return change.equals("matching-tag") ? super.clone() : new ItemStack(Material.DIAMOND, getAmount());
+            }
+        };
+        var paid = new ItemStack(Material.DIAMOND, 64) {
+            @Override
+            public ItemStack clone() {
+                retained.setItemMeta(getItemMeta());
+                return retained;
+            }
+        };
+        if (change.equals("lost-tag") || change.equals("matching-tag")) {
+            paid.editMeta(meta -> meta.getPersistentDataContainer()
+                    .set(NamespacedKey.fromString("addon:capacity"), PersistentDataType.LONG, 7000000123L));
+        }
+        if (change.equals("matching-tag")) template.setItemMeta(paid.getItemMeta());
+        if (change.equals("lost-flag")) paid.editMeta(meta -> meta.setUnbreakable(true));
+        byte[] before = paid.serializeAsBytes();
+        originals.accept(ledger + "template", template.clone());
+        originals.accept(ledger + "display", template.clone());
+        originals.accept(ledger + "output", paid);
+        boolean staged = originals.stage(batch, "world;1:64:1", tier, template);
+        assertArrayEquals(before, paid.serializeAsBytes());
+        assertEquals(64, paid.getAmount());
+        if (change.equals("valid") || change.equals("matching-tag")) {
+            assertTrue(staged);
+            var pending = batch.seal();
+            pending.claim(pending.force());
+            assertEquals(
+                    3,
+                    Files.readAllLines(backup.directory().resolve("items.tsv")).size());
+        } else {
+            assertFalse(staged);
+            assertTrue(batch.isEmpty());
+            assertThrows(IllegalStateException.class, batch::seal);
+            assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"count", "metadata", "shared-bytes", "valid"})
     void journalMustMatchTheImageSuppliedBeforeEncoding(String change, @TempDir Path directory) throws Exception {
         var backup = ResourcePackDoctorBackup.create(directory, "server-update");
