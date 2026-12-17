@@ -462,6 +462,272 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals((long) 1L, (long) report.getItemModelRepairs());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"amount", "metadata", "alias", "empty", "rollback", "moved"})
+    void numericPublicationValidatesTheActualCopyBeforeCallingTheSetter(String fault) {
+        mappings.setValue(ID, 2200080);
+        registerTemplate(true);
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var armed = new AtomicBoolean();
+        var writes = new AtomicInteger();
+        var backups = new AtomicInteger();
+        var live = new AtomicReference<ItemStack>();
+        var foreign = new ItemStack(Material.DIAMOND, 7);
+        boolean interrupted = fault.equals("rollback") || fault.equals("moved");
+        class LateCopy extends ModernMetaStack {
+            LateCopy(ItemStack source) {
+                super(source);
+            }
+
+            @Override
+            public ItemStack clone() {
+                var copy = new LateCopy(this);
+                if (armed.compareAndSet(true, false)) {
+                    switch (fault) {
+                        case "alias" -> {
+                            return this;
+                        }
+                        case "empty" -> {
+                            return null;
+                        }
+                        case "metadata" -> copy.setItemMeta(new ItemStack(Material.IRON_INGOT).getItemMeta());
+                        case "moved" -> live.set(foreign);
+                        default -> copy.setAmount(1);
+                    }
+                }
+                return copy;
+            }
+        }
+        var original = new LateCopy(modeled(item(), 2305060F));
+        live.set(original);
+        var executor = new ResourcePackModelExecutor(
+                true,
+                (key, before) -> {
+                    backups.incrementAndGet();
+                    armed.set(!interrupted);
+                },
+                new ItemModelEnableExecutor(true, plan));
+        var report = new ItemDoctorReport(true);
+        boolean applied = executor.inspectOwnedNumericStack(
+                () -> true,
+                live::get,
+                replacement -> {
+                    live.set(replacement);
+                    if (writes.incrementAndGet() == 1 && interrupted) {
+                        armed.set(true);
+                        throw new IllegalStateException("setter interrupted after storing candidate");
+                    }
+                },
+                report,
+                "owned-test");
+
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertFalse(armed.get());
+        Assertions.assertEquals(interrupted ? 1 : 0, writes.get());
+        Assertions.assertFalse(applied);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        if (!interrupted) Assertions.assertSame(original, live.get());
+        if (fault.equals("moved")) Assertions.assertSame(foreign, live.get());
+        else Assertions.assertEquals(32, live.get().getAmount());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"snapshot", "working", "metadata", "null"})
+    void cleanupRejectsInexactInitialCopiesBeforeInspection(String fault) {
+        var original = modeled(item(), MODEL);
+        var live = new ModernMetaStack(original) {
+            private int copies;
+
+            @Override
+            public ItemStack clone() {
+                var copy = super.clone();
+                if (++copies == 1) {
+                    if (fault.equals("snapshot")) copy.setAmount(1);
+                } else if (copies == 2) {
+                    if (fault.equals("null")) return null;
+                    if (fault.equals("working")) copy.setAmount(1);
+                    if (fault.equals("metadata")) {
+                        var meta = copy.getItemMeta();
+                        meta.setUnbreakable(!meta.isUnbreakable());
+                        copy.setItemMeta(meta);
+                    }
+                }
+                return copy;
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, live));
+        Assertions.assertEquals(0, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getScannedStacks());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "reject",
+                "ignore",
+                "foreign-reject",
+                "foreign-throw",
+                "foreign-success",
+                "installed-throw",
+                "installed-reject",
+                "repeated-throw"
+            })
+    void failedCleanupOnlyRestoresItsOwnInstalledMetadata(String mode) {
+        var original = modeled(item(), MODEL);
+        var foreign = original.clone();
+        var meta = foreign.getItemMeta();
+        meta.setUnbreakable(!meta.isUnbreakable());
+        foreign.setItemMeta(meta);
+        var writes = new AtomicInteger();
+        var interrupted = new IllegalStateException("interrupted");
+        var live = new ModernMetaStack(original) {
+            private boolean ready = true;
+
+            @Override
+            public boolean setItemMeta(ItemMeta supplied) {
+                if (!ready) return super.setItemMeta(supplied);
+                if (writes.incrementAndGet() > 1) {
+                    boolean restored = super.setItemMeta(supplied);
+                    if (mode.equals("repeated-throw")) throw interrupted;
+                    return restored;
+                }
+                if (mode.startsWith("foreign")) super.setItemMeta(foreign.getItemMeta());
+                if (mode.startsWith("installed") || mode.equals("repeated-throw")) super.setItemMeta(supplied);
+                if (mode.endsWith("throw")) throw interrupted;
+                return mode.equals("ignore") || mode.equals("foreign-success");
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertEquals(1, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(
+                ResourcePackModelExecutor.sameNumericSlot(mode.startsWith("foreign") ? foreign : original, live));
+        Assertions.assertEquals(mode.startsWith("installed") || mode.equals("repeated-throw") ? 2 : 1, writes.get());
+    }
+
+    @Test
+    void cleanupCannotJournalATruncatedCopy() {
+        var original = modeled(item(), MODEL);
+        var truncated = original.clone();
+        truncated.setAmount(1);
+        var snapshot = new ModernMetaStack(original) {
+            @Override
+            public ItemStack clone() {
+                return truncated;
+            }
+        };
+        var live = new ModernMetaStack(original) {
+            private boolean first = true;
+
+            @Override
+            public ItemStack clone() {
+                if (!first) return super.clone();
+                first = false;
+                return snapshot;
+            }
+        };
+        var backups = new AtomicInteger();
+        var executor = new ResourcePackModelExecutor(true, (key, before) -> backups.incrementAndGet());
+        var report = new ItemDoctorReport(true);
+        Assertions.assertFalse(executor.inspectItem(live, report));
+        Assertions.assertEquals(0, backups.get());
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, live));
+    }
+
+    @Test
+    void cleanupRequiresIndependentOriginalAndStagedCopies() {
+        for (boolean returnsSelf : List.of(true, false)) {
+            var shared = new ItemStack(Material.IRON_INGOT, 3);
+            ItemStack live = new ItemStack(Material.IRON_INGOT, 3) {
+                @Override
+                public ItemStack clone() {
+                    return returnsSelf ? this : shared;
+                }
+            };
+            var models = Mockito.mock(ItemDoctorTraversalExecutor.class);
+            var executor =
+                    new ResourcePackModelExecutor(true, (id, before) -> Assertions.fail("unexpected backup"), models);
+            var report = new ItemDoctorReport(true);
+            Assertions.assertFalse(executor.inspectItem(live, report));
+            Mockito.verifyNoInteractions(models);
+            Assertions.assertEquals(1, report.getFailures());
+            Assertions.assertEquals(0, report.getItemModelRepairs());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, alias", "false, alias", "true, null", "false, null", "true, truncated", "false, truncated"})
+    void numericSlotsRejectInvalidSnapshotsBeforeStaging(boolean journaled, String fault) throws IOException {
+        var live = new ItemStack(Material.IRON_INGOT, 3) {
+            @Override
+            public ItemStack clone() {
+                return switch (fault) {
+                    case "alias" -> this;
+                    case "null" -> null;
+                    default -> new ItemStack(Material.IRON_INGOT, 1);
+                };
+            }
+        };
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getSize()).thenReturn(1);
+        Mockito.when(inventory.getItem(0)).thenReturn(live);
+        var report = new ItemDoctorReport(true);
+        var backup = ResourcePackDoctorBackup.create(directory, "refresh");
+        var executor =
+                new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, NumericPackRefreshPlan.load()));
+        var journal = executor.beginPhysicalJournal();
+        executor.inspectSlotSlice(
+                new NumericSlots.Storage(inventory, "test:"),
+                report,
+                0,
+                () -> true,
+                () -> 0L,
+                0L,
+                journaled ? journal : null);
+        Assertions.assertEquals(1, report.getFailures());
+        Assertions.assertEquals(0, report.getItemModelRepairs());
+        Assertions.assertTrue(journal.isEmpty());
+        Mockito.verify(inventory, Mockito.never()).setItem(Mockito.anyInt(), Mockito.any());
+    }
+
+    @Test
+    void nestedInspectionRejectsACloneThatStillReferencesTheSource() {
+        ItemStack exposed = new ItemStack(Material.IRON_INGOT, 3) {
+            @Override
+            public ItemStack clone() {
+                return this;
+            }
+        };
+        var outer = Mockito.mock(ItemStack.class);
+        var bundle = Mockito.mock(BundleMeta.class);
+        Mockito.when(outer.getItemMeta()).thenReturn(bundle);
+        Mockito.when(bundle.hasItems()).thenReturn(true);
+        Mockito.when(bundle.getItems()).thenReturn(List.of(exposed));
+        var report = new ItemDoctorReport(true);
+        Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> NestedModelItems.inspect(outer, report, 1, (child, current, depth) -> {
+                    child.setAmount(1);
+                    return false;
+                }));
+        Assertions.assertEquals(3, exposed.getAmount());
+        Mockito.verify(bundle, Mockito.never()).setItems(Mockito.anyList());
+        Mockito.verify(outer, Mockito.never()).setItemMeta(Mockito.any());
+    }
+
     @Test
     void nestedPreparationCannotEditAnExposedChildBeforeBackup() {
         var exposed = modeled(item(), MODEL);
@@ -539,6 +805,100 @@ class TestResourcePackModelExecutor {
         Assertions.assertEquals(0, report.getItemModelRepairs());
         Assertions.assertEquals(old, inventory.getItem(0));
         Assertions.assertFalse(Files.exists(backup.directory().resolve("items.tsv")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"alias", "native", "transfer", "restore-native", "repeated", "success"})
+    void portablePublicationChecksTheActualWriteAndRestoreCopies(String fault) throws IOException {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        var bridge = Mockito.mock(PortableQuantumUpdate.class);
+        Mockito.when(bridge.active()).thenReturn(true);
+        var executor = new ResourcePackModelExecutor(backup, new ItemModelEnableExecutor(true, plan), bridge);
+        var marker = new NamespacedKey("networks", "quantum_storage");
+        var live = new AtomicReference<ItemStack>();
+        var foreign = new ItemStack(Material.DIAMOND, 7);
+        var writes = new AtomicInteger();
+        var armed = new AtomicBoolean();
+        boolean repeated = fault.equals("repeated");
+        boolean interrupt = repeated || fault.equals("transfer") || fault.equals("restore-native");
+        var interrupted = new IllegalStateException("Interrupted after storing the prepared item");
+        class PortableCopy extends ItemStack {
+            boolean damaged;
+
+            PortableCopy(ItemStack source) {
+                super(source.getType());
+                setItemMeta(source.getItemMeta());
+            }
+
+            @Override
+            public ItemStack clone() {
+                var copy = new PortableCopy(this);
+                if (armed.compareAndSet(true, false)) {
+                    switch (fault) {
+                        case "alias" -> {
+                            return this;
+                        }
+                        case "transfer" -> live.set(foreign);
+                        case "native", "restore-native" -> copy.damaged = true;
+                        default -> {}
+                    }
+                }
+                return copy;
+            }
+
+            @Override
+            public byte[] serializeAsBytes() {
+                byte[] image = super.serializeAsBytes();
+                if (damaged) image[image.length - 1] ^= 1;
+                return image;
+            }
+        }
+        var original = new PortableCopy(new ItemStack(Material.BARREL));
+        var meta = original.getItemMeta();
+        meta.getPersistentDataContainer().set(marker, PersistentDataType.STRING, "before");
+        original.setItemMeta(meta);
+        live.set(original);
+        Mockito.when(bridge.inspect(Mockito.any(), Mockito.any())).thenAnswer(call -> {
+            ItemStack candidate = call.getArgument(0);
+            var next = candidate.getItemMeta();
+            next.getPersistentDataContainer().set(marker, PersistentDataType.STRING, "after");
+            candidate.setItemMeta(next);
+            ItemDoctorReport staged = call.getArgument(1);
+            staged.itemModelRepaired();
+            armed.set(!interrupt);
+            return true;
+        });
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getItem(0)).thenAnswer(call -> live.get());
+        Mockito.doAnswer(call -> {
+                    live.set(call.getArgument(1));
+                    int attempt = writes.incrementAndGet();
+                    if (attempt == 1 && interrupt) {
+                        armed.set(true);
+                        throw interrupted;
+                    }
+                    if (repeated) throw interrupted;
+                    return null;
+                })
+                .when(inventory)
+                .setItem(Mockito.eq(0), Mockito.any());
+        var storage = new NumericSlots.Storage(inventory, "test:");
+        var batch = executor.beginPhysicalJournal();
+        batch.stage(0, storage.identity(0), original, true);
+        var receipt = batch.seal().force();
+        var report = new ItemDoctorReport(true);
+        executor.publishSlots(storage, report, () -> true, receipt);
+        boolean success = fault.equals("success");
+        Assertions.assertFalse(armed.get());
+        Assertions.assertEquals(repeated ? 2 : (interrupt || success ? 1 : 0), writes.get());
+        Assertions.assertEquals(success ? 1 : 0, report.getItemModelRepairs());
+        Assertions.assertEquals(success ? 0 : 1, report.getFailures());
+        if (fault.equals("transfer")) Assertions.assertSame(foreign, live.get());
+        if (!interrupt && !success) Assertions.assertSame(original, live.get());
+        Assertions.assertEquals(
+                "before", original.getItemMeta().getPersistentDataContainer().get(marker, PersistentDataType.STRING));
+        Assertions.assertThrows(IllegalStateException.class, () -> receipt.claim(backup));
     }
 
     @Test
@@ -3722,7 +4082,7 @@ class TestResourcePackModelExecutor {
     }
 
     /** MockBukkit 4.110 drops modern model lanes on clone; real Paper is checked by the native probe. */
-    private static final class ModernMetaStack extends ItemStack {
+    private static class ModernMetaStack extends ItemStack {
         private ItemMeta modernMeta;
 
         ModernMetaStack(ItemStack source) {

@@ -1384,6 +1384,10 @@ public final class ResourcePackDoctorService {
         send.accept("Menu placeholders skipped " + (live.menuPlaceholders() + saved.menuPlaceholders())
                 + " | live/backpack updates " + live.getItemModelRepairs() + " | saved stack updates "
                 + saved.getItemModelRepairs() + " | rows saved " + result.rewrittenRows());
+        if (plugin.getServer().getPluginManager().getPlugin("Networks") != null) {
+            send.accept("Private Networks drawer templates are excluded from these totals. "
+                    + "Use /sf doctor update status for separate offline maintenance.");
+        }
         ServerItemUpdate.protectedCounts(live, saved).entrySet().stream()
                 .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
                 .limit(10)

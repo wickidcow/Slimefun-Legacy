@@ -304,20 +304,15 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     boolean portable = quantum != null
                             && slots instanceof NumericSlots.Storage
                             && PortableQuantumUpdate.matches(live);
-                    boolean changed;
-                    if (portable) {
-                        // Yield after one private codec operation. Never carry native items across ticks.
-                        occupied = 4;
-                        ItemStack probe = original.clone();
-                        if (!PortableQuantumUpdate.exact(live, original)
-                                || !PortableQuantumUpdate.exact(original, probe)) {
-                            staged.itemModelReadinessDeferred("portable Quantum Storage clone changed");
-                            changed = false;
-                        } else {
-                            changed = quantum.inspect(probe, staged);
-                        }
+                    // Yield after one private codec operation, including a failed copy check.
+                    if (portable) occupied = 4;
+                    ItemStack candidate = original == null ? null : original.clone();
+                    boolean changed = false;
+                    if (!exactCopies(live, original, candidate, portable)) {
+                        if (portable) staged.itemModelReadinessDeferred("portable Quantum Storage clone changed");
+                        else staged.failure();
                     } else {
-                        changed = models.inspectItem(original.clone(), staged);
+                        changed = portable ? quantum.inspect(candidate, staged) : models.inspectItem(candidate, staged);
                     }
                     if (changed && staged.getFailures() == 0) {
                         try {
@@ -436,6 +431,30 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             }
         }
         return owner.getAsBoolean();
+    }
+
+    // Reject shared or lossy copies before a model decision can use them or a journal can retain them.
+    private static boolean exactCopies(ItemStack live, ItemStack original, ItemStack candidate, boolean portable) {
+        return live != original
+                && live != candidate
+                && original != candidate
+                && matchesSlot(portable, live, original)
+                && matchesSlot(portable, portable ? original : live, candidate);
+    }
+
+    // A late clone can still alias a retained stack, lose metadata or change the count.
+    // Check the exact object handed to a journal or setter before it can escape.
+    private static ItemStack verifiedCopy(ItemStack source, ItemStack live, ItemStack retained) throws IOException {
+        return verifiedCopy(source, live, retained, false);
+    }
+
+    private static ItemStack verifiedCopy(ItemStack source, ItemStack live, ItemStack retained, boolean portable)
+            throws IOException {
+        ItemStack copy = source.clone();
+        if (copy == source || copy == live || copy == retained || !matchesSlot(portable, source, copy)) {
+            throw new IOException("Resource-pack item copy was shared or changed");
+        }
+        return copy;
     }
 
     // Keep the native equality check and explicitly compare all model lanes;
@@ -563,23 +582,28 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         }
         ItemStack original = item.clone();
         ItemStack staged = item.clone();
+        if (!exactCopies(item, original, staged, false)) {
+            report.failure();
+            return false;
+        }
         ItemDoctorReport stagedReport = new ItemDoctorReport(this.repair);
         boolean changed = this.models.inspectItem(staged, stagedReport);
         boolean applied = false;
-        boolean writeAttempted = false;
+        boolean writing = false;
         try {
             if (this.repair && changed && stagedReport.getFailures() == 0L) {
-                this.backup.save(identity, original.clone());
+                this.backup.save(identity, verifiedCopy(original, item, staged));
                 var prepared = staged.getItemMeta();
                 if (!sameNumericSlot(original, item)) {
                     throw new IOException("Item changed during resource-pack backup");
                 }
-                writeAttempted = true;
+                writing = true;
                 if (!item.setItemMeta(prepared)) {
                     throw new IOException("The server rejected repaired item metadata");
                 }
-                if (isNumericRefresh() && !sameNumericSlot(staged, item)) {
-                    throw new IOException("Prepared numeric item metadata could not be verified");
+                writing = false;
+                if (!sameNumericSlot(staged, item)) {
+                    throw new IOException("Prepared item metadata could not be verified");
                 }
                 applied = true;
             }
@@ -587,14 +611,22 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             // No write was attempted. publishPhysical counts one deferral without logging each moving stack.
             return false;
         } catch (IOException | LinkageError | RuntimeException failure) {
-            // Never restore a stale snapshot when this visit has not written anything.
-            if (writeAttempted) item.setItemMeta(original.getItemMeta());
+            // A rejected or interrupted setter may have installed our change or a different plugin's update.
+            // Only compensate an exact match while this write is still unresolved.
+            if (writing) {
+                try {
+                    var restore = original.getItemMeta();
+                    if (sameNumericSlot(staged, item)
+                            && (!item.setItemMeta(restore) || !sameNumericSlot(original, item))) {
+                        throw new IOException("Item metadata restoration could not be verified");
+                    }
+                } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
+                    if (failure != rollbackFailure) failure.addSuppressed(rollbackFailure);
+                }
+            }
             report.failure();
             Slimefun.logger()
-                    .log(
-                            Level.WARNING,
-                            "Resource-pack Doctor preserved an item after a failed backup/repair.",
-                            failure);
+                    .log(Level.WARNING, "Resource-pack Doctor could not verify an item backup or repair.", failure);
         }
         report.mergeItemModels(stagedReport, applied);
         return applied;
@@ -661,24 +693,24 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
             OwnedVisit visit,
             boolean portable) {
         ItemDoctorReport staged = null;
+        ItemStack live = null;
         ItemStack original = null;
         ItemStack candidate = null;
         boolean writing = false;
         boolean applied = false;
         try {
             if (!owner.getAsBoolean()) return false;
-            ItemStack live = read.get();
+            live = read.get();
             if (!owner.getAsBoolean() || live == null || live.getType().isAir() || live.getAmount() <= 0) return false;
             staged = new ItemDoctorReport(report.isRepairMode());
             original = live.clone();
-            candidate = original.clone();
-            if (portable
-                    && (!PortableQuantumUpdate.exact(live, original)
-                            || !PortableQuantumUpdate.exact(original, candidate))) return false;
+            candidate = original == null ? null : original.clone();
+            if (!exactCopies(live, original, candidate, portable)) {
+                throw new IOException("Owned item could not be detached");
+            }
             if (!visit.inspect(candidate, staged, identity)) return false;
-            ItemStack replacement = candidate.clone();
-            if ((portable && !PortableQuantumUpdate.exact(candidate, replacement))
-                    || original.getType() != candidate.getType()
+            ItemStack replacement = verifiedCopy(candidate, live, original, portable);
+            if (original.getType() != candidate.getType()
                     || original.getAmount() != candidate.getAmount()
                     || sameNumericSlot(original, candidate)
                     || !owner.getAsBoolean()
@@ -701,7 +733,14 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                         && owner.getAsBoolean()
                         && matchesSlot(portable, candidate, read.get())
                         && owner.getAsBoolean()) {
-                    write.accept(original.clone());
+                    ItemStack restore = verifiedCopy(original, live, candidate, portable);
+                    // An addon clone can itself trigger a transfer. Check again after preparing the copy.
+                    if (!owner.getAsBoolean()
+                            || !matchesSlot(portable, candidate, read.get())
+                            || !owner.getAsBoolean()) {
+                        throw new IOException("Owned item changed before restoration");
+                    }
+                    write.accept(restore);
                     if (!owner.getAsBoolean()
                             || !matchesSlot(portable, original, read.get())
                             || !owner.getAsBoolean()) {
@@ -709,7 +748,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
                     }
                 }
             } catch (IOException | RuntimeException | LinkageError rollbackFailure) {
-                failure.addSuppressed(rollbackFailure);
+                if (failure != rollbackFailure) failure.addSuppressed(rollbackFailure);
             }
             report.failure();
             Slimefun.logger().log(Level.WARNING, "Resource-pack Doctor deferred an owned item.", failure);

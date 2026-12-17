@@ -58,7 +58,7 @@ class MavenSeedTests(unittest.TestCase):
                            seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
                            seed.HOTBAR_SUREFIRE_PLUGIN, seed.FOXY_SUREFIRE_PLUGIN,
                            seed.CRYSTAMAE_ENFORCER_PLUGIN,
-                           seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN,
+                           seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN, seed.CRYSTAMAE_COMPILER_PLUGIN,
                            seed.RELICS_SHADE_PLUGIN, seed.EXOTIC_EXEC_PLUGIN):
             jar = self.repo / (coordinate + ".jar")
             pom = self.repo / (coordinate + ".pom")
@@ -72,9 +72,10 @@ class MavenSeedTests(unittest.TestCase):
 
     def write_manifest(self):
         (self.seed / "manifest.json").write_text(json.dumps({
-            "schema": 12, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
+            "schema": 13, "goal": seed.MAVEN_INSTALL_GOAL, "resources_goal": seed.RESOURCES_GOAL,
             "compiler_goal": seed.COMPILER_GOAL, "addon_compiler_goal": seed.ADDON_COMPILER_GOAL,
             "alchimia_compiler_goal": seed.ALCHIMIA_COMPILER_GOAL,
+            "crystamae_compiler_goal": seed.CRYSTAMAE_COMPILER_GOAL,
             "hotbar_jar_goal": seed.HOTBAR_JAR_GOAL,
             "relics_compiler_goal": seed.RELICS_COMPILER_GOAL,
             "relics_shade_goal": seed.RELICS_SHADE_GOAL,
@@ -98,7 +99,7 @@ class MavenSeedTests(unittest.TestCase):
                            seed.ENFORCER_PLUGIN, seed.SHADE_PLUGIN, seed.JACOCO_PLUGIN,
                            seed.HOTBAR_SUREFIRE_PLUGIN, seed.FOXY_SUREFIRE_PLUGIN,
                            seed.CRYSTAMAE_ENFORCER_PLUGIN,
-                           seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN,
+                           seed.HOTBAR_JAR_PLUGIN, seed.RELICS_COMPILER_PLUGIN, seed.CRYSTAMAE_COMPILER_PLUGIN,
                            seed.RELICS_SHADE_PLUGIN, seed.EXOTIC_EXEC_PLUGIN):
             for suffix in (".jar", ".pom"):
                 self.assertEqual((self.repo / (coordinate + suffix)).read_bytes(),
@@ -166,6 +167,10 @@ class MavenSeedTests(unittest.TestCase):
         self.assert_missing_pinned_artifact_rejected(seed.ALCHIMIA_COMPILER_PLUGIN,
                                                      "AlchimiaVitae compiler plugin not in seed")
 
+    def test_missing_crystamae_compiler_plugin_rejected(self):
+        self.assert_missing_pinned_artifact_rejected(seed.CRYSTAMAE_COMPILER_PLUGIN,
+                                                     "CrystamaeHistoria compiler plugin not in seed")
+
     def test_missing_jar_plugin_rejected(self):
         self.assert_missing_pinned_artifact_rejected(seed.JAR_PLUGIN, "JAR plugin not in seed")
 
@@ -196,7 +201,7 @@ class MavenSeedTests(unittest.TestCase):
 
     def test_old_seed_schema_rejected(self):
         manifest = self.seed / "manifest.json"
-        for schema in (4, 5, 6, 7, 8, 9, 10, 11):
+        for schema in (4, 5, 6, 7, 8, 9, 10, 11, 12):
             with self.subTest(schema=schema):
                 self.write_manifest()
                 data = json.loads(manifest.read_text())
@@ -219,6 +224,7 @@ class MavenSeedTests(unittest.TestCase):
         manifest = self.seed / "manifest.json"
         for key, value in (("addon_compiler_goal", seed.COMPILER_GOAL), ("addon_compiler_goal", None),
                            ("alchimia_compiler_goal", seed.ADDON_COMPILER_GOAL), ("alchimia_compiler_goal", None),
+                           ("crystamae_compiler_goal", seed.ADDON_COMPILER_GOAL), ("crystamae_compiler_goal", None),
                            ("jar_goal", "org.apache.maven.plugins:maven-jar-plugin:3.5.0:jar"),
                            ("hotbar_jar_goal", seed.JAR_GOAL), ("hotbar_jar_goal", None),
                            ("relics_compiler_goal", seed.ALCHIMIA_COMPILER_GOAL), ("relics_compiler_goal", None),
@@ -557,31 +563,35 @@ class AddonCompilerProofTests(unittest.TestCase):
         with patch.object(seed, "stream_maven_command", side_effect=compile_java):
             seed.prove_addon_compilers(self.command, self.root)
             seed.prove_addon_compilers(offline, self.root)
-        self.assertEqual(4, len({call[0] for call in calls}))
+        self.assertEqual(6, len({call[0] for call in calls}))
         self.assertEqual([
             (f"org.apache.maven.plugins:maven-compiler-plugin:{version}:compile", mode,
              "-Dmaven.repo.local=" + repo, attempts)
             for mode, repo, attempts in ((False, "raw", 5), (True, "validation", 1))
-            for version in ("3.15.0", "3.14.1")
+            for version in ("3.15.0", "3.14.1", "3.13.0")
         ], [call[1:] for call in calls])
 
-    def test_other_compiler_output_cannot_mask_missing_or_wrong_alchimia_bytecode(self):
+    def test_other_compiler_output_cannot_mask_missing_or_wrong_addon_bytecode(self):
+        for goal in (seed.ALCHIMIA_COMPILER_GOAL, seed.CRYSTAMAE_COMPILER_GOAL):
+            self.check_compiler_failure(goal)
+
+    def check_compiler_failure(self, goal):
         for code, data in ((0, None), (0, self.JAVA_21[:-1] + b"\x40"), (1, self.JAVA_21)):
-            with self.subTest(code=code, data=data), tempfile.TemporaryDirectory() as temp:
+            with self.subTest(goal=goal, code=code, data=data), tempfile.TemporaryDirectory() as temp:
                 project = Path(temp)
                 pom = project / "pom.xml"
                 pom.write_bytes(self.pom.read_bytes())
 
                 def compile_java(command, *, cwd, env, log, **options):
-                    alchimia = command[-1] == seed.ALCHIMIA_COMPILER_GOAL
+                    selected = command[-1] == goal
                     classes = cwd / "target/classes"
                     classes.mkdir(parents=True)
-                    if not alchimia or data is not None:
-                        (classes / "AddonBootstrap.class").write_bytes(data if alchimia else self.JAVA_21)
-                    return code if alchimia else 0
+                    if not selected or data is not None:
+                        (classes / "AddonBootstrap.class").write_bytes(data if selected else self.JAVA_21)
+                    return code if selected else 0
 
                 with patch.object(seed, "stream_maven_command", side_effect=compile_java):
-                    with self.assertRaisesRegex(RuntimeError, "3.14.1:compile"):
+                    with self.assertRaisesRegex(RuntimeError, goal):
                         seed.prove_addon_compilers(["mvn", "-o", "-f", str(pom), seed.MAVEN_INSTALL_GOAL],
                                                    project)
 

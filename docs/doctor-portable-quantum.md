@@ -18,6 +18,8 @@ Core supplies the configured numeric model policy. Networks validates the regist
 
 A slot slice yields after a portable item. The disk worker receives serialized originals. On return, Doctor checks the original against the forced journal entry and prepares the change again on the owner thread. A moved item or failed backup cannot authorize a write. If an ownership check fails or throws during publication, Doctor skips the remaining slots on that receipt, even if the inventory becomes available again. A write that Doctor cannot verify receives no repair credit. The separate menu catch-up path also skips the save if a later slot loses ownership after an earlier repair. No performance guarantee is inferred from the synthetic test.
 
+If an inventory setter throws after installing a portable update, Doctor attempts to restore the original only while the slot still holds the exact prepared item. The restore copy must be independent and match the original native bytes. Doctor checks ownership and the slot again after cloning. If a transfer intervenes, Doctor leaves the replacement alone and records a failure. Preserve the backup and inspect the slot before retrying.
+
 ## Placed storage
 
 Use normal Networks mode with synchronized machine tickers. Only the one-time auto command can request a change. It processes up to one placed storage per dispatch tick. Doctor never loads a chunk to reach a storage or materializes the stored amount as stacks.

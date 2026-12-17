@@ -86,7 +86,7 @@ final class NestedModelItems {
     private static ItemStack copyChild(@Nullable ItemStack child) {
         if (child == null) return null;
         ItemStack copy = child.clone();
-        if (!ResourcePackModelExecutor.sameNumericSlot(child, copy)) {
+        if (child == copy || !ResourcePackModelExecutor.sameNumericSlot(child, copy)) {
             throw new IllegalStateException("Nested item could not be copied exactly");
         }
         return copy;

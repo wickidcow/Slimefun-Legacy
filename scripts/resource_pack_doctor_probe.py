@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disposable Paper/Purpur/Folia migration probe; never reuse an existing world."""
+"""Disposable Paper/Purpur/Folia/Leaf migration probe; never reuse an existing world."""
 from __future__ import annotations
 
 import argparse
@@ -13,6 +13,43 @@ import subprocess
 import sys
 import zipfile
 import time
+
+
+# Leaf 39's first --version writes configuration and exits without installing libraries.
+LEAF_39 = "97e9325e3e0ce0c81d476db4020d52ce7490a4bb1a8280940fa0ac0c1ce0bbe2"
+LEAF_CONFIG = "afe37cbb121ddfc050c9c2f8eeba67e0740fd65e2404f4f726d980d5b077a56d"
+LEAF_FILES = {
+    "versions/26.3/leaf-26.3.jar": "1a28f6d174e10b2bb1c6d022792863c9de355ba5ed071c76a724874502e84e36",
+    "libraries/cn/dreeam/leaf/leaf-api/26.3.build.39-alpha/leaf-api-26.3.build.39-alpha.jar":
+        "2e08479f36653615fc900c6a3eca54128ef548c9d4a3a098b3d6d7bfacb459fc",
+}
+
+
+def require_leaf_file(path: Path, digest: str) -> None:
+    if path.is_symlink() or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"Unexpected Leaf 39 file: {path.name}")
+
+
+def bootstrap_runtime(root: Path, runtime_java: Path, template: Path | None) -> None:
+    leaf = hashlib.sha256((root / "server.jar").read_bytes()).hexdigest() == LEAF_39
+    if template is None:
+        with (root / "bootstrap.log").open("w", encoding="utf-8") as log:
+            def version():
+                subprocess.run([str(runtime_java), "-jar", "server.jar", "--version"],
+                               cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+            version()
+            if leaf:
+                require_leaf_file(root / "config/leaf-loader.yml", LEAF_CONFIG)
+                version()
+    elif leaf:
+        config = template / "config/leaf-loader.yml"
+        require_leaf_file(config, LEAF_CONFIG)
+        (root / "config").mkdir()
+        shutil.copy2(config, root / "config/leaf-loader.yml")
+    if leaf:
+        require_leaf_file(root / "config/leaf-loader.yml", LEAF_CONFIG)
+        for name, digest in LEAF_FILES.items():
+            require_leaf_file(root / name, digest)
 
 
 def write_disposable_server_properties(path: Path, port: int) -> None:
@@ -674,10 +711,7 @@ def main() -> None:
         shutil.copy2(args.server_jar.resolve(), root / "server.jar")
         if args.server_cache:
             shutil.copytree(args.server_cache.resolve(), root / "cache")
-        # Paperclip downloads/patches its exact runtime before handling --version.
-        with (root / "bootstrap.log").open("w", encoding="utf-8") as log:
-            subprocess.run([str(runtime_java), "-jar", "server.jar", "--version"],
-                           cwd=root, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+    bootstrap_runtime(root, runtime_java, args.server_template)
     (root / "eula.txt").write_text("eula=true\n", encoding="utf-8")
     if args.expect_folia:
         (root / "config").mkdir(exist_ok=True)
