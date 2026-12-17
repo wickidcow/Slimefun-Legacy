@@ -66,6 +66,8 @@ Stop transfers, preserve the journal and full backup, and reconcile any changes 
 
 ### If the menu changes while a save waits
 
+Doctor saves the exact block menu and Bukkit inventory it inspected. A replacement can appear between a Networks edit and the save request, even when the cached block is still current. Doctor checks both identities before taking the slot snapshot and again after encoding. An empty replacement must never count as a withdrawal, and a new menu cannot inherit credit by reusing the old inventory. A failed check leaves the repair for review. Keep the journal and compare the current owner with the saved data before retrying.
+
 Before queuing a block inventory save, Doctor checks each stack copy against its source and checks the comparison snapshot against the staged contents. A null copy of an occupied slot, a copy that returns the source itself, or a change in material, amount, emptiness or Bukkit-visible metadata stops the save. This leaves the previous database rows intact for that attempt and keeps the menu dirty. Preserve the backup and journal, then reconcile the live inventory before retrying.
 
 Doctor also rejects a contents array shorter than the attached menu or longer than the 54 persisted slots. A missing tail could otherwise delete saved items. Both rounds of copying must produce independent stacks across all slots. Equal items may occupy separate slots. Doctor compares the completed snapshot with both the source and the staged copies before queuing writes. This adds bounded in-memory checks to Doctor saves only.

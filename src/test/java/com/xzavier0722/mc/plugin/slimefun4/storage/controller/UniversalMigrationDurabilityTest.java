@@ -1008,6 +1008,77 @@ class UniversalMigrationDurabilityTest {
         assertFalse(menu.isDirty());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"empty", "reused", "reset", "reset-during-read", "unchanged"})
+    void placedDoctorSaveMustPersistOnlyThePublishedMenu(String change) throws Exception {
+        var reads = new AtomicInteger();
+        var resetDuringRead = new AtomicBoolean();
+        source = new SlimefunBlockData(location, ID) {
+            @Override
+            public ItemStack[] getMenuContents() {
+                reads.incrementAndGet();
+                var contents = super.getMenuContents();
+                if (resetDuringRead.getAndSet(false)) {
+                    // Keep every item and the dirty token identical across the backing swap.
+                    getBlockMenu().reset(false);
+                    getBlockMenu().toInventory().setContents(contents);
+                }
+                return contents;
+            }
+        };
+        chunk.addBlockCacheInternal(source, true);
+        loadOrdinarySource();
+        var published = source.getBlockMenu();
+        var inventory = published.toInventory();
+        var updated = published.getItemInSlot(8).clone();
+        updated.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("oldaddon", "capacity"), PersistentDataType.LONG, 9_000_000_002L));
+        published.replaceExistingItem(8, updated, false);
+
+        // Simulate a swap after the addon edit but before the Doctor asks for a save.
+        switch (change) {
+            case "reset-during-read" -> resetDuringRead.set(true);
+            case "empty" -> source.setBlockMenu(new BlockMenu(published.getPreset(), location));
+            case "reused" -> source.setBlockMenu(new BlockMenu(published.getPreset(), location, inventory));
+            case "reset" -> {
+                published.reset(false);
+                assertNotSame(inventory, published.toInventory());
+                published.replaceExistingItem(8, updated.asQuantity(12), false);
+            }
+            default -> {}
+        }
+        var current = source.getBlockMenu();
+        var latest = current.getItemInSlot(8);
+        var dirty = current.getUnsavedChanges();
+        reads.set(0);
+        var failure = controller
+                .saveCurrentBlockInventoryAsync(source, published, inventory)
+                .handle((ignored, error) -> error)
+                .get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        if (change.equals("unchanged")) {
+            assertNull(failure);
+            assertFalse(published.isDirty());
+            assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(updated));
+            return;
+        }
+        assertOrdinaryRows(location);
+        assertNotNull(failure);
+        assertEquals(change.equals("reset-during-read") ? 1 : 0, reads.get());
+        if (change.equals("reset-during-read")) assertNotSame(inventory, current.toInventory());
+        assertEquals(dirty, current.getUnsavedChanges());
+        assertEquals(latest, current.getItemInSlot(8));
+        assertEquals(updated, inventory.getItem(8));
+        assertTrue(published.isDirty());
+
+        // A separate save of the current owner still works after the rejected request.
+        current.replaceExistingItem(8, updated.asQuantity(11), false);
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(updated.asQuantity(11)));
+        assertFalse(current.isDirty());
+    }
+
     @Test
     void doctorCannotCreditAReplacementMenuAfterSubmission() throws Exception {
         loadOrdinarySource();

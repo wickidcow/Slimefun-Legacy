@@ -614,14 +614,15 @@ public final class ResourcePackDoctorService {
             var menu = data.getBlockMenu();
             if (menu == null || expected != deferredExecutor()) return;
 
+            var inventory = menu.toInventory();
             // The common executor also checks the exact menu and owner policy.
             // Managed private groups are intentionally not modified here.
             var pending = NumericInventorySave.inspect(
                     report,
                     staged -> expected.inspectInventory(
-                            menu.toInventory(), staged, "BLOCK_INVENTORY:" + data.getKey(), authorized),
+                            inventory, staged, "BLOCK_INVENTORY:" + data.getKey(), authorized),
                     authorized,
-                    () -> controller.saveCurrentBlockInventoryAsync(data));
+                    () -> controller.saveCurrentBlockInventoryAsync(data, menu, inventory));
             if (pending != null) {
                 pending.whenComplete((ignored, failure) -> {
                     if (failure != null) {

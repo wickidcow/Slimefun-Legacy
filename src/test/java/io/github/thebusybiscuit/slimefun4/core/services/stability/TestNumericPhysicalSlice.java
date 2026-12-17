@@ -562,6 +562,7 @@ class TestNumericPhysicalSlice {
         // Both save paths synchronously snapshot getMenuContents() before queueing persistence.
         verify(blocks, never()).saveBlockInventoryAsync(data);
         verify(blocks, never()).saveCurrentBlockInventoryAsync(data);
+        verify(blocks, never()).saveCurrentBlockInventoryAsync(any(), any(), any());
         if (owned) {
             verify(markers).has(new NamespacedKey("quickshop", "chest_shop"));
         } else {

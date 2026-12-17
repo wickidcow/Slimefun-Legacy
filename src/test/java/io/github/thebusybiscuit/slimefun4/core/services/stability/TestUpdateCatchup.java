@@ -57,7 +57,8 @@ class TestUpdateCatchup {
         var inventory = mock(Inventory.class);
         when(database.getBlockDataController()).thenReturn(controller);
         when(controller.getBlockDataFromCache(loc)).thenReturn(data);
-        when(controller.saveCurrentBlockInventoryAsync(data)).thenReturn(CompletableFuture.completedFuture(null));
+        when(controller.saveCurrentBlockInventoryAsync(data, menu, inventory))
+                .thenReturn(CompletableFuture.completedFuture(null));
         when(data.getLocation()).thenReturn(loc);
         when(data.isDataLoaded()).thenReturn(true);
         when(data.getBlockMenu()).thenReturn(menu);
@@ -87,7 +88,7 @@ class TestUpdateCatchup {
             worker.getValue().run();
             owner.getValue().run();
             verify(executor).publishSlots(any(), any(), any(), eq(receipt));
-            verify(controller, times(loseOwnership ? 0 : 1)).saveCurrentBlockInventoryAsync(data);
+            verify(controller, times(loseOwnership ? 0 : 1)).saveCurrentBlockInventoryAsync(data, menu, inventory);
             assertTrue(session.status().contains("storage stacks updated " + (loseOwnership ? 0 : 1)));
         }
     }

@@ -500,24 +500,27 @@ final class ResourcePackDoctorListener implements Listener {
                                 if (this.service.deferredExecutor() != active) return;
                                 // The backpack helper resolves the holder before the executor can check
                                 // the backing region. A saved menu already has an explicit identity.
+                                var inventory = menu.toInventory();
                                 boolean changed = active.inspectInventory(
-                                        menu.toInventory(),
+                                        inventory,
                                         this.report,
                                         "BLOCK_INVENTORY:" + data.getKey(),
                                         () -> this.service.deferredExecutor() == active);
                                 if (this.service.deferredExecutor() != active) return;
                                 // A save reads every slot synchronously, including protected shop stock.
                                 if (!changed) continue;
-                                controller.saveCurrentBlockInventoryAsync(data).whenComplete((ignored, failure) -> {
-                                    if (failure != null) {
-                                        this.plugin
-                                                .getLogger()
-                                                .log(
-                                                        Level.WARNING,
-                                                        "Could not save deferred model cleanup.",
-                                                        (Throwable) failure);
-                                    }
-                                });
+                                controller
+                                        .saveCurrentBlockInventoryAsync(data, menu, inventory)
+                                        .whenComplete((ignored, failure) -> {
+                                            if (failure != null) {
+                                                this.plugin
+                                                        .getLogger()
+                                                        .log(
+                                                                Level.WARNING,
+                                                                "Could not save deferred model cleanup.",
+                                                                (Throwable) failure);
+                                            }
+                                        });
                             }
                         },
                         2L);

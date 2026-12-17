@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -51,6 +52,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.jetbrains.annotations.ApiStatus;
@@ -1886,7 +1888,7 @@ public class BlockDataController extends ADataController {
      * evidence of an exact persisted inventory.
      */
     public CompletableFuture<Void> saveBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
-        return saveBlockInventoryAsync(blockData, null, false);
+        return saveBlockInventoryAsync(blockData, null, null);
     }
 
     /**
@@ -1912,7 +1914,22 @@ public class BlockDataController extends ADataController {
      */
     @ApiStatus.Internal
     public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
-        return saveBlockInventoryQueueReceiptAsync(blockData, true).thenAccept(receipt -> {
+        return saveDoctorInventoryAsync(blockData, menu -> true);
+    }
+
+    /** Bind the save to the exact menu and backing inventory inspected before the edit. */
+    @ApiStatus.Internal
+    public CompletableFuture<Void> saveCurrentBlockInventoryAsync(
+            @Nonnull SlimefunBlockData blockData,
+            @Nonnull BlockMenu expectedMenu,
+            @Nonnull Inventory expectedInventory) {
+        return saveDoctorInventoryAsync(
+                blockData, menu -> menu == expectedMenu && menu.toInventory() == expectedInventory);
+    }
+
+    private CompletableFuture<Void> saveDoctorInventoryAsync(
+            SlimefunBlockData blockData, Predicate<BlockMenu> doctorTarget) {
+        return saveBlockInventoryQueueReceiptAsync(blockData, doctorTarget).thenAccept(receipt -> {
             if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
                 throw new IllegalStateException("Inventory changed during Doctor save: " + receipt);
             }
@@ -1935,13 +1952,13 @@ public class BlockDataController extends ADataController {
      */
     CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
             @Nonnull SlimefunBlockData blockData) {
-        return saveBlockInventoryQueueReceiptAsync(blockData, false);
+        return saveBlockInventoryQueueReceiptAsync(blockData, null);
     }
 
     private CompletableFuture<BlockInventoryQueueReceipt> saveBlockInventoryQueueReceiptAsync(
-            SlimefunBlockData blockData, boolean doctorSave) {
+            SlimefunBlockData blockData, @Nullable Predicate<BlockMenu> doctorTarget) {
         var receipt = new AtomicReference<BlockInventoryQueueReceipt>();
-        return saveBlockInventoryAsync(blockData, receipt, doctorSave)
+        return saveBlockInventoryAsync(blockData, receipt, doctorTarget)
                 .thenApply(ignored -> java.util.Objects.requireNonNull(receipt.get()));
     }
 
@@ -1956,7 +1973,8 @@ public class BlockDataController extends ADataController {
     private CompletableFuture<Void> saveBlockInventoryAsync(
             @Nonnull SlimefunBlockData blockData,
             @Nullable AtomicReference<BlockInventoryQueueReceipt> receipt,
-            boolean doctorSave) {
+            @Nullable Predicate<BlockMenu> doctorTarget) {
+        boolean doctorSave = doctorTarget != null;
         boolean requireCurrentOwner = receipt != null;
         if (isInactiveInventoryOwner(blockData, requireCurrentOwner, doctorSave)) {
             if (receipt != null) {
@@ -1967,6 +1985,12 @@ public class BlockDataController extends ADataController {
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
+            // A repair can detach its own menu before asking for persistence. Never
+            // snapshot the replacement or credit a no-op against its baseline.
+            if (doctorTarget != null && (menu == null || !doctorTarget.test(menu))) {
+                receipt.set(BlockInventoryQueueReceipt.SKIPPED_SUPERSEDED_MENU);
+                return CompletableFuture.completedFuture(null);
+            }
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
             ItemStack[] live = blockData.getMenuContents();
             // Staging treats absent slots as deletions. Never interpret a partial
@@ -1992,10 +2016,11 @@ public class BlockDataController extends ADataController {
             }
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
-            if (doctorSave && stagedSnapshot != null) {
+            if (doctorTarget != null && stagedSnapshot != null) {
                 verifyDoctorInventoryStage(live, contents, stagedSnapshot, stagedWrites);
                 if (!isCurrentDoctorInventoryOwner(blockData)
                         || blockData.getBlockMenu() != menu
+                        || !doctorTarget.test(menu)
                         || menu.captureChangeSequence() != changeSequence) {
                     throw new IllegalStateException("Doctor inventory owner or menu changed during staging");
                 }

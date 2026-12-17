@@ -718,11 +718,12 @@ public final class ItemDoctorService implements Listener {
                 }
                 BlockMenu menu = blockData.getBlockMenu();
                 if (menu != null) {
+                    var inventory = menu.toInventory();
                     addInventory(
-                            menu.toInventory(),
+                            inventory,
                             () -> traversalExecutor instanceof ResourcePackModelExecutor models
                                             && models.isNumericRefresh()
-                                    ? controller.saveCurrentBlockInventoryAsync(blockData)
+                                    ? controller.saveCurrentBlockInventoryAsync(blockData, menu, inventory)
                                     : controller.saveBlockInventoryAsync(blockData),
                             null,
                             blockData.getLocation(),
@@ -1215,9 +1216,9 @@ public final class ItemDoctorService implements Listener {
             }
             var controller = Slimefun.getDatabaseManager().getBlockDataController();
             var data = controller.getBlockDataFromCache(owner);
-            if (data == null
-                    || data.getBlockMenu() == null
-                    || data.getBlockMenu().toInventory() != target.inventory()
+            var menu = data == null ? null : data.getBlockMenu();
+            if (menu == null
+                    || menu.toInventory() != target.inventory()
                     || !target.identity.equals("PLACED_QUANTUM:" + data.getKey())) {
                 report.itemModelReadinessDeferred("placed Quantum menu retired");
                 return;
@@ -1227,7 +1228,12 @@ public final class ItemDoctorService implements Listener {
                             data,
                             report,
                             models.beginPhysicalJournal(),
-                            () -> !aborted && !shuttingDown && activeRun == this && ownsLoadedChunk(owner));
+                            () -> !aborted
+                                    && !shuttingDown
+                                    && activeRun == this
+                                    && ownsLoadedChunk(owner)
+                                    && data.getBlockMenu() == menu
+                                    && menu.toInventory() == target.inventory());
             if (publication == null) return;
             var scheduler = Slimefun.getSchedulerService();
             dispatchJournalWork(scheduler::runAsync, () -> {
@@ -1245,7 +1251,9 @@ public final class ItemDoctorService implements Listener {
                     // Count one owner, never the reserve amount. Do not rewind live transfers on save failure.
                     awaitSave(
                             NumericInventorySave.placedQuantum(
-                                    report, models.physicalBackup(), controller.saveCurrentBlockInventoryAsync(data)),
+                                    report,
+                                    models.physicalBackup(),
+                                    controller.saveCurrentBlockInventoryAsync(data, menu, target.inventory())),
                             () -> {});
                 });
             });

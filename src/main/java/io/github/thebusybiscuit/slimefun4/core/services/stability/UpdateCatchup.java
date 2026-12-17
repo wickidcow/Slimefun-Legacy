@@ -219,7 +219,7 @@ final class UpdateCatchup {
                                 return staged.getItemModelRepairs() > 0;
                             },
                             owner,
-                            () -> controller.saveCurrentBlockInventoryAsync(data));
+                            () -> controller.saveCurrentBlockInventoryAsync(data, menu, inventory));
                     if (pending == null) return owner.getAsBoolean();
                     pending.whenComplete((ok, failure) -> {
                         if (failure != null) storage.failure();
