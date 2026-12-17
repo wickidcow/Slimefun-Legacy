@@ -28,6 +28,18 @@ import org.bukkit.inventory.meta.ItemMeta;
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private final boolean repair;
+    private boolean includeStorage;
+
+    void includeStorageTemplates() {
+        if (!(models instanceof ItemModelEnableExecutor enabled) || !enabled.isServerUpdate())
+            throw new IllegalStateException("Only server updates can include managed storage");
+        includeStorage = true;
+    }
+
+    ItemModelEnableExecutor storageModels() {
+        return includeStorage ? (ItemModelEnableExecutor) models : null;
+    }
+
     private final ItemDoctorTraversalExecutor models;
     private final BeforeChange backup;
     private final ResourcePackDoctorBackup physicalBackup;

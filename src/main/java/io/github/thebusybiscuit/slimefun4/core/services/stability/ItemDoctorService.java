@@ -458,6 +458,8 @@ public final class ItemDoctorService implements Listener {
                 continue;
             }
             try {
+                if (inventory.getHolder(false) instanceof BlockMenu
+                        && !NumericRefreshInventoryOwners.allowsInventory(inventory, "", report)) continue;
                 doctor.repairInventory(inventory, true, report);
             } catch (RuntimeException ex) {
                 report.failure();
@@ -535,6 +537,7 @@ public final class ItemDoctorService implements Listener {
                 continue;
             }
             try {
+                if (!NumericRefreshInventoryOwners.allowsOwner(blockData.getSfId(), report)) continue;
                 doctor.repairInventory(menu.toInventory(), true, report);
                 // Always reconcile the database snapshot. The physical inventory pass may have
                 // repaired the same menu before its database-backed representation was reached.
@@ -684,6 +687,7 @@ public final class ItemDoctorService implements Listener {
                                     : controller.isInventoryMutationBlocked(blockData.getLocation())
                                             ? INVENTORY_RECOVERY_GUARD
                                             : "block data not loaded";
+                    ManagedStorageDoctor.unavailable(blockData, report, reason);
                     deferModelInventory("block " + blockData.getKey() + " (" + blockData.getSfId() + ")", reason);
                     continue;
                 }
@@ -703,7 +707,11 @@ public final class ItemDoctorService implements Listener {
                                     : controller.saveBlockInventoryAsync(blockData),
                             null,
                             blockData.getLocation(),
-                            "BLOCK_INVENTORY:" + blockData.getKey());
+                            "BLOCK_INVENTORY:" + blockData.getKey(),
+                            null,
+                            blockData);
+                } else if (traversalExecutor == null || traversalExecutor instanceof ResourcePackModelExecutor) {
+                    ManagedStorageDoctor.unavailable(blockData, report, "menu unavailable");
                 }
             }
         }
@@ -765,6 +773,17 @@ public final class ItemDoctorService implements Listener {
                 @Nullable Location ownerLocation,
                 @Nullable String identity,
                 @Nullable BooleanSupplier openGuard) {
+            addInventory(inventory, saveAction, ownerEntity, ownerLocation, identity, openGuard, null);
+        }
+
+        private void addInventory(
+                Inventory inventory,
+                @Nullable Supplier<CompletableFuture<Void>> saveAction,
+                @Nullable Entity ownerEntity,
+                @Nullable Location ownerLocation,
+                @Nullable String identity,
+                @Nullable BooleanSupplier openGuard,
+                @Nullable SlimefunBlockData blockData) {
             if (inventory == null) {
                 return;
             }
@@ -779,12 +798,14 @@ public final class ItemDoctorService implements Listener {
                         report.itemModelOwnerDeferred(false);
                         return;
                     }
+                    if (existing.blockData != blockData) existing.ambiguous = true;
                     existing.merge(saveAction, ownerEntity, ownerLocation, identity);
                     return;
                 }
                 InventoryTarget target =
                         new InventoryTarget(inventory, saveAction, ownerEntity, ownerLocation, identity);
                 target.openGuard = openGuard;
+                target.blockData = blockData;
                 this.inventoryTargets.put(inventory, target);
                 this.inventories.add(target);
             }
@@ -1051,6 +1072,23 @@ public final class ItemDoctorService implements Listener {
                 inventoryTargets.remove(target.inventory());
             }
             try {
+                if (target.ambiguous) {
+                    report.itemModelOwnerDeferred(false);
+                    return;
+                }
+                if (target.blockData != null
+                        && (traversalExecutor == null
+                                || traversalExecutor instanceof ResourcePackModelExecutor models
+                                        && models.isNumericRefresh())) {
+                    if (ManagedStorageDoctor.visit(
+                            target.blockData,
+                            target.inventory(),
+                            traversalExecutor,
+                            report,
+                            () -> !aborted && !shuttingDown,
+                            target.saveAction(),
+                            pending -> awaitSave(pending, () -> {}))) return;
+                }
                 if (target.openGuard != null) {
                     if (!target.openGuard.getAsBoolean()) return;
                     var models = (ResourcePackModelExecutor) traversalExecutor;
@@ -1477,6 +1515,8 @@ public final class ItemDoctorService implements Listener {
         private volatile Entity ownerEntity;
         private volatile Location ownerLocation;
         private volatile String identity;
+        private volatile SlimefunBlockData blockData;
+        private volatile boolean ambiguous;
         private int nextSlot;
         private volatile BooleanSupplier openGuard;
 

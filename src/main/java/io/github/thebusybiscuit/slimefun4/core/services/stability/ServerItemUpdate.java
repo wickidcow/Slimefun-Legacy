@@ -111,6 +111,16 @@ final class ServerItemUpdate {
         return seen;
     }
 
+    private final TreeMap<String, String> storageSnapshots = new TreeMap<>();
+
+    // A reviewed variant alone cannot authorize a new owner or a different reserve balance.
+    synchronized boolean acceptStorage(String identity, String snapshot, boolean repair) {
+        if (automaticRules != null) return repair;
+        if (repair) return approved != null && snapshot.equals(storageSnapshots.remove(identity));
+        if (issued != 0 || storageSnapshots.size() >= 4096) return false;
+        return storageSnapshots.putIfAbsent(identity, snapshot) == null;
+    }
+
     synchronized boolean observe(String key, String description) {
         if (approved != null) return approved.contains(key);
         if (!variants.containsKey(key)) {

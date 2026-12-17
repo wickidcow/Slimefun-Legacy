@@ -61,6 +61,10 @@ final class DoctorScanWithLegacyCorrelation {
         }
 
         send(sender, "&aStarted a batched server-wide Slimefun Doctor migration scan.");
+        DoctorNetworksStorage.preview(sender);
+        send(
+                sender,
+                "&7Private barrel and drawer checks cover supported loaded owners only. Use /sf doctor update scan to review eligible changes.");
         send(
                 sender,
                 "&7This is a dry run. It reports legacy IDs, placed-block identity and addon-owned schema candidates without changing data.");
@@ -79,6 +83,7 @@ final class DoctorScanWithLegacyCorrelation {
     }
 
     private static void sendProgress(CommandSender sender, ItemDoctorReport report) {
+        report.storageSummary().forEach(line -> send(sender, line));
         send(sender, "&7Inventories: &e" + report.getInventories() + " &8| &7Backpacks: &e" + report.getBackpacks());
         send(
                 sender,

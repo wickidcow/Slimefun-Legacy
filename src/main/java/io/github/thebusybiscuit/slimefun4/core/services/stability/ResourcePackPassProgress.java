@@ -115,6 +115,7 @@ final class ResourcePackPassProgress {
     }
 
     private void addLive(List<String> lines) {
+        lines.addAll(loaded.storageSummary());
         lines.add("Live and backpack storage | inventories " + loaded.getInventories() + " | backpacks "
                 + loaded.getBackpacks() + " | stacks " + loaded.getScannedStacks());
         lines.add((label.startsWith("update ") ? "Live items | candidates " : "Live models | candidates ")
