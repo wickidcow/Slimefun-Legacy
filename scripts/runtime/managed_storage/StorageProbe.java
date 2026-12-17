@@ -169,7 +169,7 @@ public final class StorageProbe extends JavaPlugin {
                                         () -> {
                                             check(old, old, 100);
                                             command("update quantum bulk");
-                                            later(this::confirmQuantum, 20);
+                                            later(this::interruptQuantum, 20);
                                         },
                                         40);
                             },
@@ -179,27 +179,70 @@ public final class StorageProbe extends JavaPlugin {
     }
 
     private void checkQuantum(ItemStack expected) {
+        checkQuantum(expected, 43);
+    }
+
+    private void checkQuantum(ItemStack expected, long count) {
         var cache = NetworkQuantumStorage.getCaches().get(quantum.getLocation());
         require(
-                cache != null && cache.getAmountLong() == 43 && "43".equals(quantum.getData("stored_amount")),
+                cache != null
+                        && cache.getAmountLong() == count
+                        && Long.toString(count).equals(quantum.getData("stored_amount")),
                 "quantum balance");
         require(expected.equals(cache.getItemStack()), "quantum template");
     }
 
-    private void confirmQuantum() {
-        checkQuantum(old);
+    private String quantumToken() {
         String prefix = "networks doctor quantum confirm ";
         try (var lines = Files.lines(Path.of("logs/latest.log"))) {
             var line = lines.filter(s -> s.contains(prefix)).reduce((a, b) -> b).orElseThrow();
-            String token = java.util
+            return java.util
                     .UUID
                     .fromString(line.substring(line.indexOf(prefix) + prefix.length())
                             .trim())
                     .toString();
-            command("update quantum confirm " + token);
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private void interruptQuantum() {
+        checkQuantum(old);
+        var location = quantum.getLocation();
+        var cache = NetworkQuantumStorage.getCaches().get(location);
+        var menu = quantum.getBlockMenu();
+        String spent = quantumToken();
+        command("update quantum confirm " + spent);
+        // Bulk confirmation schedules its first write for the next tick.
+        var withdrawn = NetworkQuantumStorage.getItemStack(cache, menu, 1);
+        require(old.equals(withdrawn), "quantum withdrawal identity");
+        NetworkQuantumStorage.updateDisplayItem(menu, cache);
+        checkQuantum(old, 42);
+        later(
+                () -> {
+                    checkQuantum(old, 42);
+                    require(old.equals(withdrawn), "withdrawn stack changed during confirmation");
+                    NetworkQuantumStorage.tryInputItem(location, new ItemStack[] {withdrawn}, cache);
+                    require(withdrawn.getAmount() == 0, "quantum refill not consumed");
+                    NetworkQuantumStorage.updateDisplayItem(menu, cache);
+                    checkQuantum(old);
+                    command("update quantum confirm " + spent);
+                    later(
+                            () -> {
+                                checkQuantum(old);
+                                command("update quantum bulk");
+                                later(() -> confirmQuantum(spent), 20);
+                            },
+                            20);
+                },
+                20);
+    }
+
+    private void confirmQuantum(String spent) {
+        checkQuantum(old);
+        String token = quantumToken();
+        require(!spent.equals(token), "missing fresh quantum preview");
+        command("update quantum confirm " + token);
         later(
                 () -> {
                     checkQuantum(fresh);
@@ -269,14 +312,33 @@ public final class StorageProbe extends JavaPlugin {
                                                     "slot drift accepted");
                                             menu.replaceExistingItem(24, old.asQuantity(37));
                                             menu.replaceExistingItem(25, old.asQuantity(64));
-                                            command("update auto storage");
-                                            later(this::finish, 30);
+                                            code = null;
+                                            update("scan");
+                                            later(this::refillBarrel, 25);
                                         },
                                         25);
                             },
                             25);
                 },
                 30);
+    }
+
+    private void refillBarrel() {
+        check(old, fresh, 100);
+        require(code != null, "missing refill preview");
+        var menu = barrel.getBlockMenu();
+        var stack = menu.getItemInSlot(24).clone();
+        menu.replaceExistingItem(24, null);
+        menu.replaceExistingItem(24, stack);
+        check(old, fresh, 100);
+        command("update confirm " + code + " storage");
+        later(
+                () -> {
+                    check(old, fresh, 100);
+                    command("update auto storage");
+                    later(this::finish, 30);
+                },
+                25);
     }
 
     private void check(ItemStack expectedBarrel, ItemStack expectedDrawer, int reserve) {
