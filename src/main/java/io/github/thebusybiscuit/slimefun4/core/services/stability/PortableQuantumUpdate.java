@@ -58,6 +58,9 @@ final class PortableQuantumUpdate {
             NumericPhysicalJournal batch,
             BooleanSupplier active) {
         var menu = data.getBlockMenu();
+        // A reset can rebuild the same inventory or restore its original reference
+        // without a tracked slot edit. The old backup must not authorize either.
+        Object backing = menu.doctorBackingGeneration();
         var inventory = menu.toInventory();
         long revision = menu.captureChangeSequence();
         // The holder and cache lookups can span a tracked transfer or retirement.
@@ -66,7 +69,8 @@ final class PortableQuantumUpdate {
                 && data.getBlockMenu() == menu
                 && menu.toInventory() == inventory
                 && !menu.locked()
-                && menu.captureChangeSequence() == revision;
+                && menu.captureChangeSequence() == revision
+                && menu.doctorBackingGeneration() == backing;
         return () -> sameMenu.getAsBoolean()
                 && inventory.getLocation() == null
                 && inventory.getHolder(false) == menu

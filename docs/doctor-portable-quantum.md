@@ -52,6 +52,8 @@ The check uses in-memory state and does not reserve a slot or lock out transfers
 
 Doctor binds each placed storage update to its own backup receipt. On the inventory thread it checks that the same run is active and the chunk and menu are still current, both before and after checking the model policy. Networks repeats the guard under its cache lock. Each guard checks the run, chunk, menu, backing inventory, lock and change sequence both before and after the holder and cache lookups. A tracked transfer during either lookup defers the repair even if the slots look unchanged. A stopped run cannot reuse a receipt to retry a deferred update.
 
+Doctor also remembers the menu's inventory generation before Networks prepares the backup. A reset in place or a switch to another inventory and back invalidates that receipt, even when the same 64 items are visible again and the recorded edit count has not changed. This check compares an in-memory token. It adds no slot scans, disk reads or chunk loads. Keep transfers paused and use a fresh backup for a new attempt. A deferred receipt cannot be reused.
+
 If the edit already happened, let the save finish. A late save acknowledgement cannot clear a candidate from a completed report. A review count alone cannot tell you whether the edit reached disk. Preserve the journal and compare the saved reserve, display and paid output on a restored copy before retrying. Do not refund items from the journal.
 
 ### If the active backup changes
@@ -101,6 +103,8 @@ Keep the backup and leave recovery holds in place. Pause transfers and compare t
 Nine controlled cases used an ordinary simulated block menu and a file-backed SQLite database to test the shared Doctor save path. They cover blocked deletions, fresh retries and loss of ownership during a write. The following server results are from earlier builds and do not validate this change with live Networks transfers.
 
 ## Placed storage test results
+
+On core parent `dd95acc3`, four MockBukkit cases let an older receipt authorize an edit after a menu rebuild. They cover clearing and refilling the same inventory, restoring its original reference, resetting during the policy check and resetting during the final cache lookup. The regression uses a real BlockMenu and a simulated Networks callback. It requires zero edits in those cases, one edit for an unchanged inventory, a single-use receipt, three journal rows and all 64 paid items intact. The test does not establish live addon or crash recovery behavior.
 
 On `fd115db0`, a simulated encoder reused one byte array for the authorized template and the stored template. The second read erased a one-byte difference and Doctor accepted the group. Doctor now copies the first image before reading the second and rejects missing or empty images. The mismatch test leaves no journal rows or sealable batch. The matching control saves all three rows, including 64 paid items at zero reserve. This tests the core comparison in MockBukkit. It does not establish that a live Networks build reuses buffers.
 

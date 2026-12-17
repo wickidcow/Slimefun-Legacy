@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.Inventory;
@@ -389,6 +390,76 @@ class TestPlacedQuantumPublication {
         assertTrue(batch.isEmpty());
         assertThrows(IllegalStateException.class, batch::seal);
         assertTrue(Files.notExists(backup.directory().resolve("items.tsv")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"clear", "restore", "policy", "last-lookup", "unchanged"})
+    void placedBackupCannotAuthorizeRebuiltInventory(String change, @TempDir Path directory) throws Exception {
+        var backup = ResourcePackDoctorBackup.create(directory, "server-update");
+        var batch = batch(backup);
+        var controller = mock(BlockDataController.class);
+        var data = mock(SlimefunBlockData.class);
+        var preset = mock(BlockMenuPreset.class);
+        when(preset.getTitle()).thenReturn("Quantum");
+        var menu = new BlockMenu(preset, null);
+        // MockBukkit supplies a location for virtual chests and lacks getHolder(boolean).
+        var inventory = spy(menu.toInventory());
+        doReturn(null).when(inventory).getLocation();
+        doReturn(menu).when(inventory).getHolder(false);
+        menu.setInventory(inventory);
+        var output = new ItemStack(Material.DIAMOND, 64);
+        inventory.setItem(8, output.clone());
+        var revision = menu.captureChangeSequence();
+        when(data.getBlockMenu()).thenReturn(menu);
+        when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
+        var current = PortableQuantumUpdate.placedMenuGuard(controller, data, batch, () -> true);
+        assertTrue(current.getAsBoolean());
+        Runnable rebuild = () -> {
+            menu.reset(true);
+            inventory.setItem(8, output.clone());
+        };
+        var edits = new AtomicInteger();
+        var publication = new PlacedQuantumJournal.Publication(
+                batch,
+                current,
+                () -> {
+                    if (change.equals("policy")) rebuild.run();
+                    return true;
+                },
+                () -> {
+                    // Simulate the final guard under the Networks cache lock.
+                    if (change.equals("last-lookup")) {
+                        when(controller.isCurrentDoctorInventoryOwner(data)).thenAnswer(call -> {
+                            rebuild.run();
+                            return true;
+                        });
+                    }
+                    if (!current.getAsBoolean()) return false;
+                    edits.incrementAndGet();
+                    return true;
+                });
+        var worker = new FutureTask<>(publication::force);
+        Thread.startVirtualThread(worker);
+        var receipt = worker.get(5, TimeUnit.SECONDS);
+        switch (change) {
+            case "clear" -> rebuild.run();
+            case "restore" -> {
+                menu.reset(false);
+                assertNotSame(inventory, menu.toInventory());
+                menu.setInventory(inventory);
+            }
+            case "unchanged" -> menu.setInventory(inventory);
+            default -> {}
+        }
+        boolean published = publication.publish(receipt);
+        assertSame(inventory, menu.toInventory());
+        assertEquals(revision, menu.captureChangeSequence());
+        assertEquals(output, inventory.getItem(8));
+        assertEquals(change.equals("unchanged"), published);
+        assertEquals(change.equals("unchanged") ? 1 : 0, edits.get());
+        assertThrows(IllegalStateException.class, () -> publication.publish(receipt));
+        assertEquals(
+                3, Files.readAllLines(backup.directory().resolve("items.tsv")).size());
     }
 
     @ParameterizedTest
