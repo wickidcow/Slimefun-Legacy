@@ -120,7 +120,9 @@ final class ManagedStorageDoctor {
                 var staged = new ItemDoctorReport(false);
                 models.inspectItem(candidate, staged);
                 boolean eligible = staged.getItemModelCandidates() == 1;
-                if (eligible && !models.storageUpdate().acceptStorage(identity, state.fingerprint(), false)) {
+                if (eligible
+                        && !models.storageUpdate()
+                                .acceptStorage(identity, state.fingerprint(), data, owner.menu(), inventory, false)) {
                     storage.inspect(kind, where, id, state.quantity, true, false);
                     defer(report, kind, where, "duplicate owner or storage review limit");
                     return true;
@@ -129,7 +131,8 @@ final class ManagedStorageDoctor {
                 storage.inspect(kind, where, id, state.quantity, true, eligible);
                 return true;
             }
-            if (!models.storageUpdate().acceptStorage(identity, state.fingerprint(), true)) {
+            if (!models.storageUpdate()
+                    .acceptStorage(identity, state.fingerprint(), data, owner.menu(), inventory, true)) {
                 storage.inspect(kind, where, id, state.quantity, true, false);
                 defer(report, kind, where, "unreviewed or changed stock");
                 return true;
