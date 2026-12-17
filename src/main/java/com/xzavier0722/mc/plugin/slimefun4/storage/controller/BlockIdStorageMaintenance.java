@@ -1,5 +1,6 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
@@ -59,8 +60,8 @@ public final class BlockIdStorageMaintenance {
      * Rewrites a fingerprint-authorized batch while all normal controller reads and writes are gated.
      *
      * <p>Every request is rechecked against the current persisted id. Loaded records are skipped rather than
-     * mutating an immutable cache identity. If a storage write throws, already-applied records are restored to
-     * their original ids before the method returns.</p>
+     * mutating an immutable cache identity. Require one verified transaction and check the persisted originals
+     * before reporting rollback after an uncertain commit.</p>
      */
     public @Nonnull RewriteSummary rewrite(@Nonnull List<RewriteRequest> requests) {
         Objects.requireNonNull(requests, "requests");
@@ -144,7 +145,7 @@ public final class BlockIdStorageMaintenance {
         int stale = 0;
         int loaded = 0;
         int missing = 0;
-        List<PersistedBlockIdentity> applied = new ArrayList<>();
+        List<BlockIdentityStore.Change> changes = new ArrayList<>();
 
         try {
             for (RewriteRequest request : requests) {
@@ -162,38 +163,32 @@ public final class BlockIdStorageMaintenance {
                     continue;
                 }
 
-                writeIdentity(current, request.replacementId());
-                applied.add(current);
+                changes.add(new BlockIdentityStore.Change(
+                        parseScope(current.storageScope()),
+                        current.recordKey(),
+                        request.expectedId(),
+                        request.replacementId()));
             }
-            return new RewriteSummary(false, applied.size(), stale, loaded, missing, 0, true);
+            if (!changes.isEmpty()) controller.rewriteBlockIds(changes);
+            return new RewriteSummary(false, changes.size(), stale, loaded, missing, 0, true);
         } catch (RuntimeException | LinkageError failure) {
-            boolean rollbackComplete = true;
-            for (int i = applied.size() - 1; i >= 0; i--) {
-                PersistedBlockIdentity original = applied.get(i);
-                try {
-                    writeIdentity(original, original.slimefunId());
-                } catch (RuntimeException | LinkageError rollbackFailure) {
-                    rollbackComplete = false;
-                }
-            }
-            return new RewriteSummary(false, 0, stale, loaded, missing, 1, rollbackComplete);
+            return new RewriteSummary(false, 0, stale, loaded, missing, 1, originalsIntact(changes));
         }
     }
 
-    private void writeIdentity(PersistedBlockIdentity current, String replacementId) {
-        DataScope scope = parseScope(current.storageScope());
-        RecordKey key = new RecordKey(scope);
-        RecordSet data = new RecordSet();
-        if (scope == DataScope.BLOCK_RECORD) {
-            data.put(FieldKey.LOCATION, current.recordKey());
-            if (current.chunkKey() != null) {
-                data.put(FieldKey.CHUNK, current.chunkKey());
+    private boolean originalsIntact(List<BlockIdentityStore.Change> changes) {
+        try {
+            Map<String, String> actual = new HashMap<>();
+            for (var row : readAllIdentities()) {
+                if (actual.put(identityKey(row.storageScope(), row.recordKey()), row.slimefunId()) != null)
+                    return false;
             }
-        } else {
-            data.put(FieldKey.UNIVERSAL_UUID, current.recordKey());
+            return changes.stream()
+                    .allMatch(change -> change.expectedId()
+                            .equals(actual.get(identityKey(change.scope().name(), change.key()))));
+        } catch (RuntimeException | LinkageError uncertain) {
+            return false;
         }
-        data.put(FieldKey.SLIMEFUN_ID, replacementId);
-        controller.setData(key, data);
     }
 
     private Set<String> loadedLocationKeys() {

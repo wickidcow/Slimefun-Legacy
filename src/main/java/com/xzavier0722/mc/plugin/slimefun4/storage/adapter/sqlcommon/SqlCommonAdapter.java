@@ -7,6 +7,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlConstants.METADATA_VERSION;
 
 import city.norain.slimefun4.timings.entry.SQLEntry;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
@@ -30,7 +31,7 @@ import java.util.UUID;
 import java.util.logging.Level;
 
 public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
-        implements IDataSourceAdapter<T>, InventoryParentReader, OrdinaryRelocationStore {
+        implements IDataSourceAdapter<T>, InventoryParentReader, OrdinaryRelocationStore, BlockIdentityStore {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
     protected String blockRecordTable,
@@ -84,6 +85,25 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
             // Preserve the same destination identity so a retry can verify the exact result.
             throw new BlockStorageMigration.Failure(
                     "Atomic universal migration could not be confirmed", failure, false);
+        }
+    }
+
+    @Override
+    public synchronized void rewriteBlockIds(List<BlockIdentityStore.Change> changes) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        try (var connection = ds.getConnection()) {
+            try {
+                SqlBlockIdentityTransaction.execute(connection, prefix, changes);
+            } catch (SQLException | RuntimeException | Error failure) {
+                try {
+                    ds.evictConnection(connection);
+                } catch (RuntimeException evictionFailure) {
+                    failure.addSuppressed(evictionFailure);
+                }
+                throw failure;
+            }
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Block identity transaction could not be confirmed", failure);
         }
     }
 

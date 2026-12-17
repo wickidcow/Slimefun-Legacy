@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyBlockMigrationCandidate;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyBlockMigrationProvider;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyBlockMigrationResult;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +22,11 @@ import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
 import org.mockbukkit.mockbukkit.plugin.PluginMock;
+import org.mockito.Mockito;
 
 class TestLegacyBlockMigrationService {
 
+    private InventoryReadTestPlugin fixture;
     private ServerMock server;
     private PluginMock plugin;
     private World world;
@@ -33,6 +38,12 @@ class TestLegacyBlockMigrationService {
     @BeforeEach
     void setUp() {
         server = MockBukkit.mock();
+        fixture = new InventoryReadTestPlugin(server);
+        var registry = Slimefun.getRegistry();
+        var machine = Mockito.mock(SlimefunItem.class);
+        Mockito.when(machine.getId()).thenReturn("NEW_MACHINE");
+        registry.registerLegacySlimefunItemId("OLD_MACHINE", "NEW_MACHINE");
+        registry.getSlimefunItemIds().put(machine.getId(), machine);
         plugin = MockBukkit.createMockPlugin();
         world = server.addSimpleWorld("world");
         world.getChunkAt(0, 0).load();
@@ -45,8 +56,12 @@ class TestLegacyBlockMigrationService {
     }
 
     @AfterEach
-    void tearDown() {
-        MockBukkit.unmock();
+    void tearDown() throws Exception {
+        try {
+            if (fixture != null) fixture.close();
+        } finally {
+            MockBukkit.unmock();
+        }
     }
 
     @Test

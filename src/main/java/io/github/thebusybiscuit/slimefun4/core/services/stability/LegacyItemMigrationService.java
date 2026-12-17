@@ -2,6 +2,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.AddonDoctorReport;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemMigrationProvider;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -97,6 +98,32 @@ public final class LegacyItemMigrationService {
             plugin.getLogger().log(Level.WARNING, "Unable to read migration mappings from " + providerId, throwable);
             return Collections.emptyMap();
         }
+    }
+
+    /** An addon must declare exactly the registered mapping and write the unambiguous terminal id. */
+    public static @Nonnull List<String> validateProviderMappings(@Nonnull Map<String, String> providerMappings) {
+        List<String> problems = new ArrayList<>();
+        var registry = Slimefun.getRegistry();
+        if (providerMappings.isEmpty()) {
+            problems.add("Provider published no legacy ID mappings.");
+            return problems;
+        }
+
+        for (Map.Entry<String, String> entry : providerMappings.entrySet()) {
+            String declaredTarget =
+                    registry.getLegacySlimefunItemIdTarget(entry.getKey()).orElse(null);
+            if (declaredTarget == null) {
+                problems.add(entry.getKey() + " is not registered in Slimefun's legacy-ID registry.");
+            } else if (!declaredTarget.equals(entry.getValue())) {
+                problems.add(entry.getKey() + " disagrees with registry target " + declaredTarget + ".");
+            } else if (!registry.resolveLegacySlimefunItemIdForMigration(entry.getKey())
+                    .filter(entry.getValue()::equals)
+                    .isPresent()) {
+                problems.add(entry.getKey() + " has a missing, noncanonical or conflicting target " + entry.getValue()
+                        + ".");
+            }
+        }
+        return problems;
     }
 
     /** Creates or replaces the short-lived execution plan for one clean provider scan. */

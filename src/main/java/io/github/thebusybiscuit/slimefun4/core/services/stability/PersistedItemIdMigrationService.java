@@ -95,18 +95,15 @@ public final class PersistedItemIdMigrationService {
             }
 
             String storedId = storedIdValue.get();
-            Optional<String> target = registry.resolveLegacySlimefunItemId(storedId);
+            Optional<String> target = registry.resolveLegacySlimefunItemIdForMigration(storedId);
             if (target.isEmpty()) {
-                if (SlimefunItem.getById(storedId) != null) canonical++;
+                if (registry.getLegacySlimefunItemIdTarget(storedId).isPresent()) missingTarget++;
+                else if (SlimefunItem.getById(storedId) != null) canonical++;
                 else unknown++;
                 continue;
             }
 
             String canonicalId = target.get();
-            if (SlimefunItem.getById(canonicalId) == null) {
-                missingTarget++;
-                continue;
-            }
 
             StoredItemValue replacement = verifiedReplacement(item, storedId, canonicalId);
             if (replacement == null) {
@@ -184,10 +181,8 @@ public final class PersistedItemIdMigrationService {
             String currentId = Slimefun.getItemDataService().getItemData(item).orElse(null);
             if (!entry.legacyId().equals(currentId)) return new ExecutionResult(ExecutionStatus.STALE, null);
 
-            Optional<String> liveTarget = Slimefun.getRegistry().resolveLegacySlimefunItemId(currentId);
-            if (liveTarget.isEmpty()
-                    || !entry.canonicalId().equals(liveTarget.get())
-                    || SlimefunItem.getById(entry.canonicalId()) == null) {
+            Optional<String> liveTarget = Slimefun.getRegistry().resolveLegacySlimefunItemIdForMigration(currentId);
+            if (liveTarget.isEmpty() || !entry.canonicalId().equals(liveTarget.get())) {
                 return new ExecutionResult(ExecutionStatus.STALE, null);
             }
 

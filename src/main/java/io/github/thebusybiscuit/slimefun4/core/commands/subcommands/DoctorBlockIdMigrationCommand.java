@@ -42,7 +42,7 @@ final class DoctorBlockIdMigrationCommand {
         send(
                 sender,
                 "&7Unknown IDs preserved: &e" + plan.getUnknownRecords()
-                        + " &8| &7aliases with missing current targets: &c" + plan.getMissingTargetRecords());
+                        + " &8| &7aliases with missing or conflicting targets: &c" + plan.getMissingTargetRecords());
         send(
                 sender,
                 "&7Candidates currently loaded and protected from in-place rewrite: &e" + result.loadedCandidates());
@@ -92,6 +92,12 @@ final class DoctorBlockIdMigrationCommand {
         }
         if (result.status() == ExecutionStatus.BAD_FINGERPRINT) {
             send(sender, "&cPersisted block-ID migration fingerprint missing or incorrect. No data was changed.");
+            return;
+        }
+        if (result.status() == ExecutionStatus.STALE) {
+            send(
+                    sender,
+                    "&cA block-ID mapping or live item owner changed. No records were rewritten. Run a fresh scan.");
             return;
         }
         if (result.status() == ExecutionStatus.STORAGE_BUSY) {

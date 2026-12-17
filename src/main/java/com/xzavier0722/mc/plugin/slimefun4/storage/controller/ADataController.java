@@ -2,6 +2,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
 import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
@@ -1035,6 +1036,15 @@ public abstract class ADataController {
     protected void migrateBlockToUniversal(BlockStorageMigration migration) {
         checkDestroy();
         dataAdapter.migrateBlockToUniversal(migration);
+    }
+
+    final void rewriteBlockIds(List<BlockIdentityStore.Change> changes) {
+        runTrackedDirectWrite(() -> {
+            if (!(dataAdapter instanceof BlockIdentityStore store)) {
+                throw new UnsupportedOperationException("Storage adapter cannot safely rewrite block IDs");
+            }
+            store.rewriteBlockIds(List.copyOf(changes));
+        });
     }
 
     protected void setData(RecordKey key, RecordSet data) {

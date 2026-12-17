@@ -264,13 +264,28 @@ public final class SlimefunRegistry {
      * Resolves a historical Slimefun id through every declared alias in its chain.
      *
      * <p>This method does not consult or mutate the live item registry. Callers that intend to rewrite persisted data
-     * must additionally verify that the returned canonical id is currently registered. Unknown ids are returned as an
-     * empty result so storage can preserve them unchanged.
+     * should use {@link #resolveLegacySlimefunItemIdForMigration(String)} to check live ownership as well.
      *
      * @param legacyId the id to resolve
      * @return the final declared replacement, or empty when the supplied id has no legacy mapping
      */
     public @Nonnull Optional<String> resolveLegacySlimefunItemId(@Nonnull String legacyId) {
+        return resolveLegacySlimefunItemId(legacyId, false);
+    }
+
+    /**
+     * Resolves a declared chain only if its terminal id owns a live item and any live aliases point to that
+     * exact instance. An addon may publish a mapping even when another addon already owns its source id.
+     * Recheck this result before writing, since registrations can change after a Doctor scan.
+     *
+     * @param legacyId the stored id
+     * @return the canonical id, or empty for an undeclared, missing or conflicting mapping
+     */
+    public @Nonnull Optional<String> resolveLegacySlimefunItemIdForMigration(@Nonnull String legacyId) {
+        return resolveLegacySlimefunItemId(legacyId, true);
+    }
+
+    private @Nonnull Optional<String> resolveLegacySlimefunItemId(@Nonnull String legacyId, boolean checkOwnership) {
         Validate.notNull(legacyId, "The legacy Slimefun item id cannot be null!");
 
         String cursor = legacySlimefunItemIds.get(legacyId);
@@ -278,6 +293,7 @@ public final class SlimefunRegistry {
             return Optional.empty();
         }
 
+        SlimefunItem owner = checkOwnership ? slimefunIds.get(legacyId) : null;
         var visited = new HashSet<String>();
         visited.add(legacyId);
         while (cursor != null) {
@@ -286,6 +302,14 @@ public final class SlimefunRegistry {
             }
 
             String next = legacySlimefunItemIds.get(cursor);
+            if (checkOwnership) {
+                SlimefunItem live = slimefunIds.get(cursor);
+                if (live != null) {
+                    if (owner != null && owner != live) return Optional.empty();
+                    owner = live;
+                }
+                if (next == null && (live == null || !cursor.equals(live.getId()))) return Optional.empty();
+            }
             if (next == null) {
                 return Optional.of(cursor);
             }

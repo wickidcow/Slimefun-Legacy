@@ -77,22 +77,14 @@ public final class PersistedBlockIdMigrationService {
 
         for (PersistedBlockIdentity identity : snapshot.identities()) {
             String storedId = identity.slimefunId();
-            Optional<String> target = registry.resolveLegacySlimefunItemId(storedId);
+            Optional<String> target = registry.resolveLegacySlimefunItemIdForMigration(storedId);
             if (target.isPresent()) {
-                String canonicalId = target.get();
-                if (!registry.getSlimefunItemIds().containsKey(canonicalId)) {
-                    missingTarget++;
-                    continue;
-                }
-                if (!storedId.equals(canonicalId)) {
-                    entries.add(new PersistedBlockIdMigrationPlan.Entry(
-                            identity.storageScope(), identity.recordKey(), storedId, canonicalId));
-                    if (identity.loaded()) loadedCandidates++;
-                    continue;
-                }
-            }
-
-            if (registry.getSlimefunItemIds().containsKey(storedId)) {
+                entries.add(new PersistedBlockIdMigrationPlan.Entry(
+                        identity.storageScope(), identity.recordKey(), storedId, target.get()));
+                if (identity.loaded()) loadedCandidates++;
+            } else if (registry.getLegacySlimefunItemIdTarget(storedId).isPresent()) {
+                missingTarget++;
+            } else if (registry.getSlimefunItemIds().containsKey(storedId)) {
                 canonical++;
             } else {
                 unknown++;
@@ -134,10 +126,16 @@ public final class PersistedBlockIdMigrationService {
         }
         preparedPlan = null;
 
-        List<RewriteRequest> requests = plan.entries().stream()
-                .map(entry -> new RewriteRequest(
-                        entry.storageScope(), entry.recordKey(), entry.legacyId(), entry.canonicalId()))
-                .toList();
+        var registry = Slimefun.getRegistry();
+        List<RewriteRequest> requests = new ArrayList<>(plan.getRewriteCount());
+        for (var entry : plan.entries()) {
+            Optional<String> target = registry.resolveLegacySlimefunItemIdForMigration(entry.legacyId());
+            if (target.isEmpty() || !entry.canonicalId().equals(target.get())) {
+                return new ExecutionResult(ExecutionStatus.STALE, plan, null);
+            }
+            requests.add(
+                    new RewriteRequest(entry.storageScope(), entry.recordKey(), entry.legacyId(), entry.canonicalId()));
+        }
         RewriteSummary summary = maintenance().rewrite(requests);
         if (summary.busy()) {
             return new ExecutionResult(ExecutionStatus.STORAGE_BUSY, plan, summary);
@@ -157,6 +155,7 @@ public final class PersistedBlockIdMigrationService {
         NO_PLAN,
         BAD_FINGERPRINT,
         STORAGE_BUSY,
+        STALE,
         FAILED
     }
 

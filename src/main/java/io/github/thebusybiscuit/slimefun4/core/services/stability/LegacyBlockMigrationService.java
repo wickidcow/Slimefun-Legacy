@@ -3,7 +3,6 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyBlockMigrationCandidate;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyBlockMigrationProvider;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyBlockMigrationResult;
-import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -117,7 +116,7 @@ public final class LegacyBlockMigrationService {
         invalidatePreparedPlan(providerId);
 
         Map<String, String> mappings = getMappings(registration);
-        List<String> problems = validateMappings(mappings);
+        List<String> problems = LegacyItemMigrationService.validateProviderMappings(mappings);
         List<LegacyBlockMigrationCandidate> candidates = new ArrayList<>();
 
         if (problems.isEmpty()) {
@@ -182,7 +181,9 @@ public final class LegacyBlockMigrationService {
         Map<String, String> currentMappings = getMappings(registration);
         String currentVersion = getProviderVersion(registration);
         if (!providerId.equalsIgnoreCase(plan.getProviderId())
-                || !plan.matchesProviderSnapshot(currentVersion, currentMappings)) {
+                || !plan.matchesProviderSnapshot(currentVersion, currentMappings)
+                || !LegacyItemMigrationService.validateProviderMappings(currentMappings)
+                        .isEmpty()) {
             return new LegacyBlockMigrationExecutionReport(
                     plan.getCandidates().size(),
                     0L,
@@ -190,7 +191,8 @@ public final class LegacyBlockMigrationService {
                     0L,
                     1L,
                     0L,
-                    List.of("Provider version or mapping snapshot changed after planning; execution was blocked."));
+                    List.of(
+                            "Provider version, live item ownership or mapping snapshot changed after planning. Execution was blocked."));
         }
 
         long revalidated = 0L;
@@ -230,6 +232,14 @@ public final class LegacyBlockMigrationService {
                 addDetail(details, "Skipped " + candidate.locationKey() + ": addon state claim no longer matches.");
                 continue;
             }
+            if (!Slimefun.getRegistry()
+                    .resolveLegacySlimefunItemIdForMigration(candidate.sourceId())
+                    .filter(candidate.targetId()::equals)
+                    .isPresent()) {
+                blocked++;
+                addDetail(details, "Blocked " + candidate.locationKey() + " because item ownership changed.");
+                continue;
+            }
             revalidated++;
 
             try {
@@ -264,28 +274,6 @@ public final class LegacyBlockMigrationService {
 
         return new LegacyBlockMigrationExecutionReport(
                 plan.getCandidates().size(), revalidated, migrated, skippedChanged, blocked, failures, details);
-    }
-
-    private @Nonnull List<String> validateMappings(@Nonnull Map<String, String> mappings) {
-        List<String> problems = new ArrayList<>();
-        if (mappings.isEmpty()) {
-            problems.add("Provider declared no legacy block mappings.");
-            return problems;
-        }
-
-        for (Map.Entry<String, String> entry : mappings.entrySet()) {
-            String registered = Slimefun.getRegistry()
-                    .getLegacySlimefunItemIdTarget(entry.getKey())
-                    .orElse(null);
-            if (!entry.getValue().equals(registered)) {
-                problems.add("Mapping disagrees with Slimefun registry: " + entry.getKey() + " -> " + entry.getValue());
-                continue;
-            }
-            if (SlimefunItem.getById(entry.getValue()) == null) {
-                problems.add("Target is not registered: " + entry.getValue());
-            }
-        }
-        return problems;
     }
 
     private void validateCandidates(
