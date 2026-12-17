@@ -150,9 +150,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/verify_core_platform_phase1d.py
-          if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then
-            python3 -m unittest scripts.test_release_candidate_metadata -v
-          fi
+          python3 -m unittest scripts.test_release_candidate_metadata -v
       - name: Verify published and unpublished pair staging rejection controls
         run: |
           python3 -m unittest scripts/test_stage_published_pair.py scripts/test_stage_unpublished_pair_candidate.py -v

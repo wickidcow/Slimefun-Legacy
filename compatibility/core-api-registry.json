@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "4.1.84",
+  "release": "4.1.85",
   "running_core": "legacy",
   "protected_namespaces": [
     "io/github/thebusybiscuit/slimefun4/",

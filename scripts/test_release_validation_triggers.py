@@ -154,7 +154,8 @@ class ReleaseValidationTriggerTest(unittest.TestCase):
                 self.assertEqual(1, source.count("Fail fast on stale release metadata before expensive builds"))
                 self.assertEqual(1, source.count("python3 scripts/verify_core_platform_phase1d.py"))
                 self.assertEqual(1, source.count("python3 -m unittest scripts.test_release_candidate_metadata -v"))
-                self.assertEqual(1, source.count("if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then"))
+                self.assertIn("python3 scripts/verify_core_platform_phase1d.py\n"
+                              "          python3 -m unittest scripts.test_release_candidate_metadata -v", source)
                 start = source.index("Fail fast on stale release metadata before expensive builds")
                 core_job = "  core:" if path == BUNDLE else "  build-core:"
                 self.assertLess(start, source.index(core_job))
