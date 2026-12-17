@@ -23,6 +23,73 @@ class PersistedItemStorageMaintenanceTest {
     private static final String OWNER = "11111111-2222-3333-4444-555555555555";
 
     @Test
+    void plainRewriteVerifiesBothScopesAndRestoresOnlyThePublishedSlot() {
+        var fixture = new Fixture();
+        byte[] original = {0, -1, 42};
+        fixture.blockValues.put("0", original);
+        fixture.values.put("0", "legacy text");
+        fixture.ignoredWrites = Set.of(2);
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertTrue(result.rollbackComplete());
+        assertArrayEquals(original, (byte[]) fixture.blockValues.get("0"));
+        assertEquals("legacy text", fixture.values.get("0"));
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
+    void plainRewritePreservesAnIndependentValueDespiteSuccessfulAcknowledgement() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        fixture.foreignWrite = 1;
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertFalse(result.rollbackComplete());
+        assertEquals("independent value", fixture.values.get("0"));
+        assertEquals(1, fixture.writes);
+    }
+
+    @Test
+    void plainRewriteCannotVerifyOrRestoreAfterCacheTakesOwnership() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        fixture.cacheAfterWrite = 1;
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertFalse(result.rollbackComplete());
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+        assertEquals(1, fixture.writes);
+    }
+
+    @Test
+    void plainRewriteReadsOnlyTheAffectedScopeOncePerPassRegardlessOfSlotCount() {
+        var fixture = new Fixture();
+        for (int i = 0; i < 256; i++) fixture.values.put(Integer.toString(i), "old");
+        var requests = fixture.requests();
+        int reads = fixture.reads;
+
+        var result = fixture.maintenance.rewrite(requests);
+
+        assertEquals(256, result.rewritten());
+        assertEquals(0, result.failures());
+        assertEquals(2, fixture.reads - reads);
+        assertEquals(256, fixture.writes);
+        reads = fixture.reads;
+        assertEquals(256, fixture.maintenance.rewrite(requests).stale());
+        assertEquals(1, fixture.reads - reads);
+        assertEquals(256, fixture.writes);
+    }
+
+    @Test
     void plainRollbackPreservesIndependentChangeAfterLostAcknowledgement() {
         var fixture = new Fixture();
         fixture.values.put("0", "first");

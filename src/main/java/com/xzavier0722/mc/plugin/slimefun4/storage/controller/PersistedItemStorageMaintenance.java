@@ -113,9 +113,9 @@ public final class PersistedItemStorageMaintenance {
     /**
      * Rewrites a batch of previously snapshotted rows while normal controller reads and writes are gated.
      *
-     * <p>Each row is rechecked for exact-value equality and loaded ownership immediately before mutation. Stale,
-     * loaded and missing rows are skipped. After a write failure, only rows still holding the attempted value
-     * are eligible for restoration. Always check rollbackComplete before retrying.
+     * <p>The gated batch checks exact values and cached ownership before writing and again before reporting success.
+     * Stale, loaded and missing rows are skipped. After a write or verification failure, only uncached rows
+     * still holding the attempted value are eligible for restoration. Always check rollbackComplete before retrying.
      */
     public @Nonnull RewriteSummary rewrite(@Nonnull List<RewriteRequest> requests) {
         var batch = List.copyOf(requests);
@@ -293,14 +293,15 @@ public final class PersistedItemStorageMaintenance {
                 intended.put(current.identity(), request.replacement());
                 writeValue(current, request.replacement());
             }
-            if (expectedOwners != null && !applied.isEmpty()) {
+            // Both migration APIs need persisted evidence. A setter can return after updating zero rows.
+            if (!applied.isEmpty()) {
                 Map<String, PersistedItemRecord> verified = readEligibleRows(intended.keySet(), expectedOwners);
                 for (PersistedItemRecord original : applied) {
                     PersistedItemRecord observed = verified.get(original.identity());
                     if (!original.sameSlot(observed)
                             || !intended.get(original.identity()).sameValue(observed.storedValue())) {
                         throw new IllegalStateException(
-                                "Owner-bound inventory write could not be verified: " + original.identity());
+                                "Inventory write could not be verified: " + original.identity());
                     }
                 }
             }
@@ -420,6 +421,10 @@ public final class PersistedItemStorageMaintenance {
 
     private void readScopeIncludingLoaded(
             DataScope scope, FieldKey ownerField, Set<String> requested, Map<String, PersistedItemRecord> rows) {
+        // Only the scope prefix is unambiguous. Never split owner or slot keys on colons.
+        String prefix = scope.name() + ':';
+        if (requested.stream().noneMatch(id -> id.startsWith(prefix))) return;
+
         RecordKey key = new RecordKey(scope);
         key.addField(ownerField);
         key.addField(FieldKey.INVENTORY_SLOT);
@@ -432,7 +437,7 @@ public final class PersistedItemStorageMaintenance {
                 continue;
             }
             // Keep copies only for this batch. Null is a permanent ambiguity marker for this read.
-            String id = scope.name() + ':' + owner + ':' + slot;
+            String id = prefix + owner + ':' + slot;
             if (!requested.contains(id)) continue;
             if (rows.containsKey(id)) {
                 rows.put(id, null);
