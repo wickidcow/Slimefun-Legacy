@@ -37,6 +37,8 @@ ADDON_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.15.0/m
 ADDON_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.15.0:compile"
 ALCHIMIA_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.14.1/maven-compiler-plugin-3.14.1"
 ALCHIMIA_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.14.1:compile"
+CRYSTAMAE_COMPILER_PLUGIN = "org/apache/maven/plugins/maven-compiler-plugin/3.13.0/maven-compiler-plugin-3.13.0"
+CRYSTAMAE_COMPILER_GOAL = "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile"
 JAR_PLUGIN = "org/apache/maven/plugins/maven-jar-plugin/3.5.1/maven-jar-plugin-3.5.1"
 JAR_GOAL = "org.apache.maven.plugins:maven-jar-plugin:3.5.1:jar"
 HOTBAR_JAR_PLUGIN = "org/apache/maven/plugins/maven-jar-plugin/3.5.0/maven-jar-plugin-3.5.0"
@@ -136,6 +138,7 @@ def inventory(repo):
             "Pinned Maven JAR plugin not in seed")
     for plugin, label in ((HOTBAR_JAR_PLUGIN, "HotbarPets JAR"),
                           (RELICS_COMPILER_PLUGIN, "RelicsOfCthonia compiler"),
+                          (CRYSTAMAE_COMPILER_PLUGIN, "CrystamaeHistoria compiler"),
                           (RELICS_SHADE_PLUGIN, "RelicsOfCthonia Shade"),
                           (EXOTIC_EXEC_PLUGIN, "ExoticGarden Exec")):
         require(plugin + ".jar" in entries and plugin + ".pom" in entries,
@@ -338,9 +341,10 @@ def prove_addon_compilers(install_command, output):
     pom = Path(base[pom_index])
     offline = "-o" in base
     phase = "offline" if offline else "bootstrap"
-    # HotbarPets and AlchimiaVitae pin different compilers from Maven 3.10.2.
+    # HotbarPets, AlchimiaVitae and CrystamaeHistoria pin different compilers from Maven 3.10.2.
     for name, goal in (("addon-compiler", ADDON_COMPILER_GOAL),
-                       ("alchimia-compiler", ALCHIMIA_COMPILER_GOAL)):
+                       ("alchimia-compiler", ALCHIMIA_COMPILER_GOAL),
+                       ("crystamae-compiler", CRYSTAMAE_COMPILER_GOAL)):
         project = pom.parent / f"{name}-{phase}"
         project.mkdir()
         shutil.copyfile(pom, project / "pom.xml")
@@ -724,9 +728,10 @@ def prime(output):
         prove_addon_test_plugins(offline, output, original_pom)
         prove_addon_package(offline, output, original_pom, validation)
     (output / "manifest.json").write_text(
-        json.dumps({"schema": 12, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
+        json.dumps({"schema": 13, "goal": MAVEN_INSTALL_GOAL, "resources_goal": RESOURCES_GOAL,
                     "compiler_goal": COMPILER_GOAL, "addon_compiler_goal": ADDON_COMPILER_GOAL,
                     "alchimia_compiler_goal": ALCHIMIA_COMPILER_GOAL,
+                    "crystamae_compiler_goal": CRYSTAMAE_COMPILER_GOAL,
                     "hotbar_jar_goal": HOTBAR_JAR_GOAL, "exotic_exec_goal": EXOTIC_EXEC_GOAL,
                     "relics_compiler_goal": RELICS_COMPILER_GOAL, "relics_shade_goal": RELICS_SHADE_GOAL,
                     "jar_goal": JAR_GOAL, "antrun_goal": ANTRUN_GOAL,
@@ -746,11 +751,12 @@ def restore(seed, destination):
     manifest_path = seed / "manifest.json"
     require(manifest_path.is_file() and not manifest_path.is_symlink(), "Invalid seed manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    require(manifest.get("schema") == 12 and manifest.get("goal") == MAVEN_INSTALL_GOAL
+    require(manifest.get("schema") == 13 and manifest.get("goal") == MAVEN_INSTALL_GOAL
             and manifest.get("resources_goal") == RESOURCES_GOAL
             and manifest.get("compiler_goal") == COMPILER_GOAL
             and manifest.get("addon_compiler_goal") == ADDON_COMPILER_GOAL
             and manifest.get("alchimia_compiler_goal") == ALCHIMIA_COMPILER_GOAL
+            and manifest.get("crystamae_compiler_goal") == CRYSTAMAE_COMPILER_GOAL
             and manifest.get("hotbar_jar_goal") == HOTBAR_JAR_GOAL
             and manifest.get("exotic_exec_goal") == EXOTIC_EXEC_GOAL
             and manifest.get("relics_compiler_goal") == RELICS_COMPILER_GOAL
