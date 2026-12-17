@@ -394,6 +394,8 @@ If the server restarts, an addon is updated/reloaded, storage changes, or migrat
 | Persisted machine Item IDs | `/sf doctor migrations schemas storage ids scan` | Stored canonical/legacy Slimefun Item IDs in machine inventory payloads |
 | Persisted backpack Item IDs | `/sf doctor migrations schemas storage backpacks scan` | Stored canonical/legacy Slimefun Item IDs in backpack payloads, with cached profiles deferred |
 
+Persisted block-ID scans require one exact block location and its matching chunk key. For example, the loader can map both `world;-16.5:64:15` and `world;-17:64:15` to the same block. Doctor skips both rows and rechecks for conflicts before writing. It also skips malformed locations and mismatched chunks. This check does not load chunks, rename keys or move inventories.
+
 Persisted block-ID scans skip universal records unless a single row owns the exact lowercase UUID used by the runtime. A shortened, signed or uppercase spelling can map to the same cache entry as another row. Doctor leaves all such rows alone and rechecks ownership before writing. A conflict that appears after the scan counts as missing during confirmation. Back up the database before investigating skipped records. Do not rename keys independently of their inventories.
 
 The aggregate upgrade plan is deliberately not an authorization token. These lanes remain separate because they protect different storage/live-state invariants and have different revalidation requirements.

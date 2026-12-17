@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -17,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import org.bukkit.util.NumberConversions;
 
 /**
  * Narrow administrative access to persisted Slimefun identities.
@@ -99,14 +101,50 @@ public final class BlockIdStorageMaintenance {
         key.addField(FieldKey.SLIMEFUN_ID);
 
         Set<String> loadedLocations = loadedLocationKeys();
+        Map<String, PersistedBlockIdentity> owners = new HashMap<>();
         for (RecordSet record : controller.getData(key)) {
             String location = stringValue(record, FieldKey.LOCATION);
+            if (location == null) continue;
+
+            // Mirror LocationUtils.toLocation and getLocKey without resolving a world. The loader
+            // reads only the first coordinate triple and floors doubles, including negative values.
+            String[] parts = location.split(";", 3);
+            if (parts.length < 2 || parts[0].isBlank()) continue;
+            String[] coordinates = parts[1].split(":", 4);
+            if (coordinates.length < 3) continue;
+
+            int x;
+            int y;
+            int z;
+            try {
+                x = NumberConversions.floor(Double.parseDouble(coordinates[0]));
+                y = NumberConversions.floor(Double.parseDouble(coordinates[1]));
+                z = NumberConversions.floor(Double.parseDouble(coordinates[2]));
+            } catch (NumberFormatException malformed) {
+                continue;
+            }
+
+            String world = parts[0];
+            String canonical = world + ";" + x + ":" + y + ":" + z;
+            String owner = canonical.toLowerCase(Locale.ROOT);
             String chunk = stringValue(record, FieldKey.CHUNK);
             String slimefunId = stringValue(record, FieldKey.SLIMEFUN_ID);
-            if (location != null && !location.isBlank() && slimefunId != null && !slimefunId.isBlank()) {
-                result.add(new PersistedBlockIdentity(
-                        BLOCK_SCOPE, location, chunk, slimefunId, loadedLocations.contains(location)));
+            // Never select a winner among spellings, even if the alias lacks a usable ID.
+            if (owners.containsKey(owner)
+                    || !canonical.equals(location)
+                    || !(world + ";" + (x >> 4) + ":" + (z >> 4)).equals(chunk)
+                    || slimefunId == null
+                    || slimefunId.isBlank()) {
+                owners.put(owner, null);
+                continue;
             }
+            owners.put(
+                    owner,
+                    new PersistedBlockIdentity(
+                            BLOCK_SCOPE, location, chunk, slimefunId, loadedLocations.contains(owner)));
+        }
+        for (var identity : owners.values()) {
+            if (identity != null) result.add(identity);
         }
     }
 
@@ -204,7 +242,7 @@ public final class BlockIdStorageMaintenance {
         Set<String> loaded = new HashSet<>();
         for (SlimefunChunkData chunkData : controller.getAllLoadedChunkData()) {
             for (SlimefunBlockData blockData : chunkData.getAllBlockData()) {
-                loaded.add(blockData.getKey());
+                loaded.add(blockData.getKey().toLowerCase(Locale.ROOT));
             }
         }
         return loaded;
