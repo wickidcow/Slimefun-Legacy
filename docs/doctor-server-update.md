@@ -38,6 +38,10 @@ Private storage checks require supported addon builds on the primary server thre
 
 Use a Networks build that supports `networks doctor items` and the quantum commands in normal gameplay mode. The scan requires `networks.commands.doctor` or `networks.admin` in addition to Slimefun Doctor access. From the local console after the other scans finish, run `sf doctor update quantum bulk [world]` or `sf doctor update quantum <world> <x> <y> <z>`. Back up first and verify the listed items. Confirm the exact batch with `sf doctor update quantum confirm <token>` within 60 seconds. Networks owns the single-use token, limits a batch to 16 loaded caches and rechecks each owner. Only eligible numeric model corrections apply. Repeat the preview for additional batches. The server update code cannot approve quantum changes.
 
+**Keep transfers paused through a normal restart.** A verified Quantum update confirms the live cache and menu. An abrupt stop can bring back the old model even after a successful report. Keep the full backup and record each location, template and count before confirming. The barrel and drawer journals do not cover Quantum Storage.
+
+After restart, check the same loaded stores individually with the coordinate preview. Compare the count and item metadata with the original record before reopening transfers. If only the intended model change is missing, review a fresh preview before confirming again. If the count or other metadata differs, keep the store idle and investigate on a restored copy. Never add replacement stock based on a missing model.
+
 ## 🧰 Networks drawers
 
 A normal `/sf doctor update scan` previews eligible inventory items. Its totals exclude the private Networks drawer database, even if it finds Networks items in ordinary inventories. A zero candidate count does not establish that drawer templates are current. Neither confirming the scan nor running catch-up grants access to private drawers.

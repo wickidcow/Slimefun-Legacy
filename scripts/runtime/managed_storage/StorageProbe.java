@@ -11,10 +11,13 @@ import java.util.Base64;
 import me.mmmjjkx.betterChests.items.chests.SimpleDrawer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
-public final class StorageProbe extends JavaPlugin {
+public final class StorageProbe extends JavaPlugin implements Listener {
     private SlimefunBlockData barrel, drawer, quantum;
     private ItemStack old, fresh;
     private String code;
@@ -168,8 +171,8 @@ public final class StorageProbe extends JavaPlugin {
                                 later(
                                         () -> {
                                             check(old, old, 100);
-                                            command("update quantum bulk");
-                                            later(this::interruptQuantum, 20);
+                                            update("scan");
+                                            later(this::previewQuantum, 40);
                                         },
                                         40);
                             },
@@ -193,17 +196,99 @@ public final class StorageProbe extends JavaPlugin {
     }
 
     private String quantumToken() {
-        String prefix = "networks doctor quantum confirm ";
+        return java.util.UUID.fromString(lastArgument("networks doctor quantum confirm ")).toString();
+    }
+
+    private String lastArgument(String prefix) {
         try (var lines = Files.lines(Path.of("logs/latest.log"))) {
             var line = lines.filter(s -> s.contains(prefix)).reduce((a, b) -> b).orElseThrow();
-            return java.util
-                    .UUID
-                    .fromString(line.substring(line.indexOf(prefix) + prefix.length())
-                            .trim())
-                    .toString();
+            return line.substring(line.indexOf(prefix) + prefix.length()).trim().split(" ")[0];
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    // Review all three stores while loaded, then confirm without a chunk ticket.
+    private void previewQuantum() {
+        require(code != null, "missing storage review before unload");
+        check(old, old, 100);
+        command("update quantum bulk");
+        later(this::unloadQuantum, 20);
+    }
+
+    private boolean watching;
+    private boolean unexpectedLoad;
+
+    @EventHandler
+    public void loaded(ChunkLoadEvent event) {
+        if (watching
+                && event.getWorld() == Bukkit.getWorlds().getFirst()
+                && event.getChunk().getX() == 256 && event.getChunk().getZ() == 256) {
+            unexpectedLoad = true;
+        }
+    }
+
+    private void unloadQuantum() {
+        checkQuantum(old);
+        String spent = quantumToken();
+        var world = quantum.getLocation().getWorld();
+        Bukkit.getPluginManager().registerEvents(this, this);
+        require(world.removePluginChunkTicket(256, 256, this), "no fixture ticket");
+        require(world.unloadChunkRequest(256, 256), "unload rejected");
+        later(() -> awaitUnload(spent, 60), 10);
+    }
+
+    private void awaitUnload(String spent, int remaining) {
+        var world = Bukkit.getWorlds().getFirst();
+        if (world.isChunkLoaded(256, 256)) {
+            require(remaining > 0, "fixture stayed loaded");
+            later(() -> awaitUnload(spent, remaining - 1), 10);
+            return;
+        }
+        watching = true;
+        getLogger().info("Quantum chunk unloaded before confirmation");
+        command("update quantum confirm " + spent);
+        later(
+                () -> {
+                    require(!world.isChunkLoaded(256, 256), "quantum confirmation loaded fixture");
+                    command("update confirm " + code + " storage");
+                    later(() -> reloadFixture(spent), 40);
+                },
+                20);
+    }
+
+    private void reloadFixture(String spent) {
+        var world = Bukkit.getWorlds().getFirst();
+        require(!unexpectedLoad && !world.isChunkLoaded(256, 256), "confirmation loaded fixture");
+        watching = false;
+        getLogger().info("No chunk load during confirmation");
+        var chunk = world.getChunkAt(256, 256);
+        chunk.addPluginChunkTicket(this);
+        Slimefun.getDatabaseManager().getBlockDataController().getChunkData(chunk);
+        later(() -> recheckQuantum(spent), 40);
+    }
+
+    private void recheckQuantum(String spent) {
+        var world = Bukkit.getWorlds().getFirst();
+        var blocks = Slimefun.getDatabaseManager().getBlockDataController();
+        barrel = blocks.getBlockDataFromCache(new Location(world, 4096, 112, 4096));
+        drawer = blocks.getBlockDataFromCache(new Location(world, 4098, 112, 4096));
+        quantum = blocks.getBlockDataFromCache(new Location(world, 4100, 112, 4096));
+        check(old, old, 100);
+        checkQuantum(old);
+        command("update quantum confirm " + spent);
+        later(
+                () -> {
+                    checkQuantum(old);
+                    command("update quantum bulk");
+                    later(
+                            () -> {
+                                require(!spent.equals(quantumToken()), "missing preview after reload");
+                                interruptQuantum();
+                            },
+                            20);
+                },
+                20);
     }
 
     private void interruptQuantum() {
@@ -250,17 +335,13 @@ public final class StorageProbe extends JavaPlugin {
                     later(
                             () -> {
                                 check(old, old, 100);
-                                try (var reviews = Files.list(Path.of("plugins/Slimefun/doctor-updates"))) {
-                                    String file = reviews.filter(f ->
-                                                    f.getFileName().toString().startsWith("update-"))
-                                            .findFirst()
-                                            .orElseThrow()
-                                            .getFileName()
-                                            .toString();
-                                    command("update confirm " + file.substring(7, file.length() - 4));
-                                } catch (java.io.IOException e) {
-                                    throw new IllegalStateException(e);
-                                }
+                                // The directory also contains the review used while the chunk was unloaded.
+                                String review = lastArgument("during maintenance run /sf doctor update confirm ");
+                                require(
+                                        review.matches("[a-f0-9]{8}-[a-f0-9]{3}") && !review.equals(code),
+                                        "missing ordinary review");
+                                command("update confirm " + review);
+                                code = null;
                                 later(
                                         () -> {
                                             check(old, old, 100);
