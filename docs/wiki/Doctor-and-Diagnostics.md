@@ -220,8 +220,14 @@ the command that owns that repair lane instead of implying that `/sf doctor repa
 The legacy-ID correlation section follows complete explicitly declared alias chains,
 such as `OLD -> MIDDLE -> CURRENT`, before checking whether the final item is registered.
 A missing final target or an invalid cycle is never reported ready merely because an
-intermediate item exists. This correlation is read-only: it does not change stored IDs,
-register replacement items or authorize a migration from an undeclared historical hint.
+intermediate item exists. If an addon has already registered a live alias, it must
+point to the same item instance as the final ID. The final item must own that ID.
+
+**ID CONFLICT** means a live item disagrees with the declared chain. For example,
+a core solar panel must keep its own ID even if an addon infers a replacement
+from the name. Leave the original stack in place, check which addon owns each ID,
+and rescan after correcting the mapping. The scan is read-only. Historical hints
+alone never authorize migration.
 
 Examples include:
 
@@ -401,6 +407,13 @@ The aggregate upgrade plan is deliberately not an authorization token. These lan
 | `MANUAL/BLOCKED` | The target is missing, the schema is manual-only, stored data is unreadable, the ID/template is unresolved or the evidence is otherwise insufficient for guarded migration. |
 
 A candidate marked `READY` by an addon probe is **not** treated as executable merely because the probe recognized it. Item-local same-ID migration requires both the probe and migrator to be present. Validation-backed migration requires the probe, validator and migrator.
+
+Doctor rechecks ownership before executing an ID migration. If the mapping becomes
+unsafe after the scan, the persisted ID plan is consumed without writing. Take an
+offline backup before any new attempt. For unloaded block and universal identities,
+the SQL adapter updates only the ID on exact matches and checks every changed row
+before committing the batch. An adapter without this transaction support refuses
+the write. An unconfirmed rollback requires checking the backup before continuing.
 
 The unified upgrade workflow never creates a combined execution token. Legacy-ID, same-ID schema, exact-machine, persisted block-ID and persisted item-payload fingerprints remain separate, short-lived and single-use. The plan itself is read-only and never calls an addon migrator or provider repair method.
 
