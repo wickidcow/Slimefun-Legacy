@@ -422,6 +422,10 @@ class UniversalMigrationDurabilityTest {
     }
 
     private void loadOrdinarySource() {
+        loadOrdinarySource(false);
+    }
+
+    private void loadOrdinarySource(boolean compactWithControl) {
         // Keep the seeded parent in ordinary storage for this test. No conversion or simulated write adapter.
         var ordinary = new SlimefunItem(
                 new ItemGroup(new NamespacedKey("slimefun", "ordinary_move_test"), new ItemStack(Material.CHEST)),
@@ -432,7 +436,8 @@ class UniversalMigrationDurabilityTest {
         new BlockMenuPreset(ID, "Existing machine") {
             @Override
             public void init() {
-                setSize(54);
+                setSize(compactWithControl ? 18 : 54);
+                if (compactWithControl) addItem(0, new ItemStack(Material.BARRIER));
             }
 
             @Override
@@ -696,6 +701,81 @@ class UniversalMigrationDurabilityTest {
         assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
         assertFalse(menu.isDirty());
         assertFalse(controller.hasObservedWriteFailure());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"omitted", "phantom", "preset", "padding", "withdrawal", "deposit", "metadata"})
+    void doctorChecksTheAttachedSlotsAfterEncoding(String fault) throws Exception {
+        var capacity = new NamespacedKey("oldaddon", "capacity");
+        var staged = ItemStackDataCodec.deserialize(savedItem);
+        staged.editMeta(
+                meta -> meta.getPersistentDataContainer().set(capacity, PersistentDataType.LONG, 9_000_000_002L));
+        var latest = staged.clone();
+        switch (fault) {
+            case "withdrawal" -> latest.setAmount(1);
+            case "deposit" -> latest.setAmount(64);
+            case "metadata" ->
+                latest.editMeta(meta ->
+                        meta.getPersistentDataContainer().set(capacity, PersistentDataType.LONG, 9_000_000_003L));
+        }
+        var inject = new AtomicBoolean();
+        source = new SlimefunBlockData(location, ID) {
+            @Override
+            public ItemStack[] getMenuContents() {
+                var contents = super.getMenuContents();
+                if (!inject.get()) return contents;
+                switch (fault) {
+                    case "omitted" -> contents[8] = null;
+                    case "phantom" -> contents[17] = staged.clone();
+                    case "preset" ->
+                        contents[0] = getBlockMenu().getItemInSlot(0).clone();
+                    case "padding" -> contents[53] = staged.clone();
+                    // Direct slot replacement leaves the captured array and dirty token intact.
+                    default -> contents[8] = replaceDuringEncoding(contents[8], getBlockMenu(), latest);
+                }
+                return contents;
+            }
+        };
+        chunk.addBlockCacheInternal(source, true);
+        loadOrdinarySource(true);
+        var menu = source.getBlockMenu();
+        menu.replaceExistingItem(8, staged, false);
+        var sequence = menu.captureChangeSequence();
+        inject.set(true);
+        var save = controller.saveCurrentBlockInventoryAsync(source);
+        var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> save.get(5, TimeUnit.SECONDS));
+        reopenObserver();
+        assertEquals(sequence, menu.captureChangeSequence());
+        assertEquals(latest, menu.getItemInSlot(8));
+        assertEquals(Material.BARRIER, menu.getItemInSlot(0).getType());
+        assertNull(menu.getItemInSlot(17));
+        assertOrdinaryRows(location);
+        assertEquals(
+                "Doctor inventory no longer matches the attached menu",
+                assertInstanceOf(IllegalStateException.class, failure.getCause())
+                        .getMessage());
+        assertTrue(menu.isDirty());
+
+        inject.set(false);
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(menu.isDirty());
+    }
+
+    private static ItemStack replaceDuringEncoding(ItemStack captured, BlockMenu menu, ItemStack latest) {
+        return new ItemStack(captured) {
+            @Override
+            public ItemStack clone() {
+                return new ItemStack(captured) {
+                    @Override
+                    public byte[] serializeAsBytes() {
+                        menu.toInventory().setItem(8, latest.clone());
+                        return super.serializeAsBytes();
+                    }
+                };
+            }
+        };
     }
 
     @ParameterizedTest

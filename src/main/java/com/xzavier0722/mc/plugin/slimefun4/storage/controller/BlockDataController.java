@@ -1994,6 +1994,12 @@ public class BlockDataController extends ADataController {
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
             if (doctorSave && stagedSnapshot != null) {
                 verifyDoctorInventoryStage(live, contents, stagedSnapshot, stagedWrites);
+                if (!isCurrentDoctorInventoryOwner(blockData)
+                        || blockData.getBlockMenu() != menu
+                        || menu.captureChangeSequence() != changeSequence) {
+                    throw new IllegalStateException("Doctor inventory owner or menu changed during staging");
+                }
+                verifyDoctorMenuContents(menu, contents.length, stagedSnapshot);
             }
 
             return chainInventorySave(chainKey, () -> {
@@ -2317,6 +2323,31 @@ public class BlockDataController extends ADataController {
         }
 
         return staged;
+    }
+
+    // An addon can replace a slot directly during encoding without changing the
+    // menu token or the original array. Read the attached inventory on its owner
+    // thread, never in the queue continuation.
+    private static void verifyDoctorMenuContents(BlockMenu menu, int slots, InvSnapshot baseline) {
+        var inventory = menu.toInventory();
+        int size = inventory.getSize();
+        if (size <= 0 || size > slots) {
+            throw new IllegalStateException("Invalid Doctor menu size");
+        }
+        var current = inventory.getContents();
+        if (current.length != size) {
+            throw new IllegalStateException("Incomplete Doctor menu read");
+        }
+        // Match SlimefunBlockData.getMenuContents without trusting a second
+        // provider snapshot. Preset controls and padding must have no saved item.
+        var preset = menu.getPreset().getPresetSlots();
+        var persisted = new ItemStack[slots];
+        for (int slot = 0; slot < size; slot++) {
+            if (!preset.contains(slot)) persisted[slot] = current[slot];
+        }
+        if (!baseline.getChangedSlots(persisted).isEmpty()) {
+            throw new IllegalStateException("Doctor inventory no longer matches the attached menu");
+        }
     }
 
     // RecordSet.put invokes the stack's serializer after the clone checks.
