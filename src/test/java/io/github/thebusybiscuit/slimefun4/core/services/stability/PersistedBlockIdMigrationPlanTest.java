@@ -1,11 +1,16 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockIdStorageMaintenance;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class PersistedBlockIdMigrationPlanTest {
@@ -82,5 +87,85 @@ class PersistedBlockIdMigrationPlanTest {
                 0L);
 
         assertNotEquals(normal.getFingerprint(), universal.getFingerprint());
+    }
+
+    @Test
+    void confirmationKeepsTheExactStoredKeyAndBothIds() {
+        var reviewed = new PersistedBlockIdMigrationPlan.Entry(" world;1:2:3", " OLD", "NEW ");
+        assertEquals(" world;1:2:3", reviewed.recordKey());
+        assertEquals(" OLD", reviewed.legacyId());
+        assertEquals("NEW ", reviewed.canonicalId());
+    }
+
+    @Test
+    void confirmationCannotCrossWorldSpellings() {
+        var original = new PersistedBlockIdMigrationPlan.Entry(" world;1:2:3", "OLD", "NEW");
+        var other = new PersistedBlockIdMigrationPlan.Entry("world;1:2:3", "OLD", "NEW");
+        var left = plan(1, 1000, original);
+        var right = plan(1, 1000, other);
+        assertFalse(right.matchesFingerprint(left.getShortFingerprint()));
+        assertFalse(right.matchesFingerprint(left.getFingerprint()));
+    }
+
+    @Test
+    void confirmationCannotCrossAServiceRestartWithTheSameGenerationAndRows() {
+        var entry = new PersistedBlockIdMigrationPlan.Entry("world;1:2:3", "OLD", "NEW");
+        var expired = plan(1, 1000, entry);
+        var afterRestart = plan(1, 5000, entry);
+        assertTrue(expired.isExpired(afterRestart.getCreatedAtMillis()));
+        assertFalse(afterRestart.matchesFingerprint(expired.getFingerprint()));
+        assertFalse(afterRestart.matchesFingerprint(expired.getShortFingerprint()));
+    }
+
+    @Test
+    void fingerprintKeepsImportedFieldDelimitersInsideTheirOriginalField() {
+        var first = new PersistedBlockIdMigrationPlan.Entry("world;1:2:3", "OLD\ncanonical=X", "NEW");
+        var second = new PersistedBlockIdMigrationPlan.Entry("world;1:2:3", "OLD", "X\ncanonical=NEW");
+        assertNotEquals(
+                plan(1, 1000, first).getFingerprint(), plan(1, 1000, second).getFingerprint());
+    }
+
+    @Test
+    void competingConfirmationsConsumeExactlyOnePlan() throws Exception {
+        var plans = new PersistedBlockIdMigrationService.PreparedPlans();
+        var entry = new PersistedBlockIdMigrationPlan.Entry("world;1:2:3", "OLD", "NEW");
+        var pending = new PersistedBlockIdMigrationPlan(
+                plans.beginScan(), System.currentTimeMillis(), 60_000L, List.of(entry), 1L, 0L, 0L, 0L);
+        assertTrue(plans.publish(pending));
+        var start = new CyclicBarrier(2);
+        Callable<Boolean> confirm = () -> {
+            var reviewed = plans.active().orElseThrow();
+            start.await(5, TimeUnit.SECONDS);
+            return plans.consume(reviewed);
+        };
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var attempts = workers.invokeAll(List.of(confirm, confirm), 10, TimeUnit.SECONDS);
+            assertNotEquals(attempts.getFirst().get(), attempts.getLast().get());
+        }
+        assertTrue(plans.active().isEmpty());
+        assertFalse(plans.consume(pending));
+        assertFalse(plans.publish(pending));
+    }
+
+    @Test
+    void supersededScanAndStaleConfirmationLeaveTheNewPlanAlone() {
+        var plans = new PersistedBlockIdMigrationService.PreparedPlans();
+        var entry = new PersistedBlockIdMigrationPlan.Entry("world;1:2:3", "OLD", "NEW");
+        var old = plan(plans.beginScan(), 1000L, entry);
+        var expired = plan(plans.beginScan(), 2000L, entry);
+        assertTrue(plans.publish(expired));
+        assertFalse(plans.consume(expired));
+        var next = new PersistedBlockIdMigrationPlan(
+                plans.beginScan(), System.currentTimeMillis(), 60_000L, List.of(entry), 1L, 0L, 0L, 0L);
+        assertTrue(plans.publish(next));
+        assertFalse(plans.publish(old));
+        assertFalse(plans.consume(old));
+        assertEquals(next, plans.active().orElseThrow());
+        assertTrue(plans.consume(next));
+    }
+
+    private static PersistedBlockIdMigrationPlan plan(
+            long generation, long now, PersistedBlockIdMigrationPlan.Entry entry) {
+        return new PersistedBlockIdMigrationPlan(generation, now, 1000L, List.of(entry), 1L, 0L, 0L, 0L);
     }
 }

@@ -13,6 +13,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.BlockIdStorageMaintenance.RewriteRequest;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.PersistedBlockIdMigrationPlan;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -164,6 +165,22 @@ class BlockIdStorageMaintenanceTest {
                 maintenance
                         .rewrite(List.of(new RewriteRequest(LOCATION, "OLD", "NEW")))
                         .missing());
+        verify(controller, never()).rewriteBlockIds(any());
+    }
+
+    @Test
+    void replacingAReviewedWorldWithItsTrimmedSpellingCannotRedirectTheWrite() {
+        blocks.add(blockRow(" " + LOCATION, " " + CHUNK));
+        var row = maintenance.snapshot().identities().getFirst();
+        var entry =
+                new PersistedBlockIdMigrationPlan.Entry(row.storageScope(), row.recordKey(), row.slimefunId(), "NEW");
+        blocks.clear();
+        blocks.add(blockRow(LOCATION, CHUNK));
+
+        var result = maintenance.rewrite(List.of(
+                new RewriteRequest(entry.storageScope(), entry.recordKey(), entry.legacyId(), entry.canonicalId())));
+        assertEquals(0, result.rewritten());
+        assertEquals(1, result.missing());
         verify(controller, never()).rewriteBlockIds(any());
     }
 

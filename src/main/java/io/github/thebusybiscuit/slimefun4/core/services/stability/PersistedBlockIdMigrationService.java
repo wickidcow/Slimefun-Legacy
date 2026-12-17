@@ -8,7 +8,6 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
@@ -17,8 +16,38 @@ public final class PersistedBlockIdMigrationService {
 
     static final long PLAN_TTL_MILLIS = 10L * 60L * 1000L;
 
-    private final AtomicLong generation = new AtomicLong();
-    private volatile PersistedBlockIdMigrationPlan preparedPlan;
+    private final PreparedPlans plans = new PreparedPlans();
+
+    // Hold this monitor only for plan handoff. Scans, hashing, registry lookups and storage run outside it.
+    static final class PreparedPlans {
+        private long generation;
+        private boolean scanning;
+        private PersistedBlockIdMigrationPlan current;
+
+        synchronized long beginScan() {
+            current = null;
+            scanning = true;
+            return ++generation;
+        }
+
+        synchronized boolean publish(PersistedBlockIdMigrationPlan plan) {
+            if (!scanning || plan.getGeneration() != generation) return false;
+            scanning = false;
+            current = plan;
+            return true;
+        }
+
+        synchronized Optional<PersistedBlockIdMigrationPlan> active() {
+            if (current != null && current.isExpired(System.currentTimeMillis())) current = null;
+            return Optional.ofNullable(current);
+        }
+
+        synchronized boolean consume(PersistedBlockIdMigrationPlan plan) {
+            if (current != plan) return false;
+            current = null;
+            return !plan.isExpired(System.currentTimeMillis());
+        }
+    }
 
     /**
      * Performs the same storage-level classification used for planning without creating or replacing an execution
@@ -43,14 +72,14 @@ public final class PersistedBlockIdMigrationService {
      * Reads BLOCK_RECORD and UNIVERSAL_RECORD identities directly from storage. No Bukkit block or chunk is resolved.
      */
     public @Nonnull ScanResult preparePlan() {
-        preparedPlan = null;
+        long generation = plans.beginScan();
         ScanComputation computation = scanStorage();
         if (computation.busy()) {
             return ScanResult.busyResult();
         }
 
         PersistedBlockIdMigrationPlan plan = new PersistedBlockIdMigrationPlan(
-                generation.incrementAndGet(),
+                generation,
                 System.currentTimeMillis(),
                 PLAN_TTL_MILLIS,
                 computation.entries(),
@@ -58,7 +87,7 @@ public final class PersistedBlockIdMigrationService {
                 computation.canonicalRecords(),
                 computation.unknownRecords(),
                 computation.missingTargetRecords());
-        preparedPlan = plan;
+        if (!plans.publish(plan)) return ScanResult.busyResult();
         return new ScanResult(false, plan, computation.loadedCandidates());
     }
 
@@ -102,13 +131,7 @@ public final class PersistedBlockIdMigrationService {
     }
 
     public @Nonnull Optional<PersistedBlockIdMigrationPlan> getPreparedPlan() {
-        PersistedBlockIdMigrationPlan plan = preparedPlan;
-        if (plan == null) return Optional.empty();
-        if (plan.isExpired(System.currentTimeMillis())) {
-            preparedPlan = null;
-            return Optional.empty();
-        }
-        return Optional.of(plan);
+        return plans.active();
     }
 
     public long getPlanTtlMillis() {
@@ -124,7 +147,9 @@ public final class PersistedBlockIdMigrationService {
         if (!plan.matchesFingerprint(fingerprint)) {
             return new ExecutionResult(ExecutionStatus.BAD_FINGERPRINT, plan, null);
         }
-        preparedPlan = null;
+        if (!plans.consume(plan)) {
+            return new ExecutionResult(ExecutionStatus.NO_PLAN, null, null);
+        }
 
         var registry = Slimefun.getRegistry();
         List<RewriteRequest> requests = new ArrayList<>(plan.getRewriteCount());
