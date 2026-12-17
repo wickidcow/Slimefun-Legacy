@@ -20,6 +20,12 @@ A slot slice yields after a portable item. The disk worker receives serialized o
 
 If an inventory setter throws after installing a portable update, Doctor attempts to restore the original only while the slot still holds the exact prepared item. The restore copy must be independent and match the original native bytes. Doctor checks ownership and the slot again after cloning. If a transfer intervenes, Doctor leaves the replacement alone and records a failure. Preserve the backup and inspect the slot before retrying.
 
+### If an ordinary block menu changes during catch-up
+
+Session catch-up keeps the same block menu, inventory and menu generation across scan slices. A replacement needs a fresh visit starting at slot zero. Each slice checks the menu change counter before and after owner checks. A tracked transfer during backup invalidates that slice even if the item count returns to its original value.
+
+If the menu changes while the backup is being written, catch-up reports a deferral and skips the stale edits. If ownership is lost during an edit, Doctor withholds credit and skips the stale save. An earlier edit may still be in memory. Pause transfers and check the live and saved items against the backup before retrying. These checks do not detect every untracked change or authorize catch-up to repair private Networks stock.
+
 ## Placed storage
 
 Use normal Networks mode with synchronized machine tickers. Only the one-time auto command can request a change. It processes up to one placed storage per dispatch tick. Doctor never loads a chunk to reach a storage or materializes the stored amount as stacks.

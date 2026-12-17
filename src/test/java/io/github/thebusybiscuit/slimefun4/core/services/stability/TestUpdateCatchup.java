@@ -38,8 +38,19 @@ class TestUpdateCatchup {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void menuSaveRequiresUninterruptedOwnership(boolean loseOwnership) throws Exception {
+    @ValueSource(
+            strings = {
+                "current",
+                "lock",
+                "reset",
+                "transfer",
+                "retired",
+                "during-policy",
+                "during-edit",
+                "between-slices",
+                "replace"
+            })
+    void menuSaveRequiresUninterruptedOwnership(String change) throws Exception {
         var tick = start();
         var world = mock(World.class);
         var loc = new Location(world, 48, 64, 16);
@@ -55,25 +66,30 @@ class TestUpdateCatchup {
         var data = mock(SlimefunBlockData.class);
         var menu = mock(BlockMenu.class);
         var inventory = mock(Inventory.class);
+        var backing = new Object();
+        when(menu.doctorBackingGeneration()).thenReturn(backing);
         when(database.getBlockDataController()).thenReturn(controller);
-        when(controller.getBlockDataFromCache(loc)).thenReturn(data);
-        when(controller.saveCurrentBlockInventoryAsync(data, menu, inventory))
+        when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(true);
+        when(controller.saveCurrentBlockInventoryAsync(data, menu, inventory, backing))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(data.getLocation()).thenReturn(loc);
-        when(data.isDataLoaded()).thenReturn(true);
         when(data.getBlockMenu()).thenReturn(menu);
         when(menu.toInventory()).thenReturn(inventory);
         var batch = mock(NumericPhysicalJournal.class);
         var pending = mock(NumericPhysicalJournal.Pending.class);
         var receipt = mock(NumericPhysicalJournal.Receipt.class);
         when(executor.beginPhysicalJournal()).thenReturn(batch);
+        when(executor.inspectSlotSlice(any(), any(), eq(0), any(), any(), anyLong(), eq(batch)))
+                .thenReturn(4);
         when(batch.seal()).thenReturn(pending);
         when(pending.force()).thenReturn(receipt);
         when(executor.publishSlots(any(), any(), any(), eq(receipt))).thenAnswer(call -> {
             ItemDoctorReport staged = call.getArgument(1);
             staged.recordVerifiedItemModelRepairs(1, 1);
             // A later slot observes a locked menu once. Unlocking cannot authorize a save.
-            when(menu.locked()).thenReturn(loseOwnership, false);
+            if (change.equals("lock")) when(menu.locked()).thenReturn(true, false);
+            if (change.equals("during-edit"))
+                when(menu.doctorBackingGeneration()).thenReturn(new Object());
             return call.<BooleanSupplier>getArgument(2).getAsBoolean();
         });
 
@@ -86,10 +102,45 @@ class TestUpdateCatchup {
             tick.run();
             owner.getValue().run();
             worker.getValue().run();
+            switch (change) {
+                case "reset" -> when(menu.doctorBackingGeneration()).thenReturn(new Object());
+                case "retired" ->
+                    when(controller.isCurrentDoctorInventoryOwner(data)).thenReturn(false);
+                case "transfer" -> when(menu.captureChangeSequence()).thenReturn(2L);
+                case "during-policy" ->
+                    owners.when(() -> NumericRefreshInventoryOwners.allowsInventory(eq(inventory), anyString(), any()))
+                            .thenAnswer(call -> {
+                                when(menu.doctorBackingGeneration()).thenReturn(new Object());
+                                return true;
+                            });
+                default -> {}
+            }
             owner.getValue().run();
-            verify(executor).publishSlots(any(), any(), any(), eq(receipt));
-            verify(controller, times(loseOwnership ? 0 : 1)).saveCurrentBlockInventoryAsync(data, menu, inventory);
-            assertTrue(session.status().contains("storage stacks updated " + (loseOwnership ? 0 : 1)));
+            boolean stale =
+                    switch (change) {
+                        case "reset", "transfer", "retired", "during-policy" -> true;
+                        default -> false;
+                    };
+            if (stale) assertTrue(session.status().contains("deferred 1"));
+            verify(executor, times(stale ? 0 : 1)).publishSlots(any(), any(), any(), eq(receipt));
+            boolean saved = !stale && !change.equals("lock") && !change.equals("during-edit");
+            verify(controller, never()).saveCurrentBlockInventoryAsync(data, menu, inventory);
+            verify(controller, times(saved ? 1 : 0)).saveCurrentBlockInventoryAsync(data, menu, inventory, backing);
+            assertTrue(session.status().contains("storage stacks updated " + (saved ? 1 : 0)));
+            if (saved) {
+                if (change.equals("between-slices"))
+                    when(menu.doctorBackingGeneration()).thenReturn(new Object());
+                if (change.equals("replace")) {
+                    var other = mock(BlockMenu.class);
+                    when(other.toInventory()).thenReturn(inventory);
+                    when(data.getBlockMenu()).thenReturn(other);
+                }
+                tick.run();
+                owner.getValue().run();
+                if (!change.equals("current")) assertTrue(session.status().contains("deferred 1"));
+                verify(executor, times(change.equals("current") ? 1 : 0))
+                        .inspectSlotSlice(any(), any(), eq(4), any(), any(), anyLong(), any());
+            }
         }
     }
 

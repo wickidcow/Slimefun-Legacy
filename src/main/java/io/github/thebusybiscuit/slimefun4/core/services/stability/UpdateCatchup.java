@@ -5,6 +5,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunSched
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.function.BooleanSupplier;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.block.BlockState;
@@ -171,32 +172,53 @@ final class UpdateCatchup {
 
     void menu(SlimefunBlockData data) {
         var loc = data.getLocation();
-        at(loc, () -> menuSlice(loc, data, 0));
+        at(loc, () -> {
+            var menu = data.getBlockMenu();
+            if (menu == null) return;
+            var backing = menu.doctorBackingGeneration();
+            menuSlice(loc, new MenuVisit(data, menu, menu.toInventory(), backing), 0);
+        });
     }
 
-    private void menuSlice(Location loc, SlimefunBlockData data, int first) {
+    // A continuation owns the original menu. A new menu must start at slot zero
+    // on a fresh visit, even if it reuses the same Bukkit inventory.
+    private record MenuVisit(SlimefunBlockData data, BlockMenu menu, Inventory inventory, Object backing) {
+        boolean current() {
+            return data.getBlockMenu() == menu
+                    && !menu.locked()
+                    && menu.toInventory() == inventory
+                    && menu.doctorBackingGeneration() == backing;
+        }
+    }
+
+    private void menuSlice(Location loc, MenuVisit visit, int first) {
         var controller = io.github.thebusybiscuit.slimefun4.implementation.Slimefun.getDatabaseManager()
                 .getBlockDataController();
-        var menu = data.getBlockMenu();
-        if (menu == null) return;
-        var inventory = menu.toInventory();
+        var data = visit.data();
+        var menu = visit.menu();
+        var inventory = visit.inventory();
+        if (!controller.isCurrentDoctorInventoryOwner(data) || !visit.current()) {
+            storage.itemModelReadinessDeferred("catch-up menu changed");
+            return;
+        }
         String identity = "BLOCK_INVENTORY:" + data.getKey();
-        // A later slot can retire the whole menu after an earlier slot changed. Keep that
-        // decision through publication, the save request and the next-slice check.
+        long revision = menu.captureChangeSequence();
+        // The owner policy can invoke provider callbacks. A reset or a tracked
+        // transfer during the backup must invalidate even a matching slot image.
         BooleanSupplier owner = ResourcePackModelExecutor.latchOwner(() -> loaded(loc)
-                && data.isDataLoaded()
-                && !data.isPendingRemove()
-                && !controller.isInventoryMutationBlocked(loc)
-                && controller.getBlockDataFromCache(loc) == data
-                && data.getBlockMenu() == menu
-                && !menu.locked()
-                && menu.toInventory() == inventory
-                && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, storage));
+                && controller.isCurrentDoctorInventoryOwner(data)
+                && visit.current()
+                && menu.captureChangeSequence() == revision
+                && NumericRefreshInventoryOwners.allowsInventory(inventory, identity, storage)
+                && loaded(loc)
+                && controller.isCurrentDoctorInventoryOwner(data)
+                && visit.current()
+                && menu.captureChangeSequence() == revision);
         var slots = new NumericSlots.Storage(inventory, identity + ":");
         var batch = executor.beginPhysicalJournal();
         int next = executor.inspectSlotSlice(slots, storage, first, owner, System::nanoTime, System.nanoTime(), batch);
         Runnable resume = () -> {
-            if (next > 0) at(loc, () -> menuSlice(loc, data, next));
+            if (next > 0) at(loc, () -> menuSlice(loc, visit, next));
         };
         if (batch.isEmpty()) {
             resume.run();
@@ -211,7 +233,10 @@ final class UpdateCatchup {
                 batch.seal(),
                 null,
                 receipt -> {
-                    if (!owner.getAsBoolean()) return false;
+                    if (!owner.getAsBoolean()) {
+                        storage.itemModelReadinessDeferred("catch-up menu changed during backup");
+                        return false;
+                    }
                     var pending = NumericInventorySave.inspect(
                             storage,
                             staged -> {
@@ -219,7 +244,7 @@ final class UpdateCatchup {
                                 return staged.getItemModelRepairs() > 0;
                             },
                             owner,
-                            () -> controller.saveCurrentBlockInventoryAsync(data, menu, inventory));
+                            () -> controller.saveCurrentBlockInventoryAsync(data, menu, inventory, visit.backing()));
                     if (pending == null) return owner.getAsBoolean();
                     pending.whenComplete((ok, failure) -> {
                         if (failure != null) storage.failure();
