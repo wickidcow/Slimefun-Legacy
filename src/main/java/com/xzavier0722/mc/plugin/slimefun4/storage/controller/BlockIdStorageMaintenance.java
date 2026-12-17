@@ -115,25 +115,34 @@ public final class BlockIdStorageMaintenance {
         key.addField(FieldKey.UNIVERSAL_UUID);
         key.addField(FieldKey.SLIMEFUN_ID);
 
+        // Universal data and inventories use UUID.toString() at runtime. Even malformed spellings
+        // accepted by UUID.fromString can compete with a canonical row for that same cache entry.
+        Map<UUID, RecordSet> owners = new HashMap<>();
         for (RecordSet record : controller.getData(key)) {
             String uuid = stringValue(record, FieldKey.UNIVERSAL_UUID);
-            String slimefunId = stringValue(record, FieldKey.SLIMEFUN_ID);
-            if (uuid == null || uuid.isBlank() || slimefunId == null || slimefunId.isBlank()) {
-                continue;
-            }
+            if (uuid == null || uuid.isBlank()) continue;
 
             UUID parsedUuid;
             try {
                 parsedUuid = UUID.fromString(uuid);
             } catch (IllegalArgumentException malformedKey) {
-                // A malformed primary key is unrelated storage corruption. Preserve it untouched rather than
-                // authorizing an ID rewrite against a record Slimefun cannot safely address at runtime.
                 continue;
             }
 
-            result.add(new PersistedBlockIdentity(
-                    UNIVERSAL_SCOPE, uuid, null, slimefunId, controller.getUniversalDataFromCache(parsedUuid) != null));
+            // A null value marks a collision permanently, including for a third spelling.
+            owners.put(parsedUuid, owners.containsKey(parsedUuid) ? null : record);
         }
+
+        owners.forEach((uuid, record) -> {
+            if (record == null) return;
+            String owner = uuid.toString();
+            if (!owner.equals(stringValue(record, FieldKey.UNIVERSAL_UUID))) return;
+            String slimefunId = stringValue(record, FieldKey.SLIMEFUN_ID);
+            if (slimefunId == null || slimefunId.isBlank()) return;
+
+            result.add(new PersistedBlockIdentity(
+                    UNIVERSAL_SCOPE, owner, null, slimefunId, controller.getUniversalDataFromCache(uuid) != null));
+        });
     }
 
     private RewriteSummary rewriteWhileGated(List<RewriteRequest> requests) {
