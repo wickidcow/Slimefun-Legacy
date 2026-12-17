@@ -114,11 +114,19 @@ public final class PersistedItemStorageMaintenance {
      * Rewrites a batch of previously snapshotted rows while normal controller reads and writes are gated.
      *
      * <p>Each row is rechecked for exact-value equality and loaded ownership immediately before mutation. Stale,
-     * loaded and missing rows are skipped. If a storage write throws, already-applied rows are restored using their
-     * exact original representation.
+     * loaded and missing rows are skipped. After a write failure, only rows still holding the attempted value
+     * are eligible for restoration. Always check rollbackComplete before retrying.
      */
     public @Nonnull RewriteSummary rewrite(@Nonnull List<RewriteRequest> requests) {
-        return rewriteGated(requests, null, null);
+        var batch = List.copyOf(requests);
+        Set<String> seen = new HashSet<>();
+        for (RewriteRequest request : batch) {
+            if (!seen.add(request.expected().identity())) {
+                throw new IllegalArgumentException(
+                        "Duplicate inventory row: " + request.expected().identity());
+            }
+        }
+        return rewriteGated(batch, seen, null, null);
     }
 
     /**
@@ -152,12 +160,14 @@ public final class PersistedItemStorageMaintenance {
             plain.add(new RewriteRequest(row, request.replacement()));
         }
         Set<String> verified = new HashSet<>();
-        RewriteSummary summary = rewriteGated(List.copyOf(plain), Map.copyOf(expectedOwners), verified);
+        RewriteSummary summary =
+                rewriteGated(List.copyOf(plain), expectedOwners.keySet(), Map.copyOf(expectedOwners), verified);
         return new OwnedRewriteReceipt(summary, verified);
     }
 
     private RewriteSummary rewriteGated(
             List<RewriteRequest> requests,
+            Set<String> requested,
             @Nullable Map<String, String> expectedOwners,
             @Nullable Set<String> verifiedIdentities) {
         Objects.requireNonNull(requests, "requests");
@@ -169,7 +179,7 @@ public final class PersistedItemStorageMaintenance {
         AtomicBoolean readGateAcquired = new AtomicBoolean();
         boolean writeGateAcquired =
                 controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(controller.runIfReadExecutorIdle(
-                        () -> result.set(rewriteWhileGated(requests, expectedOwners, verifiedIdentities)))));
+                        () -> result.set(rewriteWhileGated(requests, requested, expectedOwners, verifiedIdentities)))));
 
         if (!writeGateAcquired || !readGateAcquired.get()) {
             return RewriteSummary.busyResult();
@@ -231,10 +241,11 @@ public final class PersistedItemStorageMaintenance {
 
     private RewriteSummary rewriteWhileGated(
             List<RewriteRequest> requests,
+            Set<String> requested,
             @Nullable Map<String, String> expectedOwners,
             @Nullable Set<String> verifiedIdentities) {
         Map<InventoryOwner, String> currentOwners = expectedOwners == null ? Map.of() : readInventoryOwnerIds();
-        Map<String, PersistedItemRecord> live = readPersistedRows(expectedOwners != null);
+        Map<String, PersistedItemRecord> live = readPersistedRows(requested);
 
         Set<String> loadedBlocks = loadedBlockKeys();
         Set<String> loadedUniversal = loadedUniversalKeys();
@@ -252,7 +263,7 @@ public final class PersistedItemStorageMaintenance {
                     missing++;
                     continue;
                 }
-                if (!current.storedValue().sameValue(expected.storedValue())) {
+                if (!expected.sameSlot(current) || !current.storedValue().sameValue(expected.storedValue())) {
                     stale++;
                     continue;
                 }
@@ -279,16 +290,15 @@ public final class PersistedItemStorageMaintenance {
                 }
                 applied.add(current);
                 // An adapter may commit before its acknowledgement throws.
-                if (expectedOwners != null) {
-                    intended.put(current.identity(), request.replacement());
-                }
+                intended.put(current.identity(), request.replacement());
                 writeValue(current, request.replacement());
             }
             if (expectedOwners != null && !applied.isEmpty()) {
-                Map<String, PersistedItemRecord> verified = readEligibleOwnedRows(expectedOwners);
+                Map<String, PersistedItemRecord> verified = readEligibleRows(intended.keySet(), expectedOwners);
                 for (PersistedItemRecord original : applied) {
                     PersistedItemRecord observed = verified.get(original.identity());
-                    if (observed == null || !intended.get(original.identity()).sameValue(observed.storedValue())) {
+                    if (!original.sameSlot(observed)
+                            || !intended.get(original.identity()).sameValue(observed.storedValue())) {
                         throw new IllegalStateException(
                                 "Owner-bound inventory write could not be verified: " + original.identity());
                     }
@@ -302,36 +312,17 @@ public final class PersistedItemStorageMaintenance {
             return new RewriteSummary(false, applied.size(), stale, loaded, missing, 0, true);
         } catch (RuntimeException | LinkageError failure) {
             if (verifiedIdentities != null) verifiedIdentities.clear();
-            if (expectedOwners != null) {
-                boolean restored = restoreOwnedWrites(applied, intended, expectedOwners);
-                return new RewriteSummary(false, 0, stale, loaded, missing, 1, restored);
-            }
-            boolean rollbackComplete = true;
-            for (int i = applied.size() - 1; i >= 0; i--) {
-                PersistedItemRecord original = applied.get(i);
-                try {
-                    writeValue(original, original.storedValue());
-                } catch (RuntimeException | LinkageError rollbackFailure) {
-                    rollbackComplete = false;
-                }
-            }
-            return new RewriteSummary(false, 0, stale, loaded, missing, 1, rollbackComplete);
+            boolean restored = restoreWrites(applied, intended, expectedOwners);
+            return new RewriteSummary(false, 0, stale, loaded, missing, 1, restored);
         }
     }
 
-    /** Read once per batch, rejecting ambiguous rows on the owner-bound path. */
-    private Map<String, PersistedItemRecord> readPersistedRows(boolean requireUnique) {
+    /** Display identities can collide. Never pick a winner from multiple matches. */
+    private Map<String, PersistedItemRecord> readPersistedRows(Set<String> requested) {
         Map<String, PersistedItemRecord> rows = new HashMap<>();
-        Set<String> ambiguous = new HashSet<>();
-        for (PersistedItemRecord row : readAllItemsIncludingLoaded()) {
-            String id = row.identity();
-            if (requireUnique && (ambiguous.contains(id) || rows.containsKey(id))) {
-                rows.remove(id);
-                ambiguous.add(id);
-            } else {
-                rows.put(id, row);
-            }
-        }
+        readScopeIncludingLoaded(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, requested, rows);
+        readScopeIncludingLoaded(DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, requested, rows);
+        rows.values().removeIf(Objects::isNull);
         return rows;
     }
 
@@ -340,32 +331,35 @@ public final class PersistedItemStorageMaintenance {
      * the controller gates remain held. An absent or ambiguous row is not proof
      * of either publication or rollback.
      */
-    private Map<String, PersistedItemRecord> readEligibleOwnedRows(Map<String, String> expectedOwners) {
-        Map<InventoryOwner, String> owners = readInventoryOwnerIds();
-        Map<String, PersistedItemRecord> rows = readPersistedRows(true);
+    private Map<String, PersistedItemRecord> readEligibleRows(
+            Set<String> requested, @Nullable Map<String, String> expectedOwners) {
+        Map<InventoryOwner, String> owners = expectedOwners == null ? Map.of() : readInventoryOwnerIds();
+        Map<String, PersistedItemRecord> rows = readPersistedRows(requested);
         Set<String> blocks = loadedBlockKeys();
         Set<String> universal = loadedUniversalKeys();
-        rows.entrySet()
-                .removeIf(entry -> !expectedOwners.containsKey(entry.getKey())
-                        || !Objects.equals(
-                                expectedOwners.get(entry.getKey()), owners.get(InventoryOwner.of(entry.getValue())))
-                        || isLoaded(entry.getValue(), blocks, universal));
+        rows.entrySet().removeIf(entry -> {
+            var row = entry.getValue();
+            if (isLoaded(row, blocks, universal)) return true;
+            if (expectedOwners == null) return false;
+            String expected = expectedOwners.get(entry.getKey());
+            return expected == null || !expected.equals(owners.get(InventoryOwner.of(row)));
+        });
         return rows;
     }
 
-    private boolean restoreOwnedWrites(
+    private boolean restoreWrites(
             List<PersistedItemRecord> attempted,
             Map<String, StoredItemValue> intended,
-            Map<String, String> expectedOwners) {
+            @Nullable Map<String, String> expectedOwners) {
         if (attempted.isEmpty()) return true;
         try {
-            Map<String, PersistedItemRecord> observed = readEligibleOwnedRows(expectedOwners);
+            Map<String, PersistedItemRecord> observed = readEligibleRows(intended.keySet(), expectedOwners);
             for (int i = attempted.size() - 1; i >= 0; i--) {
                 PersistedItemRecord original = attempted.get(i);
                 PersistedItemRecord current = observed.get(original.identity());
                 // Preserve a missing, replaced or independently changed row.
                 // An unchanged row needs no write, even if its setter threw.
-                if (current == null
+                if (!original.sameSlot(current)
                         || original.storedValue().sameValue(current.storedValue())
                         || !intended.get(original.identity()).sameValue(current.storedValue())) {
                     continue;
@@ -377,10 +371,10 @@ public final class PersistedItemStorageMaintenance {
                     // the final independent readback establishes restoration.
                 }
             }
-            Map<String, PersistedItemRecord> verified = readEligibleOwnedRows(expectedOwners);
+            Map<String, PersistedItemRecord> verified = readEligibleRows(intended.keySet(), expectedOwners);
             for (PersistedItemRecord original : attempted) {
                 PersistedItemRecord current = verified.get(original.identity());
-                if (current == null || !original.storedValue().sameValue(current.storedValue())) {
+                if (!original.sameSlot(current) || !original.storedValue().sameValue(current.storedValue())) {
                     return false;
                 }
             }
@@ -424,14 +418,8 @@ public final class PersistedItemStorageMaintenance {
         }
     }
 
-    private List<PersistedItemRecord> readAllItemsIncludingLoaded() {
-        List<PersistedItemRecord> result = new ArrayList<>();
-        readScopeIncludingLoaded(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, result);
-        readScopeIncludingLoaded(DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, result);
-        return result;
-    }
-
-    private void readScopeIncludingLoaded(DataScope scope, FieldKey ownerField, List<PersistedItemRecord> destination) {
+    private void readScopeIncludingLoaded(
+            DataScope scope, FieldKey ownerField, Set<String> requested, Map<String, PersistedItemRecord> rows) {
         RecordKey key = new RecordKey(scope);
         key.addField(ownerField);
         key.addField(FieldKey.INVENTORY_SLOT);
@@ -440,13 +428,18 @@ public final class PersistedItemStorageMaintenance {
             String owner = stringValue(record, ownerField);
             String slot = stringValue(record, FieldKey.INVENTORY_SLOT);
             Object rawValue = record.getValue(FieldKey.INVENTORY_ITEM);
-            if (owner == null || owner.isBlank() || slot == null || slot.isBlank() || rawValue == null) {
+            if (owner == null || owner.isBlank() || slot == null || slot.isBlank()) {
+                continue;
+            }
+            // Keep copies only for this batch. Null is a permanent ambiguity marker for this read.
+            String id = scope.name() + ':' + owner + ':' + slot;
+            if (!requested.contains(id)) continue;
+            if (rows.containsKey(id)) {
+                rows.put(id, null);
                 continue;
             }
             StoredItemValue value = StoredItemValue.copyOf(rawValue);
-            if (value != null) {
-                destination.add(new PersistedItemRecord(scope, owner, slot, value));
-            }
+            rows.put(id, value == null ? null : new PersistedItemRecord(scope, owner, slot, value));
         }
     }
 
@@ -518,6 +511,13 @@ public final class PersistedItemStorageMaintenance {
             if (scope != DataScope.BLOCK_INVENTORY && scope != DataScope.UNIVERSAL_INVENTORY) {
                 throw new IllegalArgumentException("Unsupported persisted item scope: " + scope);
             }
+        }
+
+        private boolean sameSlot(@Nullable PersistedItemRecord other) {
+            return other != null
+                    && scope == other.scope
+                    && ownerKey.equals(other.ownerKey)
+                    && slotKey.equals(other.slotKey);
         }
 
         public String identity() {
