@@ -1927,6 +1927,20 @@ public class BlockDataController extends ADataController {
                 blockData, menu -> menu == expectedMenu && menu.toInventory() == expectedInventory);
     }
 
+    /** Reject a menu rebuilt since the repair began, even if it reuses the same Bukkit inventory. */
+    @ApiStatus.Internal
+    public CompletableFuture<Void> saveCurrentBlockInventoryAsync(
+            @Nonnull SlimefunBlockData blockData,
+            @Nonnull BlockMenu expectedMenu,
+            @Nonnull Inventory expectedInventory,
+            @Nonnull Object expectedBacking) {
+        return saveDoctorInventoryAsync(
+                blockData,
+                menu -> menu == expectedMenu
+                        && menu.toInventory() == expectedInventory
+                        && menu.doctorBackingGeneration() == expectedBacking);
+    }
+
     private CompletableFuture<Void> saveDoctorInventoryAsync(
             SlimefunBlockData blockData, Predicate<BlockMenu> doctorTarget) {
         return saveBlockInventoryQueueReceiptAsync(blockData, doctorTarget).thenAccept(receipt -> {

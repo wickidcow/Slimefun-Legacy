@@ -1009,7 +1009,8 @@ class UniversalMigrationDurabilityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"empty", "reused", "reset", "reset-during-read", "unchanged"})
+    @ValueSource(
+            strings = {"empty", "reused", "reset", "rebuild", "clear", "restore", "reset-during-read", "unchanged"})
     void placedDoctorSaveMustPersistOnlyThePublishedMenu(String change) throws Exception {
         var reads = new AtomicInteger();
         var resetDuringRead = new AtomicBoolean();
@@ -1029,6 +1030,7 @@ class UniversalMigrationDurabilityTest {
         chunk.addBlockCacheInternal(source, true);
         loadOrdinarySource();
         var published = source.getBlockMenu();
+        var backing = published.doctorBackingGeneration();
         var inventory = published.toInventory();
         var updated = published.getItemInSlot(8).clone();
         updated.editMeta(meta -> meta.getPersistentDataContainer()
@@ -1038,6 +1040,18 @@ class UniversalMigrationDurabilityTest {
         // Simulate a swap after the addon edit but before the Doctor asks for a save.
         switch (change) {
             case "reset-during-read" -> resetDuringRead.set(true);
+            case "rebuild", "clear" -> {
+                published.reset(true);
+                assertSame(inventory, published.toInventory());
+                // Reset restores the original slot. The rebuilt menu may also start with no output.
+                if (change.equals("clear")) inventory.setItem(8, null);
+            }
+            case "restore" -> {
+                published.reset(false);
+                published.setInventory(inventory);
+                published.replaceExistingItem(8, updated.asQuantity(12), false);
+                assertSame(inventory, published.toInventory());
+            }
             case "empty" -> source.setBlockMenu(new BlockMenu(published.getPreset(), location));
             case "reused" -> source.setBlockMenu(new BlockMenu(published.getPreset(), location, inventory));
             case "reset" -> {
@@ -1052,7 +1066,7 @@ class UniversalMigrationDurabilityTest {
         var dirty = current.getUnsavedChanges();
         reads.set(0);
         var failure = controller
-                .saveCurrentBlockInventoryAsync(source, published, inventory)
+                .saveCurrentBlockInventoryAsync(source, published, inventory, backing)
                 .handle((ignored, error) -> error)
                 .get(5, TimeUnit.SECONDS);
         reopenObserver();
@@ -1068,7 +1082,12 @@ class UniversalMigrationDurabilityTest {
         if (change.equals("reset-during-read")) assertNotSame(inventory, current.toInventory());
         assertEquals(dirty, current.getUnsavedChanges());
         assertEquals(latest, current.getItemInSlot(8));
-        assertEquals(updated, inventory.getItem(8));
+        switch (change) {
+            case "clear" -> assertNull(inventory.getItem(8));
+            case "rebuild" -> assertArrayEquals(savedItem, ItemStackDataCodec.serialize(inventory.getItem(8)));
+            case "restore" -> assertEquals(updated.asQuantity(12), inventory.getItem(8));
+            default -> assertEquals(updated, inventory.getItem(8));
+        }
         assertTrue(published.isDirty());
 
         // A separate save of the current owner still works after the rejected request.

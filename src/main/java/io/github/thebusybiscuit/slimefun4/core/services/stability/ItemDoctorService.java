@@ -1223,6 +1223,14 @@ public final class ItemDoctorService implements Listener {
                 report.itemModelReadinessDeferred("placed Quantum menu retired");
                 return;
             }
+            // Networks may edit slots, but a reset inside its callback invalidates this save.
+            Object backing;
+            try {
+                backing = menu.doctorBackingGeneration();
+            } catch (IllegalStateException unavailable) {
+                report.itemModelReadinessDeferred("placed Quantum menu rebuilding");
+                return;
+            }
             var publication = models.quantum()
                     .preparePlaced(
                             data,
@@ -1233,7 +1241,8 @@ public final class ItemDoctorService implements Listener {
                                     && activeRun == this
                                     && ownsLoadedChunk(owner)
                                     && data.getBlockMenu() == menu
-                                    && menu.toInventory() == target.inventory());
+                                    && menu.toInventory() == target.inventory()
+                                    && menu.doctorBackingGeneration() == backing);
             if (publication == null) return;
             var scheduler = Slimefun.getSchedulerService();
             dispatchJournalWork(scheduler::runAsync, () -> {
@@ -1253,7 +1262,7 @@ public final class ItemDoctorService implements Listener {
                             NumericInventorySave.placedQuantum(
                                     report,
                                     models.physicalBackup(),
-                                    controller.saveCurrentBlockInventoryAsync(data, menu, target.inventory())),
+                                    controller.saveCurrentBlockInventoryAsync(data, menu, target.inventory(), backing)),
                             () -> {});
                 });
             });
