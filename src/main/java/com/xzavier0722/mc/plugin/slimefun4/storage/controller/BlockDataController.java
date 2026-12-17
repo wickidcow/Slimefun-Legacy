@@ -1968,7 +1968,16 @@ public class BlockDataController extends ADataController {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
-            ItemStack[] contents = copyInventoryContents(blockData.getMenuContents(), doctorSave);
+            ItemStack[] live = blockData.getMenuContents();
+            // Staging treats absent slots as deletions. Never interpret a partial
+            // provider array as a withdrawal from the rest of the attached menu.
+            if (doctorSave
+                    && menu != null
+                    && live != null
+                    && (live.length > 54 || live.length < menu.toInventory().getSize())) {
+                throw new IllegalStateException("Doctor inventory does not cover the persisted menu");
+            }
+            ItemStack[] contents = copyInventoryContents(live, doctorSave);
             // A missing menu cannot authorize deletion. A real, empty menu still has a slot array.
             if (receipt != null && (menu == null || contents == null)) {
                 receipt.set(BlockInventoryQueueReceipt.SKIPPED_SUPERSEDED_MENU);
@@ -1978,9 +1987,7 @@ public class BlockDataController extends ADataController {
             String chainKey = "block:" + snapshotKey;
             InvSnapshot stagedSnapshot = contents == null ? null : new InvSnapshot(contents);
             // InvSnapshot clones again. A damaged baseline can hide a later change.
-            if (doctorSave
-                    && stagedSnapshot != null
-                    && !stagedSnapshot.getChangedSlots(contents).isEmpty()) {
+            if (doctorSave && stagedSnapshot != null && !stagedSnapshot.isIndependentDoctorBaseline(live, contents)) {
                 throw new IllegalStateException("Invalid Doctor inventory baseline");
             }
             Map<Integer, InventoryWrite> stagedWrites =

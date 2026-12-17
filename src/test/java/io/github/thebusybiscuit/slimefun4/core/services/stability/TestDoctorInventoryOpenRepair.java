@@ -240,12 +240,14 @@ class TestDoctorInventoryOpenRepair {
     void disabledChunkRepairSkipsPhysicalAndDatabaseInventoriesWithoutRetry(String setting) {
         Slimefun.getCfg().setValue("stability.item-doctor.repair-chunks-on-load", true);
         var chunk = mock(Chunk.class);
-        var location = new Location(mock(World.class), 0, 0, 0);
+        // Location only holds a weak reference. Keep the world alive until the chunk owns it.
+        var world = mock(World.class);
+        var location = new Location(world, 0, 0, 0);
         var data = mock(SlimefunChunkData.class);
         var chunkLoad = mock(ChunkLoadEvent.class);
         when(chunkLoad.getChunk()).thenReturn(chunk);
         when(data.getSchedulerAnchor()).thenReturn(location);
-        when(chunk.getWorld()).thenReturn(location.getWorld());
+        when(chunk.getWorld()).thenReturn(world);
         when(chunk.isLoaded()).thenReturn(true);
         when(scheduler.runAt(any(Location.class), any(Runnable.class))).thenAnswer(call -> {
             callbacks.add(call.getArgument(1));

@@ -2,11 +2,13 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.util;
 
 import io.github.bakedlibs.dough.collections.Pair;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import javax.annotation.Nonnull;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.ApiStatus;
 
 /** An owned inventory baseline; caller mutations must not acknowledge unsaved changes. */
 public class InvSnapshot {
@@ -29,6 +31,28 @@ public class InvSnapshot {
     @Nonnull
     public List<Pair<ItemStack, Integer>> getSnapshot() {
         return copySnapshot(snapshot);
+    }
+
+    /**
+     * Owner-thread check after both rounds of cloning. A later slot can reuse a
+     * mutable copy or change an earlier one after its per-slot check has passed.
+     * Equal but independently owned stacks are valid.
+     */
+    @ApiStatus.Internal
+    public boolean isIndependentDoctorBaseline(@Nonnull ItemStack[] live, @Nonnull ItemStack[] staged) {
+        if (live.length != staged.length || staged.length != snapshot.size()) return false;
+        var seen = new IdentityHashMap<ItemStack, Boolean>();
+        for (var item : live) {
+            if (item != null) seen.put(item, Boolean.TRUE);
+        }
+        for (var item : staged) {
+            if (item != null && seen.put(item, Boolean.TRUE) != null) return false;
+        }
+        for (var entry : snapshot) {
+            var item = entry.getFirstValue();
+            if (item != null && seen.put(item, Boolean.TRUE) != null) return false;
+        }
+        return getChangedSlots(staged).isEmpty() && getChangedSlots(live).isEmpty();
     }
 
     public Set<Integer> getChangedSlots(ItemStack[] item) {

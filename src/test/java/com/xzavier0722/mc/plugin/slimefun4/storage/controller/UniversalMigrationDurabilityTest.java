@@ -740,6 +740,101 @@ class UniversalMigrationDurabilityTest {
         assertFalse(menu.isDirty());
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "truncated",
+                "oversized",
+                "loss",
+                "gain",
+                "late-edit",
+                "other-slot",
+                "baseline-live",
+                "baseline-staged",
+                "baseline-shared",
+                "valid"
+            })
+    void doctorRequiresIndependentSlotAndBaselineCopies(String fault) throws Exception {
+        var inject = new AtomicBoolean();
+        source = new SlimefunBlockData(location, ID) {
+            @Override
+            public ItemStack[] getMenuContents() {
+                var contents = super.getMenuContents();
+                if (!inject.get()) return contents;
+                if (fault.equals("truncated")) return java.util.Arrays.copyOf(contents, 8);
+                if (fault.equals("oversized")) return java.util.Arrays.copyOf(contents, 55);
+                var shared = contents[8].clone();
+                for (int index : new int[] {8, 9}) {
+                    int slot = index;
+                    contents[slot] = new ItemStack(contents[slot]) {
+                        @Override
+                        public ItemStack clone() {
+                            if (fault.equals("loss") || fault.equals("gain")) {
+                                // Reusing one buffer passes both per-slot checks but changes the earlier count.
+                                shared.setAmount(getAmount());
+                                return shared;
+                            }
+                            if (fault.equals("late-edit")) {
+                                if (slot == 8) return shared;
+                                shared.setAmount(1);
+                                return super.clone();
+                            }
+                            if (fault.equals("other-slot") && slot == 8) return contents[9];
+                            return new ItemStack(getType(), getAmount()) {
+                                @Override
+                                public ItemStack clone() {
+                                    return switch (fault) {
+                                        case "baseline-live" -> contents[slot];
+                                        case "baseline-staged" -> this;
+                                        case "baseline-shared" -> shared;
+                                        default -> super.clone();
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+                return contents;
+            }
+        };
+        chunk.addBlockCacheInternal(source, true);
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var first = new ItemStack(Material.DIAMOND, fault.equals("gain") ? 7 : 37);
+        var second = new ItemStack(Material.DIAMOND, fault.equals("loss") ? 7 : 37);
+        menu.replaceExistingItem(8, first, false);
+        menu.replaceExistingItem(9, second, false);
+        inject.set(true);
+        var failure = controller
+                .saveCurrentBlockInventoryAsync(source)
+                .handle((ignored, error) -> error)
+                .get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        if (!fault.equals("valid")) {
+            assertOrdinaryRows(location);
+            assertNotNull(failure);
+            assertTrue(menu.isDirty());
+            assertEquals(first, menu.getItemInSlot(8));
+            assertEquals(second, menu.getItemInSlot(9));
+            inject.set(false);
+            controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+            reopenObserver();
+        } else {
+            assertNull(failure);
+        }
+        assertFalse(menu.isDirty());
+        try (var statement = observer.createStatement();
+                var rows = statement.executeQuery("SELECT i_slot,i_item FROM block_inventory ORDER BY i_slot")) {
+            assertTrue(rows.next());
+            assertEquals(8, rows.getInt(1));
+            assertEquals(first, ItemStackDataCodec.deserialize(rows.getBytes(2)));
+            assertTrue(rows.next());
+            assertEquals(9, rows.getInt(1));
+            assertEquals(second, ItemStackDataCodec.deserialize(rows.getBytes(2)));
+            assertFalse(rows.next());
+        }
+    }
+
     private static ItemStack faultyStack(ItemStack live, String fault) {
         return new ItemStack(live) {
             @Override
