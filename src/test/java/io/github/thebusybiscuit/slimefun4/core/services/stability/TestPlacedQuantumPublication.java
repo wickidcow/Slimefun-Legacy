@@ -286,7 +286,20 @@ class TestPlacedQuantumPublication {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"shutdown", "stop-in-policy", "transfer", "retirement", "denied", "unchanged"})
+    @ValueSource(
+            strings = {
+                "shutdown",
+                "stop-in-policy",
+                "transfer",
+                "retirement",
+                "denied",
+                "transfer-in-guard",
+                "shutdown-in-guard",
+                "lock-in-guard",
+                "swap-in-guard",
+                "inventory-in-guard",
+                "unchanged"
+            })
     void forcedReceiptCannotOutliveTheRunOrMenu(String change, @TempDir Path directory) throws Exception {
         var owner = Thread.currentThread();
         var backup = ResourcePackDoctorBackup.create(directory, "server-update");
@@ -320,6 +333,22 @@ class TestPlacedQuantumPublication {
                 },
                 () -> {
                     assertSame(owner, Thread.currentThread());
+                    // Networks asks again under the cache lock. Change ownership only
+                    // during this last lookup, after both core checks have succeeded.
+                    when(inventory.getHolder(false)).thenAnswer(invocation -> {
+                        switch (change) {
+                            case "transfer-in-guard" ->
+                                when(menu.captureChangeSequence()).thenReturn(2L);
+                            case "shutdown-in-guard" -> active.set(false);
+                            case "lock-in-guard" -> when(menu.locked()).thenReturn(true);
+                            case "swap-in-guard" -> when(data.getBlockMenu()).thenReturn(null);
+                            case "inventory-in-guard" ->
+                                when(menu.toInventory()).thenReturn(null);
+                            default -> {}
+                        }
+                        return menu;
+                    });
+                    if (!current.getAsBoolean()) return false;
                     edits.incrementAndGet();
                     return true;
                 });

@@ -60,14 +60,18 @@ final class PortableQuantumUpdate {
         var menu = data.getBlockMenu();
         var inventory = menu.toInventory();
         long revision = menu.captureChangeSequence();
-        return () -> active.getAsBoolean()
-                && !menu.locked()
-                && menu.captureChangeSequence() == revision
+        // The holder and cache lookups can span a tracked transfer or retirement.
+        // Check the original revision again even on the last call from Networks.
+        BooleanSupplier sameMenu = () -> active.getAsBoolean()
                 && data.getBlockMenu() == menu
                 && menu.toInventory() == inventory
+                && !menu.locked()
+                && menu.captureChangeSequence() == revision;
+        return () -> sameMenu.getAsBoolean()
                 && inventory.getLocation() == null
                 && inventory.getHolder(false) == menu
                 && controller.isCurrentDoctorInventoryOwner(data)
+                && sameMenu.getAsBoolean()
                 && batch.intact();
     }
 
