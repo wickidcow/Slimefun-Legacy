@@ -23,6 +23,7 @@ final class SqlBlockIdentityTransaction {
             throw new SQLException("Block ID migration requires a dedicated transactional connection");
         }
         String product = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
+        boolean sqlite = product.equals("sqlite");
         boolean mysql = product.equals("mysql") || product.equals("mariadb");
         if (mysql) {
             for (var scope : changes.stream().map(Change::scope).distinct().toList()) {
@@ -36,7 +37,7 @@ final class SqlBlockIdentityTransaction {
                     }
                 }
             }
-        } else if (!product.equals("sqlite") && !product.equals("postgresql")) {
+        } else if (!sqlite && !product.equals("postgresql")) {
             throw new SQLException("Unsupported block ID migration database");
         }
 
@@ -45,14 +46,18 @@ final class SqlBlockIdentityTransaction {
             for (var change : changes) {
                 String table = SqlUtils.mapTable(change.scope(), prefix);
                 String key = ownerColumn(change);
-                // MySQL's default collation can match distinct IDs. Compare both values byte for byte.
+                // Keep the indexed owner lookup. SQLite can inherit NOCASE or RTRIM from a restored
+                // schema, so also compare both text values with binary collation before any trigger runs.
                 String exact = mysql ? "BINARY " : "";
-                String sql =
-                        "UPDATE " + table + " SET sf_id = ? WHERE " + exact + key + " = ? AND " + exact + "sf_id = ?";
+                String predicate = sqlite
+                        ? key + " = ? AND " + key + " COLLATE BINARY = ? AND sf_id COLLATE BINARY = ?"
+                        : exact + key + " = ? AND " + exact + "sf_id = ?";
+                String sql = "UPDATE " + table + " SET sf_id = ? WHERE " + predicate;
                 try (var update = connection.prepareStatement(sql)) {
                     update.setString(1, change.replacementId());
                     update.setString(2, change.key());
-                    update.setString(3, change.expectedId());
+                    if (sqlite) update.setString(3, change.key());
+                    update.setString(sqlite ? 4 : 3, change.expectedId());
                     if (update.executeUpdate() != 1) throw new SQLException("Missing, stale or ambiguous block ID");
                 }
             }

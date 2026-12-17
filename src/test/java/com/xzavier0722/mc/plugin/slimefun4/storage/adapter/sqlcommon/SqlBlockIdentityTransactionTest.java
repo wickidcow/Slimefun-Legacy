@@ -70,6 +70,48 @@ class SqlBlockIdentityTransactionTest {
         assertRows("OLD");
     }
 
+    private void useLooseCollation(String collation) throws SQLException {
+        try (var sql = connection.createStatement()) {
+            sql.execute("DROP TABLE x_universal_record");
+            sql.execute("CREATE TABLE x_universal_record(universal_uuid TEXT PRIMARY KEY COLLATE NOCASE,"
+                    + " universal_traits TEXT NOT NULL, sf_id TEXT NOT NULL COLLATE " + collation + ")");
+            sql.execute("INSERT INTO x_universal_record VALUES('unit','BLOCK,INVENTORY','OLD')");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NOCASE", "RTRIM"})
+    void staleIdCannotPassThroughALooseColumnCollation(String collation) throws SQLException {
+        useLooseCollation(collation);
+        String stale = collation.equals("NOCASE") ? "old" : "OLD ";
+        var changed = new Change(DataScope.UNIVERSAL_RECORD, "unit", stale, "CURRENT");
+        assertThrows(
+                SQLException.class,
+                () -> SqlBlockIdentityTransaction.execute(connection, "x_", List.of(BLOCK, changed)));
+        assertRows("OLD");
+    }
+
+    @Test
+    void exactIdsStillMigrateWithLooseColumnCollation() throws SQLException {
+        useLooseCollation("NOCASE");
+        SqlBlockIdentityTransaction.execute(connection, "x_", List.of(BLOCK, UNIVERSAL));
+        assertRows("CURRENT");
+    }
+
+    @Test
+    void looseOwnerMatchCannotBeHiddenByATriggerBeforeReadback() throws SQLException {
+        useLooseCollation("NOCASE");
+        try (var sql = connection.createStatement()) {
+            sql.execute("CREATE TRIGGER change_key AFTER UPDATE OF sf_id ON x_universal_record"
+                    + " BEGIN UPDATE x_universal_record SET universal_uuid='UNIT'; END");
+        }
+        var changed = new Change(DataScope.UNIVERSAL_RECORD, "UNIT", "OLD", "CURRENT");
+        assertThrows(
+                SQLException.class,
+                () -> SqlBlockIdentityTransaction.execute(connection, "x_", List.of(BLOCK, changed)));
+        assertRows("OLD");
+    }
+
     @Test
     void refusesUnrelatedScopesAndCallerOwnedTransactions() throws SQLException {
         assertThrows(IllegalArgumentException.class, () -> new Change(DataScope.BLOCK_DATA, "loc", "OLD", "CURRENT"));
@@ -90,10 +132,11 @@ class SqlBlockIdentityTransactionTest {
                 assertEquals("OLD", blocks.getString(3));
                 assertFalse(blocks.next());
             }
-            try (var units = sql.executeQuery("SELECT universal_traits,sf_id FROM x_universal_record")) {
+            try (var units = sql.executeQuery("SELECT universal_traits,sf_id,universal_uuid FROM x_universal_record")) {
                 assertTrue(units.next());
                 assertEquals("BLOCK,INVENTORY", units.getString(1));
                 assertEquals(expected, units.getString(2));
+                assertEquals("unit", units.getString(3));
                 assertFalse(units.next());
             }
             try (var items = sql.executeQuery("SELECT hex(i_item) FROM x_block_inventory")) {
