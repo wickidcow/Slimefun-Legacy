@@ -613,11 +613,11 @@ class ReleaseDispatchControls(unittest.TestCase):
             "Refuse unqualified v84 pack acceptance before expensive release builds",
             "Require qualified v84 pack set from exact official source",
         ]
-        for version in ("4.1.78", "4.1.83", "4.1.84"):
+        for version in ("4.1.78", "4.1.83", "4.1.84", "4.1.85"):
             for publish in ("", False, True):
                 for name in checks + legacy + v84:
                     with self.subTest(step=name, publish=publish, version=version):
-                        expected = (name in checks or (name in v84 if version == "4.1.84" else name in legacy))
+                        expected = (name in checks or (name in v84 if version in ("4.1.84", "4.1.85") else name in legacy))
                         self.assertEqual(expected, self.allows(
                             self.condition(name), publish=publish, version=version))
                         self.assertNotRegex(self.steps[name], r"(?m)^        continue-on-error: true$")

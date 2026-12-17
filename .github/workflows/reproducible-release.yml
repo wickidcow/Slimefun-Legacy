@@ -109,7 +109,7 @@ jobs:
           VERSION="$(sed -n 's/^projectVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
           test -n "$VERSION"
           # Do not silently carry old pack bytes into an unreviewed future release.
-          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and tuple(map(int,v.split("."))) <= (4,1,84) else "New version requires a reviewed resource-pack contract")' "$VERSION"
+          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and (tuple(map(int,v.split("."))) < (4,1,84) or v in ("4.1.84", "4.1.85")) else "New version requires a reviewed resource-pack contract")' "$VERSION"
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "OUTPUT_NAME=Slimefun-Legacy${VERSION}.jar" >> "$GITHUB_ENV"
 
@@ -119,7 +119,7 @@ jobs:
           python3 -O -m unittest discover -s scripts -p 'test_*_v84_*.py' -v
 
       - name: Refuse unqualified v84 pack acceptance before expensive release builds
-        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'
         run: python3 scripts/stage_v84_pack_set.py --root . --preflight
 
       - name: Pin reproducible source identity
@@ -359,7 +359,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Require pinned official resource pack
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -396,7 +396,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require coordinated v4.1.84 texture coverage
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'
         run: |
           set -euo pipefail
           python3 -m unittest scripts.test_verify_v84_texture_bundle -v
@@ -407,7 +407,7 @@ jobs:
             --jar "dist/${OUTPUT_NAME}" --pack "dist/${CANONICAL_RESOURCE_PACK}"
 
       - name: Carry unchanged optional server-side resource ZIP
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -440,12 +440,12 @@ jobs:
           echo "Optional server drop-in carried unchanged from $SOURCE; SHA-256 $GEYSER_SOURCE_SHA256" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require qualified v84 pack set from exact official source
-        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 scripts/stage_v84_pack_set.py --root . --dist dist > build/release-verification/v84-pack-set.json
+          python3 scripts/stage_v84_pack_set.py --root . --dist dist --core-version "$LEGACY_ARTIFACT_VERSION" > build/release-verification/v84-pack-set.json
           python3 scripts/verify_v84_staged_receipt.py \
             --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
             --source "$GITHUB_SHA" --core "dist/${OUTPUT_NAME}" --bundle "dist/${CANONICAL_ADDON_BUNDLE}"
@@ -497,12 +497,12 @@ jobs:
           BUNDLE="dist/${CANONICAL_ADDON_BUNDLE}"
           RESOURCE_PACK="dist/${CANONICAL_RESOURCE_PACK}"
           GEYSER_RESOURCE_PACK="dist/${CANONICAL_GEYSER_PACK}"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
             RESOURCE_PACK="dist/$V84_JAVA_PACK"
             MODELS_PACK="dist/$V84_MODEL_PACK"
             python3 scripts/verify_v84_pack_set.py --manifest compatibility/v84-pack-set.json \
               --source-map src/main/resources/item-models.yml --java "$RESOURCE_PACK" \
-              --models "$MODELS_PACK" --geyser "$GEYSER_RESOURCE_PACK" --release-dir dist
+              --models "$MODELS_PACK" --geyser "$GEYSER_RESOURCE_PACK" --release-dir dist --core-version "$LEGACY_ARTIFACT_VERSION"
             test -s build/release-verification/v84-pack-set.json
           fi
           NOTES_FILE="docs/releases/${LEGACY_ARTIFACT_VERSION}.md"
@@ -530,8 +530,8 @@ jobs:
               exit 1
             }
           fi
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
-            python3 scripts/stage_v84_pack_set.py --root . --dist dist \
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
+            python3 scripts/stage_v84_pack_set.py --root . --dist dist --core-version "$LEGACY_ARTIFACT_VERSION" \
               --verify-receipt build/release-verification/v84-pack-set.json
             python3 scripts/verify_v84_staged_receipt.py \
               --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
@@ -568,7 +568,7 @@ jobs:
           BUNDLE="$CANONICAL_ADDON_BUNDLE"
           RESOURCE_PACK="$CANONICAL_RESOURCE_PACK"
           GEYSER_PACK="$CANONICAL_GEYSER_PACK"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
             RESOURCE_PACK="$V84_JAVA_PACK"
             MODELS_PACK="$V84_MODEL_PACK"
             FILES=("$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_PACK")
@@ -580,7 +580,7 @@ jobs:
           # Validate and fail closed; never delete, replace or normalize assets.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > assets-after.txt
           ASSET_COUNT="$(wc -l < assets-after.txt | tr -d ' ')"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
             if [[ "$ASSET_COUNT" -ne 5 ]]; then
               echo "Expected exactly five v84 release assets; found ${ASSET_COUNT}." >&2
               cat assets-after.txt >&2
@@ -597,7 +597,7 @@ jobs:
           grep -Fxq "$BUNDLE" assets-after.txt
           grep -Fxq "$RESOURCE_PACK" assets-after.txt
           grep -Fxq "$GEYSER_PACK" assets-after.txt
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
             grep -Fxq "$MODELS_PACK" assets-after.txt
           fi
           printf '%s\n' "${FILES[@]}" | sort > expected-assets.txt
@@ -642,7 +642,7 @@ jobs:
             echo "- Core: ${CORE_JAR}"
             echo "- Addon bundle: ${BUNDLE}"
             echo "- Resource pack: ${RESOURCE_PACK}"
-            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" ]]; then
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
               echo "- Item-models configuration: ${MODELS_PACK}"
               echo "- Updated optional Geyser pack: ${GEYSER_PACK}"
               echo '- Release assets: exactly five verified files'
