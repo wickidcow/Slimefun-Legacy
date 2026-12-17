@@ -1992,6 +1992,9 @@ public class BlockDataController extends ADataController {
             }
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
+            if (doctorSave && stagedSnapshot != null) {
+                verifyDoctorInventoryStage(live, contents, stagedSnapshot, stagedWrites);
+            }
 
             return chainInventorySave(chainKey, () -> {
                 synchronized (blockData.inventoryPersistenceLock()) {
@@ -2314,6 +2317,33 @@ public class BlockDataController extends ADataController {
         }
 
         return staged;
+    }
+
+    // RecordSet.put invokes the stack's serializer after the clone checks.
+    // Verify the actual row images before queue admission, while still on the owner thread.
+    private static void verifyDoctorInventoryStage(
+            ItemStack[] live, ItemStack[] contents, InvSnapshot baseline, Map<Integer, InventoryWrite> writes) {
+        // A serializer may also mutate its source or another slot. Do not let the
+        // queue compare a different inventory from the one used for the baseline.
+        if (!baseline.getChangedSlots(contents).isEmpty()
+                || !baseline.getChangedSlots(live).isEmpty()) {
+            throw new IllegalStateException("Invalid Doctor inventory baseline");
+        }
+        for (int slot = 0; slot < contents.length; slot++) {
+            var expected = contents[slot];
+            var row = writes.get(slot).data();
+            if (expected == null || expected.isEmpty()) {
+                if (row == null) continue;
+            } else if (row != null) {
+                var decoded = row.getItemStack(FieldKey.INVENTORY_ITEM);
+                if (decoded != null
+                        && !decoded.isEmpty()
+                        && expected.getType() == decoded.getType()
+                        && expected.getAmount() == decoded.getAmount()
+                        && expected.equals(decoded)) continue;
+            }
+            throw new IllegalStateException("Invalid Doctor inventory encoding at slot " + slot);
+        }
     }
 
     @Nullable private ItemStack[] copyInventoryContents(@Nullable ItemStack[] contents, boolean doctorSave) {

@@ -699,7 +699,20 @@ class UniversalMigrationDurabilityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"null", "alias", "amount", "type", "metadata", "baseline"})
+    @ValueSource(
+            strings = {
+                "null",
+                "alias",
+                "amount",
+                "type",
+                "metadata",
+                "baseline",
+                "encoded-loss",
+                "encoded-gain",
+                "encoded-metadata",
+                "encoded-model",
+                "encoded-edit"
+            })
     void doctorRejectsDamagedSlotCopiesBeforeSaving(String fault) throws Exception {
         var inject = new AtomicBoolean();
         source = new SlimefunBlockData(location, ID) {
@@ -726,9 +739,12 @@ class UniversalMigrationDurabilityTest {
         assertOrdinaryRows(location);
         var cause = assertInstanceOf(IllegalStateException.class, failure.getCause());
         assertEquals(
-                fault.equals("baseline")
-                        ? "Invalid Doctor inventory baseline"
-                        : "Invalid Doctor inventory copy at slot 8",
+                switch (fault) {
+                    case "baseline", "encoded-edit" -> "Invalid Doctor inventory baseline";
+                    case "encoded-loss", "encoded-gain", "encoded-metadata", "encoded-model" ->
+                        "Invalid Doctor inventory encoding at slot 8";
+                    default -> "Invalid Doctor inventory copy at slot 8";
+                },
                 cause.getMessage());
         assertTrue(menu.isDirty());
         assertEquals(updated, menu.getItemInSlot(8));
@@ -845,6 +861,29 @@ class UniversalMigrationDurabilityTest {
                     case "amount" -> live.asQuantity(1);
                     case "type" -> new ItemStack(Material.CHARCOAL, live.getAmount());
                     case "metadata" -> new ItemStack(live.getType(), live.getAmount());
+                    case "encoded-loss", "encoded-gain", "encoded-metadata", "encoded-model", "encoded-edit" ->
+                        new ItemStack(live) {
+                            @Override
+                            public byte[] serializeAsBytes() {
+                                // Clones initially agree. Only the storage serializer diverges.
+                                return switch (fault) {
+                                    case "encoded-loss" -> live.asQuantity(1).serializeAsBytes();
+                                    case "encoded-gain" -> live.asQuantity(64).serializeAsBytes();
+                                    case "encoded-model" -> {
+                                        var changed = new ItemStack(live);
+                                        changed.editMeta(meta -> meta.setCustomModelData(2200080));
+                                        yield changed.serializeAsBytes();
+                                    }
+                                    case "encoded-metadata" ->
+                                        new ItemStack(live.getType(), live.getAmount()).serializeAsBytes();
+                                    default -> {
+                                        var bytes = super.serializeAsBytes();
+                                        setAmount(1);
+                                        yield bytes;
+                                    }
+                                };
+                            }
+                        };
                     case "baseline" ->
                         new ItemStack(live) {
                             @Override
