@@ -11,7 +11,7 @@ import org.bukkit.inventory.ItemStack;
 /** One detached set of Networks originals. Never infer physical stock from the reserve. */
 final class PlacedQuantumJournal implements BiConsumer<String, ItemStack> {
     // Same per-stack native image limit as the paired Networks bridge.
-    private static final int MAX_IMAGE_BYTES = 32 * 1024;
+    static final int MAX_IMAGE_BYTES = 32 * 1024;
     private static final List<String> ROLES = List.of("template", "display", "output");
     private final List<Entry> originals = new ArrayList<>(ROLES.size());
     private boolean rejected;

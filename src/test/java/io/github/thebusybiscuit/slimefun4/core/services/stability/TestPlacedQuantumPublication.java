@@ -48,6 +48,112 @@ class TestPlacedQuantumPublication {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"alias", "loss", "policy-change", "valid"})
+    @SuppressWarnings("deprecation") // MockBukkit 4.110 loses modern model components on clone.
+    void placedRecheckRequiresIndependentInputAndUnchangedApproval(String fault, @TempDir Path directory)
+            throws Exception {
+        var bridge = mock(PortableQuantumUpdate.class);
+        when(bridge.active()).thenReturn(true);
+        var retained = new ItemStack(Material.DIAMOND) {
+            @Override
+            public ItemStack clone() {
+                if (fault.equals("alias")) return this;
+                var copy = super.clone();
+                if (fault.equals("loss")) copy.setAmount(2);
+                return copy;
+            }
+        };
+        var template = new ItemStack(Material.DIAMOND) {
+            @Override
+            public ItemStack clone() {
+                return retained;
+            }
+        };
+        var approved = new ItemStack(Material.DIAMOND);
+        approved.editMeta(meta -> meta.setCustomModelData(2200080));
+        var decision = new NetworksDrawerPreparation(NetworksDrawerPreparation.Disposition.REPLACEMENT, approved);
+        var calls = new AtomicInteger();
+        var writes = new AtomicInteger();
+        try (var models = mockStatic(ResourcePackDoctorService.class)) {
+            models.when(() -> ResourcePackDoctorService.classifyDrawerTemplate(isNull(), any(ItemStack.class)))
+                    .thenAnswer(invocation -> {
+                        if (calls.incrementAndGet() > 1 && fault.equals("policy-change")) {
+                            var changed = new ItemStack(Material.DIAMOND);
+                            changed.editMeta(meta -> meta.setCustomModelData(123456));
+                            return new NetworksDrawerPreparation(
+                                    NetworksDrawerPreparation.Disposition.REPLACEMENT, changed);
+                        }
+                        return decision;
+                    });
+            var policy = bridge.new TemplatePolicy();
+            assertNotNull(policy.applyPlaced(template));
+            var publication = new PlacedQuantumJournal.Publication(
+                    batch(ResourcePackDoctorBackup.create(directory, "server-update")),
+                    () -> true,
+                    policy::stillApproved,
+                    () -> writes.incrementAndGet() == 1);
+            var receipt = publication.force();
+            boolean valid = fault.equals("valid");
+            assertEquals(valid, publication.publish(receipt));
+            assertEquals(valid || fault.equals("policy-change") ? 2 : 1, calls.get());
+            assertEquals(valid ? 1 : 0, writes.get());
+            assertThrows(IllegalStateException.class, () -> publication.publish(receipt));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"wrong-model", "alias", "source-alias", "source-loss", "native", "oversized", "valid"})
+    @SuppressWarnings("deprecation") // Exercise the numeric model that survives the MockBukkit round trip.
+    void placedPolicyMustHandNetworksOnlyTheApprovedModel(String fault) {
+        var bridge = mock(PortableQuantumUpdate.class);
+        when(bridge.active()).thenReturn(true);
+        var template = new ItemStack(Material.DIAMOND) {
+            @Override
+            public ItemStack clone() {
+                if (fault.equals("source-alias")) return this;
+                var copy = super.clone();
+                if (fault.equals("source-loss")) copy.setAmount(2);
+                return copy;
+            }
+        };
+        var approved = new ItemStack(Material.DIAMOND) {
+            @Override
+            public byte[] serializeAsBytes() {
+                if (fault.equals("oversized")) return new byte[32769];
+                if (fault.equals("native")) return new byte[] {1};
+                return super.serializeAsBytes();
+            }
+
+            @Override
+            public ItemStack clone() {
+                if (fault.equals("alias")) return this;
+                var copy = new ItemStack(Material.DIAMOND);
+                copy.setItemMeta(getItemMeta());
+                if (fault.equals("wrong-model")) copy.editMeta(meta -> meta.setCustomModelData(123456));
+                return copy;
+            }
+        };
+        template.editMeta(meta -> meta.setCustomModelData(2305060));
+        approved.editMeta(meta -> meta.setCustomModelData(2200080));
+        var decision = new NetworksDrawerPreparation(NetworksDrawerPreparation.Disposition.REPLACEMENT, approved);
+        try (var models = mockStatic(ResourcePackDoctorService.class)) {
+            models.when(() -> ResourcePackDoctorService.classifyDrawerTemplate(null, template))
+                    .thenReturn(decision);
+            var policy = bridge.new TemplatePolicy();
+            var proposed = policy.applyPlaced(template);
+            if (fault.equals("valid")) {
+                assertNotSame(approved, proposed);
+                assertTrue(PortableQuantumUpdate.exact(approved, proposed));
+            } else {
+                assertNull(proposed);
+                assertFalse(policy.stillApproved());
+            }
+            assertEquals(2305060, template.getItemMeta().getCustomModelData());
+            assertEquals(2200080, approved.getItemMeta().getCustomModelData());
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void absentNativeImagesCannotProveAnExactMatch(boolean missing) {
         var item = new ItemStack(Material.DIAMOND) {

@@ -122,15 +122,7 @@ final class PortableQuantumUpdate {
                         return null;
                     }
                     report.itemModelCandidateFound(data.getSfId());
-                    return new PlacedQuantumJournal.Publication(
-                            batch,
-                            ownsMenu,
-                            () -> {
-                                var recheck = new TemplatePolicy();
-                                var replacement = recheck.apply(policy.original.clone());
-                                return recheck.replacement && exact(policy.approved, replacement);
-                            },
-                            action);
+                    return new PlacedQuantumJournal.Publication(batch, ownsMenu, policy::stillApproved, action);
                 }
             }
         } catch (java.io.IOException failure) {
@@ -198,7 +190,7 @@ final class PortableQuantumUpdate {
         return Arrays.equals(frozen, actual.serializeAsBytes());
     }
 
-    private final class TemplatePolicy implements UnaryOperator<ItemStack> {
+    final class TemplatePolicy implements UnaryOperator<ItemStack> {
         private boolean inspected;
         private boolean canonical;
         private boolean replacement;
@@ -220,8 +212,31 @@ final class PortableQuantumUpdate {
         ItemStack applyPlaced(ItemStack template) {
             var result = apply(template);
             if (result == null || !replacement) return result;
-            original = template.clone();
-            return result.clone();
+            // Networks checks that only the first model changed. Core must also check
+            // that the specific model crossing the bridge is the one it authorized.
+            original = placedCopy(template);
+            var proposed = original == null ? null : placedCopy(result);
+            if (proposed == null) replacement = false;
+            return proposed;
+        }
+
+        boolean stillApproved() {
+            if (!replacement || original == null) return false;
+            var input = placedCopy(original);
+            if (input == null) return false;
+            var recheck = new TemplatePolicy();
+            var result = recheck.apply(input);
+            return recheck.replacement && exact(approved, result);
+        }
+
+        private static ItemStack placedCopy(ItemStack source) {
+            // Freeze before clone: a faulty provider can mutate its source or reuse its encoder buffer.
+            byte[] image = source.serializeAsBytes();
+            if (image == null || image.length == 0 || image.length > PlacedQuantumJournal.MAX_IMAGE_BYTES) return null;
+            byte[] frozen = image.clone();
+            var copy = source.clone();
+            if (copy == source || !ResourcePackModelExecutor.sameNumericSlot(source, copy)) return null;
+            return Arrays.equals(frozen, copy.serializeAsBytes()) ? copy : null;
         }
     }
 }
