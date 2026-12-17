@@ -110,9 +110,11 @@ final class DoctorRouterCommand extends SubCommand {
     }
 
     private void sendMigrationStatus(@Nonnull CommandSender sender) {
-        Map<String, String> mappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
-        long validTargets = mappings.values().stream()
-                .filter(id -> SlimefunItem.getById(id) != null)
+        var registry = Slimefun.getRegistry();
+        Map<String, String> mappings = registry.getLegacySlimefunItemIds();
+        long validTargets = mappings.keySet().stream()
+                .filter(id ->
+                        registry.resolveLegacySlimefunItemIdForMigration(id).isPresent())
                 .count();
         long liveAliases = mappings.keySet().stream()
                 .filter(id -> SlimefunItem.getById(id) != null)
@@ -122,7 +124,7 @@ final class DoctorRouterCommand extends SubCommand {
         send(sender, "&7Declared mappings: &e" + mappings.size());
         send(
                 sender,
-                "&7Registered targets: &a" + validTargets + " &8| &7Missing targets: &c"
+                "&7Unambiguous targets: &a" + validTargets + " &8| &7Missing or conflicting targets: &c"
                         + (mappings.size() - validTargets));
         send(
                 sender,
@@ -158,7 +160,8 @@ final class DoctorRouterCommand extends SubCommand {
     }
 
     private void sendMigrationList(@Nonnull CommandSender sender, int requestedPage) {
-        Map<String, String> mappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
+        var registry = Slimefun.getRegistry();
+        Map<String, String> mappings = registry.getLegacySlimefunItemIds();
         if (mappings.isEmpty()) {
             send(sender, "&6Slimefun Legacy ID Migrations");
             send(sender, "&7No legacy ID mappings are currently registered.");
@@ -176,19 +179,22 @@ final class DoctorRouterCommand extends SubCommand {
         send(sender, "&6Slimefun Legacy ID Migrations &7- page &e" + page + "&7/&e" + pages);
         for (int i = from; i < to; i++) {
             Map.Entry<String, String> entry = entries.get(i);
-            boolean targetPresent = SlimefunItem.getById(entry.getValue()) != null;
+            boolean targetPresent = registry.resolveLegacySlimefunItemIdForMigration(entry.getKey())
+                    .isPresent();
             boolean sourceAliasPresent = SlimefunItem.getById(entry.getKey()) != null;
             send(
                     sender,
                     "&8- &f" + entry.getKey() + " &8-> "
                             + (targetPresent ? "&a" : "&c") + entry.getValue()
-                            + (sourceAliasPresent ? " &8[&ealias live&8]" : ""));
+                            + (sourceAliasPresent ? " &8[&esource live&8]" : ""));
         }
 
         if (pages > 1) {
             send(sender, "&7Page with &e/sf doctor migrations list <page>&7.");
         }
-        send(sender, "&8Green targets are registered. Red targets are missing. No data was changed.");
+        send(
+                sender,
+                "&8Green chains have a single owner. Red chains have missing or conflicting targets. No data was changed.");
     }
 
     private void sendUnknownIds(@Nonnull CommandSender sender) {
@@ -199,7 +205,7 @@ final class DoctorRouterCommand extends SubCommand {
             return;
         }
 
-        Map<String, String> mappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
+        var registry = Slimefun.getRegistry();
         Map<String, Long> candidates = report.getLegacyMigrationCandidateCounts();
         List<String> samples = report.getUnknownIdSamples();
         send(
@@ -207,8 +213,9 @@ final class DoctorRouterCommand extends SubCommand {
                 "&7Exact unresolved declared candidates: &e" + report.getLegacyMigrationCandidates()
                         + " &8| &7distinct declared IDs: &e" + candidates.size());
         for (Map.Entry<String, Long> entry : candidates.entrySet()) {
-            String target = mappings.get(entry.getKey());
-            boolean targetPresent = target != null && SlimefunItem.getById(target) != null;
+            String target = registry.resolveLegacySlimefunItemId(entry.getKey()).orElse(null);
+            boolean targetPresent = registry.resolveLegacySlimefunItemIdForMigration(entry.getKey())
+                    .isPresent();
             send(
                     sender,
                     "&8- " + (targetPresent ? "&a" : "&c") + entry.getKey() + " &8-> "
@@ -226,17 +233,18 @@ final class DoctorRouterCommand extends SubCommand {
         }
 
         for (String id : samples) {
-            String target = mappings.get(id);
+            String target = registry.resolveLegacySlimefunItemId(id).orElse(null);
             if (target == null) {
                 send(sender, "&8- &c" + id + " &8-> &7no declared migration target");
                 continue;
             }
 
-            boolean targetPresent = SlimefunItem.getById(target) != null;
+            boolean targetPresent =
+                    registry.resolveLegacySlimefunItemIdForMigration(id).isPresent();
             send(
                     sender,
                     "&8- &e" + id + " &8-> " + (targetPresent ? "&a" : "&c") + target
-                            + (targetPresent ? " &7(ready)" : " &7(target missing)"));
+                            + (targetPresent ? " &7(ready)" : " &7(target missing or conflicting)"));
         }
         send(sender, "&8Correlation only. Core does not migrate addon persistence itself.");
     }
@@ -257,9 +265,8 @@ final class DoctorRouterCommand extends SubCommand {
         List<LegacyItemRecoveryPreview.Entry> entries = LegacyItemRecoveryPreview.build(
                 report.getLegacyMigrationCandidateCounts(),
                 report.getUnknownIdSamples(),
-                Slimefun.getRegistry().getLegacySlimefunItemIds(),
-                KnownLegacyItemIdCatalog::find,
-                id -> SlimefunItem.getById(id) != null);
+                Slimefun.getRegistry(),
+                KnownLegacyItemIdCatalog::find);
 
         send(
                 sender,
@@ -316,7 +323,8 @@ final class DoctorRouterCommand extends SubCommand {
             return;
         }
 
-        Map<String, String> mappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
+        var registry = Slimefun.getRegistry();
+        Map<String, String> mappings = registry.getLegacySlimefunItemIds();
         Map<String, Long> candidates = report.getLegacyMigrationCandidateCounts();
         List<String> samples = report.getUnknownIdSamples();
         long readyStacks = 0L;
@@ -325,10 +333,11 @@ final class DoctorRouterCommand extends SubCommand {
         int shown = 0;
 
         for (Map.Entry<String, Long> entry : candidates.entrySet()) {
-            String target = mappings.get(entry.getKey());
+            String target = registry.resolveLegacySlimefunItemId(entry.getKey()).orElse(null);
             if (target == null) {
                 changedMappingStacks += entry.getValue();
-            } else if (SlimefunItem.getById(target) == null) {
+            } else if (registry.resolveLegacySlimefunItemIdForMigration(entry.getKey())
+                    .isEmpty()) {
                 missingTargetStacks += entry.getValue();
             } else {
                 readyStacks += entry.getValue();
@@ -344,8 +353,8 @@ final class DoctorRouterCommand extends SubCommand {
                         + " &8| &7distinct IDs: &e" + candidates.size());
         send(
                 sender,
-                "&7Exact stack plan: ready &a" + readyStacks + " &8| &7target missing &c" + missingTargetStacks
-                        + " &8| &7mapping changed/removed &c" + changedMappingStacks);
+                "&7Exact stack plan: ready &a" + readyStacks + " &8| &7target missing or conflicting &c"
+                        + missingTargetStacks + " &8| &7mapping changed/removed &c" + changedMappingStacks);
 
         if (candidates.isEmpty()) {
             send(sender, "&aNo unresolved addon-declared legacy IDs were encountered by the full Doctor scan.");
@@ -354,13 +363,15 @@ final class DoctorRouterCommand extends SubCommand {
                 if (shown >= MAX_PROVIDER_DETAIL_LINES) {
                     break;
                 }
-                String target = mappings.get(entry.getKey());
+                String target =
+                        registry.resolveLegacySlimefunItemId(entry.getKey()).orElse(null);
                 if (target == null) {
                     send(sender, "&8- &c[MAPPING CHANGED] &f" + entry.getKey() + " &8x&e" + entry.getValue());
-                } else if (SlimefunItem.getById(target) == null) {
+                } else if (registry.resolveLegacySlimefunItemIdForMigration(entry.getKey())
+                        .isEmpty()) {
                     send(
                             sender,
-                            "&8- &c[TARGET MISSING] &f" + entry.getKey() + " &8-> &c" + target + " &8x&e"
+                            "&8- &c[MISSING OR CONFLICTING TARGET] &f" + entry.getKey() + " &8-> &c" + target + " &8x&e"
                                     + entry.getValue());
                 } else {
                     send(
@@ -399,7 +410,7 @@ final class DoctorRouterCommand extends SubCommand {
         for (RegisteredServiceProvider<LegacyItemMigrationProvider> provider : providers) {
             String providerId = migrationService.getProviderId(provider);
             Map<String, String> mappings = migrationService.getMappings(provider);
-            List<String> problems = validateProviderMappings(mappings);
+            List<String> problems = LegacyItemMigrationService.validateProviderMappings(mappings);
             boolean hasPlan = migrationService.getPreparedPlan(providerId).isPresent();
             send(
                     sender,
@@ -438,7 +449,7 @@ final class DoctorRouterCommand extends SubCommand {
 
         providerId = migrationService.getProviderId(provider);
         Map<String, String> mappings = migrationService.getMappings(provider);
-        List<String> problems = validateProviderMappings(mappings);
+        List<String> problems = LegacyItemMigrationService.validateProviderMappings(mappings);
 
         if (!repair) {
             migrationService.invalidatePreparedPlan(providerId);
@@ -501,27 +512,6 @@ final class DoctorRouterCommand extends SubCommand {
         send(sender, "&eUsing a single-use migration plan. The plan is now consumed.");
         AddonDoctorReport report = migrationService.run(provider, true);
         sendMigrationProviderReport(sender, provider, report, problems);
-    }
-
-    private List<String> validateProviderMappings(@Nonnull Map<String, String> providerMappings) {
-        List<String> problems = new ArrayList<>();
-        Map<String, String> declared = Slimefun.getRegistry().getLegacySlimefunItemIds();
-        if (providerMappings.isEmpty()) {
-            problems.add("Provider published no legacy ID mappings.");
-            return problems;
-        }
-
-        for (Map.Entry<String, String> entry : providerMappings.entrySet()) {
-            String declaredTarget = declared.get(entry.getKey());
-            if (declaredTarget == null) {
-                problems.add(entry.getKey() + " is not registered in Slimefun's legacy-ID registry.");
-            } else if (!declaredTarget.equals(entry.getValue())) {
-                problems.add(entry.getKey() + " disagrees with registry target " + declaredTarget + ".");
-            } else if (SlimefunItem.getById(entry.getValue()) == null) {
-                problems.add(entry.getKey() + " targets missing item " + entry.getValue() + ".");
-            }
-        }
-        return problems;
     }
 
     private void sendMigrationProviderReport(

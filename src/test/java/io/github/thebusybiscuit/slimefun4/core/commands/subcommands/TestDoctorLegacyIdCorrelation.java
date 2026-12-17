@@ -40,7 +40,7 @@ class TestDoctorLegacyIdCorrelation {
     @Test
     void itemAndBlockDiagnosticsResolveTheRegisteredTerminalTargetWithoutMutation() {
         registerChain();
-        registry.getSlimefunItemIds().put("CURRENT", mock(SlimefunItem.class));
+        registerCurrent();
         var mappings = Map.copyOf(registry.getLegacySlimefunItemIds());
         var liveItems = Map.copyOf(registry.getSlimefunItemIds());
 
@@ -48,7 +48,7 @@ class TestDoctorLegacyIdCorrelation {
 
         assertTrue(output.contains("[READY] OLD -> CURRENT"), output);
         assertTrue(output.contains("[BLOCK LEGACY] OLD -> CURRENT"), output);
-        assertTrue(output.contains("ready 2 | target missing/changed 0"), output);
+        assertTrue(output.contains("ready 2 | target missing/changed/conflicting 0"), output);
         assertFalse(output.contains("TARGET MISSING"), output);
         assertEquals(mappings, registry.getLegacySlimefunItemIds());
         assertEquals(liveItems, registry.getSlimefunItemIds());
@@ -65,19 +65,19 @@ class TestDoctorLegacyIdCorrelation {
 
         assertTrue(output.contains("[TARGET MISSING] OLD -> CURRENT"), output);
         assertTrue(output.contains("[BLOCK TARGET MISSING] OLD -> CURRENT"), output);
-        assertTrue(output.contains("ready 0 | target missing/changed 2"), output);
+        assertTrue(output.contains("ready 0 | target missing/changed/conflicting 2"), output);
         assertFalse(output.contains("[READY]"), output);
     }
 
     @Test
     void undeclaredOrRemovedMappingsAreNeverGuessedFromRegisteredItems() {
-        registry.getSlimefunItemIds().put("CURRENT", mock(SlimefunItem.class));
+        registerCurrent();
 
         String output = send(Map.of("OLD", 2L), List.of("OLD"), List.of("UNMAPPED_OLD_ITEM"));
 
         assertTrue(output.contains("[TARGET MISSING] OLD"), output);
         assertTrue(output.contains("[NO DECLARED MAPPING] UNMAPPED_OLD_ITEM"), output);
-        assertTrue(output.contains("ready 0 | target missing/changed 2"), output);
+        assertTrue(output.contains("ready 0 | target missing/changed/conflicting 2"), output);
         assertFalse(output.contains("[READY]"), output);
         assertFalse(output.contains("-> CURRENT"), output);
         assertTrue(registry.getLegacySlimefunItemIds().isEmpty());
@@ -100,7 +100,7 @@ class TestDoctorLegacyIdCorrelation {
 
         assertTrue(output.contains("[TARGET MISSING] OLD"), output);
         assertTrue(output.contains("[BLOCK TARGET MISSING] OLD"), output);
-        assertTrue(output.contains("ready 0 | target missing/changed 2"), output);
+        assertTrue(output.contains("ready 0 | target missing/changed/conflicting 2"), output);
         assertFalse(output.contains("[READY]"), output);
         assertEquals(before, registry.getLegacySlimefunItemIds());
     }
@@ -108,13 +108,30 @@ class TestDoctorLegacyIdCorrelation {
     @Test
     void directDeclaredMappingsRemainReady() {
         registry.registerLegacySlimefunItemId("OLD", "CURRENT");
-        registry.getSlimefunItemIds().put("CURRENT", mock(SlimefunItem.class));
+        registerCurrent();
 
         String output = send(Map.of("OLD", 2L), List.of("OLD"), List.of());
 
         assertTrue(output.contains("[READY] OLD -> CURRENT"), output);
         assertTrue(output.contains("[BLOCK LEGACY] OLD -> CURRENT"), output);
-        assertTrue(output.contains("ready 2 | target missing/changed 0"), output);
+        assertTrue(output.contains("ready 2 | target missing/changed/conflicting 0"), output);
+    }
+
+    @Test
+    void conflictingLiveIdIsNeverReportedAsReady() {
+        registerChain();
+        registerCurrent();
+        registry.getSlimefunItemIds().put("MIDDLE", mock(SlimefunItem.class));
+        String output = send(Map.of("OLD", 2L), List.of("OLD"), List.of());
+        assertTrue(output.contains("[ID CONFLICT] OLD -> CURRENT"), output);
+        assertTrue(output.contains("[BLOCK ID CONFLICT] OLD -> CURRENT"), output);
+        assertFalse(output.contains("[READY]"), output);
+    }
+
+    private void registerCurrent() {
+        SlimefunItem current = mock(SlimefunItem.class);
+        when(current.getId()).thenReturn("CURRENT");
+        registry.getSlimefunItemIds().put("CURRENT", current);
     }
 
     private void registerChain() {

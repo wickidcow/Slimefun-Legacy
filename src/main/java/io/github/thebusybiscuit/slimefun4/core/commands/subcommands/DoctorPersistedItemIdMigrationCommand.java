@@ -45,8 +45,8 @@ final class DoctorPersistedItemIdMigrationCommand {
                         + plan.getUnknownIdRecords());
         send(
                 sender,
-                "&7Missing canonical targets: &c" + plan.getMissingTargetRecords() + " &8| &7unreadable/unsafe rows: &c"
-                        + plan.getUnreadableRecords());
+                "&7Missing or conflicting targets: &c" + plan.getMissingTargetRecords()
+                        + " &8| &7unreadable/unsafe rows: &c" + plan.getUnreadableRecords());
 
         if (plan.getUnknownIdRecords() > 0L
                 || plan.getMissingTargetRecords() > 0L
@@ -87,7 +87,7 @@ final class DoctorPersistedItemIdMigrationCommand {
                 sender,
                 "&7Candidates: &e" + plan.getRewriteCount()
                         + " &8| &7unknown: &c" + plan.getUnknownIdRecords()
-                        + " &8| &7missing targets: &c" + plan.getMissingTargetRecords()
+                        + " &8| &7missing or conflicting targets: &c" + plan.getMissingTargetRecords()
                         + " &8| &7unreadable: &c" + plan.getUnreadableRecords()
                         + " &8| &7expires: &e" + secondsLeft + "s"
                         + " &8| &7fingerprint: &b" + plan.getShortFingerprint());

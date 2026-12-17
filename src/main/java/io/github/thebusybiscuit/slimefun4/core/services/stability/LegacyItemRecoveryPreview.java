@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import io.github.thebusybiscuit.slimefun4.core.SlimefunRegistry;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.KnownLegacyItemIdCatalog.Hint;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,6 +42,31 @@ public final class LegacyItemRecoveryPreview {
             @Nonnull Function<String, Optional<Hint>> historicalLookup,
             @Nonnull Predicate<String> currentlyRegistered) {
 
+        return build(exactCandidates, unknownSamples, declaredMappings, historicalLookup, currentlyRegistered, null);
+    }
+
+    /** Uses live ownership and terminal targets for Doctor while retaining the map-only snapshot API. */
+    public static @Nonnull List<Entry> build(
+            @Nonnull Map<String, Long> exactCandidates,
+            @Nonnull List<String> unknownSamples,
+            @Nonnull SlimefunRegistry registry,
+            @Nonnull Function<String, Optional<Hint>> historicalLookup) {
+        return build(
+                exactCandidates,
+                unknownSamples,
+                registry.getLegacySlimefunItemIds(),
+                historicalLookup,
+                registry.getSlimefunItemIds()::containsKey,
+                registry);
+    }
+
+    private static @Nonnull List<Entry> build(
+            Map<String, Long> exactCandidates,
+            List<String> unknownSamples,
+            Map<String, String> declaredMappings,
+            Function<String, Optional<Hint>> historicalLookup,
+            Predicate<String> currentlyRegistered,
+            @Nullable SlimefunRegistry registry) {
         Objects.requireNonNull(exactCandidates);
         Objects.requireNonNull(unknownSamples);
         Objects.requireNonNull(declaredMappings);
@@ -77,7 +103,9 @@ public final class LegacyItemRecoveryPreview {
             String source = historical == null
                     ? (declared ? "Unattributed declared mapping" : "Unknown addon")
                     : groupFor(historical.source());
-            String declaredTarget = declaredMappings.get(id);
+            String declaredTarget = registry == null
+                    ? declaredMappings.get(id)
+                    : registry.resolveLegacySlimefunItemId(id).orElse(null);
             // Never present a historical hint as the replacement target of a stale declared mapping.
             String target = declared ? declaredTarget : (!exact && historical != null ? historical.targetId() : null);
             long stackCount = exact && exactCandidates.get(id) != null ? exactCandidates.get(id) : 0L;
@@ -87,6 +115,11 @@ public final class LegacyItemRecoveryPreview {
                 if (declaredTarget == null || declaredTarget.isBlank()) {
                     status = "MAPPING CHANGED";
                     nextStep = "Re-scan and verify the owning addon's mapping before any migration.";
+                } else if (registry != null
+                        && currentlyRegistered.test(declaredTarget)
+                        && registry.resolveLegacySlimefunItemIdForMigration(id).isEmpty()) {
+                    status = "ID CONFLICT";
+                    nextStep = "Verify which addon owns each ID before migrating. Keep the original item.";
                 } else if (currentlyRegistered.test(declaredTarget)) {
                     status = "DECLARED TARGET READY";
                     nextStep = "Review migrations plan/providers; any execution must be addon-owned and validated.";

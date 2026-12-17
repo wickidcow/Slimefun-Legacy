@@ -69,10 +69,12 @@ require("getOrLoad(String pUuid, int num, Supplier<PlayerBackpack> loader)" in c
 require("backpackCache.getOrLoad(uuid, num" in profile and "backpackCache.getOrLoad(uuid, () -> loadBackpackByUuid(uuid))" in profile,
         "both synchronous backpack load paths must use the cache-miss maintenance guard")
 
-require("resolveLegacySlimefunItemId" in service,
-        "backpack migration must use the live registered legacy-ID resolver")
-require("SlimefunItem.getById(canonicalId)" in service,
-        "backpack migration must require the canonical target to be registered")
+registry = read("src/main/java/io/github/thebusybiscuit/slimefun4/core/SlimefunRegistry.java")
+require("resolveLegacySlimefunItemIdForMigration(storedId)" in service
+        and "resolveLegacySlimefunItemIdForMigration(currentId)" in service,
+        "backpack migration must verify legacy-ID ownership at scan and execution")
+require("live == null || !cursor.equals(live.getId())" in registry and "owner != live" in registry,
+        "backpack migration must require a registered canonical target and reject conflicting live aliases")
 require("setItemData(replacement, canonicalId)" in service,
         "backpack migration must change the Slimefun Item ID through ItemDataService")
 require("setItemData(comparison, legacyId)" in service and "original.equals(comparison)" in service,

@@ -35,7 +35,9 @@ final class DoctorLegacyIdCorrelation {
             // Match the persisted-item migration resolver: an intermediate alias
             // can itself be deprecated, missing or part of an invalid cycle.
             String target = registry.resolveLegacySlimefunItemId(entry.getKey()).orElse(null);
-            boolean targetPresent = target != null && SlimefunItem.getById(target) != null;
+            boolean targetPresent = registry.resolveLegacySlimefunItemIdForMigration(entry.getKey())
+                    .isPresent();
+            boolean conflict = !targetPresent && target != null && SlimefunItem.getById(target) != null;
             if (targetPresent) {
                 readyStacks += entry.getValue();
             } else {
@@ -43,7 +45,7 @@ final class DoctorLegacyIdCorrelation {
             }
             send(
                     sender,
-                    "&8- " + (targetPresent ? "&a[READY] " : "&c[TARGET MISSING] ")
+                    "&8- " + (targetPresent ? "&a[READY] " : conflict ? "&c[ID CONFLICT] " : "&c[TARGET MISSING] ")
                             + "&f" + entry.getKey() + " &8-> "
                             + (targetPresent ? "&a" : "&c") + (target == null ? "<mapping removed or cyclic>" : target)
                             + " &8x&e" + entry.getValue());
@@ -55,7 +57,7 @@ final class DoctorLegacyIdCorrelation {
             send(
                     sender,
                     "&7Exact declared item-stack classification: ready &a" + readyStacks
-                            + " &8| &7target missing/changed &c" + missingTargetStacks);
+                            + " &8| &7target missing/changed/conflicting &c" + missingTargetStacks);
             send(
                     sender,
                     "&7These counts include normal inventories, loaded storage/machines, nested containers and backpacks.");
@@ -68,10 +70,15 @@ final class DoctorLegacyIdCorrelation {
         for (String id : legacyBlockSamples) {
             if (declared.containsKey(id)) {
                 String target = registry.resolveLegacySlimefunItemId(id).orElse(null);
-                boolean targetPresent = target != null && SlimefunItem.getById(target) != null;
+                boolean targetPresent =
+                        registry.resolveLegacySlimefunItemIdForMigration(id).isPresent();
+                boolean conflict = !targetPresent && target != null && SlimefunItem.getById(target) != null;
                 send(
                         sender,
-                        "&8- " + (targetPresent ? "&a[BLOCK LEGACY] " : "&c[BLOCK TARGET MISSING] ")
+                        "&8- "
+                                + (targetPresent
+                                        ? "&a[BLOCK LEGACY] "
+                                        : conflict ? "&c[BLOCK ID CONFLICT] " : "&c[BLOCK TARGET MISSING] ")
                                 + "&f" + id + " &8-> " + (targetPresent ? "&a" : "&c")
                                 + (target == null ? "<mapping removed or cyclic>" : target)
                                 + " &7(addon-declared; diagnosis only here)");

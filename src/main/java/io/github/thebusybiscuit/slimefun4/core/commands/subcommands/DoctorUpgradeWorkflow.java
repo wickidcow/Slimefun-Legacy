@@ -5,7 +5,6 @@ import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemMigrationPro
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaMigrator;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaProbe;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaValidator;
-import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.LegacyBlockMigrationService;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.LegacyItemMigrationService;
@@ -124,7 +123,7 @@ final class DoctorUpgradeWorkflow {
             return;
         }
 
-        Map<String, String> declaredMappings = Slimefun.getRegistry().getLegacySlimefunItemIds();
+        var registry = Slimefun.getRegistry();
         Map<String, Long> legacyCandidates = report.getLegacyMigrationCandidateCounts();
         Set<String> providerCoveredIds = new HashSet<>();
         Set<String> safeProviderCoveredIds = new HashSet<>();
@@ -132,8 +131,7 @@ final class DoctorUpgradeWorkflow {
         long blockedLegacyStacks = 0L;
 
         for (Map.Entry<String, Long> entry : legacyCandidates.entrySet()) {
-            String target = declaredMappings.get(entry.getKey());
-            if (target != null && SlimefunItem.getById(target) != null) {
+            if (registry.resolveLegacySlimefunItemIdForMigration(entry.getKey()).isPresent()) {
                 targetReadyLegacyStacks += entry.getValue();
             } else {
                 blockedLegacyStacks += entry.getValue();
@@ -144,7 +142,7 @@ final class DoctorUpgradeWorkflow {
         for (RegisteredServiceProvider<LegacyItemMigrationProvider> registration : migrationService.getProviders()) {
             String providerId = migrationService.getProviderId(registration);
             Map<String, String> mappings = migrationService.getMappings(registration);
-            List<String> problems = providerProblems(mappings);
+            List<String> problems = LegacyItemMigrationService.validateProviderMappings(mappings);
             boolean safe = problems.isEmpty();
             long candidateStacks = 0L;
             for (String legacyId : mappings.keySet()) {
@@ -162,9 +160,8 @@ final class DoctorUpgradeWorkflow {
         long needsProviderLegacyStacks = 0L;
         long providerCoveredStacks = 0L;
         for (Map.Entry<String, Long> entry : legacyCandidates.entrySet()) {
-            String target = declaredMappings.get(entry.getKey());
             if (providerCoveredIds.contains(entry.getKey())) providerCoveredStacks += entry.getValue();
-            if (target != null && SlimefunItem.getById(target) != null) {
+            if (registry.resolveLegacySlimefunItemIdForMigration(entry.getKey()).isPresent()) {
                 if (safeProviderCoveredIds.contains(entry.getKey())) actionableLegacyStacks += entry.getValue();
                 else needsProviderLegacyStacks += entry.getValue();
             }
@@ -306,7 +303,7 @@ final class DoctorUpgradeWorkflow {
                     "&7Immediately rewritable: &a" + blockAudit.immediatelyRewritableCandidates()
                             + " &8| &7loaded/protected: &e" + blockAudit.loadedCandidates()
                             + " &8| &7unknown: &c" + blockAudit.unknownRecords()
-                            + " &8| &7missing targets: &c" + blockAudit.missingTargetRecords());
+                            + " &8| &7missing or conflicting targets: &c" + blockAudit.missingTargetRecords());
             if (blockAudit.rewriteCandidates() > 0L) {
                 send(
                         sender,
@@ -352,7 +349,7 @@ final class DoctorUpgradeWorkflow {
                     sender,
                     "&7Non-Slimefun rows: &f" + itemIdAudit.nonSlimefunRecords()
                             + " &8| &7unknown/unmapped &c" + itemIdAudit.unknownIdRecords()
-                            + " &8| &7missing targets &c" + itemIdAudit.missingTargetRecords()
+                            + " &8| &7missing or conflicting targets &c" + itemIdAudit.missingTargetRecords()
                             + " &8| &7unreadable/unsafe &c" + itemIdAudit.unreadableRecords());
             if (storedItemIdReady > 0L || storedItemIdManual > 0L) {
                 send(
@@ -381,7 +378,7 @@ final class DoctorUpgradeWorkflow {
                     sender,
                     "&7Backpack non-Slimefun rows: &f" + backpackItemIdAudit.nonSlimefunRecords()
                             + " &8| &7unknown/unmapped &c" + backpackItemIdAudit.unknownIdRecords()
-                            + " &8| &7missing targets &c" + backpackItemIdAudit.missingTargetRecords()
+                            + " &8| &7missing or conflicting targets &c" + backpackItemIdAudit.missingTargetRecords()
                             + " &8| &7unreadable/unsafe &c" + backpackItemIdAudit.unreadableRecords());
             if (backpackItemIdReady > 0L || backpackItemIdDeferred > 0L || backpackItemIdManual > 0L) {
                 send(
@@ -479,7 +476,7 @@ final class DoctorUpgradeWorkflow {
         for (int i = 0; i < Math.min(legacyProviders.size(), MAX_PROVIDER_LINES); i++) {
             RegisteredServiceProvider<LegacyItemMigrationProvider> registration = legacyProviders.get(i);
             Map<String, String> mappings = migrationService.getMappings(registration);
-            List<String> problems = providerProblems(mappings);
+            List<String> problems = LegacyItemMigrationService.validateProviderMappings(mappings);
             send(
                     sender,
                     "&8- &f" + migrationService.getProviderId(registration)
@@ -524,25 +521,6 @@ final class DoctorUpgradeWorkflow {
         send(sender, "&7Persisted Item-ID native gate: &e/sf doctor migrations schemas storage ids scan");
         send(sender, "&7Persisted backpack Item-ID native gate: &e/sf doctor migrate schemas storage backpacks scan");
         send(sender, "&8Provider discovery and storage audit are read-only; no execution fingerprint was created.");
-    }
-
-    private List<String> providerProblems(@Nonnull Map<String, String> providerMappings) {
-        List<String> problems = new ArrayList<>();
-        Map<String, String> declared = Slimefun.getRegistry().getLegacySlimefunItemIds();
-        if (providerMappings.isEmpty()) {
-            problems.add("Provider published no legacy ID mappings.");
-            return problems;
-        }
-        for (Map.Entry<String, String> entry : providerMappings.entrySet()) {
-            String declaredTarget = declared.get(entry.getKey());
-            if (declaredTarget == null)
-                problems.add(entry.getKey() + " is not registered in Slimefun's legacy-ID registry.");
-            else if (!declaredTarget.equals(entry.getValue()))
-                problems.add(entry.getKey() + " disagrees with registry target " + declaredTarget + ".");
-            else if (SlimefunItem.getById(entry.getValue()) == null)
-                problems.add(entry.getKey() + " targets missing item " + entry.getValue() + ".");
-        }
-        return problems;
     }
 
     private Map<String, DoctorUpgradeSchemaCapabilities> schemaProviderCapabilities() {
