@@ -1985,6 +1985,7 @@ public class BlockDataController extends ADataController {
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
+            Object backing = doctorSave && menu != null ? menu.doctorBackingGeneration() : null;
             // A repair can detach its own menu before asking for persistence. Never
             // snapshot the replacement or credit a no-op against its baseline.
             if (doctorTarget != null && (menu == null || !doctorTarget.test(menu))) {
@@ -2021,6 +2022,7 @@ public class BlockDataController extends ADataController {
                 if (!isCurrentDoctorInventoryOwner(blockData)
                         || blockData.getBlockMenu() != menu
                         || !doctorTarget.test(menu)
+                        || menu.doctorBackingGeneration() != backing
                         || menu.captureChangeSequence() != changeSequence) {
                     throw new IllegalStateException("Doctor inventory owner or menu changed during staging");
                 }
@@ -2036,10 +2038,12 @@ public class BlockDataController extends ADataController {
                         return CompletableFuture.completedFuture(null);
                     }
                     // A predecessor can hold the queue through a transfer or menu swap.
-                    // Only compare identity and the dirty token here. The continuation
-                    // may run on the writer thread and must not read live slots.
+                    // A reset can keep both the menu and dirty token. Compare its
+                    // generation without reading Bukkit slots on the writer thread.
                     if (receipt != null
-                            && (blockData.getBlockMenu() != menu || menu.captureChangeSequence() != changeSequence)) {
+                            && (blockData.getBlockMenu() != menu
+                                    || menu.captureChangeSequence() != changeSequence
+                                    || (doctorSave && menu.doctorBackingGeneration() != backing))) {
                         receipt.set(BlockInventoryQueueReceipt.SKIPPED_SUPERSEDED_MENU);
                         return CompletableFuture.completedFuture(null);
                     }
@@ -2049,7 +2053,9 @@ public class BlockDataController extends ADataController {
                             contents,
                             stagedSnapshot,
                             stagedWrites,
-                            menu,
+                            // Keep the database baseline, but defer Doctor's dirty
+                            // acknowledgement until the same backing is confirmed.
+                            doctorSave ? null : menu,
                             changeSequence,
                             blockData);
                     if (receipt == null) {
@@ -2060,10 +2066,16 @@ public class BlockDataController extends ADataController {
                             if (isInactiveInventoryOwner(blockData, true, doctorSave)
                                     || blockData.getBlockMenu() != menu) {
                                 receipt.set(BlockInventoryQueueReceipt.OWNER_LOST_AT_QUEUE_COMPLETION);
-                            } else if (doctorSave && menu.captureChangeSequence() != changeSequence) {
-                                // The staged write succeeded, but a transfer may already have changed
-                                // the live contents. Never roll it back or clear the newer dirty token.
-                                receipt.set(BlockInventoryQueueReceipt.MENU_CHANGED_AT_QUEUE_COMPLETION);
+                            } else if (doctorSave) {
+                                synchronized (menu) {
+                                    if (menu.doctorBackingGeneration() != backing
+                                            || menu.captureChangeSequence() != changeSequence) {
+                                        receipt.set(BlockInventoryQueueReceipt.MENU_CHANGED_AT_QUEUE_COMPLETION);
+                                    } else {
+                                        menu.acknowledgeChanges(changeSequence);
+                                        receipt.set(BlockInventoryQueueReceipt.QUEUE_COMPLETED);
+                                    }
+                                }
                             } else {
                                 receipt.set(BlockInventoryQueueReceipt.QUEUE_COMPLETED);
                             }

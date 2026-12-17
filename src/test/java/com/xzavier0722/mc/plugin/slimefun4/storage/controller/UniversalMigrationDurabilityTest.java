@@ -1079,6 +1079,94 @@ class UniversalMigrationDurabilityTest {
         assertFalse(current.isDirty());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"reset", "clear", "swap", "restore", "unchanged"})
+    void doctorRechecksBackingAfterQueueWait(String change) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var inventory = menu.toInventory();
+        var staged = menu.getItemInSlot(8).asQuantity(36);
+        menu.replaceExistingItem(8, staged, false);
+        var release = new CompletableFuture<Void>();
+        var barrier = controller.chainInventorySave("block:" + source.getKey(), () -> release);
+        CompletableFuture<Void> running;
+        try {
+            running = controller.saveCurrentBlockInventoryAsync(source, menu, inventory);
+            assertFalse(running.isDone());
+            switch (change) {
+                case "reset" -> menu.reset(false);
+                case "clear" -> menu.reset(true);
+                case "swap" -> menu.setInventory(new BlockMenu(menu.getPreset(), location).toInventory());
+                case "restore" -> {
+                    menu.reset(false);
+                    menu.setInventory(inventory);
+                }
+                case "unchanged" -> menu.setInventory(inventory);
+                default -> fail(change);
+            }
+        } finally {
+            release.complete(null);
+        }
+        barrier.get(5, TimeUnit.SECONDS);
+        var failure = running.handle((ignored, error) -> error).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        if (change.equals("unchanged")) {
+            assertNull(failure);
+            assertFalse(menu.isDirty());
+            assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(staged));
+            return;
+        }
+        assertOrdinaryRows(location);
+        assertNotNull(failure);
+        assertTrue(menu.isDirty());
+        var latest = staged.asQuantity(35);
+        menu.replaceExistingItem(8, latest, false);
+        controller
+                .saveCurrentBlockInventoryAsync(source, menu, menu.toInventory())
+                .get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(latest));
+        assertFalse(menu.isDirty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 35, 37})
+    void doctorCannotAcknowledgeResetBackingAfterSubmission(int remaining) throws Exception {
+        loadOrdinarySource();
+        var menu = source.getBlockMenu();
+        var inventory = menu.toInventory();
+        var staged = menu.getItemInSlot(8).asQuantity(36);
+        menu.replaceExistingItem(8, staged, false);
+        var release = new CountDownLatch(1);
+        var held = controller.writeExecutor.submit(() -> release.await(10, TimeUnit.SECONDS));
+        try {
+            var running = controller.saveCurrentBlockInventoryAsync(source, menu, inventory);
+            assertFalse(running.isDone());
+            menu.reset(false);
+            assertNotSame(inventory, menu.toInventory());
+            var latest = remaining == 0 ? null : staged.asQuantity(remaining);
+            menu.toInventory().setItem(8, latest);
+            release.countDown();
+            assertTrue(held.get(5, TimeUnit.SECONDS));
+            var failure = running.handle((ignored, error) -> error).get(5, TimeUnit.SECONDS);
+            assertEquals(staged, ItemStackDataCodec.deserialize(storedBytes("block_inventory")));
+            assertEquals(latest, menu.getItemInSlot(8));
+            assertNotNull(failure);
+            assertTrue(menu.isDirty());
+        } finally {
+            release.countDown();
+        }
+        controller.saveCurrentBlockInventoryAsync(source).get(5, TimeUnit.SECONDS);
+        reopenObserver();
+        if (remaining == 0) {
+            assertEquals(0, count("block_inventory"));
+        } else {
+            // Even a return to the original count must replace the submitted 36.
+            assertOrdinaryRows(location, "existing-mode", ItemStackDataCodec.serialize(staged.asQuantity(remaining)));
+        }
+        assertFalse(menu.isDirty());
+    }
+
     @Test
     void doctorCannotCreditAReplacementMenuAfterSubmission() throws Exception {
         loadOrdinarySource();

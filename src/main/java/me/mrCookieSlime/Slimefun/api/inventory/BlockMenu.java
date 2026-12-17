@@ -11,12 +11,45 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.jetbrains.annotations.ApiStatus;
 
 // This class will be deprecated, relocated and rewritten in a future version.
 @SlimefunAPI
 public class BlockMenu extends DirtyChestMenu {
 
     private final Location location;
+    private Object backingGeneration = new Object();
+
+    // Reset can replace the inventory, clear it in place or restore the same
+    // reference later. None of those operations necessarily marks a slot dirty.
+    // Only publish a new generation after Bukkit has finished rebuilding it.
+    @Override
+    public void reset(boolean update) {
+        synchronized (this) {
+            backingGeneration = null;
+        }
+        super.reset(update);
+        synchronized (this) {
+            backingGeneration = new Object();
+        }
+    }
+
+    @Override
+    public synchronized void setInventory(Inventory inventory) {
+        if (this.inventory != inventory) {
+            super.setInventory(inventory);
+            backingGeneration = new Object();
+        }
+    }
+
+    /** Opaque identity for pending Doctor saves. No Bukkit calls on the storage worker. */
+    @ApiStatus.Internal
+    public synchronized Object doctorBackingGeneration() {
+        if (backingGeneration == null || inventory == null) {
+            throw new IllegalStateException("Block inventory unavailable during Doctor save");
+        }
+        return backingGeneration;
+    }
 
     private static String serializeLocation(Location l) {
         return l.getWorld().getName() + ';' + l.getBlockX() + ';' + l.getBlockY() + ';' + l.getBlockZ();
