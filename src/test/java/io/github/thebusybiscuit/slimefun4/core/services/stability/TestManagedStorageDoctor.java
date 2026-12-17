@@ -6,7 +6,9 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import java.io.IOException;
 import java.nio.file.Path;
 import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -57,6 +59,33 @@ class TestManagedStorageDoctor {
         var currentMenu = replaced.equals("menu") ? Mockito.mock(BlockMenu.class) : menu;
         var currentInventory = replaced.equals("inventory") ? Mockito.mock(Inventory.class) : inventory;
         assertFalse(plan.acceptStorage("A", "stock", currentBlock, currentMenu, currentInventory, true));
+        assertFalse(plan.acceptStorage("A", "stock", block, menu, inventory, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void savingCannotHideAnInterveningWithdrawalAndRefill(boolean transferred) throws IOException {
+        var plan = new ServerItemUpdate(directory);
+        var block = Mockito.mock(SlimefunBlockData.class);
+        var inventory = Mockito.mock(Inventory.class);
+        Mockito.when(inventory.getSize()).thenReturn(36);
+        var preset = Mockito.mock(BlockMenuPreset.class);
+        Mockito.when(preset.getTitle()).thenReturn("Barrel");
+        var menu = new BlockMenu(preset, null, inventory);
+        var original = Mockito.mock(ItemStack.class);
+        menu.replaceExistingItem(24, original, false);
+        assertTrue(plan.acceptStorage("A", "stock", block, menu, inventory, false));
+        assertTrue(plan.observe("a".repeat(64), "YESSTEEL_INGOT model"));
+        String token = plan.publish();
+
+        if (transferred) {
+            menu.replaceExistingItem(24, null, false);
+            menu.replaceExistingItem(24, original, false);
+        }
+        menu.acknowledgeChanges(menu.captureChangeSequence());
+        assertFalse(menu.isDirty());
+        assertTrue(plan.authorize(token));
+        assertEquals(!transferred, plan.acceptStorage("A", "stock", block, menu, inventory, true));
         assertFalse(plan.acceptStorage("A", "stock", block, menu, inventory, true));
     }
 

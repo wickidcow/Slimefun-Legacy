@@ -118,6 +118,7 @@ final class ServerItemUpdate {
     // A review can wait for 30 minutes. Never keep an unloaded block or its inventory alive for it.
     private record StorageReview(
             String fingerprint,
+            long menuSequence,
             WeakReference<SlimefunBlockData> block,
             WeakReference<BlockMenu> menu,
             WeakReference<Inventory> inventory) {}
@@ -143,11 +144,17 @@ final class ServerItemUpdate {
                     && prior.menu.refersTo(menu)
                     && inventory != null
                     && prior.inventory.refersTo(inventory)
+                    // A withdrawal and refill can restore identical bytes, even on a clean, saved menu.
+                    && prior.menuSequence == menu.captureChangeSequence()
                     && prior.fingerprint.equals(snapshot);
         }
         if (issued != 0 || storageSnapshots.size() >= 4096) return false;
         var entry = new StorageReview(
-                snapshot, new WeakReference<>(block), new WeakReference<>(menu), new WeakReference<>(inventory));
+                snapshot,
+                menu.captureChangeSequence(),
+                new WeakReference<>(block),
+                new WeakReference<>(menu),
+                new WeakReference<>(inventory));
         return storageSnapshots.putIfAbsent(identity, entry) == null;
     }
 

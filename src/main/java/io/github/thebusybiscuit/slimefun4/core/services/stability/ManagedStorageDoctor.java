@@ -86,6 +86,7 @@ final class ManagedStorageDoctor {
         try {
             var owner = new Owner(kind, data, data.getBlockMenu(), item, inventory, running);
             owner.check();
+            long sequence = owner.menu().captureChangeSequence();
             Snapshot state = owner.read();
             if (state == null) {
                 storage.empty(kind);
@@ -120,12 +121,15 @@ final class ManagedStorageDoctor {
                 var staged = new ItemDoctorReport(false);
                 models.inspectItem(candidate, staged);
                 boolean eligible = staged.getItemModelCandidates() == 1;
-                if (eligible
-                        && !models.storageUpdate()
-                                .acceptStorage(identity, state.fingerprint(), data, owner.menu(), inventory, false)) {
-                    storage.inspect(kind, where, id, state.quantity, true, false);
-                    defer(report, kind, where, "duplicate owner or storage review limit");
-                    return true;
+                if (eligible) {
+                    String fingerprint = state.fingerprint();
+                    require(owner.menu().captureChangeSequence() == sequence, "menu changed during preview");
+                    if (!models.storageUpdate()
+                            .acceptStorage(identity, fingerprint, data, owner.menu(), inventory, false)) {
+                        storage.inspect(kind, where, id, state.quantity, true, false);
+                        defer(report, kind, where, "duplicate owner or storage review limit");
+                        return true;
+                    }
                 }
                 report.mergeItemModels(staged, false);
                 storage.inspect(kind, where, id, state.quantity, true, eligible);
@@ -152,7 +156,7 @@ final class ManagedStorageDoctor {
                             throw new IllegalStateException("Unexpected storage projection");
                         }
                         try {
-                            owner.publish(state, copy(candidate), pack.physicalBackup(), identity);
+                            owner.publish(state, copy(candidate), pack.physicalBackup(), identity, sequence);
                             return true;
                         } catch (IOException | ReflectiveOperationException e) {
                             throw new IllegalStateException("Storage publication failed", e);
@@ -424,8 +428,9 @@ final class ManagedStorageDoctor {
             return keyed;
         }
 
-        void publish(Snapshot state, ItemStack after, ResourcePackDoctorBackup journal, String identity)
+        void publish(Snapshot state, ItemStack after, ResourcePackDoctorBackup journal, String identity, long sequence)
                 throws IOException, ReflectiveOperationException {
+            require(menu.captureChangeSequence() == sequence, "menu changed before backup");
             var originals = new LinkedHashMap<String, ItemStack>();
             originals.put(identity + ":template", state.template);
             state.slots.forEach((slot, stack) -> originals.put(identity + ":slot:" + slot, stack));
@@ -434,7 +439,10 @@ final class ManagedStorageDoctor {
             check();
             Snapshot now = read();
             require(
-                    now != null && now.writable && state.fingerprint().equals(now.fingerprint()),
+                    now != null
+                            && now.writable
+                            && state.fingerprint().equals(now.fingerprint())
+                            && menu.captureChangeSequence() == sequence,
                     "changed during backup");
             if (kind == Kind.DRAWER) {
                 require(
