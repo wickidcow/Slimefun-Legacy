@@ -22,6 +22,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 
 import city.norain.slimefun4.timings.entry.SQLEntry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCommonAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCondition;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUtils;
@@ -438,6 +439,11 @@ public class SqliteAdapter extends SqlCommonAdapter<SqliteConfig> {
     public synchronized void relocateOrdinaryBlock(OrdinaryRelocationIntent intent) {
         // Use the same writer monitor as legacy relocation and ordinary SQLite writes.
         super.relocateOrdinaryBlock(intent);
+    }
+
+    @Override
+    public synchronized void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
+        super.verifyAndSaveQuantumDisplay(change);
     }
 
     @Override

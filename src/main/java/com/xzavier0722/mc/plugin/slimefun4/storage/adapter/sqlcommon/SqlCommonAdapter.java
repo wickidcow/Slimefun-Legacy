@@ -11,6 +11,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -31,7 +32,11 @@ import java.util.UUID;
 import java.util.logging.Level;
 
 public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
-        implements IDataSourceAdapter<T>, InventoryParentReader, OrdinaryRelocationStore, BlockIdentityStore {
+        implements IDataSourceAdapter<T>,
+                InventoryParentReader,
+                OrdinaryRelocationStore,
+                BlockIdentityStore,
+                QuantumDisplayStore {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
     protected String blockRecordTable,
@@ -89,6 +94,15 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     }
 
     @Override
+    public void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        withTransactionConnection("Verify Quantum display", connection -> {
+            SqlQuantumDisplay.execute(connection, prefix, change);
+            return null;
+        });
+    }
+
+    @Override
     public synchronized void rewriteBlockIds(List<BlockIdentityStore.Change> changes) {
         String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
         try (var connection = ds.getConnection()) {
@@ -143,7 +157,7 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
             // Do not silently discard a new case-sensitive selector in that path.
             throw new UnsupportedOperationException("Literal block relocation is not qualified for this adapter");
         }
-        withRelocationConnection("Relocate block record", connection -> {
+        withTransactionConnection("Relocate block record", connection -> {
             SqlBlockRecordRelocation.execute(connection, table, key, item);
             return null;
         });
@@ -152,7 +166,7 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     @Override
     public OrdinaryRelocationIntent captureRelocation(
             UUID operationId, String source, String target, String sourceChunk, String targetChunk, String slimefunId) {
-        return withRelocationConnection(
+        return withTransactionConnection(
                 "Capture ordinary relocation",
                 connection -> SqlVerifiedBlockRelocation.capture(
                         connection,
@@ -167,7 +181,7 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
 
     @Override
     public void relocateOrdinaryBlock(OrdinaryRelocationIntent intent) {
-        withRelocationConnection("Execute ordinary relocation", connection -> {
+        withTransactionConnection("Execute ordinary relocation", connection -> {
             SqlVerifiedBlockRelocation.execute(connection, relocationTable(), intent);
             return null;
         });
@@ -175,7 +189,7 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
 
     @Override
     public Observation inspectRelocation(OrdinaryRelocationIntent intent) {
-        return withRelocationConnection(
+        return withTransactionConnection(
                 "Inspect ordinary relocation",
                 connection -> SqlVerifiedBlockRelocation.inspect(connection, relocationTable(), intent));
     }
@@ -186,11 +200,11 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     }
 
     @FunctionalInterface
-    private interface RelocationWork<R> {
+    private interface TransactionWork<R> {
         R run(Connection connection) throws SQLException;
     }
 
-    private <R> R withRelocationConnection(String operation, RelocationWork<R> work) {
+    private <R> R withTransactionConnection(String operation, TransactionWork<R> work) {
         var entry = new SQLEntry(operation);
         Slimefun.getSQLProfiler().recordEntry(entry);
         try (var connection = ds.getConnection()) {

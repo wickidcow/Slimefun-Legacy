@@ -5,6 +5,7 @@ import city.norain.slimefun4.api.menu.UniversalMenuPreset;
 import city.norain.slimefun4.utils.InventoryUtil;
 import city.norain.slimefun4.utils.StringUtil;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -1889,14 +1890,135 @@ public class BlockDataController extends ADataController {
     /**
      * Queue a Doctor menu save only for the current block generation. Fail if the owner
      * retires before the queue finishes, including when the writer skipped this save.
-     * A successful queue completion can include a no-op. It provides neither a fresh
-     * database readback nor an exclusive reservation for a subsequent transfer.
+     * Networks Quantum displays require an exact database comparison and post-commit readback.
+     * Other menu saves can include a no-op without readback. Neither reserves later transfers.
      */
     @ApiStatus.Internal
     public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        if (blockData.getSfId() != null && blockData.getSfId().startsWith("NTW_QUANTUM_STORAGE_")) {
+            try {
+                return saveQuantumDisplay(blockData);
+            } catch (RuntimeException | LinkageError failure) {
+                return CompletableFuture.failedFuture(failure);
+            }
+        }
         return saveBlockInventoryQueueReceiptAsync(blockData).thenAccept(receipt -> {
             if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
                 throw new IllegalStateException("Inventory owner changed during Doctor save: " + receipt);
+            }
+        });
+    }
+
+    // Networks 1.0.72 calls this only after preview, owner, template and cache checks. Ordinary
+    // gameplay saves keep their existing path. Never flush an unrelated buffer as part of Doctor.
+    private CompletableFuture<Void> saveQuantumDisplay(SlimefunBlockData owner) {
+        String key = owner.getKey();
+        requireCompleteInventoryLoad(key);
+        requireNoPendingUniversalMigration(key);
+        BlockMenu menu = owner.getBlockMenu();
+        InvSnapshot baseline = invSnapshots.get(key);
+        if (menu == null
+                || baseline == null
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()
+                || uncertainInventoryBaselines.contains(key)) {
+            throw new IllegalStateException("Quantum inventory needs a settled owner and saved baseline");
+        }
+        long sequence = menu.captureChangeSequence();
+        var contents = copyInventoryContents(owner.getMenuContents());
+        if (contents == null
+                || contents.length != 54
+                || contents[1] != null
+                || contents[4] == null
+                || !Set.of(4).containsAll(baseline.getChangedSlots(contents))) {
+            throw new IllegalStateException("Quantum buffers or other slots have unsaved changes");
+        }
+        var prior = baseline.getSnapshot();
+        if (prior.size() != 54 || prior.get(4).getFirstValue() == null) {
+            throw new IllegalStateException("No saved Quantum display");
+        }
+        ItemStack original = prior.get(4).getFirstValue();
+        ItemStack target = contents[4];
+        var model = target.getItemMeta().getCustomModelDataComponent();
+        var numbers = model.getFloats();
+        if (numbers.size() != 1
+                || !(numbers.getFirst() > 0 && numbers.getFirst() <= 16777216F)
+                || numbers.getFirst() != Math.rint(numbers.getFirst())
+                || !model.getColors().isEmpty()
+                || !model.getStrings().isEmpty()
+                || !model.getFlags().isEmpty()
+                || target.getAmount() != 1
+                || original.getAmount() != 1
+                || original.getType() != target.getType()) {
+            throw new IllegalStateException("Expected one numeric Quantum display correction");
+        }
+        byte[] before = DataUtils.serializeItemStackBytesForStorage(original);
+        byte[] after = DataUtils.serializeItemStackBytesForStorage(target);
+        // This detached copy must become the exact candidate by changing the model alone.
+        if (!original.editMeta(meta -> meta.setCustomModelDataComponent(model))
+                || !java.util.Arrays.equals(DataUtils.serializeItemStackBytesForStorage(original), after)) {
+            throw new IllegalStateException("Quantum display differs beyond the model");
+        }
+        String amount = owner.getData("stored_amount");
+        String voiding = owner.getData("void_excess");
+        String limit = owner.getData("custom_max_amount");
+        long balance = Long.parseLong(amount);
+        if (balance <= 0
+                || !Long.toString(balance).equals(amount)
+                || !Set.of("true", "false").contains(voiding)
+                || limit != null && Long.parseLong(limit) < balance) {
+            throw new IllegalStateException("Invalid Quantum balance or settings");
+        }
+        var change = new QuantumDisplayStore.Change(
+                key,
+                owner.getOwnerChunkKey(),
+                owner.getSfId(),
+                DataUtils.blockDataBase64(amount),
+                DataUtils.blockDataBase64(voiding),
+                limit == null ? null : DataUtils.blockDataBase64(limit),
+                before,
+                after,
+                contents[7] == null ? null : DataUtils.serializeItemStackBytesForStorage(contents[7]));
+        var staged = new InvSnapshot(contents);
+        Runnable check = () -> {
+            requireCompleteInventoryLoad(key);
+            requireNoPendingUniversalMigration(key);
+            var chunk = loadedChunk.get(change.chunk());
+            if (isShuttingDown()
+                    || isDestroyed()
+                    || !owner.isDataLoaded()
+                    || owner.isInventoryPersistenceRetired()
+                    || chunk == null
+                    || chunk.isPersistenceRetired()
+                    || chunk.getBlockCacheInternal(key) != owner
+                    || owner.isPendingRemove()
+                    || owner.getBlockMenu() != menu
+                    || baseline != invSnapshots.get(key)
+                    || uncertainInventoryBaselines.contains(key)
+                    || menu.captureChangeSequence() != sequence
+                    || !amount.equals(owner.getCacheInternal("stored_amount"))
+                    || !voiding.equals(owner.getCacheInternal("void_excess"))
+                    || !java.util.Objects.equals(limit, owner.getCacheInternal("custom_max_amount"))) {
+                throw new IllegalStateException("Quantum storage changed during Doctor save");
+            }
+        };
+        return chainInventorySave("block:" + key, () -> {
+            synchronized (owner.inventoryPersistenceLock()) {
+                check.run();
+                // A parent-scoped barrier prevents compaction across this comparison. Only the
+                // display is writable. Never hold the inventory monitor across JDBC execution.
+                var parent = new RecordKey(DataScope.BLOCK_RECORD);
+                parent.addCondition(FieldKey.LOCATION, key);
+                return scheduleBlockRecordWriteWithReceipt(new LocationKey(DataScope.NONE, key), parent, () -> {
+                            check.run();
+                            verifyAndSaveQuantumDisplay(change);
+                        })
+                        .thenRun(() -> {
+                            synchronized (owner.inventoryPersistenceLock()) {
+                                check.run();
+                                acknowledgeInventoryStage(key, staged, menu, sequence);
+                            }
+                        });
             }
         });
     }

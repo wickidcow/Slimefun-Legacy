@@ -21,10 +21,19 @@ jar cf StorageProbe.jar -C classes . plugin.yml
 
 To exercise cached owners as well, repeat the full and verify pair in another fresh directory with `dataLoadMode: LOAD_ON_STARTUP` in plugins/Slimefun/block-storage.yml before the first boot. Keep SQLite and all other settings the same. Run the log checker on each pair with the legacy log. The default `LOAD_WITH_CHUNK` mode can report deferred database rows while startup loading can report unavailable cached owners. Neither path should save any items while the chunk is unloaded.
 
-## Abrupt-stop qualification remains open
+## Original abrupt-stop regression
 
 A separate disposable test on Paper 26.3 build 273 and Java 25 used Legacy `eb89907d`, Networks `e5d4eda0`, BetterChests `f528dee7`, FluffyMachines 26.2.26 and SQLite with `LOAD_WITH_CHUNK`. Each of two runs started from a copy of the same cleanly stopped fixture with the original model absent. The test ran the unload and withdrawal checks, confirmed the new Quantum model and completed the drawer and barrel updates. The test process stopped without shutdown hooks after the final storage update, about 12 seconds after Quantum reported one verified change.
 
 Both restarts read the original Quantum template with 43 items. A fresh bulk preview offered the model change again. The barrel and drawer retained the updated templates and counts of 201 and 37. Normal shutdown and restart preserved all three changes. The abrupt stop was a separate experiment. The packaged probe here only requests normal shutdown.
 
-Keep this case open until the Networks owner can confirm a durable save with the same cache, count and template. Recheck on a disposable copy with transfers paused, then test a changed owner and an interrupted save before claiming crash safety.
+## Quantum verification for the 4.1.86 development branch
+
+The local development build based on `30b31120` used Paper 26.3 build 273, Java 25, SQLite, Networks 1.0.72, BetterChests 1.0.6 and FluffyMachines 26.2.26. Its version string still reads 4.1.85. The released 4.1.85 JAR does not contain the new transaction. The full and verify phases above passed on the development build with the default chunk loading policy.
+
+Two additional experiments used temporary variants of the probe in empty, loopback-only worlds. The checked-in Paper plugin still shuts down normally.
+
+- With each of `LOAD_WITH_CHUNK` and `LOAD_ON_STARTUP`, seed a single loaded tier 1 store with 43 steel ingots missing the numeric model. Stop cleanly and copy the fixture. On the next boot, pause the ticker, check the old cache, preview and confirm. In a disposable child process, terminate without shutdown hooks as soon as the log reports one verified update and the cache contains the new template. Copy the SQLite database and sidecars before reopening. Both runs passed the SQLite integrity check. Only inventory slot 4 changed for this owner. On restart the cache matched the registered item with model 2200080 and the balance remained 43.
+- With chunk loading, repeat with 16 separate stores and a normal restart. All 16 confirmations succeeded and all 688 ingots remained. During a 90-tick window starting at confirmation, Paper tick-end events recorded a median of 0.76 ms and a maximum of 24.56 ms. This was a single idle-server sample with no players and paused machine tickers.
+
+The repeatable `SqlQuantumDisplayTest` runs child JVMs that stop immediately before or after SQLite commit in WAL and DELETE modes. Its JDBC tests use synthetic bytes. The Paper observations cover native item serialization. Neither establishes power-loss durability, live player concurrency, production TPS or recovery of unrelated gameplay transfers.
