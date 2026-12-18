@@ -79,6 +79,14 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         this.bundledModels = refresh.targets();
     }
 
+    ServerItemUpdate storageUpdate() {
+        return java.util.Objects.requireNonNull(update);
+    }
+
+    boolean isServerUpdate() {
+        return update != null;
+    }
+
     boolean isNumericRefresh() {
         return refresh != null;
     }

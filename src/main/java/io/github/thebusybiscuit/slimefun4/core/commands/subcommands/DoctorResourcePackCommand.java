@@ -123,6 +123,7 @@ final class DoctorResourcePackCommand {
                     "&eDoctor is busy, stopping, or the required model plan is unavailable. Check the log and resource-pack status.");
             if (service.isSweepActive()) showProgress(sender, service);
         } else {
+            if (action.equals("sync") || action.equals("refresh")) DoctorNetworksStorage.preview(sender);
             DoctorResourcePackCommand.send(
                     sender, "&aStarted a read-only preview; pack settings and items are unchanged.");
         }
@@ -158,6 +159,7 @@ final class DoctorResourcePackCommand {
     }
 
     private static void showResult(CommandSender sender, ResourcePackDoctorService.SweepResult result) {
+        result.loaded().storageSummary().forEach(line -> send(sender, line));
         DoctorResourcePackCommand.send(sender, "&7" + result.description());
         DoctorResourcePackCommand.send(
                 sender,

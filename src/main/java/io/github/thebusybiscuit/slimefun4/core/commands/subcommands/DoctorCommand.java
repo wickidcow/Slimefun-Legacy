@@ -73,11 +73,18 @@ final class DoctorCommand extends SubCommand {
         switch (action) {
             case "status" -> sendStatus(sender, service);
             case "update" -> {
-                if (args.length >= 3 && args[2].equalsIgnoreCase("networks") && sender != Bukkit.getConsoleSender()) {
-                    send(sender, "Run Networks drawer maintenance from the local server console.");
+                if (args.length >= 3 && args[2].equalsIgnoreCase("quantum")) {
+                    DoctorNetworksStorage.quantum(sender, args);
                     return;
                 }
-                service.getResourcePackDoctor().serverUpdate(args, line -> send(sender, line));
+                if (args.length >= 3
+                        && (args[2].equalsIgnoreCase("networks") || args[args.length - 1].equalsIgnoreCase("storage"))
+                        && sender != Bukkit.getConsoleSender()) {
+                    send(sender, "Run private storage maintenance from the local server console.");
+                    return;
+                }
+                service.getResourcePackDoctor()
+                        .serverUpdate(args, line -> send(sender, line), () -> DoctorNetworksStorage.preview(sender));
             }
             case "upgrade" -> UpgradeDiagnostics.send(plugin, sender);
             case "core", "lifecycle" -> sendCoreHealth(sender);
@@ -695,6 +702,7 @@ final class DoctorCommand extends SubCommand {
 
         send(sender, "&aStarted a batched server-wide item doctor " + (repair ? "repair" : "scan") + '.');
         if (!repair) {
+            DoctorNetworksStorage.preview(sender);
             send(sender, "&7This is a dry run. It will report changes without modifying any item.");
             send(sender, "&7It also tests for stale bundled item-model values from item-models.yml.");
         }
@@ -1489,6 +1497,7 @@ final class DoctorCommand extends SubCommand {
     }
 
     private void sendProgress(CommandSender sender, ItemDoctorReport report) {
+        report.storageSummary().forEach(line -> send(sender, line));
         send(sender, "&7Inventories: &e" + report.getInventories() + " &8| &7Backpacks: &e" + report.getBackpacks());
         send(
                 sender,

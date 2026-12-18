@@ -1,0 +1,5 @@
+name: StorageProbe
+version: 1.0
+api-version: '1.21'
+main: checks.StorageProbe
+depend: [Slimefun, Networks, BetterChests, FluffyMachines]
