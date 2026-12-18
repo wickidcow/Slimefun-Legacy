@@ -23,6 +23,149 @@ class PersistedItemStorageMaintenanceTest {
     private static final String OWNER = "11111111-2222-3333-4444-555555555555";
 
     @Test
+    void plainRewriteVerifiesBothScopesAndRestoresOnlyThePublishedSlot() {
+        var fixture = new Fixture();
+        byte[] original = {0, -1, 42};
+        fixture.blockValues.put("0", original);
+        fixture.values.put("0", "legacy text");
+        fixture.ignoredWrites = Set.of(2);
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertTrue(result.rollbackComplete());
+        assertArrayEquals(original, (byte[]) fixture.blockValues.get("0"));
+        assertEquals("legacy text", fixture.values.get("0"));
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
+    void plainRewritePreservesAnIndependentValueDespiteSuccessfulAcknowledgement() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        fixture.foreignWrite = 1;
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertFalse(result.rollbackComplete());
+        assertEquals("independent value", fixture.values.get("0"));
+        assertEquals(1, fixture.writes);
+    }
+
+    @Test
+    void plainRewriteCannotVerifyOrRestoreAfterCacheTakesOwnership() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        fixture.cacheAfterWrite = 1;
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals(0, result.rewritten());
+        assertFalse(result.rollbackComplete());
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+        assertEquals(1, fixture.writes);
+    }
+
+    @Test
+    void plainRewriteReadsOnlyTheAffectedScopeOncePerPassRegardlessOfSlotCount() {
+        var fixture = new Fixture();
+        for (int i = 0; i < 256; i++) fixture.values.put(Integer.toString(i), "old");
+        var requests = fixture.requests();
+        int reads = fixture.reads;
+
+        var result = fixture.maintenance.rewrite(requests);
+
+        assertEquals(256, result.rewritten());
+        assertEquals(0, result.failures());
+        assertEquals(2, fixture.reads - reads);
+        assertEquals(256, fixture.writes);
+        reads = fixture.reads;
+        assertEquals(256, fixture.maintenance.rewrite(requests).stale());
+        assertEquals(1, fixture.reads - reads);
+        assertEquals(256, fixture.writes);
+    }
+
+    @Test
+    void plainRollbackPreservesIndependentChangeAfterLostAcknowledgement() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "first");
+        fixture.values.put("1", "second");
+        fixture.foreignWrite = fixture.failAfterWrite = 2;
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertEquals("first", fixture.values.get("0"));
+        assertEquals("independent value", fixture.values.get("1"));
+        assertFalse(result.rollbackComplete());
+        assertEquals(3, fixture.writes);
+    }
+
+    @Test
+    void plainRollbackDefersAnOwnerThatBecameCachedDuringFailure() {
+        var fixture = new Fixture();
+        fixture.values.put("1", "original");
+        fixture.cacheAfterWrite = fixture.failAfterWrite = 1;
+        var result = fixture.maintenance.rewrite(fixture.requests());
+        assertEquals(1, result.failures());
+        assertFalse(result.rollbackComplete());
+        assertEquals(1, fixture.writes);
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("1"));
+    }
+
+    @Test
+    void plainRollbackDoesNotClaimAnIgnoredRestoration() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        fixture.failAfterWrite = 1;
+        fixture.ignoredWrites = Set.of(2);
+
+        var result = fixture.maintenance.rewrite(fixture.requests());
+
+        assertEquals(1, result.failures());
+        assertFalse(result.rollbackComplete());
+        assertArrayEquals(new byte[] {9, 8, 7}, (byte[]) fixture.values.get("0"));
+    }
+
+    @Test
+    void collidingDisplayIdentityCannotRedirectEitherRewrite() {
+        var fixture = new Fixture();
+        fixture.blockParents = List.of("MACHINE");
+        fixture.blockValues.put("other:0", "same");
+        var actual = fixture.requests().getFirst();
+        var alias = new PersistedItemStorageMaintenance.PersistedItemRecord(
+                DataScope.BLOCK_INVENTORY,
+                OWNER + ":other",
+                "0",
+                actual.expected().storedValue());
+        assertEquals(actual.expected().identity(), alias.identity());
+        var plain = new PersistedItemStorageMaintenance.RewriteRequest(alias, actual.replacement());
+        var owned = new PersistedItemStorageMaintenance.OwnedRewriteRequest(
+                new PersistedItemStorageMaintenance.OwnedItemRecord(alias, "MACHINE"), actual.replacement());
+
+        assertEquals(1, fixture.maintenance.rewrite(List.of(plain)).stale());
+        assertEquals(1, fixture.maintenance.rewriteOwned(List.of(owned)).stale());
+        assertEquals(0, fixture.writes);
+        assertEquals("same", fixture.blockValues.get("other:0"));
+    }
+
+    @Test
+    void plainRewriteRejectsDuplicateStoredRowsAndDuplicateRequests() {
+        var fixture = new Fixture();
+        fixture.values.put("0", "original");
+        var request = fixture.requests().getFirst();
+        fixture.duplicate = true;
+        assertEquals(1, fixture.maintenance.rewrite(List.of(request)).missing());
+        fixture.duplicate = false;
+        assertThrows(IllegalArgumentException.class, () -> fixture.maintenance.rewrite(List.of(request, request)));
+        assertEquals(0, fixture.writes);
+    }
+
+    @Test
     void updatesExistingRowsRatherThanIssuingAnInsertOnlyWrite() {
         var fixture = new Fixture();
         fixture.values.put("0", "original");
@@ -384,9 +527,10 @@ class PersistedItemStorageMaintenanceTest {
         List<String> universalParents = List.of();
         List<String> blockParents = List.of();
         Set<SlimefunUniversalData> loaded = Set.of();
-        int writes, reads, failAfterWrite, foreignWrite, replaceOwnerAfterWrite;
+        int cacheAfterWrite, writes, reads, failAfterWrite, foreignWrite, replaceOwnerAfterWrite;
         Set<Integer> ignoredWrites = Set.of();
         boolean idle = true;
+        boolean duplicate;
 
         @Override
         protected boolean runIfAllWriteWorkIdle(Runnable action) {
@@ -437,6 +581,7 @@ class PersistedItemStorageMaintenanceTest {
                 if (value instanceof byte[] bytes) row.put(FieldKey.INVENTORY_ITEM, bytes.clone());
                 else row.put(FieldKey.INVENTORY_ITEM, (String) value);
                 rows.add(row);
+                if (duplicate) rows.add(row);
             });
             return rows;
         }
@@ -467,6 +612,8 @@ class PersistedItemStorageMaintenanceTest {
                 if (block) blockParents = List.of("REPLACED");
                 else universalParents = List.of("REPLACED");
             }
+            if (attempt == cacheAfterWrite)
+                loaded = Set.of(new SlimefunUniversalData(UUID.fromString(OWNER), "fixture"));
             if (attempt == failAfterWrite) throw new IllegalStateException("Write committed, acknowledgement failed");
         }
 

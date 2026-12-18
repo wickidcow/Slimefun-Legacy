@@ -1,14 +1,85 @@
 package io.github.thebusybiscuit.slimefun4.core.services.stability;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class PersistedItemFormatMigrationPlanTest {
+
+    @Test
+    void supersededAndInvalidatedScansCannotPublishOrClearAnotherPlan() {
+        var plans = new MachineInventoryPlans<>(PersistedItemFormatMigrationPlan::getExpiresAtMillis);
+        long first = plans.beginScan();
+        var old = scan(row("world", "0"), System.currentTimeMillis());
+        long next = plans.beginScan();
+        assertFalse(plans.publish(first, old));
+        var current = scan(row("world", "1"), System.currentTimeMillis());
+        assertTrue(plans.publish(next, current));
+        assertFalse(plans.consume(old));
+        assertEquals(current, plans.active().orElseThrow());
+        long pending = plans.beginScan();
+        assertFalse(plans.consume(current));
+        plans.invalidate();
+        assertFalse(plans.publish(pending, old));
+        assertTrue(plans.active().isEmpty());
+    }
+
+    @Test
+    void onlyOneOperatorCanConsumeAnUnexpiredConfirmation() throws Exception {
+        var plans = new MachineInventoryPlans<>(PersistedItemFormatMigrationPlan::getExpiresAtMillis);
+        var expired = scan(row("world", "2"), 1);
+        assertTrue(plans.publish(plans.beginScan(), expired));
+        assertFalse(plans.consume(expired));
+        var plan = scan(row("world", "2"), System.currentTimeMillis());
+        assertTrue(plans.publish(plans.beginScan(), plan));
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> confirm = () -> {
+                start.await();
+                return plans.consume(plan);
+            };
+            var first = executor.submit(confirm);
+            var second = executor.submit(confirm);
+            start.countDown();
+            assertNotEquals(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
+        }
+        assertTrue(plans.active().isEmpty());
+    }
+
+    @Test
+    void preservesExactStorageKeysAndFramesImportedFields() {
+        var entry = row(" world;1:2:3", " 4");
+        assertEquals(" world;1:2:3", entry.ownerKey());
+        assertEquals(" 4", entry.slotKey());
+        assertNotEquals(
+                scan(entry, 1).getFingerprint(),
+                scan(row("world;1:2:3", "4"), 1).getFingerprint());
+        assertNotEquals(
+                scan(row("one\nslot=two", "three"), 1).getFingerprint(),
+                scan(row("one", "two\nslot=three"), 1).getFingerprint());
+    }
+
+    @Test
+    void anotherScanWindowCannotReuseTheSameConfirmation() {
+        var entry = row("world;1:2:3", "4");
+        assertFalse(scan(entry, 2).matchesFingerprint(scan(entry, 1).getShortFingerprint()));
+    }
+
+    private static PersistedItemFormatMigrationPlan.Entry row(String owner, String slot) {
+        return new PersistedItemFormatMigrationPlan.Entry(DataScope.BLOCK_INVENTORY, owner, slot, "hash");
+    }
+
+    private static PersistedItemFormatMigrationPlan scan(PersistedItemFormatMigrationPlan.Entry entry, long created) {
+        return new PersistedItemFormatMigrationPlan(1L, created, 60_000L, List.of(entry), 1L, 0L, 0L, List.of());
+    }
 
     @Test
     void fingerprintBindsScopeOwnerSlotAndStoredValue() {

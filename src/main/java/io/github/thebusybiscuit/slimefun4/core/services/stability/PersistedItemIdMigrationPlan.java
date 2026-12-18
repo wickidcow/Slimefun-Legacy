@@ -15,6 +15,7 @@ import javax.annotation.Nullable;
 /** Short-lived authorization for exact legacy Slimefun item-ID rewrites in unloaded persisted inventories. */
 public final class PersistedItemIdMigrationPlan {
 
+    private static final String SESSION = java.util.UUID.randomUUID().toString();
     private static final int SHORT_FINGERPRINT_LENGTH = 12;
 
     private final long generation;
@@ -124,6 +125,9 @@ public final class PersistedItemIdMigrationPlan {
 
     private String calculateFingerprint() {
         MessageDigest digest = sha256();
+        update(digest, "session", SESSION);
+        update(digest, "created", Long.toString(createdAtMillis));
+        update(digest, "expires", Long.toString(expiresAtMillis));
         update(digest, "generation", Long.toString(generation));
         update(digest, "scanned", Long.toString(scannedRecords));
         update(digest, "canonical", Long.toString(canonicalRecords));
@@ -153,7 +157,13 @@ public final class PersistedItemIdMigrationPlan {
     private static void update(MessageDigest digest, String key, String value) {
         digest.update(key.getBytes(StandardCharsets.UTF_8));
         digest.update((byte) '=');
-        digest.update(value.getBytes(StandardCharsets.UTF_8));
+        // A stored key can itself contain a newline followed by the next field name.
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update((byte) (bytes.length >>> 24));
+        digest.update((byte) (bytes.length >>> 16));
+        digest.update((byte) (bytes.length >>> 8));
+        digest.update((byte) bytes.length);
+        digest.update(bytes);
         digest.update((byte) '\n');
     }
 
@@ -184,7 +194,7 @@ public final class PersistedItemIdMigrationPlan {
             canonicalId = requireText(canonicalId, "canonicalId");
             if (legacyId.equals(canonicalId)) throw new IllegalArgumentException("legacyId cannot equal canonicalId");
             expectedValueHash =
-                    requireText(expectedValueHash, "expectedValueHash").toLowerCase(Locale.ROOT);
+                    requireText(expectedValueHash, "expectedValueHash").trim().toLowerCase(Locale.ROOT);
         }
 
         public String identity() {
@@ -193,8 +203,8 @@ public final class PersistedItemIdMigrationPlan {
     }
 
     private static String requireText(String value, String name) {
-        String text = Objects.requireNonNull(value, name).trim();
-        if (text.isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
+        String text = Objects.requireNonNull(value, name);
+        if (text.trim().isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
         return text;
     }
 }

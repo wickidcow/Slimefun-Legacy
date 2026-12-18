@@ -11,7 +11,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.Nonnull;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
@@ -28,8 +27,8 @@ public final class PersistedItemFormatMigrationService {
     private static final long PLAN_TTL_MILLIS = 10L * 60L * 1000L;
     private static final int MAX_UNREADABLE_SAMPLES = 8;
 
-    private final AtomicLong generation = new AtomicLong();
-    private volatile PersistedItemFormatMigrationPlan preparedPlan;
+    private final MachineInventoryPlans<PersistedItemFormatMigrationPlan> plans =
+            new MachineInventoryPlans<>(PersistedItemFormatMigrationPlan::getExpiresAtMillis);
 
     /**
      * Performs the same unloaded-storage classification used for planning without creating or replacing an
@@ -50,7 +49,7 @@ public final class PersistedItemFormatMigrationService {
     }
 
     public @Nonnull ScanResult preparePlan() {
-        preparedPlan = null;
+        long generation = plans.beginScan();
         ScanComputation computation = scanStorage();
         if (computation.busy()) {
             return new ScanResult(true, null);
@@ -58,7 +57,7 @@ public final class PersistedItemFormatMigrationService {
 
         long now = System.currentTimeMillis();
         PersistedItemFormatMigrationPlan plan = new PersistedItemFormatMigrationPlan(
-                generation.incrementAndGet(),
+                generation,
                 now,
                 PLAN_TTL_MILLIS,
                 computation.entries(),
@@ -66,7 +65,7 @@ public final class PersistedItemFormatMigrationService {
                 computation.currentRecords(),
                 computation.unreadableLegacyRecords(),
                 computation.unreadableSamples());
-        preparedPlan = plan;
+        if (!plans.publish(generation, plan)) return new ScanResult(true, null);
         return new ScanResult(false, plan);
     }
 
@@ -107,17 +106,11 @@ public final class PersistedItemFormatMigrationService {
     }
 
     public @Nonnull Optional<PersistedItemFormatMigrationPlan> getPreparedPlan() {
-        PersistedItemFormatMigrationPlan plan = preparedPlan;
-        if (plan == null) return Optional.empty();
-        if (plan.isExpired(System.currentTimeMillis())) {
-            preparedPlan = null;
-            return Optional.empty();
-        }
-        return Optional.of(plan);
+        return plans.active();
     }
 
     public void invalidatePreparedPlan() {
-        preparedPlan = null;
+        plans.invalidate();
     }
 
     public long getPlanTtlMillis() {
@@ -132,7 +125,7 @@ public final class PersistedItemFormatMigrationService {
         }
 
         // Execution fingerprints are deliberately single-use, even when storage becomes busy or stale afterwards.
-        preparedPlan = null;
+        if (!plans.consume(plan)) return new ExecutionResult(ExecutionStatus.NO_PLAN, null);
         if (plan.getUnreadableLegacyRecords() != 0L) {
             return new ExecutionResult(ExecutionStatus.BLOCKED_UNREADABLE, null);
         }
@@ -148,13 +141,16 @@ public final class PersistedItemFormatMigrationService {
 
         Map<String, PersistedItemRecord> live = new HashMap<>();
         for (PersistedItemRecord record : snapshot.records()) {
-            live.put(record.identity(), record);
+            if (live.put(record.identity(), record) != null) return new ExecutionResult(ExecutionStatus.STALE, null);
         }
 
         List<RewriteRequest> requests = new ArrayList<>(plan.getRewriteCount());
         for (PersistedItemFormatMigrationPlan.Entry entry : plan.entries()) {
-            PersistedItemRecord current = live.get(entry.identity());
+            PersistedItemRecord current = live.remove(entry.identity());
             if (current == null
+                    || current.scope() != entry.scope()
+                    || !current.ownerKey().equals(entry.ownerKey())
+                    || !current.slotKey().equals(entry.slotKey())
                     || !current.usesLegacyStorageFormat()
                     || !entry.expectedValueHash().equals(hash(current.storedValue()))) {
                 return new ExecutionResult(ExecutionStatus.STALE, null);
