@@ -5,6 +5,7 @@ import city.norain.slimefun4.api.menu.UniversalMenuPreset;
 import city.norain.slimefun4.utils.InventoryUtil;
 import city.norain.slimefun4.utils.StringUtil;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
@@ -113,6 +114,12 @@ public class BlockDataController extends ADataController {
      * 延时加载模式标志
      */
     private boolean enableDelayedSaving = false;
+
+    private volatile boolean drainingInventories;
+    private final java.util.concurrent.ConcurrentLinkedQueue<SlimefunBlockData> ie2CaptureQueue =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicBoolean ie2PumpScheduled = new AtomicBoolean();
+    private final Set<SlimefunBlockData> pendingIe2Captures = ConcurrentHashMap.newKeySet();
 
     private int delayedSecond = 0;
     private TaskHandle looperTask;
@@ -1801,7 +1808,8 @@ public class BlockDataController extends ADataController {
                 return;
             }
 
-            saveBlockInventory(block);
+            if (!drainingInventories && isIe2Unit(block)) requestIe2Capture(block);
+            else saveBlockInventory(block);
         }));
     }
 
@@ -2055,10 +2063,36 @@ public class BlockDataController extends ADataController {
             }
             return CompletableFuture.completedFuture(null);
         }
+        boolean ie2 = isIe2Unit(blockData) && blockData.getBlockMenu() != null;
+        if (ie2
+                && !drainingInventories
+                && !Slimefun.getSchedulerService().isOwnedByCurrentRegion(blockData.getLocation())) {
+            CompletableFuture<Void> result = new CompletableFuture<>();
+            var task = Slimefun.runSyncAt(blockData.getLocation(), () -> {
+                try {
+                    saveBlockInventoryAsync(blockData, receipt).whenComplete((ignored, error) -> {
+                        if (error != null) result.completeExceptionally(error);
+                        else result.complete(null);
+                    });
+                } catch (RuntimeException | LinkageError failure) {
+                    result.completeExceptionally(failure);
+                }
+            });
+            if (task == null && !result.isDone())
+                result.completeExceptionally(new IllegalStateException("IE2 capture unavailable"));
+            return result;
+        }
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
+            Map<String, String> ledger = null;
+            if (ie2) {
+                synchronized (menu) {
+                    ledger = blockData.ie2LedgerDirty ? captureIe2Ledger(blockData) : Map.of();
+                }
+            }
+            final var capturedLedger = ledger;
             ItemStack[] contents = copyInventoryContents(blockData.getMenuContents());
             String snapshotKey = blockData.getKey();
             String chainKey = "block:" + snapshotKey;
@@ -2066,6 +2100,9 @@ public class BlockDataController extends ADataController {
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
+            if (ie2 && (menu != blockData.getBlockMenu() || changeSequence != menu.captureChangeSequence())) {
+                throw new IllegalStateException("IE2 menu changed during capture");
+            }
             return chainInventorySave(chainKey, () -> {
                 synchronized (blockData.inventoryPersistenceLock()) {
                     if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
@@ -2082,7 +2119,8 @@ public class BlockDataController extends ADataController {
                             stagedWrites,
                             menu,
                             changeSequence,
-                            blockData);
+                            blockData,
+                            capturedLedger);
                     if (receipt == null) {
                         return persisted;
                     }
@@ -2215,6 +2253,7 @@ public class BlockDataController extends ADataController {
                             stagedWrites,
                             menu,
                             changeSequence,
+                            null,
                             null));
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
@@ -2262,12 +2301,43 @@ public class BlockDataController extends ADataController {
             @Nonnull Map<Integer, InventoryWrite> stagedWrites,
             @Nullable DirtyChestMenu menu,
             long changeSequence,
-            @Nullable SlimefunBlockData blockOwner) {
+            @Nullable SlimefunBlockData blockOwner,
+            @Nullable Map<String, String> ledger) {
         requireCompleteInventoryLoad(snapshotKey);
         InvSnapshot acknowledged = invSnapshots.get(snapshotKey);
         Set<Integer> changed = uncertainInventoryBaselines.contains(snapshotKey)
                 ? new HashSet<>(stagedWrites.keySet())
                 : InvStorageUtils.getChangedSlots(acknowledged, contents);
+
+        if (ledger != null && blockOwner != null && (!changed.isEmpty() || !ledger.isEmpty())) {
+            Map<Integer, byte[]> slots = new HashMap<>();
+            for (int slot : changed) {
+                var write = java.util.Objects.requireNonNull(stagedWrites.get(slot));
+                slots.put(
+                        slot,
+                        write.data() == null ? null : (byte[]) write.data().getValue(FieldKey.INVENTORY_ITEM));
+            }
+            var snapshot = new Ie2StorageStore.Snapshot(
+                    snapshotKey, blockOwner.getOwnerChunkKey(), blockOwner.getSfId(), ledger, slots);
+            var parent = new RecordKey(DataScope.BLOCK_RECORD);
+            parent.addCondition(FieldKey.LOCATION, snapshotKey);
+            return scheduleBlockRecordWriteWithReceipt(scopeKey, parent, () -> {
+                        if (blockOwner.isInventoryPersistenceRetired() || blockOwner.getBlockMenu() != menu)
+                            throw new IllegalStateException("Retired IE2 storage owner");
+                        saveIe2Storage(snapshot);
+                    })
+                    .whenComplete((ignored, failure) -> {
+                        synchronized (blockOwner.inventoryPersistenceLock()) {
+                            if (!blockOwner.isInventoryPersistenceRetired()) {
+                                synchronized (menu) {
+                                    if (failure == null && menu.captureChangeSequence() == changeSequence)
+                                        blockOwner.ie2LedgerDirty = false;
+                                    completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
+                                }
+                            }
+                        }
+                    });
+        }
 
         if (changed.isEmpty()) {
             acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
@@ -2514,6 +2584,9 @@ public class BlockDataController extends ADataController {
 
     @Override
     public void shutdown() {
+        drainingInventories = true;
+        ie2CaptureQueue.clear();
+        pendingIe2Captures.clear();
         saveAllBlockInventories();
         saveAllUniversalInventories();
         if (enableDelayedSaving) {
@@ -2566,11 +2639,101 @@ public class BlockDataController extends ADataController {
         }
     }
 
+    private static boolean isIe2Unit(SlimefunBlockData owner) {
+        String id = owner.getSfId();
+        return id != null && Ie2StorageStore.UNITS.contains(id);
+    }
+
+    private static Map<String, String> captureIe2Ledger(SlimefunBlockData owner) {
+        String amount = owner.getData("stored_amount");
+        String flag = owner.getData("void_excess");
+
+        if (amount == null || Integer.parseInt(amount) < 0 || !("true".equals(flag) || "false".equals(flag)))
+            throw new IllegalStateException("Incomplete IE2 ledger at " + owner.getKey());
+        return Map.of(
+                "stored_amount", DataUtils.blockDataBase64(amount), "void_excess", DataUtils.blockDataBase64(flag));
+    }
+
+    // Never capture the middle of a debit/credit pair, even with delayed writing disabled.
+    private void requestIe2Capture(SlimefunBlockData owner) {
+        if (drainingInventories || owner.isInventoryPersistenceRetired() || !pendingIe2Captures.add(owner)) return;
+        if (!Slimefun.getSchedulerService().isFolia()) {
+            ie2CaptureQueue.add(owner);
+            scheduleIe2Pump();
+            return;
+        }
+        try {
+            var task = Slimefun.runSyncAt(owner.getLocation(), () -> captureDirtyIe2(owner), 1L);
+            if (task == null) pendingIe2Captures.remove(owner);
+        } catch (RuntimeException | LinkageError failure) {
+            pendingIe2Captures.remove(owner);
+            throw failure;
+        }
+    }
+
+    private void captureDirtyIe2(SlimefunBlockData owner) {
+        pendingIe2Captures.remove(owner);
+        if (!drainingInventories
+                && isCurrentBlockData(owner)
+                && !owner.isPendingRemove()
+                && owner.getBlockMenu() != null
+                && owner.getBlockMenu().isDirty()) saveBlockInventory(owner);
+    }
+
+    private void scheduleIe2Pump() {
+        if (drainingInventories || !ie2PumpScheduled.compareAndSet(false, true)) return;
+        try {
+            if (Slimefun.runSync(this::drainIe2Captures, 1L) == null) ie2PumpScheduled.set(false);
+        } catch (RuntimeException | LinkageError failure) {
+            ie2PumpScheduled.set(false);
+            throw failure;
+        }
+    }
+
+    // On Paper coalesce bursts of delayed saves. Check elapsed time between
+    // units. One expensive item can exceed this soft budget on its own.
+    private void drainIe2Captures() {
+        long start = System.nanoTime();
+        try {
+            for (int n = 0; n < 16; n++) {
+                var owner = ie2CaptureQueue.poll();
+                if (owner == null) return;
+                captureDirtyIe2(owner);
+                if (System.nanoTime() - start >= 1_000_000L) return;
+            }
+        } finally {
+            ie2PumpScheduled.set(false);
+            if (!ie2CaptureQueue.isEmpty()) scheduleIe2Pump();
+        }
+    }
+
     void scheduleDelayedBlockDataUpdate(SlimefunBlockData blockData, String key) {
         if (blockData.isInventoryPersistenceRetired()) {
             return;
         }
         requireNoPendingUniversalMigration(blockData.getKey());
+        if (("stored_amount".equals(key) || "void_excess".equals(key))
+                && isIe2Unit(blockData)
+                && blockData.getBlockMenu() != null) {
+            // A player withdrawal can change only the reserve. Include it in unload and shutdown saves.
+            var ie2Menu = blockData.getBlockMenu();
+            synchronized (ie2Menu) {
+                blockData.ie2LedgerDirty = true;
+                ie2Menu.markDirty();
+            }
+            if (enableDelayedSaving) {
+                var field = new RecordKey(DataScope.BLOCK_DATA);
+                field.addCondition(FieldKey.LOCATION, blockData.getKey());
+                field.addCondition(FieldKey.DATA_KEY, "stored_amount");
+                field.addField(FieldKey.DATA_VALUE);
+                var linked = new LinkedKey(new LocationKey(DataScope.NONE, blockData.getLocation()), field);
+                synchronized (delayedWriteTasks) {
+                    if (!blockData.isInventoryPersistenceRetired())
+                        scheduleDelayedUpdateTask(linked, () -> requestIe2Capture(blockData));
+                }
+            } else requestIe2Capture(blockData);
+            return;
+        }
         var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);
         reqKey.addCondition(FieldKey.LOCATION, blockData.getKey());

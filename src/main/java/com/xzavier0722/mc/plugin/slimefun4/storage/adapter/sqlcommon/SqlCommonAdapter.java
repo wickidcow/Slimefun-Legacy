@@ -9,6 +9,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 import city.norain.slimefun4.timings.entry.SQLEntry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
@@ -36,7 +37,8 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
                 InventoryParentReader,
                 OrdinaryRelocationStore,
                 BlockIdentityStore,
-                QuantumDisplayStore {
+                QuantumDisplayStore,
+                Ie2StorageStore {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
     protected String blockRecordTable,
@@ -91,6 +93,15 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
             throw new BlockStorageMigration.Failure(
                     "Atomic universal migration could not be confirmed", failure, false);
         }
+    }
+
+    @Override
+    public void saveIe2Storage(Ie2StorageStore.Snapshot snapshot) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        withTransactionConnection("Save IE2 storage", connection -> {
+            SqlIe2Storage.execute(connection, prefix, snapshot);
+            return null;
+        });
     }
 
     @Override

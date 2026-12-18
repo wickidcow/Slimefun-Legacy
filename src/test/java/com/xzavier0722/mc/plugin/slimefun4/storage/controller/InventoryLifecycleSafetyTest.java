@@ -933,6 +933,61 @@ class InventoryLifecycleSafetyTest {
         assertEquals(submitted, controller.inventorySubmissions.size());
     }
 
+    @Test
+    void ie2SavesOnlyCompleteSnapshotsAndKeepsNewerWithdrawalsDirty() throws Exception {
+        var unit = new SlimefunBlockData(location, "IE_STORAGE_UNIT_1");
+        unit.setIsDataLoaded(true);
+        chunk.addBlockCacheInternal(unit, true);
+        var menu = new BlockMenu(BlockMenuPreset.getPreset("LIFECYCLE_BLOCK"), location);
+        unit.setBlockMenu(menu);
+        field(BlockDataController.class, "enableDelayedSaving").set(controller, true);
+        field(BlockDataController.class, "delayedSecond").set(controller, 5);
+        var path = directory.resolve("ie2.db");
+        var adapter = new SqliteAdapter();
+        adapter.prepare(new SqliteConfig(path.toString(), 1));
+        var start = new CountDownLatch(1);
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + path);
+                var sql = db.createStatement()) {
+            adapter.initStorage(DataType.BLOCK_STORAGE);
+            sql.execute("INSERT INTO block_record VALUES('old_world;10:64:-20','old_world;0:-2','IE_STORAGE_UNIT_1')");
+            field(ADataController.class, "dataAdapter").set(controller, adapter);
+            controller.writeExecutor = worker;
+            worker.submit(() -> start.await(10, TimeUnit.SECONDS));
+            menu.replaceExistingItem(13, new ItemStack(Material.DIAMOND));
+            menu.replaceExistingItem(16, new ItemStack(Material.DIAMOND, 64));
+            unit.setData("stored_amount", "715");
+            unit.setData("void_excess", "true");
+            assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+            var saved = controller.saveBlockInventoryAsync(unit);
+            unit.setData("stored_amount", "699");
+            start.countDown();
+            saved.get(10, TimeUnit.SECONDS);
+            assertTrue(menu.isDirty());
+            try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='stored_amount'")) {
+                assertTrue(r.next());
+                assertEquals(DataUtils.blockDataBase64("715"), r.getString(1));
+            }
+            controller.saveBlockInventoryAsync(unit).get(10, TimeUnit.SECONDS);
+            assertFalse(menu.isDirty());
+            try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='stored_amount'")) {
+                assertTrue(r.next());
+                assertEquals(DataUtils.blockDataBase64("699"), r.getString(1));
+            }
+            try (var r = sql.executeQuery("SELECT i_item FROM block_inventory WHERE i_slot=16")) {
+                assertTrue(r.next());
+                assertArrayEquals(DataUtils.serializeItemStackBytesForStorage(menu.getItemInSlot(16)), r.getBytes(1));
+            }
+            assertTrue(controller.inventorySubmissions.isEmpty());
+            assertTrue(controller.metadataSubmissions.isEmpty());
+        } finally {
+            start.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(10, TimeUnit.SECONDS));
+            adapter.shutdown();
+        }
+    }
+
     // MockBukkit drops modern model data on clone. Preserve the numeric component and
     // expose deterministic bytes for this queue test. Native bytes are tested by StorageProbe.
     private static final class QuantumDisplay extends ItemStack {

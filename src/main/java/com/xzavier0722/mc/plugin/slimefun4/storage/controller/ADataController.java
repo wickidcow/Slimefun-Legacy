@@ -4,6 +4,7 @@ import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
@@ -731,6 +732,12 @@ public abstract class ADataController {
         } else {
             callbackExecutor.submit(cb);
         }
+    }
+
+    void saveIe2Storage(Ie2StorageStore.Snapshot snapshot) {
+        if (!(dataAdapter instanceof Ie2StorageStore store))
+            throw new IllegalStateException("Storage cannot save IE2 atomically");
+        store.saveIe2Storage(snapshot);
     }
 
     void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
