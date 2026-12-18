@@ -69,6 +69,7 @@ permissions:
   actions: read
 
 env:
+  CI_ADDON_BUNDLE: SF_Addons_1.21.11-26.3.zip
   CANONICAL_ADDON_BUNDLE: SF_Addons_1.21.11-26.3.zip
   CANONICAL_RESOURCE_PACK: SlimefunLegacyRP.zip
   RESOURCE_PACK_PIN: compatibility/resource-pack-release.json
@@ -113,6 +114,9 @@ jobs:
           # Do not silently carry old pack bytes into an unreviewed future release.
           python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and (tuple(map(int,v.split("."))) < (4,1,84) or v in ("4.1.84", "4.1.85")) else "New version requires a reviewed resource-pack contract")' "$VERSION"
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [[ "$VERSION" == "4.1.85" ]]; then
+            echo "CANONICAL_ADDON_BUNDLE=SFLAddons_1.21.11-26.4.1.zip" >> "$GITHUB_ENV"
+          fi
           echo "OUTPUT_NAME=Slimefun-Legacy${VERSION}.jar" >> "$GITHUB_ENV"
 
       - name: Test v84 pack staging, routes and rejection controls
@@ -194,9 +198,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BUNDLE_NAME="$CANONICAL_ADDON_BUNDLE"
+          # Keep the original artifact identity for matching native and full-stack evidence.
+          BUNDLE_NAME="$CI_ADDON_BUNDLE"
           ARTIFACT_NAME="${BUNDLE_NAME%.zip}"
-          BUNDLE="dist/${BUNDLE_NAME}"
+          BUNDLE="dist/${CANONICAL_ADDON_BUNDLE}"
 
           rm -rf bundle-artifact bundle-check
           mkdir -p dist bundle-artifact bundle-check
@@ -243,6 +248,7 @@ jobs:
             --dir bundle-artifact
           test -s "bundle-artifact/$BUNDLE_NAME"
           cp "bundle-artifact/$BUNDLE_NAME" "$BUNDLE"
+          cmp "bundle-artifact/$BUNDLE_NAME" "$BUNDLE"
 
           unzip -tqq "$BUNDLE"
           unzip -q "$BUNDLE" -d bundle-check
