@@ -6,6 +6,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
@@ -730,6 +731,13 @@ public abstract class ADataController {
         } else {
             callbackExecutor.submit(cb);
         }
+    }
+
+    void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
+        if (!(dataAdapter instanceof QuantumDisplayStore store)) {
+            throw new IllegalStateException("Storage cannot verify Quantum displays");
+        }
+        store.verifyAndSaveQuantumDisplay(change);
     }
 
     protected void scheduleReadTask(Runnable run) {
