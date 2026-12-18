@@ -49,7 +49,7 @@ def load_pin(path):
     require(lock["schema"] == 1 and lock["software"] == "Paper"
             and lock["channel"] == "experimental" and lock["java"] == 25,
             "Incorrect experimental Paper runtime contract")
-    require(re.fullmatch(r"26\.4(?:-(?:rc|pre)-\d+)?", version) is not None
+    require(re.fullmatch(r"26\.4(?:\.1|-(?:rc|pre)-\d+)?", version) is not None
             and type(build) is int and build > 0
             and re.fullmatch(r"[0-9a-f]{64}", digest) is not None, "Invalid Paper pin")
     require(lock["url"] == f"https://fill-data.papermc.io/v1/objects/{digest}/paper-{version}-{build}.jar",

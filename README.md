@@ -25,7 +25,7 @@ Slimefun Legacy turns a normal Minecraft server into a modpack-like experience w
 
 **Latest published release:** [Slimefun Legacy 4.1.84.2](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.84-RC2) was published on December 15, 2026 under the tag `v4.1.84-RC2` at `efc10cce69760a95b23d86c5e8de1e3f0d196d48`. Use the core and addon archive from the same release. The earlier [v4.1.84 tag](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.84) at `3f159459f5eddd55fe3a2a6141d59585950b8530` remains the compatibility baseline.
 
-**Development candidate:** Slimefun Legacy 4.1.85 is undergoing exact-source validation primarily against Paper 26.3, with additional experimental Minecraft 26.4 compatibility checks. This is an **unpublished draft**. See the [Doctor changes and upgrade precautions](docs/releases/4.1.85.md) and the [texture guide](docs/RESOURCE_PACK.md).
+**Development candidate:** Slimefun Legacy 4.1.85 is undergoing exact-source validation primarily against Paper 26.3, with additional experimental Paper 26.4 and 26.4.1 build 73 compatibility checks. This is an **unpublished draft**. See the [Doctor changes and upgrade precautions](docs/releases/4.1.85.md) and the [texture guide](docs/RESOURCE_PACK.md).
 [Contributing](CONTRIBUTING.md)
 
 </div>

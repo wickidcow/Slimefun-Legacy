@@ -35,6 +35,7 @@ SOURCE_PATHS = (
     "gradle.properties",
     "compatibility/sfl-addon-release-matrix.json",
     "compatibility/r161-official-addon-releases.json",
+    "compatibility/r162-official-addon-releases.json",
     "scripts/prepare_v84_r161.py",
     "scripts/r158_official_addons.py",
     "scripts/verify_addon_bytecode.py",

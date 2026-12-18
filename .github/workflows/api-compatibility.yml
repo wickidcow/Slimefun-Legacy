@@ -15,6 +15,7 @@ on:
       - 'compatibility/r159-official-addon-releases.json'
       - 'compatibility/r160-official-addon-releases.json'
       - 'compatibility/r161-official-addon-releases.json'
+      - 'compatibility/r162-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'

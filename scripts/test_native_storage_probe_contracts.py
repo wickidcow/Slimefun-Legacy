@@ -119,9 +119,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
     def populate(self, revision):
         self.manifest["bundle_revision"] = revision
         expected = dict(probe.EXPECTED_VERSIONS)
-        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161):
+        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162):
             expected["wickidcow/SF_FluffyMachines"] = (
-                probe.FLUFFY_R159 if revision in (159, 160, 161)
+                probe.FLUFFY_R159 if revision in (159, 160, 161, 162)
                 else probe.FLUFFY_R158 if revision == 158
                 else probe.FLUFFY_R157 if revision == 157
                 else probe.FLUFFY_R156 if revision == 156
@@ -142,6 +142,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
             if revision in (158, 159) else
             ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
             if revision == 160 else
+            probe.network_release(162) if revision == 162 else
             ("SF_Networks1.0.71.jar", probe.network_release(161)[1])
             if revision == 161 else
             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
@@ -337,14 +338,14 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.reject("addon source mismatch")
 
     def test_unknown_revision_is_rejected_instead_of_skipped(self):
-        self.manifest["bundle_revision"] = 162
-        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
+        self.manifest["bundle_revision"] = 163
+        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162")
 
     def test_non_integer_revisions_are_rejected(self):
         for value in (141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", True, None):
             with self.subTest(value=value):
                 self.manifest["bundle_revision"] = value
-                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161")
+                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162")
 
     def test_r141_requires_networks_1_0_59_and_its_exact_source(self):
         self.populate(141)
@@ -1097,8 +1098,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
         evidence = self.prepare()
         networks = evidence["tested_addons"]["wickidcow/SF_NetworksExp"]
         self.assertEqual("SF_Networks1.0.71.jar", networks["jar"])
-        distribution = json.loads((SOURCE.parents[3] / "scripts/published_storage_pair_lock.json").read_bytes())
-        self.assertEqual(distribution["addons"]["networks"]["source"], networks["commit"])
+        self.assertEqual(probe.network_release(161)[1], networks["commit"])
         self.assertEqual(probe.FLUFFY_R159[1], evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["commit"])
         with self.assertRaisesRegex(AssertionError, "No server may run"):
             probe.run(self.work, self.java, evidence, 1)
@@ -1113,6 +1113,30 @@ class NativeStorageProbeContracts(unittest.TestCase):
             self.manifest["addons"][1][key] = wrong
             self.reject("addon source mismatch")
         self.populate(160)
+        self.manifest["addons"][1]["commit"] = networks["commit"]
+        self.reject("addon source mismatch")
+
+    def test_r162_requires_the_published_networks_successor_and_retains_fluffy(self):
+        self.populate(162)
+        evidence = self.prepare()
+        networks = evidence["tested_addons"]["wickidcow/SF_NetworksExp"]
+        self.assertEqual("SF_Networks1.0.72.jar", networks["jar"])
+        distribution = json.loads((SOURCE.parents[3] / "scripts/published_storage_pair_lock.json").read_bytes())
+        self.assertEqual(distribution["addons"]["networks"]["source"], networks["commit"])
+        self.assertEqual(probe.FLUFFY_R159[1], evidence["tested_addons"]["wickidcow/SF_FluffyMachines"]["commit"])
+        with self.assertRaisesRegex(AssertionError, "No server may run"):
+            probe.run(self.work, self.java, evidence, 1)
+        command = self.launch.call_args.args[0]
+        self.assertIn("-Dalbion.probe.fluffy.version=26.2.26", command)
+        self.assertIn("-Dalbion.probe.networks.version=1.0.72", command)
+        self.launch.reset_mock()
+        self.compile.reset_mock()
+        for key, wrong in (("jar", probe.network_release(161)[0]),
+                           ("commit", probe.network_release(161)[1])):
+            self.populate(162)
+            self.manifest["addons"][1][key] = wrong
+            self.reject("addon source mismatch")
+        self.populate(161)
         self.manifest["addons"][1]["commit"] = networks["commit"]
         self.reject("addon source mismatch")
 
