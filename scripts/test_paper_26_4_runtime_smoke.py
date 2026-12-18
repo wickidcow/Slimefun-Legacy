@@ -37,6 +37,17 @@ class Experimental264Test(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 load_pin(path)
 
+    def test_paper_2641_requires_exact_patch_and_build(self):
+        pin = load_pin(ROOT / "compatibility/paper-26.4.1-build73.json")
+        self.assertEqual(pin["api_coordinate"], "26.4.1.build.73-alpha")
+        self.assertEqual(pin["sha256"], "bf262fac68364d9cbbec6d89773d444a984867150084dcd3fd9727e279d8ed2c")
+        compact = "26.4.1-73-8e8510a"
+        self.assertEqual(check_launcher_version(compact, pin), compact)
+        for wrong in ("26.4-73-8e8510a", "26.4.1-72-8e8510a", "26.4.10-73-8e8510a",
+                      compact + " (MC: 26.4)", "26.4-64-fa1a15d\n" + compact):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                check_launcher_version(wrong, pin)
+
     def test_actual_compact_rc1_launcher_output(self):
         pin = load_pin(ROOT / "compatibility/paper-26.4-experimental-runtime.json")
         output = ("Downloading mojang_26.4-rc-1.jar\nApplying patches\n"

@@ -32,7 +32,7 @@ REPOSITORY = packs.metadata.REPOSITORY
 HOSTED_ALIAS = packs.metadata.HOSTED_ALIAS
 SOURCE_ASSETS = {**packs.NAMES, "hosted_alias": HOSTED_ALIAS}
 CORE = packs.core_name("4.1.84")
-BUNDLE = "SF_Addons_1.21.11-26.3.zip"
+BUNDLE = packs.bundle_name("4.1.84")
 PIN_PATH = "compatibility/v84-pack-set.json"
 TEXTURE_PATH = "compatibility/v84-texture-bundle.json"
 
@@ -110,18 +110,19 @@ def preflight(root: Path):
 
 def stage(root: Path, dist: Path, *, core_version="4.1.84"):
     core = packs.core_name(core_version)
+    bundle = packs.bundle_name(core_version)
     manifest, source, lock = preflight(root)
     require(dist.is_dir() and not dist.is_symlink()
-            and {p.name for p in dist.iterdir()} == {core, BUNDLE},
+            and {p.name for p in dist.iterdir()} == {core, bundle},
             "Pack staging requires exactly the two verified Java release inputs")
-    for name in (core, BUNDLE):
+    for name in (core, bundle):
         require((dist / name).is_file() and not (dist / name).is_symlink(), "Invalid release input")
     before = remote_receipt(manifest, source)
     with tempfile.TemporaryDirectory(prefix=".v84-pack-stage-", dir=dist.parent) as temporary:
         staged = Path(temporary)
-        for name in (core, BUNDLE):
+        for name in (core, bundle):
             shutil.copyfile(dist / name, staged / name)
-        expected = {name: promotion.fingerprint(staged / name) for name in (core, BUNDLE)}
+        expected = {name: promotion.fingerprint(staged / name) for name in (core, bundle)}
         expected.update({pin["name"]: pin["sha256"] for pin in manifest["assets"].values()})
         for name in packs.NAMES.values():
             download(source, name, staged)
@@ -140,16 +141,17 @@ def stage(root: Path, dist: Path, *, core_version="4.1.84"):
         require(remote_receipt(manifest, source) == before, "Official pack release changed during download")
         # Refuse input drift, verify actual final digests, and roll back only
         # our own newly linked files if local promotion fails.
-        promotion.promote(staged, dist, (core, BUNDLE), packs.NAMES.values(), expected)
+        promotion.promote(staged, dist, (core, bundle), packs.NAMES.values(), expected)
         return {"source": source, "assets": before, "verification": result, "file_sha256": expected}
 
 
 def verify_staged_receipt(root: Path, dist: Path, receipt_path: Path, *, core_version="4.1.84"):
     core = packs.core_name(core_version)
+    bundle = packs.bundle_name(core_version)
     manifest, source, _ = preflight(root)
     receipt = packs.unique_json(receipt_path.read_bytes())
     pins = {pin["name"]: pin["sha256"] for pin in manifest["assets"].values()}
-    staged_receipt.verify(dist, receipt, source, pins, (core, BUNDLE),
+    staged_receipt.verify(dist, receipt, source, pins, (core, bundle),
                           lambda: remote_receipt(manifest, source))
 
 

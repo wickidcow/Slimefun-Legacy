@@ -35,6 +35,10 @@ class TestMinecraftVersion {
     @DisplayName("Experimental 26.4 recognition must not widen adjacent version families")
     void testExperimentalTwentySixFour() {
         Assertions.assertTrue(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 4, 0));
+        Assertions.assertTrue(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 4, 1));
+        Assertions.assertEquals(
+                new MinecraftVersionNumber(26, 4, 1),
+                MinecraftVersionNumber.parse("26.4.1").orElseThrow());
         Assertions.assertTrue(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 4, 99));
         Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_3.isMinecraftVersion(26, 4, 0));
         Assertions.assertFalse(MinecraftVersion.MINECRAFT_26_4.isMinecraftVersion(26, 3, 99));

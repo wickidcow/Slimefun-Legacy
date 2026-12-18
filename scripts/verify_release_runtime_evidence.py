@@ -391,7 +391,9 @@ def verify_native_evidence(evidence_dir: Path, core: Path, bundle: Path, matrix:
                  and set(current.get("addons", {})) == set(ADDONS)
                  and current["addons"] == distributed.get("addons"),
                  "Current release storage pair differs from immutable published distribution lock")
-        for key in ("fixture_sources", "jeg_compile_dependency", "platforms"):
+        expected_sources = paired.release_fixture_sources(historical, current["addons"]["networks"])
+        _require(current.get("fixture_sources") == expected_sources, "Unreviewed release storage fixture")
+        for key in ("jeg_compile_dependency", "platforms"):
             _require(current.get(key) == historical.get(key),
                      "Current release pair cannot alter historical native fixture contract: " + key)
         platforms = historical.get("platforms", {})

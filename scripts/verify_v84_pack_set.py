@@ -163,6 +163,13 @@ def core_name(version):
     return f"Slimefun-Legacy{version}.jar"
 
 
+def bundle_name(version):
+    require(version in REVIEWED_CORE_VERSIONS, "Unreviewed core version for the addon bundle")
+    if version == "4.1.85":
+        return "SFLAddons_1.21.11-26.4.1.zip"
+    return "SF_Addons_1.21.11-26.3.zip"
+
+
 def verify(manifest, source, paths, release_dir=None, *, core_version="4.1.84"):
     require(manifest.get("schema") == 1 and manifest.get("release") == "4.1.84",
             "Wrong pack-set schema or release")
@@ -267,7 +274,7 @@ def verify(manifest, source, paths, release_dir=None, *, core_version="4.1.84"):
             manifest, inventory["members"], provenance, armor_audit, receipt)
     if release_dir is not None:
         core = core_name(core_version)
-        bundle = "SF_Addons_1.21.11-26.3.zip"
+        bundle = bundle_name(core_version)
         expected = set(NAMES.values()) | {core, bundle}
         require({p.name for p in release_dir.iterdir()} == expected, "Unexpected five-asset release layout")
         for key, name in NAMES.items():

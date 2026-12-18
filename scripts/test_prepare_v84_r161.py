@@ -32,6 +32,10 @@ class PrepareR161Test(unittest.TestCase):
         for name in (stage.DISTRIBUTION, stage.NATIVE):
             storage = json.loads((stage.ROOT / name).read_bytes())
             storage["addons"]["networks"] = stage.storage_pin(released[stage.NETWORKS])
+            if name == stage.NATIVE:
+                historical = official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json"
+                storage["fixture_sources"] = json.loads(historical.read_bytes())["fixture_sources"]
+            storage["addons"]["ie2"] = stage.storage_pin(released["wickidcow/SF_InfinityExpansion2"])
             files[name] = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()
         for name, data in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +102,7 @@ class PrepareR161Test(unittest.TestCase):
         self.assertEqual(45, self.binary.call_count)
         self.assertEqual(45, len(set(self.downloads)))
         self.assertEqual(self.originals, stage.baseline())
-        self.assertEqual(161, official.CURRENT_REVISION)
+        self.assertEqual(162, official.CURRENT_REVISION)
         self.assertIn(161, official.REVIEWED_REVISIONS)
         paths = {p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file()}
         archive = "scripts/fixtures/r160-addon-release-matrix.json"
