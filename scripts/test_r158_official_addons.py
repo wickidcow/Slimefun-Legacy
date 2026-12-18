@@ -156,6 +156,9 @@ class R158ProvenanceTest(unittest.TestCase):
         self.assertEqual(wanted, self.matrix)
         for name in (r161.DISTRIBUTION, r161.NATIVE):
             storage = json.loads((official.ROOT / name).read_bytes())
+            if name == r161.NATIVE:
+                historical = official.ROOT / "scripts/runtime/paired_addon_storage/fixture-lock.json"
+                storage["fixture_sources"] = json.loads(historical.read_bytes())["fixture_sources"]
             storage["addons"]["ie2"] = r161.storage_pin(current["wickidcow/SF_InfinityExpansion2"])
             storage["addons"]["networks"] = r161.storage_pin(previous[r161.NETWORKS])
             original = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()

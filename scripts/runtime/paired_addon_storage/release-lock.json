@@ -33,8 +33,8 @@
   "fixture_sources": [
     {
       "path": "tests/runtime/PairedIE2StorageProbe.java",
-      "git_blob": "ff59aef0703b08c532fcb038a688103ff925368f",
-      "sha256": "089dc2713a455514812749a26dcbc05000b106bc88492a8493e9600be1c54dd4"
+      "git_blob": "52deef5d5ea6f186453b5737fe8083de45c659ae",
+      "sha256": "d41dbc64d2c39d0c6004bb6338130b2519187aaef7a25f7e6d011821fa32506b"
     },
     {
       "path": "tests/runtime/PairedIE2Topology.java",
