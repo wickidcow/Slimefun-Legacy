@@ -4,7 +4,6 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore.C
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.Objects;
 
 /** One existing display row. Recovery is database rollback/commit, never replay of an item balance. */
@@ -27,29 +26,9 @@ final class SqlQuantumDisplay {
             """;
 
     static void execute(Connection db, String prefix, Change change) throws SQLException {
-        if (!prefix.matches("[a-zA-Z0-9_]*")
-                || !db.getAutoCommit()
-                || !db.getMetaData().supportsTransactions()) {
-            throw new SQLException("Quantum storage needs a dedicated transactional connection");
-        }
-        String product = db.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT);
+        String product = SqlStorageTransaction.requireTransactionalTables(db, prefix);
         boolean mysql = product.equals("mysql") || product.equals("mariadb");
         boolean sqlite = product.equals("sqlite");
-        if (mysql) {
-            try (var engine = db.prepareStatement(
-                    "SELECT engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?")) {
-                for (String table : new String[] {"block_record", "block_data", "block_inventory"}) {
-                    engine.setString(1, prefix + table);
-                    try (var rows = engine.executeQuery()) {
-                        if (!rows.next() || !"InnoDB".equalsIgnoreCase(rows.getString(1)) || rows.next()) {
-                            throw new SQLException("Quantum verification requires transactional InnoDB tables");
-                        }
-                    }
-                }
-            }
-        } else if (!sqlite && !product.equals("postgresql")) {
-            throw new SQLException("Unknown Quantum storage dialect");
-        }
         int isolation = db.getTransactionIsolation();
         if (isolation != Connection.TRANSACTION_SERIALIZABLE)
             db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
