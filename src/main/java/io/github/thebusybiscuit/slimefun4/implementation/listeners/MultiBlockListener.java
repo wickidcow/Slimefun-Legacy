@@ -18,6 +18,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
 /**
@@ -37,14 +38,24 @@ public class MultiBlockListener implements Listener {
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
 
+    // The startup task covers existing worlds. Multiverse may add more afterwards.
+    @EventHandler
+    public void onWorldLoad(WorldLoadEvent event) {
+        Slimefun.getWorldSettingsService().load(event.getWorld());
+    }
+
     @EventHandler
     public void onRightClick(PlayerInteractEvent e) {
         if (e.getAction() != Action.RIGHT_CLICK_BLOCK || e.getHand() != EquipmentSlot.HAND) {
             return;
         }
 
-        Player p = e.getPlayer();
         Block b = e.getClickedBlock();
+        if (b == null || Slimefun.getWorldSettingsService().isMultiblockWorldDisabled(b.getWorld().getUID())) {
+            return;
+        }
+
+        Player p = e.getPlayer();
         LinkedList<MultiBlock> multiblocks = new LinkedList<>();
         int highestSpecificity = -1;
 

@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nonnull;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Server;
@@ -34,7 +35,7 @@ public class PerWorldSettingsService {
 
     private final OptionalMap<UUID, Set<String>> disabledItems = new OptionalMap<>(HashMap::new);
     private final Map<SlimefunAddon, Set<String>> disabledAddons = new HashMap<>();
-    private final Set<UUID> disabledWorlds = new HashSet<>();
+    private final Set<UUID> disabledWorlds = ConcurrentHashMap.newKeySet();
 
     public PerWorldSettingsService(@Nonnull Slimefun plugin) {
         this.plugin = plugin;
@@ -129,6 +130,14 @@ public class PerWorldSettingsService {
     }
 
     /**
+     * Read-only handoff for other multiblock plugins. Only an explicitly disabled world
+     * is released. Unknown worlds stay with Legacy. Never load YAML in a click handler.
+     */
+    public boolean isMultiblockWorldDisabled(@Nonnull UUID worldId) {
+        return disabledWorlds.contains(worldId);
+    }
+
+    /**
      * This checks whether the given {@link World} is enabled or not.
      *
      * @param world
@@ -220,6 +229,7 @@ public class PerWorldSettingsService {
                 }
             } else {
                 disabledWorlds.add(world.getUID());
+                plugin.getLogger().info("Slimefun world disabled: " + name + " (" + world.getUID() + ")");
             }
 
             return items;
