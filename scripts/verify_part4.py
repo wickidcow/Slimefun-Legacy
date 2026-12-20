@@ -29,7 +29,11 @@ def forbid(path: str, text: str, description: str) -> None:
 require("src/main/resources/plugin.yml", "folia-supported: true", "Folia support marker is missing")
 
 soulbound = "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/listeners/SoulboundListener.java"
-require(soulbound, "new ConcurrentHashMap<>()", "Soulbound recovery state is not concurrent")
+require(soulbound, "e.getItemsToKeep()", "Soulbound retention must complete during death")
+require(soulbound, "drops.remove(item)", "Soulbound retention must consume matching drops")
+require(soulbound, "ignoreCancelled = true", "Soulbound retention must respect cancelled deaths")
+forbid(soulbound, "ConcurrentHashMap", "Soulbound retention must not rely on an in-memory respawn cache")
+forbid(soulbound, ".setItem(", "Soulbound retention must not overwrite respawn slots")
 require(soulbound, "priority = EventPriority.HIGHEST", "Soulbound death handling runs before final keepInventory state")
 require(soulbound, "if (e.getKeepInventory())", "Soulbound keepInventory duplication guard is missing")
 require(soulbound, "item.clone()", "Soulbound recovery does not snapshot ItemStacks")
