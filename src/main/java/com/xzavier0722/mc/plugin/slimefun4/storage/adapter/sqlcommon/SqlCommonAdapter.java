@@ -9,10 +9,10 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 import city.norain.slimefun4.timings.entry.SQLEntry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
-import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -38,7 +38,7 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
                 OrdinaryRelocationStore,
                 BlockIdentityStore,
                 QuantumDisplayStore,
-                Ie2StorageStore {
+                StorageUnitStore {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
     protected String blockRecordTable,
@@ -96,10 +96,10 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     }
 
     @Override
-    public void saveIe2Storage(Ie2StorageStore.Snapshot snapshot) {
+    public void saveStorageUnit(StorageUnitStore.Save snapshot) {
         String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
-        withTransactionConnection("Save IE2 storage", connection -> {
-            SqlIe2Storage.execute(connection, prefix, snapshot);
+        withTransactionConnection("Save storage unit", connection -> {
+            SqlStorageUnit.execute(connection, prefix, snapshot);
             return null;
         });
     }

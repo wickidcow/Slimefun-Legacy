@@ -21,3 +21,11 @@ The companion IE2 change refuses malformed ledgers, ambiguous templates and cach
 Use the [IE2 recovery fixture](https://github.com/wickidcow/SF_InfinityExpansion2/tree/cf2f6a045dd97438d7d37a4e0f4f164c836d4cb4/scripts/runtime/storage_recovery). Test both partial and full outputs. For an abrupt stop, isolate the seven healthy fixture transfers from the placement phase, pause further transfers and terminate the disposable JVM after the delayed write interval but before autosave. Reopen the database and compare the reserve plus both buffers before allowing further ticks. Confirm the damaged rows never change.
 
 The SQL tests stop separate SQLite processes immediately before and after commit under both WAL and rollback journaling. They also check a corrupt write, stale owner, replay of an identical snapshot and a newer withdrawal while an older save is pending.
+
+## Networks Quantum storage in the v86 development build
+
+The same save boundary covers placed Networks Quantum tiers 0 through 14. The balance is a 64-bit count. Add the reserve, input in slot 1 and output in slot 7 when reconciling actual stock. Slot 4 is the display and contributes zero. Keep the void setting and the optional custom capacity with the unit.
+
+For an ordinary save, core captures pending settings and changed slots together on the owning thread. Before committing, it checks the block owner and reads back the ledger and the entire saved inventory. This also protects an unchanged historical template during a reserve-only withdrawal. Removing a custom capacity requires an explicit change. A failed save leaves the menu dirty for retry. The dedicated Quantum Doctor command still compares the original state and writes only the authorized display correction.
+
+This protection starts with the first consistent checkpoint. A stop before the commit can return the last saved checkpoint. For a suspected older split save, pause transfers and compare a copy of the database and world with a known consistent backup. A matching count alone cannot establish which items were transferred. Neither an automatic replay nor a guessed refund is safe. Transfers across two owners and items in player inventories have separate durability boundaries.

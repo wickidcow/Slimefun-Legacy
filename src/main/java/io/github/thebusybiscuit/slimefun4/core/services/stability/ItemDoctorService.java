@@ -1320,8 +1320,7 @@ public final class ItemDoctorService implements Listener {
                                 .log(Level.WARNING, "Item doctor could not load backpack " + id + ".", (Throwable)
                                         error);
                     } else if (loadedBackpack != null) {
-                        if (this.traversalExecutor instanceof ResourcePackModelExecutor
-                                && Slimefun.getSchedulerService().isFolia()) {
+                        if (Slimefun.getSchedulerService().isFolia()) {
                             boolean inspected = controller.runWhileMaintenanceBackpackOwned(
                                     loadedBackpack.backpack(),
                                     () -> this.repairBackpack(
@@ -1333,8 +1332,7 @@ public final class ItemDoctorService implements Listener {
                                 ItemDoctorService.this
                                         .plugin
                                         .getLogger()
-                                        .warning("Resource-pack Doctor deferred a gameplay-owned backpack on Folia: "
-                                                + id);
+                                        .warning("Doctor deferred a gameplay-owned backpack on Folia: " + id);
                             }
                         } else {
                             this.repairBackpack(

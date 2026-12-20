@@ -8,6 +8,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
@@ -731,6 +732,17 @@ public abstract class ADataController {
             Slimefun.runSync(cb);
         } else {
             callbackExecutor.submit(cb);
+        }
+    }
+
+    void saveStorageUnit(StorageUnitStore.Save save) {
+        if (dataAdapter instanceof StorageUnitStore store) {
+            store.saveStorageUnit(save);
+        } else if (Ie2StorageStore.UNITS.contains(save.id())) {
+            saveIe2Storage(new Ie2StorageStore.Snapshot(
+                    save.location(), save.chunk(), save.id(), save.fields(), save.slots()));
+        } else {
+            throw new IllegalStateException("Storage cannot save Quantum atomically");
         }
     }
 

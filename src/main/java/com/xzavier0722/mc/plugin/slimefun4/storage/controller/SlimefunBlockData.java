@@ -31,7 +31,8 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
 
     // Guarded by the menu monitor alongside its change sequence. A clean ledger
     // must never be reconstructed from a failed read or a default value.
-    boolean ie2LedgerDirty;
+    boolean storageLedgerDirty;
+    boolean customLimitDirty;
 
     Object inventoryPersistenceLock() {
         return inventoryPersistenceLock;

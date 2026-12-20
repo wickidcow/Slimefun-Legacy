@@ -22,8 +22,8 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 
 import city.norain.slimefun4.timings.entry.SQLEntry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
-import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCommonAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCondition;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUtils;
@@ -443,8 +443,8 @@ public class SqliteAdapter extends SqlCommonAdapter<SqliteConfig> {
     }
 
     @Override
-    public synchronized void saveIe2Storage(Ie2StorageStore.Snapshot snapshot) {
-        super.saveIe2Storage(snapshot);
+    public synchronized void saveStorageUnit(StorageUnitStore.Save snapshot) {
+        super.saveStorageUnit(snapshot);
     }
 
     @Override

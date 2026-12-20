@@ -933,9 +933,15 @@ class InventoryLifecycleSafetyTest {
         assertEquals(submitted, controller.inventorySubmissions.size());
     }
 
-    @Test
-    void ie2SavesOnlyCompleteSnapshotsAndKeepsNewerWithdrawalsDirty() throws Exception {
-        var unit = new SlimefunBlockData(location, "IE_STORAGE_UNIT_1");
+    @ParameterizedTest
+    @CsvSource({
+        "IE_STORAGE_UNIT_1,13,16,715,699",
+        "NTW_QUANTUM_STORAGE_0,4,7,63,61",
+        "NTW_QUANTUM_STORAGE_14,4,7,5000000715,5000000699"
+    })
+    void storageUnitsSaveCompleteSnapshotsAndKeepNewerWithdrawalsDirty(
+            String id, int display, int output, String amount, String withdrawn) throws Exception {
+        var unit = new SlimefunBlockData(location, id);
         unit.setIsDataLoaded(true);
         chunk.addBlockCacheInternal(unit, true);
         var menu = new BlockMenu(BlockMenuPreset.getPreset("LIFECYCLE_BLOCK"), location);
@@ -950,33 +956,49 @@ class InventoryLifecycleSafetyTest {
         try (var db = DriverManager.getConnection("jdbc:sqlite:" + path);
                 var sql = db.createStatement()) {
             adapter.initStorage(DataType.BLOCK_STORAGE);
-            sql.execute("INSERT INTO block_record VALUES('old_world;10:64:-20','old_world;0:-2','IE_STORAGE_UNIT_1')");
+            sql.execute("INSERT INTO block_record VALUES('old_world;10:64:-20','old_world;0:-2','" + id + "')");
             field(ADataController.class, "dataAdapter").set(controller, adapter);
             controller.writeExecutor = worker;
             worker.submit(() -> start.await(10, TimeUnit.SECONDS));
-            menu.replaceExistingItem(13, new ItemStack(Material.DIAMOND));
-            menu.replaceExistingItem(16, new ItemStack(Material.DIAMOND, 64));
-            unit.setData("stored_amount", "715");
+            menu.replaceExistingItem(display, new ItemStack(Material.DIAMOND));
+            menu.replaceExistingItem(output, new ItemStack(Material.DIAMOND, 64));
+            unit.setData("stored_amount", amount);
             unit.setData("void_excess", "true");
+            if (id.endsWith("_14")) unit.setData("custom_max_amount", "6000000000");
             assertEquals(1, controller.getPendingDelayedWriteTaskCount());
             var saved = controller.saveBlockInventoryAsync(unit);
-            unit.setData("stored_amount", "699");
+            unit.setData("stored_amount", withdrawn);
             start.countDown();
             saved.get(10, TimeUnit.SECONDS);
             assertTrue(menu.isDirty());
             try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='stored_amount'")) {
                 assertTrue(r.next());
-                assertEquals(DataUtils.blockDataBase64("715"), r.getString(1));
+                assertEquals(DataUtils.blockDataBase64(amount), r.getString(1));
             }
             controller.saveBlockInventoryAsync(unit).get(10, TimeUnit.SECONDS);
             assertFalse(menu.isDirty());
             try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='stored_amount'")) {
                 assertTrue(r.next());
-                assertEquals(DataUtils.blockDataBase64("699"), r.getString(1));
+                assertEquals(DataUtils.blockDataBase64(withdrawn), r.getString(1));
             }
-            try (var r = sql.executeQuery("SELECT i_item FROM block_inventory WHERE i_slot=16")) {
+            try (var r = sql.executeQuery("SELECT i_item FROM block_inventory WHERE i_slot=" + output)) {
                 assertTrue(r.next());
-                assertArrayEquals(DataUtils.serializeItemStackBytesForStorage(menu.getItemInSlot(16)), r.getBytes(1));
+                assertArrayEquals(
+                        DataUtils.serializeItemStackBytesForStorage(menu.getItemInSlot(output)), r.getBytes(1));
+            }
+            if (id.endsWith("_14")) {
+                try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='custom_max_amount'")) {
+                    assertTrue(r.next());
+                    assertEquals(DataUtils.blockDataBase64("6000000000"), r.getString(1));
+                }
+                unit.removeData("custom_max_amount");
+                controller.saveBlockInventoryAsync(unit).get(10, TimeUnit.SECONDS);
+                try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='custom_max_amount'")) {
+                    assertFalse(r.next());
+                }
+                unit.setData("custom_max_amount", "1");
+                assertTrue(controller.saveBlockInventoryAsync(unit).isCompletedExceptionally());
+                assertTrue(menu.isDirty());
             }
             assertTrue(controller.inventorySubmissions.isEmpty());
             assertTrue(controller.metadataSubmissions.isEmpty());
@@ -1036,7 +1058,6 @@ class InventoryLifecycleSafetyTest {
         var menu = new BlockMenu(BlockMenuPreset.getPreset("LIFECYCLE_BLOCK"), location);
         quantum.setBlockMenu(menu);
         menu.replaceExistingItem(4, new QuantumDisplay());
-        controller.saveBlockInventoryAsync(quantum).join();
         int submissions = controller.inventorySubmissions.size();
         byte[] before = ItemStackDataCodec.serialize(menu.getItemInSlot(4));
         var path = directory.resolve("quantum.db");
@@ -1057,13 +1078,10 @@ class InventoryLifecycleSafetyTest {
                     row.executeUpdate();
                 }
             }
-            try (var row = db.prepareStatement("INSERT INTO block_inventory VALUES(?,4,?)")) {
-                row.setString(1, quantum.getKey());
-                row.setBytes(2, before);
-                row.executeUpdate();
-            }
             field(ADataController.class, "dataAdapter").set(controller, adapter);
             controller.writeExecutor = worker;
+            // Establish the real ordinary-save baseline before testing the display-only Doctor path.
+            controller.saveBlockInventoryAsync(quantum).get(10, TimeUnit.SECONDS);
             worker.submit(() -> start.await(10, TimeUnit.SECONDS));
             var display = menu.getItemInSlot(4).clone();
             display.editMeta(meta -> {

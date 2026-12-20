@@ -391,7 +391,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         return sameNumericSlot(expected, actual, 0);
     }
 
-    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
+    static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
         return actual != null
                 && expected.equals(actual)
                 && sameNumericMeta(expected.getItemMeta(), actual.getItemMeta(), depth);

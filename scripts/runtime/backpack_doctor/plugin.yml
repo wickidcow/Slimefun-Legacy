@@ -1,0 +1,5 @@
+name: BackpackDoctorProbe
+version: '1.0'
+main: checks.BackpackDoctorProbe
+api-version: '1.21'
+depend: [Slimefun]
