@@ -3,14 +3,16 @@ package io.github.thebusybiscuit.slimefun4.core.commands;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot.Kind;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.BackpackLinkAudit;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.command.CommandSender;
 
-/** Read-only operator access to the live recovery holds; does not fetch or repair stored items. */
+/** Read-only live holds, stored structural reports and explicit backpack link audits. */
 public final class InventoryRecoveryDiagnostics {
     private static final String PERMISSION = "slimefun.command.doctor";
 
@@ -20,14 +22,14 @@ public final class InventoryRecoveryDiagnostics {
     private InventoryRecoveryDiagnostics() {}
 
     public static void sendReport(CommandSender sender, String[] args) {
-        if (args.length == 4 && args[3].equalsIgnoreCase("scan")) {
-            inspectStored(sender);
+        if (args.length == 4 && (args[3].equalsIgnoreCase("scan") || args[3].equalsIgnoreCase("links"))) {
+            inspectStored(sender, args[3].equalsIgnoreCase("links"));
             return;
         }
         execute(sender, args, InventoryRecoveryDiagnostics::capture);
     }
 
-    private static void inspectStored(CommandSender sender) {
+    private static void inspectStored(CommandSender sender, boolean links) {
         if (!sender.hasPermission(PERMISSION)) {
             send(sender, "&cYou do not have permission to use Slimefun Doctor.");
             return;
@@ -44,11 +46,27 @@ public final class InventoryRecoveryDiagnostics {
             return;
         }
         try {
-            send(sender, "&7Checking saved Quantum and IE2 units and backpack ownership. No items will be changed.");
-            var units =
-                    database.getBlockDataController().inspectStorageRecoveryAsync(database.isBlockDataBase64Enabled());
-            var packs = database.getProfileDataController().inspectStorageRecoveryAsync(false);
-            units.thenCombine(packs, InventoryRecoveryDiagnostics::renderStored).whenComplete((lines, error) -> {
+            var blocks = database.getBlockDataController();
+            var profiles = database.getProfileDataController();
+            boolean encoded = database.isBlockDataBase64Enabled();
+            CompletableFuture<List<String>> result;
+            if (links) {
+                send(
+                        sender,
+                        "&7Checking saved backpack links in backpacks, Quantum and IE2. No items will be changed.");
+                var audit = new BackpackLinkAudit();
+                result = profiles.readStorageLinksAsync(false, audit)
+                        .thenCompose(unused -> blocks.readStorageLinksAsync(encoded, audit))
+                        .thenApply(unused -> renderLinks(audit.finish()));
+            } else {
+                send(
+                        sender,
+                        "&7Checking saved Quantum and IE2 units and backpack ownership. No items will be changed.");
+                var units = blocks.inspectStorageRecoveryAsync(encoded);
+                var packs = profiles.inspectStorageRecoveryAsync(false);
+                result = units.thenCombine(packs, InventoryRecoveryDiagnostics::renderStored);
+            }
+            result.whenComplete((lines, error) -> {
                 SCANNING.set(false);
                 Runnable reply = () -> {
                     if (!sender.hasPermission(PERMISSION)) return;
@@ -68,11 +86,26 @@ public final class InventoryRecoveryDiagnostics {
         }
     }
 
+    static List<String> renderLinks(BackpackLinkAudit.Summary summary) {
+        List<String> lines = new ArrayList<>();
+        lines.add("&6Saved backpack links &7(read-only)");
+        appendStored(lines, "Saved slots", summary.report());
+        lines.add(
+                "&7References &f" + summary.references() + " &7| Backpack layers seen (up to 4) &f" + summary.layers());
+        lines.add(
+                "&7Includes saved backpacks, Quantum and IE2. References include displays. Pending saves can change results.");
+        if (summary.report().flagged() > 0) {
+            lines.add("&eVerify with a stopped backup. Do not recreate bags or delete slots based on these findings.");
+        }
+        return List.copyOf(lines);
+    }
+
     static List<String> renderStored(StorageRecoveryReader.Report units, StorageRecoveryReader.Report packs) {
         List<String> lines = new ArrayList<>();
         lines.add("&6Stored inventory recovery &7(read-only)");
         appendStored(lines, "Quantum and IE2", units);
         appendStored(lines, "Backpack identities", packs);
+        lines.add("&7Check nested item references separately with &e/sf doctor storage recovery links&7.");
         lines.add(
                 "&7Checks saved records and IE2 displays. Pending saves can change results. Transfer history is not verified.");
         if (units.flagged() + packs.flagged() > 0) {

@@ -21,6 +21,8 @@ class InventoryRecoveryDiagnosticsTest {
     @Test
     void deniedStoredScanNeverConsultsTheDatabase() {
         var sender = new Sender(false);
+        InventoryRecoveryDiagnostics.sendReport(sender.proxy, args("links"));
+        assertTrue(sender.joined().contains("permission"));
         InventoryRecoveryDiagnostics.sendReport(sender.proxy, args("scan"));
         assertTrue(sender.joined().contains("permission"));
     }

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import uuid
@@ -119,19 +120,62 @@ def validate(checkpoint, plain):
     return reserve, capacity
 
 
+def unpack(blob):
+    require(isinstance(blob, bytes) and blob.startswith(b"SF2\0") and len(blob) <= 1048576,
+            "Unknown storage item or display template format")
+    decoder = zlib.decompressobj(31)
+    try:
+        raw = decoder.decompress(blob[4:], 1048577)
+    except zlib.error as error:
+        raise ValueError("Unreadable storage item") from error
+    require(decoder.eof and not decoder.unused_data and len(raw) <= 1048576, "Invalid storage item")
+    return raw
+
+
+def stock_item(blob):
+    """Read only the known Paper native header. Never search nested data for the root id or count."""
+    raw = unpack(blob)
+    head = b"\x0a\0\0\x03\0\x0bDataVersion"
+    key = b"\x08\0\x02id"
+    offset = len(head) + 4
+    require(raw.startswith(head) and raw.startswith(key, offset), "Unrecognized native item header")
+    offset += len(key)
+    length = int.from_bytes(raw[offset:offset + 2], "big")
+    material = raw[offset + 2:offset + 2 + length]
+    offset += 2 + length
+    counter = b"\x03\0\x05count"
+    require(re.fullmatch(rb"minecraft:[a-z0-9_./-]+", material) and raw.startswith(counter, offset),
+            "Unrecognized native material or count")
+    offset += len(counter)
+    amount = int.from_bytes(raw[offset:offset + 4], "big")
+    require(1 <= amount <= 99 and len(raw) > offset + 4 and raw.endswith(b"\0"), "Invalid physical stack count")
+    # A reference or nested inventory can outlive both units. Never add or remove it on a stock-only rollback.
+    for marker in (b"slimefun:b_uuid", b"slimefun:owner_uuid", b"BACKPACK", b"minecraft:bundle_contents",
+                   b"minecraft:container", b"minecraft:block_entity_data"):
+        require(marker not in raw, "Backpack or container identity requires separate recovery")
+    sf_key = b"slimefun:slimefun_item"
+    sf_id = None
+    if sf_key in raw:
+        field = b"\x08" + len(sf_key).to_bytes(2, "big") + sf_key
+        require(raw.count(sf_key) == 1 and field in raw, "Ambiguous Slimefun item identity")
+        value = raw.split(field, 1)[1]
+        size = int.from_bytes(value[:2], "big")
+        sf_id = value[2:2 + size]
+        require(len(sf_id) == size and re.fullmatch(rb"[A-Za-z0-9_.:-]{1,128}", sf_id), "Invalid Slimefun ID")
+    return (material, sf_id), amount, raw[:offset] + raw[offset + 4:]
+
+
+def buffer_delta(previous, current, identity):
+    before = stock_item(previous) if previous is not None else None
+    after = stock_item(current) if current is not None else None
+    for item in (before, after):
+        require(item is None or item[0] == identity, "Buffer item does not match the storage templates")
+    require(not before or not after or before[2] == after[2], "Buffer metadata changed beyond its count")
+    return (after[1] if after else 0) - (before[1] if before else 0)
+
+
 def quantum_display_matches(old, current, before, now, capacity):
     """Compare the exact SF2 payloads, allowing only Networks' generated Stored counter to differ."""
-    def unpack(blob):
-        require(isinstance(blob, bytes) and blob.startswith(b"SF2\0") and len(blob) <= 1048576,
-                "Unknown Quantum display template format")
-        decoder = zlib.decompressobj(31)
-        try:
-            raw = decoder.decompress(blob[4:], 1048577)
-        except zlib.error as error:
-            raise ValueError("Unreadable Quantum display") from error
-        require(decoder.eof and not decoder.unused_data and len(raw) <= 1048576, "Invalid Quantum display")
-        return raw
-
     # Match the complete Paper NBT component, including colours, capacity, and separator.
     # Never deserialize, edit or re-encode the player's item. Other encodings need review.
     def label(amount):
@@ -165,6 +209,7 @@ def plan_units(current, backup, locations, plain):
     paired = len(locations) == 2
     changes, details = [], []
     changed = 0
+    identity = None
     for index, key in enumerate(locations):
         old = unit(backup, key)
         live = unit(current, key)
@@ -174,6 +219,13 @@ def plan_units(current, backup, locations, plain):
         if paired:
             require(display == (4, 13)[index], "Supply Quantum first and IE2 second")
         before, capacity = validate(old, plain)
+        template, count, payload = stock_item(items[display])
+        require(count == 1, "Expected exactly one display item")
+        if display == 13:
+            require(b"\x01\0\x1finfinityexpansion2:display_item" in payload, "Missing typed IE2 display marker")
+        require(identity is None or identity == template, "Storage templates disagree on material or Slimefun ID")
+        identity = template
+        delta = None
         altered = {k for k in data.keys() | live[1].keys() if k not in data or k not in live[1] or data[k] != live[1][k]}
         different = {k for k in items.keys() | live[2].keys() if items.get(k) != live[2].get(k)}
         if paired:
@@ -185,6 +237,10 @@ def plan_units(current, backup, locations, plain):
             moved = different - {display}
             require(altered <= {"stored_amount"} and moved <= set(buffers), "Non-transfer fields changed")
             require(len(altered) + len(moved) <= 1, "Multiple transfer changes on one side require manual review")
+            delta = now - before
+            for slot in moved:
+                delta = buffer_delta(items.get(slot), live[2].get(slot), identity)
+            require(not (altered or moved) or delta != 0, "No physical quantity change to recover")
         else:
             try:
                 validate(live, plain)
@@ -200,6 +256,8 @@ def plan_units(current, backup, locations, plain):
         if altered or different:
             changed += 1
         details.append({"location": key, "id": record[2], "current_reserve": now,
+                        "material": identity[0].decode(), "slimefun_id": identity[1].decode() if identity[1] else None,
+                        "current_minus_checkpoint": delta,
                         "checkpoint_reserve": before, "fields": sorted(altered),
                         "slots": [{"slot": slot, "current_sha256": item_digest(live[2].get(slot)),
                                    "checkpoint_sha256": item_digest(items.get(slot))} for slot in sorted(different)]})
@@ -246,7 +304,7 @@ def recover(current_path, checkpoint_path, action, keys, plain=False, confirm=No
     require((action == "backpack" and keys and len(set(keys)) == len(keys))
             or (action == "pair" and len(keys) == 2) or (action == "unit" and len(keys) == 1), "Invalid scope")
     hashes = [digest(p) for p in paths]
-    token = hashlib.sha256(json.dumps(["doctor-v1", hashes, action, keys, plain]).encode()).hexdigest()
+    token = hashlib.sha256(json.dumps(["doctor-v2", hashes, action, keys, plain]).encode()).hexdigest()
     with snapshot(paths[0]) as current, snapshot(paths[1]) as backup:
         if action == "backpack":
             changes, plan = [], {"backpacks": []}

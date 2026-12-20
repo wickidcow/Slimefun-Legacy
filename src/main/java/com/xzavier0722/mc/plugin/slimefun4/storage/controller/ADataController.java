@@ -736,6 +736,14 @@ public abstract class ADataController {
         }
     }
 
+    public CompletableFuture<Void> readStorageLinksAsync(boolean encoded, StorageRecoveryReader.LinkVisitor visitor) {
+        checkDestroy();
+        if (!(dataAdapter instanceof StorageRecoveryReader reader)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Storage links unavailable"));
+        }
+        return CompletableFuture.runAsync(() -> reader.readLinks(dataType, encoded, visitor), readExecutor);
+    }
+
     /** Inspect saved structure and detached IE2 displays on the inventory read executor. No cache population. */
     public CompletableFuture<StorageRecoveryReader.Report> inspectStorageRecoveryAsync(boolean encoded) {
         checkDestroy();

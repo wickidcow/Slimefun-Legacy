@@ -2,6 +2,8 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.SlotKind;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
@@ -13,6 +15,53 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class SqlStorageRecoveryTest {
+    @Test
+    void streamsOnlyBackpacksAndRealStorageSlotsWithIndependentDisplayBalances() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE t_player_backpack(b_id TEXT, p_uuid TEXT, b_num INTEGER)");
+            sql.execute("CREATE TABLE t_backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("CREATE TABLE t_block_record(loc TEXT, sf_id TEXT)");
+            sql.execute("CREATE TABLE t_block_inventory(loc TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("CREATE TABLE t_block_data(loc TEXT,data_key TEXT,data_val TEXT)");
+            sql.execute("INSERT INTO t_player_backpack VALUES ('bag','owner',9)");
+            sql.execute("INSERT INTO t_backpack_inventory VALUES ('bag',1,x'01'), ('orphan',2,zeroblob(1048577))");
+            sql.execute(
+                    "INSERT INTO t_block_record VALUES ('q','NTW_QUANTUM_STORAGE_14'), ('ie','IE_STORAGE_UNIT_1'), ('other','STONE')");
+            sql.execute(
+                    "INSERT INTO t_block_data VALUES ('q','stored_amount','NTAwMDAwMDAwMA=='),('ie','stored_amount','!')");
+            sql.execute(
+                    "INSERT INTO t_block_inventory VALUES ('q',4,x'02'),('q',7,x'03'),('q',13,x'04'),('ie',10,x'05'),('ie',13,x'06'),('ie',4,x'07'),('other',4,x'08')");
+            sql.execute("PRAGMA query_only=ON");
+            var rows = new java.util.ArrayList<String>();
+            var visitor = new StorageRecoveryReader.LinkVisitor() {
+                public void profile(String id, String owner, int number) {
+                    rows.add(id + owner + number);
+                }
+
+                public void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                    rows.add(parent + slot + kind + reserve + "-" + (bytes == null ? "none" : bytes[0]));
+                }
+            };
+            SqlStorageRecovery.readLinks(db, "t_", DataType.PLAYER_PROFILE, false, visitor);
+            SqlStorageRecovery.readLinks(db, "t_", DataType.BLOCK_STORAGE, true, visitor);
+            assertEquals("bagowner9", rows.getFirst());
+            assertEquals(7, rows.size());
+            assertTrue(
+                    rows.containsAll(java.util.List.of(
+                            "bag1BACKPACK0-1",
+                            "orphan2BACKPACK0-none",
+                            "q4DISPLAY5000000000-2",
+                            "q7BUFFER0-3",
+                            "ie10BUFFER0-5",
+                            "ie13DISPLAY-1-6")),
+                    rows.toString());
+            assertThrows(
+                    SQLException.class,
+                    () -> SqlStorageRecovery.readLinks(db, "invalid;", DataType.PLAYER_PROFILE, false, visitor));
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void flagsMalformedUnitsWithoutChangingOneByte(boolean encoded) throws Exception {

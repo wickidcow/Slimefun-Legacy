@@ -11,5 +11,22 @@ public interface StorageRecoveryReader {
         }
     }
 
+    /** Rows are streamed sequentially. Profiles precede backpack slots, then the block controller supplies units. */
+    interface LinkVisitor {
+        void profile(String id, String owner, int number);
+
+        void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes);
+    }
+
+    enum SlotKind {
+        BACKPACK,
+        BUFFER,
+        DISPLAY
+    }
+
+    default void readLinks(DataType scope, boolean encoded, LinkVisitor visitor) {
+        throw new UnsupportedOperationException("Storage link scan is unavailable");
+    }
+
     Report inspectRecovery(DataType scope, boolean encoded);
 }
