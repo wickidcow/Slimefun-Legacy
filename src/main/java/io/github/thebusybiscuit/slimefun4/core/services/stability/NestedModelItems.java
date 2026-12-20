@@ -32,7 +32,7 @@ final class NestedModelItems {
             List<ItemStack> contents = new ArrayList<>();
             boolean changed = false;
             for (ItemStack child : bundle.getItems()) {
-                ItemStack copy = copyChild(child);
+                ItemStack copy = copyChild(child, depth);
                 changed |= inspector.inspect(copy, report, depth);
                 contents.add(copy);
             }
@@ -41,7 +41,7 @@ final class NestedModelItems {
             if (!ResourcePackModelExecutor.sameNumericContents(contents, bundle.getItems(), depth)) {
                 throw new IllegalStateException("Bundle preparation changed its expected contents");
             }
-            publish(item, bundle);
+            publish(item, bundle, depth - 1);
             return true;
         }
         if (meta instanceof BlockStateMeta blockMeta
@@ -56,7 +56,7 @@ final class NestedModelItems {
             List<Integer> changedSlots = new ArrayList<>();
             report.inventoryScanned();
             for (int slot = 0; slot < inventory.getSize(); slot++) {
-                ItemStack copy = copyChild(inventory.getItem(slot));
+                ItemStack copy = copyChild(inventory.getItem(slot), depth);
                 if (inspector.inspect(copy, report, depth)) changedSlots.add(slot);
                 contents.add(copy);
             }
@@ -77,28 +77,32 @@ final class NestedModelItems {
                             depth)) {
                 throw new IllegalStateException("Container state rejected the prepared slots");
             }
-            publish(item, blockMeta);
+            publish(item, blockMeta, depth - 1);
             return true;
         }
         return false;
     }
 
-    private static ItemStack copyChild(@Nullable ItemStack child) {
+    private static ItemStack copyChild(@Nullable ItemStack child, int depth) {
         if (child == null) return null;
         ItemStack copy = child.clone();
-        if (child == copy || !ResourcePackModelExecutor.sameNumericSlot(child, copy)) {
+        if (child == copy || !ResourcePackModelExecutor.sameNumericSlot(child, copy, depth)) {
             throw new IllegalStateException("Nested item could not be copied exactly");
         }
         return copy;
     }
 
     static void publish(ItemStack item, ItemMeta expected) {
+        publish(item, expected, 0);
+    }
+
+    private static void publish(ItemStack item, ItemMeta expected, int ownerDepth) {
         Material type = item.getType();
         int amount = item.getAmount();
         if (!item.setItemMeta(expected.clone())
                 || item.getType() != type
                 || item.getAmount() != amount
-                || !ResourcePackModelExecutor.sameNumericMeta(expected, item.getItemMeta(), 0)) {
+                || !ResourcePackModelExecutor.sameNumericMeta(expected, item.getItemMeta(), ownerDepth)) {
             throw new IllegalStateException("Nested model metadata publication could not be verified");
         }
     }

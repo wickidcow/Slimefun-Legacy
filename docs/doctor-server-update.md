@@ -97,3 +97,11 @@ Only items with an exact registered Slimefun identity are eligible. Every projec
 The menu placeholder count covers only the three reserved Slimefun input, output and background IDs. They are never converted. Other unavailable IDs remain protected. The top ten protected reasons combine live and saved counts for the same ID and reason. Saved stack updates count items within storage, so one saved row can contain multiple updates. Deferrals count encounters and can overlap with other storage statistics.
 
 After a repair, run `/sf doctor update scan` for a fresh comparison. Use `/sf doctor rp status` separately for saved resource-pack checkpoints. A stale pack sync does not undo a completed item update. Retain the journal and check representative items against newly generated ones. Do not reapply the previous confirmation.
+
+## Backpacks and embedded containers
+
+`/sf doctor scan` previews item presentation. `/sf doctor rp sync scan` previews model changes against the loaded mapping. Both are read-only. Each stored backpack has its own database UUID. The server pass enumerates those records independently, so a chain of four linked backpacks can be checked without recursively opening links or visiting a cycle forever. A link does not grant ownership of another inventory. On Folia, a backpack held by gameplay is deferred by the global maintenance pass. Close it and retry after gameplay releases it.
+
+Within a slot, Doctor can inspect four layers of ordinary bundles or shulkers. Deeper contents and unresolved loot are left alone. Presentation repairs use detached copies and verify the enclosing item before counting child repairs. A failed child prevents the prepared changes in that container from being published. Keep backups of the profile database together with the world and plugin data. This traversal does not load offline player files, invent missing backpack records or enable new backpack nesting rules.
+
+The [disposable backpack test](../scripts/runtime/backpack_doctor/README.md) verifies linked records, read-only previews, repair and restart.

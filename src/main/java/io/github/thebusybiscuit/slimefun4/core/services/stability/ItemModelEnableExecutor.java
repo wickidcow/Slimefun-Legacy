@@ -337,7 +337,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     // At the boundary, only establish whether a detached snapshot is empty.
     // Never inspect its children, resolve loot or obtain a live inventory.
-    private static boolean hasStorageBeyondDepthLimit(@Nullable ItemMeta meta) {
+    static boolean hasStorageBeyondDepthLimit(@Nullable ItemMeta meta) {
         if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
             return true;
         }

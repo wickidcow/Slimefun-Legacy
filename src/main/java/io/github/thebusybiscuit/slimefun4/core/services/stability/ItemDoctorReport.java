@@ -149,6 +149,10 @@ public final class ItemDoctorReport {
         cjkStacks.incrementAndGet();
     }
 
+    void stacksRepaired(int count) {
+        repairedStacks.addAndGet(count);
+    }
+
     void stackRepaired() {
         repairedStacks.incrementAndGet();
     }
