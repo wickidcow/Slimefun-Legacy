@@ -188,6 +188,33 @@ class ItemDoctorPreservationTest {
         assertEquals(0, report.getFailures());
     }
 
+    @Test
+    void nestedDamagedIdentityAndPrivateDisplaysKeepTheirExactMetadata() {
+        register(new CanonicalItem("DOCTOR_BOUND_BACKPACK", Material.CHEST));
+        for (var problem : List.of("missing", "wrong-type", "invalid", "private-display")) {
+            var leaf = oldItem("DOCTOR_BOUND_BACKPACK", Material.CHEST, 1, true);
+            PlayerBackpack.setItemPdc(leaf, BACKPACK, OWNER);
+            var meta = leaf.getItemMeta();
+            var data = meta.getPersistentDataContainer();
+            switch (problem) {
+                case "missing" -> data.remove(key("slimefun:owner_uuid"));
+                case "wrong-type" -> data.set(key("slimefun:b_uuid"), PersistentDataType.INTEGER, 7);
+                case "invalid" -> data.set(key("slimefun:b_uuid"), PersistentDataType.STRING, "1-1-1-1-1");
+                case "private-display" ->
+                    data.set(key("infinityexpansion2:display_item"), PersistentDataType.BYTE, (byte) 5);
+            }
+            assertTrue(leaf.setItemMeta(meta));
+            ItemStack tree = bundle(bundle(bundle(bundle(leaf))));
+            ItemStack before = tree.clone();
+            var report = new ItemDoctorReport(true);
+            assertFalse(doctor.inspectItem(tree, true, report), problem);
+            assertEquals(1, report.getItemModelReadinessDeferrals(), problem);
+            assertEquals(0, report.getRepairedStacks());
+            assertEquals(0, report.getFailures());
+            assertComplete(before, tree);
+        }
+    }
+
     private static ItemStack bundle(ItemStack... items) {
         ItemStack result = new ItemStack(Material.BUNDLE);
         BundleMeta meta = (BundleMeta) result.getItemMeta();

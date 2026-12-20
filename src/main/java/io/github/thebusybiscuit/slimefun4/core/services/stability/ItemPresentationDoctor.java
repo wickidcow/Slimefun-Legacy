@@ -113,6 +113,14 @@ public final class ItemPresentationDoctor {
         public boolean inspect(@Nullable ItemStack item, ItemDoctorReport report, int depth) {
             if (item == null || item.getType().isAir()) return false;
             report.stackScanned();
+            if (item.hasItemMeta()) {
+                String hold = ItemModelEnableExecutor.genericStorageHold(
+                        item.getItemMeta().getPersistentDataContainer());
+                if (hold != null) {
+                    report.itemModelReadinessDeferred(hold);
+                    return false;
+                }
+            }
             boolean changed = inspectSlimefunPresentation(item, repair, report);
             if (changed) repairs++;
             if (depth < MAX_CONTAINER_DEPTH) {

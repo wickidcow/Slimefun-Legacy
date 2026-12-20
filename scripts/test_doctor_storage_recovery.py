@@ -12,6 +12,17 @@ from unittest.mock import patch
 import doctor_storage_recovery as tool
 
 
+IE_MARKER = b"\x01\0\x1finfinityexpansion2:display_item\x05"
+
+
+def native(count=1, material=b"minecraft:diamond", extra=b""):
+    prefix = b"\x0a\0\0\x03\0\x0bDataVersion\0\0\x14\x15\x08\0\x02id"
+    raw = prefix + len(material).to_bytes(2, "big") + material + b"\x03\0\x05count" + count.to_bytes(4, "big")
+    if extra:
+        raw += b"\x0a\0\x0acomponents\x0a\0\x15minecraft:custom_data\x0a\0\x12PublicBukkitValues" + extra + b"\0\0\0"
+    return b"SF2\0" + gzip.compress(raw + b"\0", mtime=0)
+
+
 class StorageRecoveryTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -36,6 +47,9 @@ class StorageRecoveryTest(unittest.TestCase):
             CREATE TABLE backpack_inventory(b_id TEXT REFERENCES player_backpack(b_id),i_slot INTEGER,i_item BLOB,
                 PRIMARY KEY(b_id,i_slot));
             """)
+            db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=4", (native(),))
+            db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=13", (native(extra=IE_MARKER),))
+            db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16", (native(37), self.pair[1]))
             db.execute("INSERT INTO player_profile VALUES(?, 'Fixture', 4)", (self.owner,))
             db.execute("INSERT INTO player_backpack VALUES(?,?,2,'original',36)", (self.pack, self.owner))
             db.execute("INSERT INTO backpack_inventory VALUES(?,35,x'00DEADBEEF')", (self.pack,))
@@ -70,7 +84,7 @@ class StorageRecoveryTest(unittest.TestCase):
 
     def test_credit_without_debit_and_rollback_on_failed_verification(self):
         with self.open(self.current) as db:
-            db.execute("INSERT INTO block_inventory VALUES(?,10,x'07')", (self.pair[1],))
+            db.execute("INSERT INTO block_inventory VALUES(?,10,?)", (self.pair[1], native(7)))
         token = self.preview()
         real = tool.unit
         with patch.object(tool, "unit") as read:
@@ -102,7 +116,7 @@ class StorageRecoveryTest(unittest.TestCase):
                        b"\x08\0\x05color\0\x04gray\x08\0\x04text\0\x03 / \0"
                        b"\x08\0\x05color\0\x04gold\x08\0\x04text\0\x054,096\0"
                        b"\x08\0\x04text\0\x08Stored: \0")
-            return b"SF2\0" + gzip.compress(b"diamond" + encoded + suffix, mtime=0)
+            return native(extra=encoded + suffix)
 
         for path, amount in [(self.baseline, "43"), (self.current, "36")]:
             with self.open(path) as db:
@@ -119,6 +133,37 @@ class StorageRecoveryTest(unittest.TestCase):
                 db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=4", (changed,))
             with self.assertRaises(ValueError):
                 self.preview()
+
+    def test_buffer_quantity_delta_requires_matching_material_id_and_other_bytes(self):
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16", (native(30), self.pair[1]))
+        plan = tool.recover(self.current, self.baseline, "pair", self.pair, True)
+        self.assertEqual([unit["current_minus_checkpoint"] for unit in plan["units"]], [0, -7])
+        self.assertEqual(plan["units"][1]["material"], "minecraft:diamond")
+        for bad in (native(30, b"minecraft:emerald"), native(30, extra=b"\x01\0\x05other\x01"),
+                    native(30, extra=b"\x08\0\x16slimefun:slimefun_item\0\x04WIRE"),
+                    native(0), native(30) + b"trailing", b"unverified legacy"):
+            with self.subTest(payload=bad), self.open(self.current) as db:
+                db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16", (bad, self.pair[1]))
+                db.commit()
+                with self.assertRaises(ValueError):
+                    self.preview()
+        self.assertFalse(self.out.exists())
+
+    def test_refuses_backpack_or_nested_contents_and_conflicting_templates(self):
+        for marker in (b"slimefun:b_uuid", b"slimefun:owner_uuid", b"BOUND_BACKPACK", b"minecraft:bundle_contents",
+                       b"minecraft:container"):
+            with self.subTest(marker=marker), self.open(self.current) as db:
+                db.execute("INSERT OR REPLACE INTO block_inventory VALUES(?,10,?)",
+                           (self.pair[1], native(extra=marker)))
+                db.commit()
+                with self.assertRaisesRegex(ValueError, "separate recovery"):
+                    self.preview()
+        for path in [self.baseline, self.current]:
+            with self.open(path) as db:
+                db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=4", (native(1,b"minecraft:emerald"),))
+        with self.assertRaisesRegex(ValueError, "templates disagree"):
+            self.preview()
 
     def test_reordered_quantum_tiers_and_conflicting_changes(self):
         for tier, capacity in [(1, 4096), (8, 2147483647), (9, 256), (10, 1024)]:

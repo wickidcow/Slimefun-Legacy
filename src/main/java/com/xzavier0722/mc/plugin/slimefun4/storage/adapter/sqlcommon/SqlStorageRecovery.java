@@ -1,6 +1,8 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.LinkVisitor;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.Report;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.SlotKind;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.Ie2DisplayCheck;
@@ -67,7 +69,71 @@ final class SqlStorageRecovery {
         ORDER BY 1
         """;
 
+    // This more expensive projection runs only for the explicit links command. Exclude decorative menu slots.
+    private static final String STORAGE_ITEMS = """
+        SELECT r.loc,i.i_slot,r.sf_id,a.data_val,
+               CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END
+          FROM %1$sblock_record r
+          JOIN %1$sblock_inventory i ON r.loc=i.loc
+          LEFT JOIN %1$sblock_data a ON a.loc=r.loc AND a.data_key='stored_amount'
+          WHERE r.sf_id IN (%2$s)
+            AND ((r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND i.i_slot IN (10,13,16))
+              OR (r.sf_id LIKE 'NTW!_QUANTUM!_STORAGE!_%%' ESCAPE '!' AND i.i_slot IN (1,4,7)))
+        """;
+
     private SqlStorageRecovery() {}
+
+    static void readLinks(Connection db, String prefix, DataType scope, boolean encoded, LinkVisitor visitor)
+            throws SQLException {
+        if (!prefix.matches("[a-zA-Z0-9_]*")) throw new SQLException("Invalid table prefix");
+        boolean packs = scope == DataType.PLAYER_PROFILE;
+        if (!packs && scope != DataType.BLOCK_STORAGE) throw new SQLException("Unknown recovery scope");
+        try (var statement = db.createStatement()) {
+            // Connector/J uses this sentinel for streaming. SQLite and MariaDB accept a positive fetch size.
+            statement.setFetchSize(
+                    db.getMetaData().getDriverName().contains("MySQL Connector") ? Integer.MIN_VALUE : 64);
+            if (packs) {
+                try (var rows = statement.executeQuery("SELECT b_id,p_uuid,b_num FROM " + prefix + "player_backpack")) {
+                    while (rows.next()) {
+                        int number = rows.getInt(3);
+                        boolean missing = rows.wasNull();
+                        visitor.profile(rows.getString(1), rows.getString(2), missing ? -1 : number);
+                    }
+                }
+                try (var rows = statement.executeQuery(
+                        "SELECT b_id,i_slot,CASE WHEN LENGTH(i_item) BETWEEN 1 AND 1048576 THEN i_item END FROM "
+                                + prefix + "backpack_inventory")) {
+                    while (rows.next()) {
+                        visitor.slot(rows.getString(1), rows.getInt(2), SlotKind.BACKPACK, 0, rows.getBytes(3));
+                    }
+                }
+                return;
+            }
+            try (var rows = statement.executeQuery(STORAGE_ITEMS.formatted(prefix, IDS))) {
+                while (rows.next()) {
+                    int slot = rows.getInt(2);
+                    String id = rows.getString(3);
+                    if (!StorageUnitStore.QUANTUM.contains(id) && !StorageUnitStore.UNITS.contains(id)) continue;
+                    boolean display = slot == 4 || slot == 13;
+                    long reserve = 0;
+                    if (display) {
+                        try {
+                            reserve = count(rows.getString(4), encoded);
+                        } catch (IllegalArgumentException invalid) {
+                            // Never infer stock from a display. Structural scan reports the invalid ledger.
+                            reserve = -1;
+                        }
+                    }
+                    visitor.slot(
+                            rows.getString(1),
+                            slot,
+                            display ? SlotKind.DISPLAY : SlotKind.BUFFER,
+                            reserve,
+                            rows.getBytes(5));
+                }
+            }
+        }
+    }
 
     static Report inspect(Connection db, String prefix, DataType scope, boolean encoded) throws SQLException {
         if (!prefix.matches("[a-zA-Z0-9_]*")) throw new SQLException("Invalid table prefix");

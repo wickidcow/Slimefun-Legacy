@@ -99,6 +99,16 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     }
 
     @Override
+    public void readLinks(DataType scope, boolean encoded, StorageRecoveryReader.LinkVisitor visitor) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        try (var db = ds.getConnection()) {
+            SqlStorageRecovery.readLinks(db, prefix, scope, encoded, visitor);
+        } catch (SQLException error) {
+            throw new IllegalStateException("Could not inspect saved backpack links", error);
+        }
+    }
+
+    @Override
     public StorageRecoveryReader.Report inspectRecovery(DataType scope, boolean encoded) {
         String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
         try (var db = ds.getConnection()) {
