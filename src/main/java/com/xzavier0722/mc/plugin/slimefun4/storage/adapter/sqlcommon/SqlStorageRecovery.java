@@ -1,0 +1,168 @@
+package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.Report;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.Ie2DisplayCheck;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/** Read structural fields and bounded IE2 private displays only. No world, menu or cache access. */
+final class SqlStorageRecovery {
+    private static final long[] IE2_LIMITS = {1024, 6400, 25600, 102400, 409600, 1_600_000_000};
+    // Index by the persisted ID. Networks registers IDs 9 and 10 between IDs 0 and 1.
+    private static final long[] QUANTUM_LIMITS = {
+        64,
+        4096,
+        32768,
+        262144,
+        2097152,
+        16777216,
+        134217728,
+        1073741824,
+        Integer.MAX_VALUE,
+        256,
+        1024,
+        Integer.MAX_VALUE * 16L,
+        Integer.MAX_VALUE * 256L,
+        Integer.MAX_VALUE * 4096L,
+        Integer.MAX_VALUE * 65536L
+    };
+    private static final String IDS = Stream.concat(StorageUnitStore.UNITS.stream(), StorageUnitStore.QUANTUM.stream())
+            .sorted()
+            .map(id -> "'" + id + "'")
+            .collect(Collectors.joining(","));
+    private static final String UNITS = """
+        SELECT r.loc,r.sf_id,a.data_val,v.data_val,c.data_val,LENGTH(i.i_item),
+               CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND LENGTH(i.i_item) BETWEEN 1 AND 1048576
+                    THEN i.i_item END
+          FROM %1$sblock_record r
+          LEFT JOIN %1$sblock_data a ON a.loc=r.loc AND a.data_key='stored_amount'
+          LEFT JOIN %1$sblock_data v ON v.loc=r.loc AND v.data_key='void_excess'
+          LEFT JOIN %1$sblock_data c ON c.loc=r.loc AND c.data_key='custom_max_amount'
+          LEFT JOIN %1$sblock_inventory i ON i.loc=r.loc AND i.i_slot=
+              CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' THEN 13 ELSE 4 END
+          WHERE r.sf_id IN (%2$s)
+          ORDER BY r.loc
+        """;
+    // Start a second arm from the inventory. An inner join from profiles alone hides orphaned slots.
+    private static final String PACKS = """
+        SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.i_slot)
+          FROM %1$splayer_backpack b
+          LEFT JOIN %1$splayer_profile p ON p.p_uuid=b.p_uuid
+          LEFT JOIN %1$sbackpack_inventory i ON i.b_id=b.b_id
+          GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size
+        UNION ALL
+        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.i_slot)
+          FROM %1$sbackpack_inventory i
+          LEFT JOIN %1$splayer_backpack b ON b.b_id=i.b_id
+          WHERE b.b_id IS NULL GROUP BY i.b_id
+        ORDER BY 1
+        """;
+
+    private SqlStorageRecovery() {}
+
+    static Report inspect(Connection db, String prefix, DataType scope, boolean encoded) throws SQLException {
+        if (!prefix.matches("[a-zA-Z0-9_]*")) throw new SQLException("Invalid table prefix");
+        boolean units = scope == DataType.BLOCK_STORAGE;
+        if (!units && scope != DataType.PLAYER_PROFILE) throw new SQLException("Unknown recovery scope");
+        long checked = 0, flagged = 0;
+        List<String> samples = new ArrayList<>();
+        String query = units ? UNITS.formatted(prefix, IDS) : PACKS.formatted(prefix);
+        try (var statement = db.prepareStatement(query)) {
+            statement.setFetchSize(256);
+            try (var rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    checked++;
+                    String owner = rows.getString(1);
+                    String problem;
+                    if (units) {
+                        String id = rows.getString(2);
+                        problem = unit(
+                                id,
+                                rows.getString(3),
+                                rows.getString(4),
+                                rows.getString(5),
+                                rows.getLong(6),
+                                encoded,
+                                rows.getBytes(7));
+                        owner = id + " " + owner;
+                    } else {
+                        int size = rows.getInt(4);
+                        if (rows.wasNull()) problem = "missing backpack profile (" + rows.getLong(7) + " slots)";
+                        else if (!uuid(owner) || !uuid(rows.getString(2))) problem = "invalid backpack or owner UUID";
+                        else if (!rows.getString(2).equals(rows.getString(3)))
+                            problem = "missing or mismatched player profile";
+                        else if (size < 9 || size > 54 || size % 9 != 0) problem = "invalid backpack size";
+                        else if (rows.getInt(5) < 0 || rows.getInt(6) >= size || rows.getLong(7) > size)
+                            problem = "slot outside backpack";
+                        else problem = null;
+                    }
+                    if (problem != null) {
+                        flagged++;
+                        if (samples.size() < 10) samples.add(problem + " — " + owner);
+                    }
+                }
+            }
+        }
+        return new Report(checked, flagged, samples);
+    }
+
+    private static boolean uuid(String raw) {
+        try {
+            return raw != null && UUID.fromString(raw).toString().equalsIgnoreCase(raw);
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+    }
+
+    private static String decode(String value, boolean encoded) {
+        if (value == null || value.length() > 64) throw new IllegalArgumentException();
+        return encoded ? new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8) : value;
+    }
+
+    private static long count(String value, boolean encoded) {
+        String raw = decode(value, encoded);
+        long parsed = Long.parseLong(raw);
+        if (parsed < 0 || !Long.toString(parsed).equals(raw)) throw new IllegalArgumentException();
+        return parsed;
+    }
+
+    private static String unit(
+            String id,
+            String balance,
+            String flag,
+            String limit,
+            long displayBytes,
+            boolean encoded,
+            byte[] ie2Display) {
+        boolean quantum = StorageUnitStore.QUANTUM.contains(id);
+        if (!quantum && !StorageUnitStore.UNITS.contains(id)) return "ambiguous storage ID";
+        if (balance == null && flag == null && limit == null && displayBytes == 0) return null;
+        try {
+            int tier = Integer.parseInt(id.substring(id.lastIndexOf('_') + 1));
+            long capacity = quantum ? QUANTUM_LIMITS[tier] : IE2_LIMITS[tier - 1];
+            if (quantum && limit != null) {
+                long custom = count(limit, encoded);
+                if (custom < 1 || custom > capacity) return "invalid custom limit";
+                capacity = custom;
+            }
+            long reserve = count(balance, encoded);
+            if (reserve > capacity) return "reserve exceeds capacity";
+            String voiding = decode(flag, encoded);
+            if (!"true".equals(voiding) && !"false".equals(voiding)) return "invalid void setting";
+            if (reserve > 0 && displayBytes == 0) return "positive reserve without display";
+            if (!quantum && reserve > 0) return Ie2DisplayCheck.problem(ie2Display);
+            return null;
+        } catch (IllegalArgumentException malformed) {
+            return "missing or malformed storage settings";
+        }
+    }
+}

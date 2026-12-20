@@ -12,10 +12,12 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.OrdinaryRelocationIntent;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
@@ -38,6 +40,7 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
                 OrdinaryRelocationStore,
                 BlockIdentityStore,
                 QuantumDisplayStore,
+                StorageRecoveryReader,
                 StorageUnitStore {
     protected HikariDataSource ds;
     protected String profileTable, researchTable, backpackTable, bpInvTable;
@@ -92,6 +95,16 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
             // Preserve the same destination identity so a retry can verify the exact result.
             throw new BlockStorageMigration.Failure(
                     "Atomic universal migration could not be confirmed", failure, false);
+        }
+    }
+
+    @Override
+    public StorageRecoveryReader.Report inspectRecovery(DataType scope, boolean encoded) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        try (var db = ds.getConnection()) {
+            return SqlStorageRecovery.inspect(db, prefix, scope, encoded);
+        } catch (SQLException error) {
+            throw new IllegalStateException("Could not inspect stored recovery evidence", error);
         }
     }
 
