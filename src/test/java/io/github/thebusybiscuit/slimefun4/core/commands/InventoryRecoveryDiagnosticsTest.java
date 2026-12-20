@@ -2,6 +2,7 @@ package io.github.thebusybiscuit.slimefun4.core.commands;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.Report;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot.Entry;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot.Kind;
@@ -17,6 +18,26 @@ import org.bukkit.command.CommandSender;
 import org.junit.jupiter.api.Test;
 
 class InventoryRecoveryDiagnosticsTest {
+    @Test
+    void deniedStoredScanNeverConsultsTheDatabase() {
+        var sender = new Sender(false);
+        InventoryRecoveryDiagnostics.sendReport(sender.proxy, args("scan"));
+        assertTrue(sender.joined().contains("permission"));
+    }
+
+    @Test
+    void storedFindingsAreSanitizedAndNeverAuthorizeARepair() {
+        var lines = InventoryRecoveryDiagnostics.renderStored(
+                new Report(14, 12, List.of("invalid tier &4world\nname")),
+                new Report(4, 1, List.of("missing backpack profile")));
+        var rendered = String.join(" ", lines);
+        assertFalse(rendered.contains("&4world"));
+        assertFalse(rendered.contains("\n"));
+        assertTrue(rendered.contains("missing backpack profile"));
+        assertTrue(rendered.contains("Do not delete"));
+        assertTrue(rendered.contains("Showing the first 1"));
+    }
+
     @Test
     void deniedPermissionDoesNotEvenCaptureIdentities() {
         var sender = new Sender(false);

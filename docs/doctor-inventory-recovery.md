@@ -35,6 +35,36 @@ The report is read-only. It does not read database records, resolve/load worlds 
 
 Owner keys are retained exactly in the snapshot. Only displayed copies are sanitized for color/control/Unicode line-separator characters and shortened for bounded chat output. A shortened display is not an executable identifier. Consult the original console failure for full details. Missing storage controllers are reported as unavailable, not as an empty healthy report. An empty memory report is not a scan or certification of historical world data.
 
+## Check saved storage and orphaned backpacks
+
+Run `/sf doctor storage recovery scan` with `slimefun.command.doctor`. This separate read-only scan runs on the database read executors and includes saved records in unloaded chunks. It neither loads worlds nor changes items. Run it off peak on a large server. Only one scan runs at a time. Each scope reports totals and up to ten sanitized examples. Use exact keys from the backup when planning a recovery.
+
+- For Networks Quantum tiers 0–14 and InfinityExpansion2 (IE2) storage units 1–6 it checks the reserve, tier capacity, optional Quantum limit, void flag and missing display. For a positive IE2 reserve it checks the count and typed private marker of the native display. Legacy encodings and displays over 1 MiB go to manual review. A completely uninitialized unit is allowed.
+- For backpacks it checks saved profiles against players and inventory rows in both directions. It finds orphaned slots even when the parent is missing. It checks every stored backpack ID, including nested ones, without following player items or opening backpacks. A missing physical backpack item, a UUID with no remaining rows, or a broken link inside an item requires separate investigation.
+- Pending saves can affect the findings. These counts cannot prove a lost transfer. Check the addon hold messages and use `/sf doctor storage recovery` for current load holds. For unreadable backpack items see the separate quarantine procedure below.
+
+### Prepare an offline SQLite recovery copy
+
+1. Pause transfers and stop the server. Retain the complete world, player data, addon data and databases together. Use consistent, standalone SQLite **copies** with no pending journal or WAL. Never remove a journal to make a copy pass. The tool expects the standard unprefixed schema. For MySQL use a separate restored environment and database-specific recovery.
+2. Identify a trusted checkpoint from the same server just before the incident. Verify the affected owners, actual item types, slot contents and quantities independently. For a transfer, rule out intervening player, hopper, voiding, machine and third-party inventory changes. If any other movement could explain the difference, stop. Even a perfect match on one side cannot prove the transfer took place.
+3. Preview one of the following operations from the repository root using Python 3.10 or newer. Quote the full locations. The first file is the affected copy and the second is the trusted checkpoint. Add `--plain` only if both block databases use plain settings.
+
+```sh
+python3 scripts/doctor_storage_recovery.py current/block-storage.db before/block-storage.db \
+  --pair 'world;12:64:15' 'world;13:64:15'
+python3 scripts/doctor_storage_recovery.py current/block-storage.db before/block-storage.db \
+  --unit 'world;13:64:15'
+python3 scripts/doctor_storage_recovery.py current/profile.db before/profile.db \
+  --backpack '2d40ff02-5c1d-4cf6-bc31-aafecef310fa' 'f7f1ce79-13f7-47e2-a53a-0015413f95e8'
+```
+
+- `--pair` takes Quantum first and IE2 second, regardless of direction. It restores the checkpoint for a single changed reserve or input/output slot on exactly one side. Both units must retain the same location, chunk, tier and display bytes. A Quantum reserve change may also change its generated Stored counter if the complete supported SF2 payload otherwise matches. Inspect the reported balances, field names and slot hashes. A null hash means no slot row. Unknown item encodings cannot establish item identity across two different addons.
+- `--unit` can replace one malformed or missing ledger setting from a valid checkpoint when all inventory bytes and other fields match. It refuses a structurally valid ledger, a lost display or any conflicting slot. Restore missing dependencies before attempting to load damaged items.
+- `--backpack` restores only missing parent records. Supply one or more exact UUIDs with surviving slots. Every slot must match the checkpoint byte for byte, and the original player and backpack number must still be available. All selected parents are staged together. Never delete orphan slots, assign new UUIDs, or issue replacement bags to compensate.
+
+4. If the preview and independent evidence agree, repeat the same command with `--confirm FULL_FINGERPRINT --output NEW_FILE.db`. The fingerprint binds both complete input copies and the selected scope. The tool refuses an existing output. It checks foreign keys, verifies the selected records inside a transaction and reopens the new database to check it again. It never installs the file.
+5. Test the candidate with matching world and plugin copies on an isolated server. Check every affected inventory, count input, reserve and output on both sides, inspect nested contents and restart again. Retain the original files. Do not install a stale copy after the production server has resumed accepting changes.
+
 ## Recovering an affected inventory
 
 Retain the backup and original records. Identify the exact failure from the console and the relevant addon/preset/ID from the report. Use an applicable supported repair or restore an intact copy while the server is stopped; do not modify the live database alongside running inventory writes. Then use normal complete loading to revalidate the inventory. The existing loader releases its own hold only after that load succeeds. There is no force-clear action for load guards.

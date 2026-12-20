@@ -8,6 +8,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
@@ -733,6 +734,15 @@ public abstract class ADataController {
         } else {
             callbackExecutor.submit(cb);
         }
+    }
+
+    /** Inspect saved structure and detached IE2 displays on the inventory read executor. No cache population. */
+    public CompletableFuture<StorageRecoveryReader.Report> inspectStorageRecoveryAsync(boolean encoded) {
+        checkDestroy();
+        if (!(dataAdapter instanceof StorageRecoveryReader reader)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Recovery projection unavailable"));
+        }
+        return CompletableFuture.supplyAsync(() -> reader.inspectRecovery(dataType, encoded), readExecutor);
     }
 
     void saveStorageUnit(StorageUnitStore.Save save) {
