@@ -3,12 +3,11 @@ package io.github.thebusybiscuit.slimefun4.implementation.listeners;
 import io.github.thebusybiscuit.slimefun4.core.attributes.Soulbound;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import javax.annotation.Nonnull;
-import org.bukkit.entity.Player;
+import org.bukkit.World;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -17,72 +16,60 @@ import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.ItemStack;
 
 /**
- * This {@link Listener} is responsible for handling any {@link Soulbound} items.
- * A {@link Soulbound} {@link ItemStack} will not drop upon a {@link Player Player's} death.
- * Instead the {@link ItemStack} is saved and given back to the {@link Player} when they respawn.
+ * Retains {@link Soulbound} equipment during death processing so Paper can save it
+ * with the player even if the server stops before respawn.
  *
  * @author TheBusyBiscuit
- *
  */
 public class SoulboundListener implements Listener {
-
-    private final Map<UUID, Map<Integer, ItemStack>> soulbound = new ConcurrentHashMap<>();
 
     public SoulboundListener(@Nonnull Slimefun plugin) {
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDamage(PlayerDeathEvent e) {
-        Player p = e.getEntity();
-
-        // keepInventory already preserves every slot. Caching Soulbound items here would duplicate them on respawn.
         if (e.getKeepInventory()) {
-            soulbound.remove(p.getUniqueId());
             return;
         }
 
-        Map<Integer, ItemStack> items = new HashMap<>();
+        World world = e.getEntity().getWorld();
+        List<ItemStack> drops = e.getDrops();
+        List<ItemStack> retained = e.getItemsToKeep();
+        // An earlier listener may have moved one of several equal stacks. Count each claim once.
+        List<ItemStack> unclaimed = new ArrayList<>(retained);
+        List<ItemStack> alreadyKept = new ArrayList<>();
 
-        for (int slot = 0; slot < p.getInventory().getSize(); slot++) {
-            ItemStack item = p.getInventory().getItem(slot);
+        for (ItemStack item : e.getEntity().getInventory().getContents()) {
+            if (item == null || item.getType().isAir() || !SlimefunUtils.isSoulbound(item, world)) {
+                continue;
+            }
 
-            // Store soulbound items for later retrieval
-            if (SlimefunUtils.isSoulbound(item, p.getWorld())) {
-                items.put(slot, item.clone());
+            if (unclaimed.remove(item)) {
+                alreadyKept.add(item);
+                continue;
+            }
+
+            // Paper excludes vanishing gear from drops. Preserve Legacy's Soulbound precedence.
+            // Otherwise a missing drop may already belong to a grave or another retention plugin.
+            if (drops.remove(item) || item.containsEnchantment(Enchantment.VANISHING_CURSE)) {
+                retained.add(item.clone());
             }
         }
 
-        // There shouldn't even be any items in there, but let's be extra safe!
-        //        Map<Integer, ItemStack> existingItems = soulbound.get(p.getUniqueId());
-        // fix issue #964 dupe using soulbound
-        //
-        //        if (existingItems == null) {
-        //        } else {
-        //            existingItems.putAll(items);
-        //        }
-        if (items.isEmpty()) {
-            soulbound.remove(p.getUniqueId());
-        } else {
-            soulbound.put(p.getUniqueId(), Map.copyOf(items));
+        // A plugin that registered a keep without removing its drop must not create a second copy.
+        // Match these last so they cannot consume another equal slot's only remaining drop.
+        for (ItemStack item : alreadyKept) {
+            drops.remove(item);
         }
-
-        // Remove soulbound items from our drops
-        e.getDrops().removeIf(itemStack -> SlimefunUtils.isSoulbound(itemStack, p.getWorld()));
     }
 
-    @EventHandler
+    /**
+     * @deprecated Retention completes in {@link #onDamage(PlayerDeathEvent)}.
+     * Kept for binary compatibility with existing callers.
+     */
+    @Deprecated
     public void onRespawn(PlayerRespawnEvent e) {
-        returnSoulboundItems(e.getPlayer());
-    }
-
-    private void returnSoulboundItems(@Nonnull Player p) {
-        Map<Integer, ItemStack> items = soulbound.remove(p.getUniqueId());
-
-        if (items != null) {
-            for (Map.Entry<Integer, ItemStack> entry : items.entrySet()) {
-                p.getInventory().setItem(entry.getKey(), entry.getValue());
-            }
-        }
+        // Paper owns the retained stacks. Never overwrite slots populated by another respawn listener.
     }
 }

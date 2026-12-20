@@ -74,7 +74,9 @@ Do not assume a weapon bypassing damage in an operator test means it will behave
 
 ## Soulbound items
 
-Soulbound equipment interacts with death and inventory handling. Other plugins can also manipulate drops, graves, inventories or keep-inventory rules.
+On Paper, Slimefun hands Soulbound equipment and backpacks to the server during death processing. The server can save retained items with the player even if it stops before respawn. Slimefun leaves the respawn inventory alone. Backpacks keep their existing storage identity and contents.
+
+Slimefun respects cancelled deaths and `keepInventory`. If a grave or inventory plugin has already taken an item out of the drops, Slimefun leaves that item to the plugin. Soulbound gear with Curse of Vanishing is an exception because Minecraft omits it from drops. Test custom death handlers together on a copy of the server before upgrading.
 
 Before deploying a custom death system alongside Slimefun, test:
 
@@ -82,7 +84,7 @@ Before deploying a custom death system alongside Slimefun, test:
 2. PvP death
 3. death in another world
 4. full inventory on respawn
-5. server restart after death/recovery
+5. a clean stop on the death screen, followed by restart and rejoin. Check armor, offhand, backpack contents, graves and the death location. Each item should exist exactly once.
 
 ## Equipment troubleshooting
 
