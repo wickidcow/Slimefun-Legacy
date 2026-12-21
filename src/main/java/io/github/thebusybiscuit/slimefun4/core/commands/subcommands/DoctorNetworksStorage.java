@@ -74,7 +74,7 @@ final class DoctorNetworksStorage {
             }
             if (preview)
                 sender.sendMessage(
-                        "Networks reports separately. Wait for its storage summary. Quantum models require a separate console preview and token.");
+                        "Networks reports separately. Wait for its storage summary. Quantum repairs require a separate console preview and token.");
             if (!command.execute(sender, "networks", args)) sender.sendMessage(unavailable);
         } catch (ClassNotFoundException | RuntimeException | LinkageError unavailableOwner) {
             sender.sendMessage(unavailable);

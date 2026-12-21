@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 162,
+  "bundle_revision": 163,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -194,7 +194,7 @@
       "repository": "wickidcow/SF_JustEnoughGuide",
       "slug": "justenoughguide",
       "artifact_base": "JustEnoughGuide",
-      "source_commit": "fe45eaab3d4be604c29c4cc448516c7e9358ba50"
+      "source_commit": "2807b7a6b8792a23d3a80ed37fdbf5cd3cc429cc"
     },
     {
       "repository": "wickidcow/SF_MagicExpansion",

@@ -1905,7 +1905,7 @@ public class BlockDataController extends ADataController {
     public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
         if (blockData.getSfId() != null && blockData.getSfId().startsWith("NTW_QUANTUM_STORAGE_")) {
             try {
-                return saveQuantumDisplay(blockData);
+                return saveQuantumDisplay(blockData, null);
             } catch (RuntimeException | LinkageError failure) {
                 return CompletableFuture.failedFuture(failure);
             }
@@ -1917,9 +1917,118 @@ public class BlockDataController extends ADataController {
         });
     }
 
-    // Networks 1.0.72 calls this only after preview, owner, template and cache checks. Ordinary
-    // gameplay saves keep their existing path. Never flush an unrelated buffer as part of Doctor.
-    private CompletableFuture<Void> saveQuantumDisplay(SlimefunBlockData owner) {
+    private static boolean loreMaintenanceAllowed(SlimefunBlockData owner) {
+        if (!Bukkit.isPrimaryThread()
+                || !Bukkit.getOnlinePlayers().isEmpty()
+                || !StorageUnitStore.QUANTUM.contains(owner.getSfId())
+                || Slimefun.getSchedulerService().isFolia()) return false;
+        var doctor = Slimefun.getItemDoctorService();
+        return !doctor.isServerRunActive() && !doctor.getResourcePackDoctor().isLegacyModelChangeBlocked();
+    }
+
+    /** Freeze the live ledger on the server thread. Read both slots and verify the saved ledger off-thread. */
+    @ApiStatus.Internal
+    public CompletableFuture<byte[][]> readQuantumLoreAsync(@Nonnull SlimefunBlockData owner) {
+        if (!loreMaintenanceAllowed(owner)
+                || !owner.isDataLoaded()
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()) {
+            throw new IllegalStateException("Quantum owner is unavailable");
+        }
+        var expected = quantumOwner(
+                owner,
+                owner.getCacheInternal("stored_amount"),
+                owner.getCacheInternal("void_excess"),
+                owner.getCacheInternal("custom_max_amount"));
+        return CompletableFuture.supplyAsync(() -> readQuantumLore(expected), readExecutor);
+    }
+
+    private static QuantumDisplayStore.Owner quantumOwner(
+            SlimefunBlockData owner, String amount, String voiding, @Nullable String limit) {
+        long balance = Long.parseLong(amount);
+        if (balance <= 0
+                || !Long.toString(balance).equals(amount)
+                || !Set.of("true", "false").contains(voiding)
+                || limit != null && Long.parseLong(limit) < balance) {
+            throw new IllegalStateException("Invalid Quantum balance or settings");
+        }
+        return new QuantumDisplayStore.Owner(
+                owner.getKey(),
+                owner.getOwnerChunkKey(),
+                owner.getSfId(),
+                DataUtils.blockDataBase64(amount),
+                DataUtils.blockDataBase64(voiding),
+                limit == null ? null : DataUtils.blockDataBase64(limit));
+    }
+
+    private static boolean matchesQuantumSlots(byte[][] saved, ItemStack display, ItemStack output) {
+        return saved.length == 2
+                && QuantumLoreRepair.sameSavedItem(saved[0], DataUtils.serializeItemStackBytesForStorage(display))
+                && QuantumLoreRepair.sameSavedItem(saved[1], DataUtils.serializeItemStackBytesForStorage(output));
+    }
+
+    /** Read-only preflight for a single Networks Doctor lore repair, before either live copy changes. */
+    @ApiStatus.Internal
+    public boolean canRepairQuantumLore(
+            @Nonnull SlimefunBlockData owner, @Nonnull ItemStack proposed, @Nullable byte[][] saved) {
+        if (!loreMaintenanceAllowed(owner)) return false;
+        String key = owner.getKey();
+        requireCompleteInventoryLoad(key);
+        requireNoPendingUniversalMigration(key);
+        var baseline = invSnapshots.get(key);
+        if (baseline == null
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()
+                || owner.getBlockMenu() == null
+                || uncertainInventoryBaselines.contains(key)) return false;
+        var contents = owner.getMenuContents();
+        if (contents == null
+                || contents.length != 54
+                || contents[1] != null
+                || !baseline.getChangedSlots(contents).isEmpty()) return false;
+        var prior = baseline.getSnapshot();
+        return prior.size() == 54
+                && QuantumLoreRepair.matches(prior.get(4).getFirstValue(), proposed, contents[7])
+                && (saved == null || matchesQuantumSlots(saved, prior.get(4).getFirstValue(), contents[7]));
+    }
+
+    /** Separate from the model-only API so an older core cannot silently save a different change. */
+    @ApiStatus.Internal
+    public CompletableFuture<Void> saveQuantumLoreAsync(@Nonnull SlimefunBlockData owner, @Nonnull byte[][] saved) {
+        try {
+            if (!loreMaintenanceAllowed(owner)) {
+                throw new IllegalStateException(
+                        "Quantum lore repair requires an idle server and a placed Quantum owner");
+            }
+            return saveQuantumDisplay(owner, new byte[][] {saved[0].clone(), saved[1].clone()});
+        } catch (RuntimeException | LinkageError failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
+    private static void verifyQuantumModel(ItemStack original, ItemStack target, byte[] after) {
+        var model = target.getItemMeta().getCustomModelDataComponent();
+        var numbers = model.getFloats();
+        if (numbers.size() != 1
+                || !(numbers.getFirst() > 0 && numbers.getFirst() <= 16777216F)
+                || numbers.getFirst() != Math.rint(numbers.getFirst())
+                || !model.getColors().isEmpty()
+                || !model.getStrings().isEmpty()
+                || !model.getFlags().isEmpty()
+                || target.getAmount() != 1
+                || original.getAmount() != 1
+                || original.getType() != target.getType()) {
+            throw new IllegalStateException("Expected one numeric Quantum display correction");
+        }
+        // This detached copy must become the exact candidate by changing the model alone.
+        if (!original.editMeta(meta -> meta.setCustomModelDataComponent(model))
+                || !java.util.Arrays.equals(DataUtils.serializeItemStackBytesForStorage(original), after)) {
+            throw new IllegalStateException("Quantum display differs beyond the model");
+        }
+    }
+
+    // Ordinary gameplay saves keep their existing path. Never flush a buffer as part of Doctor.
+    private CompletableFuture<Void> saveQuantumDisplay(SlimefunBlockData owner, @Nullable byte[][] saved) {
         String key = owner.getKey();
         requireCompleteInventoryLoad(key);
         requireNoPendingUniversalMigration(key);
@@ -1947,46 +2056,32 @@ public class BlockDataController extends ADataController {
         }
         ItemStack original = prior.get(4).getFirstValue();
         ItemStack target = contents[4];
-        var model = target.getItemMeta().getCustomModelDataComponent();
-        var numbers = model.getFloats();
-        if (numbers.size() != 1
-                || !(numbers.getFirst() > 0 && numbers.getFirst() <= 16777216F)
-                || numbers.getFirst() != Math.rint(numbers.getFirst())
-                || !model.getColors().isEmpty()
-                || !model.getStrings().isEmpty()
-                || !model.getFlags().isEmpty()
-                || target.getAmount() != 1
-                || original.getAmount() != 1
-                || original.getType() != target.getType()) {
-            throw new IllegalStateException("Expected one numeric Quantum display correction");
-        }
         byte[] before = DataUtils.serializeItemStackBytesForStorage(original);
         byte[] after = DataUtils.serializeItemStackBytesForStorage(target);
-        // This detached copy must become the exact candidate by changing the model alone.
-        if (!original.editMeta(meta -> meta.setCustomModelDataComponent(model))
-                || !java.util.Arrays.equals(DataUtils.serializeItemStackBytesForStorage(original), after)) {
-            throw new IllegalStateException("Quantum display differs beyond the model");
+        byte[] output = contents[7] == null ? null : DataUtils.serializeItemStackBytesForStorage(contents[7]);
+        if (saved != null) {
+            if (!QuantumLoreRepair.matches(original, target, contents[7])
+                    || !QuantumLoreRepair.sameSavedItem(saved[0], before)
+                    || !QuantumLoreRepair.sameSavedItem(saved[1], output)) {
+                throw new IllegalStateException("Unverified Quantum lore change");
+            }
+        } else {
+            verifyQuantumModel(original, target, after);
         }
         String amount = owner.getData("stored_amount");
         String voiding = owner.getData("void_excess");
         String limit = owner.getData("custom_max_amount");
-        long balance = Long.parseLong(amount);
-        if (balance <= 0
-                || !Long.toString(balance).equals(amount)
-                || !Set.of("true", "false").contains(voiding)
-                || limit != null && Long.parseLong(limit) < balance) {
-            throw new IllegalStateException("Invalid Quantum balance or settings");
-        }
+        var expected = quantumOwner(owner, amount, voiding, limit);
         var change = new QuantumDisplayStore.Change(
-                key,
-                owner.getOwnerChunkKey(),
-                owner.getSfId(),
-                DataUtils.blockDataBase64(amount),
-                DataUtils.blockDataBase64(voiding),
-                limit == null ? null : DataUtils.blockDataBase64(limit),
-                before,
+                expected.location(),
+                expected.chunk(),
+                expected.id(),
+                expected.amount(),
+                expected.voidExcess(),
+                expected.capacity(),
+                saved == null ? before : saved[0],
                 after,
-                contents[7] == null ? null : DataUtils.serializeItemStackBytesForStorage(contents[7]));
+                saved == null ? output : saved[1]);
         var staged = new InvSnapshot(contents);
         Runnable check = () -> {
             requireCompleteInventoryLoad(key);

@@ -11,9 +11,13 @@ case "$SOFTWARE" in
     purpur) SOFTWARE_NAME="Purpur" ;;
     *) echo "Unsupported full-stack server software: $SOFTWARE" >&2; exit 1 ;;
 esac
-if [[ "$MC_VERSION" == "26.4" ]]; then
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+    if [[ "$MC_VERSION" == "26.4.1" && "$SOFTWARE" != "paper" ]]; then
+        echo "Unsupported full-stack runtime. Only Paper is pinned for 26.4.1." >&2
+        exit 1
+    fi
     if [[ "${SFL_EXPERIMENTAL_26_4:-}" != "true" || -n "${WORLDEDIT_RUNTIME_VERSION_ID:-}" || -n "${PURPUR_SMOKE_BUILD:-}" ]]; then
-        echo "Unsupported full-stack override. 26.4 requires the explicit experimental profile and fixed pins." >&2
+        echo "Unsupported full-stack override. $MC_VERSION requires the explicit experimental profile and fixed pins." >&2
         exit 1
     fi
 elif [[ "$SOFTWARE" == "purpur" && "$MC_VERSION" != "26.3" ]]; then
@@ -39,8 +43,9 @@ done
 
 test -s "$SLIMEFUN_JAR"
 test -s "$ADDON_BUNDLE"
-if [[ "$MC_VERSION" == "26.4" ]]; then
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
     # This lane never resumes a world or replaces existing test evidence.
+    mkdir -p -- "$(dirname -- "$WORK_DIR")"
     mkdir -- "$WORK_DIR"
 else
     rm -rf "$WORK_DIR"
@@ -52,8 +57,8 @@ unzip -q "$ADDON_BUNDLE" -d "$WORK_DIR/bundle"
 cp "$SLIMEFUN_JAR" "$WORK_DIR/plugins/Slimefun-Legacy-full-stack.jar"
 
 # A missing WorldEdit dependency must fail the lane, not exempt SFWorldEdit.
-if [[ "$MC_VERSION" == "26.4" ]]; then
-    WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_26_4.py")
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+    WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_26_4.py" --minecraft "$MC_VERSION")
 else
     WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_runtime.py" --minecraft "$MC_VERSION")
     if [[ "$MC_VERSION" == "26.3" ]]; then WORLDEDIT+=(--allow-prerelease); fi
@@ -211,9 +216,9 @@ PROPERTIES
 SERVER_URL=""
 SERVER_BUILD=""
 SERVER_CHANNEL=""
-if [[ "$MC_VERSION" == "26.4" ]]; then
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
     printf 'server-ip=127.0.0.1\nserver-port=0\nwhite-list=true\n' >> "$WORK_DIR/server.properties"
-    configuration="$(python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --pin)"
+    configuration="$(python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --minecraft "$MC_VERSION" --pin)"
     IFS=$'\t' read -r SERVER_BUILD SERVER_CHANNEL SERVER_URL <<< "$configuration"
 elif [[ "$SOFTWARE" == "purpur" ]]; then
     # The experimental Purpur milestone must use the same reviewed build on
@@ -256,8 +261,8 @@ if [[ -z "$SERVER_URL" || -z "$SERVER_BUILD" ]]; then
 fi
 
 runtime_download "$SERVER_URL" "$WORK_DIR/server.jar"
-if [[ "$MC_VERSION" == "26.4" ]]; then
-    python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE"
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+    python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --minecraft "$MC_VERSION"
 fi
 MANIFEST_ADDON_COUNT=$(( $(wc -l < "$WORK_DIR/expected-addons.txt") + $(wc -l < "$WORK_DIR/dependency-gated-addons.txt") ))
 printf 'Software: %s\nMinecraft: %s\n%s build: %s\nChannel: %s\nManifest addons: %s\nRequired-enable addons: %s\nDependency-gated addons: %s\n' \
@@ -326,8 +331,8 @@ run_cycle() {
 
     python3 "$REPO_ROOT/scripts/verify_runtime_configuration.py" "$normalized" --full-stack
     "${WORLDEDIT[@]}" --output "$WORK_DIR/plugins" --verify-log "$normalized"
-    if [[ "$MC_VERSION" == "26.4" ]]; then
-        python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --log "$normalized"
+    if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+        python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --minecraft "$MC_VERSION" --log "$normalized"
     fi
 
     while IFS=$'\t' read -r jar plugin; do

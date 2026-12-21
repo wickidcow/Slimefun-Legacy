@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from paper_26_4_runtime_smoke import load_pin
 from prepare_worldedit_runtime import object_json
 from verify_runtime_configuration import full_stack_failures
 
@@ -27,6 +28,17 @@ def pin(software, path=PINS):
             or not re.fullmatch("[0-9a-f]{64}", sha) or type(row["size"]) is not int or row["size"] <= 0):
         raise ValueError("Unexpected 26.4 server pin")
     return row
+
+
+def profile(software, minecraft):
+    if minecraft == "26.4":
+        return (*SERVERS[software], pin(software))
+    if software != "paper" or minecraft != "26.4.1":
+        raise ValueError("No reviewed launcher for this runtime")
+    row = load_pin(PINS.with_name("paper-26.4.1-build73.json"))
+    if (row["minecraft"], row["build"], row["metadata_channel"]) != (minecraft, 73, "ALPHA"):
+        raise ValueError("Unexpected Paper 26.4.1 build")
+    return "Paper", "73", "alpha", dict(row, size=row["launcher_bytes"])
 
 
 def digest(path):
@@ -63,8 +75,8 @@ def inspect_stack(root, server):
             "manifest_sha256": digest(manifest), "addons": names}
 
 
-def verify_boot(text, software, addons, second):
-    name, build, _ = SERVERS[software]
+def verify_boot(text, software, addons, second, minecraft="26.4"):
+    name, build, _, _ = profile(software, minecraft)
     if full_stack_failures(text):
         raise ValueError("Configuration, runtime or shutdown failure")
     lines = re.findall(r"^\[\d\d:\d\d:\d\d INFO\]: (.+)$", text, re.M)
@@ -72,8 +84,8 @@ def verify_boot(text, software, addons, second):
         raise ValueError("Missing or duplicate clean stop")
     live = lines[:lines.index("Stopping server")]
     starts = [line for line in live if line.startswith("[bootstrap] Loading ")]
-    if (len(starts) != 1 or not starts[0].startswith(f"[bootstrap] Loading {name} 26.4-{build}-")
-            or not starts[0].endswith("for Minecraft 26.4")):
+    if (len(starts) != 1 or not starts[0].startswith(f"[bootstrap] Loading {name} {minecraft}-{build}-")
+            or not starts[0].endswith(f"for Minecraft {minecraft}")):
         raise ValueError("Wrong runtime or mixed boot logs")
     if (sum(line.startswith("Done (") for line in live) != 1 or "Pending database writes: 0" not in live
             or "Currently failing machines: 0" not in live or second and "Previous clean shutdown: Yes" not in live):
@@ -88,13 +100,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("software", choices=SERVERS)
+    parser.add_argument("--minecraft", choices=("26.4", "26.4.1"), default="26.4")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pin", action="store_true")
     mode.add_argument("--log", type=Path)
     args = parser.parse_args()
-    server = pin(args.software)
+    _, build, channel, server = profile(args.software, args.minecraft)
     if args.pin:
-        print(*SERVERS[args.software][1:], server["url"], sep="\t")
+        print(build, channel, server["url"], sep="\t")
         return
     inputs = inspect_stack(args.root, server)
     proof = args.root / "stack-inputs.json"
@@ -107,7 +120,7 @@ def main():
     if args.log not in (args.root / "first.normalized.log", args.root / "second.normalized.log"):
         raise ValueError("Expected the corresponding disposable boot log")
     verify_boot(args.log.read_text(encoding="utf-8"), args.software, inputs["addons"].values(),
-                args.log.name == "second.normalized.log")
+                args.log.name == "second.normalized.log", args.minecraft)
 
 
 if __name__ == "__main__":

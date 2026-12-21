@@ -27,6 +27,7 @@ GENERATED_CORE_INPUTS = (
     "compatibility/r160-official-addon-releases.json",
     "compatibility/r161-official-addon-releases.json",
     "compatibility/r162-official-addon-releases.json",
+    "compatibility/r163-official-addon-releases.json",
 )
 CORE_BUILD_INPUTS = (
     "src/**",
@@ -68,6 +69,7 @@ RELEASE_INPUTS = (
     "compatibility/r160-official-addon-releases.json",
     "compatibility/r161-official-addon-releases.json",
     "compatibility/r162-official-addon-releases.json",
+    "compatibility/r163-official-addon-releases.json",
     "scripts/r158_official_addons.py",
     "scripts/stage_r158_official_addons.py",
     "scripts/test_r158_official_addons.py",
@@ -76,6 +78,7 @@ RELEASE_INPUTS = (
     "scripts/fixtures/r159-addon-release-matrix.json",
     "scripts/fixtures/r160-addon-release-matrix.json",
     "scripts/fixtures/r161-addon-release-matrix.json",
+    "scripts/fixtures/r162-addon-release-matrix.json",
     "compatibility/release-baselines.json",
     "compatibility/support-contract.json",
     "compatibility/resource-pack-release.json",
@@ -84,6 +87,8 @@ RELEASE_INPUTS = (
     "scripts/stage_unpublished_pair_candidate.py",
     "scripts/collect_release_runtime_evidence.py",
     "scripts/verify_release_runtime_evidence.py",
+    "scripts/verify_release_full_stack_evidence.py",
+    "scripts/test_release_full_stack_evidence.py",
     "scripts/test_release_runtime_evidence.py",
     "scripts/runtime/paired_addon_storage/**",
     "scripts/stage_current_release_pair.py",

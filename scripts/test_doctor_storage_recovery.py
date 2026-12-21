@@ -348,6 +348,104 @@ class StorageRecoveryTest(unittest.TestCase):
                     db.execute("INSERT INTO backpack_inventory VALUES(?,0,?)", (keys[-1], native(11)))
         return keys
 
+    def block_copies(self):
+        paths = [self.out.with_name(name) for name in ("blocks.db", "before-blocks.db")]
+        for path in paths:
+            shutil.copyfile(self.baseline, path)
+            with self.open(path) as db:
+                db.execute("DELETE FROM block_inventory WHERE loc='w_;2:2:3'")
+                db.execute("INSERT INTO block_record VALUES('w;5:2:3','w;0:0','CHEST')")
+        return paths
+
+    def test_block_snapshot_check_binds_every_input_and_preserves_the_root(self):
+        keys = self.make_chain()
+        blocks = self.block_copies()
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        for path in blocks:
+            with self.open(path) as db:
+                db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',9,?)", (bag(keys[0], self.owner),))
+        args = self.current, self.baseline, "chain", [keys[2]]
+        plain = tool.recover(*args)
+        self.assertFalse(plain["block_snapshots_checked"])
+        with self.assertRaisesRegex(ValueError, "scope changed"):
+            tool.recover(*args, blocks=blocks, confirm=plain["fingerprint"], output=self.out)
+        plan = tool.recover(*args, blocks=blocks)
+        self.assertTrue(plan["block_snapshots_checked"])
+        self.assertEqual([row["backpack"] for row in plan["saved_block_references"]], keys[:1])
+        with self.open(blocks[0]) as db:
+            db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',1,?)", (native(8),))
+        with self.assertRaisesRegex(ValueError, "scope changed"):
+            tool.recover(*args, blocks=blocks, confirm=plan["fingerprint"], output=self.out)
+        self.assertFalse(self.out.exists())
+        token = tool.recover(*args, blocks=blocks)["fingerprint"]
+        inputs = [self.current, self.baseline, *blocks]
+        original = [p.read_bytes() for p in inputs]
+        tool.recover(*args, blocks=blocks, confirm=token, output=self.out)
+        self.assertEqual(original, [p.read_bytes() for p in inputs])
+        with self.open(self.out) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM player_backpack").fetchone()[0], 4)
+
+    def test_nested_copy_in_a_bundle_inside_block_inventory_is_not_a_second_root(self):
+        keys = self.make_chain()
+        blocks = self.block_copies()
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (keys[-1],))
+        child = gzip.decompress(bag(keys[-1], self.owner)[4:])[3:]
+        wrapped = native(material=b"minecraft:bundle", components=compound_list(b"minecraft:bundle_contents", [child]))
+        for path in blocks:
+            with self.open(path) as db:
+                db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',9,?)", (wrapped,))
+        for mode in ("chain", "backpack"):
+            with self.assertRaisesRegex(ValueError, "also referenced"):
+                tool.recover(self.current, self.baseline, mode, keys[-1:], blocks=blocks)
+
+    def test_block_check_refuses_ambiguous_roots_and_storage_templates(self):
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        for location, slot, reason in (("w;5:2:3", 4, "Duplicate block"),
+                                       (self.pair[0], 4, "Quantum"), (self.pair[1], 13, "IE2")):
+            blocks = self.block_copies()
+            for path in blocks:
+                with self.open(path) as db:
+                    db.execute("INSERT OR REPLACE INTO block_inventory VALUES(?,?,?)",
+                               (location, slot, bag(self.pack, self.owner)))
+                    if reason == "Duplicate block":
+                        db.execute("INSERT INTO block_inventory VALUES(?,5,?)", (location, bag(self.pack, self.owner)))
+            with self.assertRaisesRegex(ValueError, reason):
+                tool.recover(self.current, self.baseline, "chain", [self.pack], blocks=blocks)
+        with self.assertRaisesRegex(ValueError, "two block snapshots"):
+            tool.recover(self.current, self.baseline, "pair", self.pair, blocks=blocks)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            tool.recover(self.current, self.baseline, "chain", [self.pack], blocks=[blocks[0], blocks[0]])
+
+    def test_block_reference_must_retain_owner_location_slot_and_identity(self):
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        args = self.current, self.baseline, "backpack", [self.pack]
+        blocks = self.block_copies()
+        for path in blocks:
+            with self.open(path) as db:
+                db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',4,?)", (bag(self.pack, self.owner),))
+        for sql, reason in (("UPDATE block_inventory SET i_slot=3 WHERE loc='w;5:2:3'", "reference"),
+                            ("UPDATE block_record SET sf_id='OTHER' WHERE loc='w;5:2:3'", "identity"),
+                            ("UPDATE block_inventory SET i_item=x'00' WHERE i_slot=13", "Cannot verify")):
+            with self.subTest(reason=reason):
+                shutil.copyfile(blocks[1], blocks[0])
+                with self.open(blocks[0]) as db:
+                    db.execute(sql)
+                with self.assertRaisesRegex(ValueError, reason):
+                    tool.recover(*args, blocks=blocks)
+        wrong = bag(self.pack, str(uuid.uuid4()))
+        for blob, reason in ((wrong, "owner mismatch"),
+                             (native(extra=text(b"note", self.owner.encode() + b"#2")), "Legacy block")):
+            for path in blocks:
+                with self.open(path) as db:
+                    db.execute("UPDATE block_inventory SET i_item=? WHERE loc='w;5:2:3'", (blob,))
+            shutil.copyfile(blocks[1], blocks[0])
+            with self.assertRaisesRegex(ValueError, reason):
+                tool.recover(*args, blocks=blocks)
+
     def test_chain_from_inside_restores_four_profiles_and_no_items(self):
         keys = self.make_chain(wrapped=True)
         with self.open(self.current) as db:

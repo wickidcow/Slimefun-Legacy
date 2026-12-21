@@ -46,6 +46,21 @@ With this core and Networks 1.0.72, a successful Doctor save of a placed Quantum
 
 After restart, check the same loaded stores individually with the coordinate preview. Compare the count and item metadata with the original record before reopening transfers. If only the intended model change is missing, review a fresh preview before confirming again. If the count or other metadata differs, keep the store idle and investigate on a restored copy. Never add replacement stock based on a missing model.
 
+### Repair an older Quantum template that stopped stacking
+
+This is a separate console operation for a **placed, already loaded** store. It requires the matching Legacy and Networks builds with lore repair support. Translation only changes what players see. Leave it out of storage recovery. An upgrade alone cannot reconstruct formatting already lost from a saved template.
+
+1. Pause automation and player access. Take a matched backup of the stopped world, databases and plugins. Record the reserve, buffered output, settings and item identity. Rehearse on a copy first.
+2. Start with no players online. Wait for the store to load normally, with no viewer or input. Keep the original output in place. Run `sf doctor update quantum lore <world> <x> <y> <z>`. This previews one location. Ordinary scans, bulk updates and gameplay never apply the repair.
+3. Compare the ID, location, reserve and output count. If everything agrees, run `sf doctor update quantum confirm <token>` within 60 seconds. Wait for successful save and readback. Keep access paused through a clean restart and check the count and stacking again. For the historical diamond example the total is 16 in reserve plus 64 in the output, with the display counting as zero.
+4. If refused, preserve the store. Never replace or top up its output to make a preview pass. If a save is uncertain, follow the failed-verification procedure above before any further changes.
+
+Networks proves that changing only the lore on the existing template would give the exact registered item, recipe result and buffered output. Legacy checks the saved display against the historical flat-color conversion, including its unchanged status lines. An empty buffer, extra metadata, unrecognized formatting or changed stock prevents approval. Only the display slot is eligible for the verified database write. The item count, physical buffers and settings are never repair targets.
+
+On confirmation, Doctor checks the saved owner, chunk, tier, reserve, void setting, optional capacity and both item slots in one asynchronous database read before changing the live template. Unexpected slots, missing output, ambiguous rows and a mismatched balance stop the repair. If the inventory read fails, leave the store paused and compare the saved data with your backup before trying again.
+
+A server upgrade may change the native root `DataVersion`. The old payload must be reproducible byte for byte by changing only that integer back. The write transaction checks the owner, settings, balance and original slot bytes again and verifies the output after commit. The first read does not reserve the store. Keep automation and logins paused through restart. If verification fails after submission, the live display may still be saved at shutdown. Follow the failed-verification procedure above.
+
 ## 🧰 Networks drawers
 
 A normal `/sf doctor update scan` previews eligible inventory items. Its totals exclude the private Networks drawer database, even if it finds Networks items in ordinary inventories. A zero candidate count does not establish that drawer templates are current. Neither confirming the scan nor running catch-up grants access to private drawers.
