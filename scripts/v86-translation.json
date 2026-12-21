@@ -1,6 +1,6 @@
 {
   "repository": "wickidcow/SFL_SlimefunTranslation",
-  "revision": "261953b418b6d6fc538f3ee09e3763cdfa2ae9d9",
+  "revision": "6b4e4db3255040c00a6637eaf5744b634850d151",
   "version": "1.0.0-dev",
   "approved_jar_sha256": null,
   "approved_core_sha256": null,
@@ -8,7 +8,7 @@
   "files": {
     "legacy/build.sh": "931e60d158a6b0e329670d6e09d5a20f4277636d4a00a475f611e6302492589a",
     "legacy/plugin.yml": "e311ce24bb301ebd4d42d07a7188229439656ede77bb859a92e1f4b37a47e63f",
-    "legacy/src/dev/albionmc/translation/Catalog.java": "3dc1f0a4c485cb673b2fbc12c4032054668a17f77685c29e95fbb501273ac1f7",
+    "legacy/src/dev/albionmc/translation/Catalog.java": "3d8356338d852bcbd4e84387a657fd45489c494f1fb06aee8c1af53665fc3b35",
     "legacy/src/dev/albionmc/translation/InventorySessions.java": "b5efb12ce6c1d313a7d8d342cbf64fd85944cb2f79eaf6d41190e42563fc5ae4",
     "legacy/src/dev/albionmc/translation/InventoryView.java": "cd8f20bd5581704dd0f81fbe1632b99a30111447cef02849f0e7d836f601c04b",
     "legacy/src/dev/albionmc/translation/LegacyTranslation.java": "5a01ed4e4328f5f44d59c3734b44b94c45b4a08236a023697e31ade99926258a"
