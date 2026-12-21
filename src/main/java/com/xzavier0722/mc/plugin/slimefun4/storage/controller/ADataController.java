@@ -770,6 +770,13 @@ public abstract class ADataController {
         store.saveIe2Storage(snapshot);
     }
 
+    byte[][] readQuantumLore(QuantumDisplayStore.Owner expected) {
+        if (!(dataAdapter instanceof QuantumDisplayStore store)) {
+            throw new IllegalStateException("Storage cannot verify Quantum displays");
+        }
+        return store.readQuantumLore(expected);
+    }
+
     void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
         if (!(dataAdapter instanceof QuantumDisplayStore store)) {
             throw new IllegalStateException("Storage cannot verify Quantum displays");

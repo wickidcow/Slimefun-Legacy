@@ -101,6 +101,10 @@ class SqlQuantumDisplayTest {
         }
         var originals = SqlMigrationFixtures.dump(db, prefix);
         int isolation = db.getTransactionIsolation();
+        var savedSlots = SqlQuantumDisplay.readLore(db, prefix, c.owner());
+        assertArrayEquals(c.before(), savedSlots[0]);
+        assertArrayEquals(c.output(), savedSlots[1]);
+        assertEquals(originals, SqlMigrationFixtures.dump(db, prefix));
         SqlQuantumDisplay.execute(db, prefix, c);
         assertTrue(db.getAutoCommit());
         assertEquals(isolation, db.getTransactionIsolation());
@@ -171,8 +175,9 @@ class SqlQuantumDisplayTest {
                 "UPDATE x_block_record SET chunk='elsewhere'",
                 "UPDATE x_block_record SET loc='W%_;1:2:3'",
                 "UPDATE x_block_inventory SET loc='W%_;1:2:3' WHERE i_slot=7",
-                "UPDATE x_block_inventory SET i_item=x'01' WHERE i_slot=7",
                 "INSERT INTO x_block_inventory VALUES('w%_;1:2:3',1,x'11')",
+                "INSERT INTO x_block_inventory VALUES('w%_;1:2:3',8,x'11')",
+                "INSERT INTO x_block_inventory VALUES('w%_;1:2:3',NULL,x'11')",
                 "DELETE FROM x_block_inventory WHERE i_slot=7",
                 "DELETE FROM x_block_record",
                 "DELETE FROM x_block_data WHERE data_key='stored_amount'"
@@ -182,8 +187,48 @@ class SqlQuantumDisplayTest {
                 var sql = db.createStatement()) {
             sql.execute(mutation);
             String before = scalar(db, "SELECT total_changes()");
-            assertThrows(SQLException.class, () -> SqlQuantumDisplay.execute(db, "x_", QuantumCrashProbe.change()));
+            var change = QuantumCrashProbe.change();
+            assertThrows(SQLException.class, () -> SqlQuantumDisplay.readLore(db, "x_", change.owner()));
+            assertTrue(db.getAutoCommit());
+            assertThrows(SQLException.class, () -> SqlQuantumDisplay.execute(db, "x_", change));
             assertEquals(before, scalar(db, "SELECT total_changes()"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "UPDATE x_block_inventory SET i_item=x'01' WHERE i_slot=7",
+                "UPDATE x_block_data SET data_val='42' WHERE data_key='stored_amount'",
+                "INSERT INTO x_block_inventory VALUES('w%_;1:2:3',9,x'01')"
+            })
+    void changeAfterPreflightStillBlocksTheWrite(String mutation) throws Exception {
+        try (var db = create("WAL");
+                var sql = db.createStatement()) {
+            var change = QuantumCrashProbe.change();
+            var slots = SqlQuantumDisplay.readLore(db, "x_", change.owner());
+            assertArrayEquals(change.before(), slots[0]);
+            assertArrayEquals(change.output(), slots[1]);
+            sql.execute(mutation);
+            String before = scalar(db, "SELECT total_changes()");
+            assertThrows(SQLException.class, () -> SqlQuantumDisplay.execute(db, "x_", change));
+            assertEquals(before, scalar(db, "SELECT total_changes()"));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"4,NULL", "7,zeroblob(0)", "4,zeroblob(262145)", "7,zeroblob(262145)"})
+    void preflightRejectsInvalidPayloadsAndDoesNotHideDuplicateRows(int slot, String value) throws Exception {
+        try (var db = create("WAL");
+                var sql = db.createStatement()) {
+            var owner = QuantumCrashProbe.change().owner();
+            sql.execute("ALTER TABLE x_block_inventory RENAME TO original");
+            sql.execute("CREATE TABLE x_block_inventory AS SELECT * FROM original");
+            sql.execute("UPDATE x_block_inventory SET i_item=" + value + " WHERE i_slot=" + slot);
+            assertThrows(SQLException.class, () -> SqlQuantumDisplay.readLore(db, "x_", owner));
+            sql.execute(
+                    "INSERT INTO x_block_inventory SELECT * FROM original WHERE loc='w%_;1:2:3' AND i_slot=" + slot);
+            assertThrows(SQLException.class, () -> SqlQuantumDisplay.readLore(db, "x_", owner));
         }
     }
 

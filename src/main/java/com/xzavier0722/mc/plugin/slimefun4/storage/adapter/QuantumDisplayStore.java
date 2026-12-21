@@ -5,6 +5,19 @@ import javax.annotation.Nullable;
 
 /** Optional storage capability for Networks Doctor. The balance and both buffers are predicates only. */
 public interface QuantumDisplayStore {
+    /** Read the display and original output together with the expected encoded ledger. */
+    default byte[][] readQuantumLore(Owner expected) {
+        throw new IllegalStateException("Storage cannot verify the saved Quantum owner");
+    }
+
+    record Owner(
+            String location,
+            String chunk,
+            String id,
+            String amount,
+            String voidExcess,
+            @Nullable String capacity) {}
+
     void verifyAndSaveQuantumDisplay(Change change);
 
     /** All values are in their persisted encoding. No Bukkit access on the database worker. */
@@ -51,6 +64,10 @@ public interface QuantumDisplayStore {
 
         public boolean unchanged() {
             return Arrays.equals(before, after);
+        }
+
+        public Owner owner() {
+            return new Owner(location, chunk, id, amount, voidExcess, capacity);
         }
     }
 }

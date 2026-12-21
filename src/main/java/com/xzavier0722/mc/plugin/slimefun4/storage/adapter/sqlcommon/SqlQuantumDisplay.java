@@ -1,6 +1,7 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore.Change;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore.Owner;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
@@ -14,16 +15,26 @@ final class SqlQuantumDisplay {
     // duplicate rows with DISTINCT, or allow case-insensitive joins to substitute another owner.
     private static final String READ = """
             SELECT r.loc,r.chunk,r.sf_id,a.loc,a.data_key,a.data_val,v.loc,v.data_key,v.data_val,
-                   c.loc,c.data_key,c.data_val,d.loc,d.i_slot,d.i_item,o.loc,o.i_slot,o.i_item
+                   c.loc,c.data_key,c.data_val,d.loc,d.i_slot,%2$s,o.loc,o.i_slot,%3$s
             FROM %1$sblock_record r
             JOIN %1$sblock_data a ON a.loc=r.loc AND a.data_key='stored_amount'
             JOIN %1$sblock_data v ON v.loc=r.loc AND v.data_key='void_excess'
             LEFT JOIN %1$sblock_data c ON c.loc=r.loc AND c.data_key='custom_max_amount'
             JOIN %1$sblock_inventory d ON d.loc=r.loc AND d.i_slot=4
             LEFT JOIN %1$sblock_inventory o ON o.loc=r.loc AND o.i_slot=7
-            WHERE r.loc=? AND NOT EXISTS (SELECT 1 FROM %1$sblock_inventory i WHERE i.loc=r.loc AND i.i_slot=1)
-            LIMIT 2
+            WHERE r.loc=? AND NOT EXISTS (
+                SELECT 1 FROM %1$sblock_inventory i
+                WHERE i.loc=r.loc AND (i.i_slot IS NULL OR i.i_slot NOT IN (4,7)))
             """;
+
+    // Bound the projected bytes, never filter malformed rows out of the duplicate check.
+    private static final String BOUNDED = "CASE WHEN LENGTH(%1$s.i_item) BETWEEN 1 AND 262144 THEN %1$s.i_item END";
+
+    // One read-only statement before live publication. The later transaction compares everything again.
+    static byte[][] readLore(Connection db, String prefix, Owner expected) throws SQLException {
+        String bounded = READ.formatted(prefix, BOUNDED.formatted("d"), BOUNDED.formatted("o"));
+        return readSlots(db, bounded, expected, true);
+    }
 
     static void execute(Connection db, String prefix, Change change) throws SQLException {
         String product = SqlStorageTransaction.requireTransactionalTables(db, prefix);
@@ -32,7 +43,7 @@ final class SqlQuantumDisplay {
         int isolation = db.getTransactionIsolation();
         if (isolation != Connection.TRANSACTION_SERIALIZABLE)
             db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
-        String read = READ.formatted(prefix);
+        String read = READ.formatted(prefix, "d.i_item", "o.i_item");
         db.setAutoCommit(false);
         try {
             verify(db, read, change, change.before());
@@ -64,33 +75,43 @@ final class SqlQuantumDisplay {
     }
 
     private static void verify(Connection db, String read, Change change, byte[] display) throws SQLException {
-        try (var query = db.prepareStatement(read)) {
-            String location = change.location();
+        byte[] output = change.output();
+        byte[][] slots = readSlots(db, read, change.owner(), output != null);
+        if (!Arrays.equals(display, slots[0]) || !Arrays.equals(output, slots[1])) {
+            throw new SQLException("Quantum inventory does not match at " + change.location());
+        }
+    }
+
+    private static byte[][] readSlots(Connection db, String read, Owner owner, boolean hasOutput) throws SQLException {
+        try (var query = db.prepareStatement(read + " LIMIT 2")) {
+            String location = owner.location();
             query.setString(1, location);
             try (var row = query.executeQuery()) {
-                byte[] output = change.output();
                 if (!row.next()
                         || !location.equals(row.getString(1))
-                        || !change.chunk().equals(row.getString(2))
-                        || !change.id().equals(row.getString(3))
+                        || !owner.chunk().equals(row.getString(2))
+                        || !owner.id().equals(row.getString(3))
                         || !location.equals(row.getString(4))
                         || !"stored_amount".equals(row.getString(5))
-                        || !change.amount().equals(row.getString(6))
+                        || !owner.amount().equals(row.getString(6))
                         || !location.equals(row.getString(7))
                         || !"void_excess".equals(row.getString(8))
-                        || !change.voidExcess().equals(row.getString(9))
-                        || !Objects.equals(change.capacity() == null ? null : location, row.getString(10))
-                        || !Objects.equals(change.capacity() == null ? null : "custom_max_amount", row.getString(11))
-                        || !Objects.equals(change.capacity(), row.getString(12))
+                        || !owner.voidExcess().equals(row.getString(9))
+                        || !Objects.equals(owner.capacity() == null ? null : location, row.getString(10))
+                        || !Objects.equals(owner.capacity() == null ? null : "custom_max_amount", row.getString(11))
+                        || !Objects.equals(owner.capacity(), row.getString(12))
                         || !location.equals(row.getString(13))
                         || !"4".equals(row.getString(14))
-                        || !Arrays.equals(display, row.getBytes(15))
-                        || !Objects.equals(output == null ? null : location, row.getString(16))
-                        || !Objects.equals(output == null ? null : "7", row.getString(17))
-                        || !Arrays.equals(output, row.getBytes(18))
-                        || row.next()) {
+                        || !Objects.equals(hasOutput ? location : null, row.getString(16))
+                        || !Objects.equals(hasOutput ? "7" : null, row.getString(17))) {
                     throw new SQLException("Quantum owner, balance, settings or inventory do not match at " + location);
                 }
+                byte[] display = row.getBytes(15);
+                byte[] output = row.getBytes(18);
+                if (display == null || hasOutput != (output != null) || row.next()) {
+                    throw new SQLException("Missing or ambiguous Quantum inventory at " + location);
+                }
+                return new byte[][] {display, output};
             }
         }
     }

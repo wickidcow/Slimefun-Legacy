@@ -128,6 +128,16 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
     }
 
     @Override
+    public byte[][] readQuantumLore(QuantumDisplayStore.Owner expected) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        try (var connection = ds.getConnection()) {
+            return SqlQuantumDisplay.readLore(connection, prefix, expected);
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Cannot verify saved Quantum inventory and ledger", failure);
+        }
+    }
+
+    @Override
     public void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
         String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
         withTransactionConnection("Verify Quantum display", connection -> {
