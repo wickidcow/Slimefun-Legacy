@@ -45,6 +45,7 @@ test -s "$SLIMEFUN_JAR"
 test -s "$ADDON_BUNDLE"
 if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
     # This lane never resumes a world or replaces existing test evidence.
+    mkdir -p -- "$(dirname -- "$WORK_DIR")"
     mkdir -- "$WORK_DIR"
 else
     rm -rf "$WORK_DIR"

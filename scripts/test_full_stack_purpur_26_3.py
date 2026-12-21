@@ -49,6 +49,25 @@ class PurpurFullStackContractTests(unittest.TestCase):
         cls.source = HARNESS.read_text(encoding="utf-8")
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
 
+    def test_paper_patch_creates_missing_parent_but_refuses_existing_run(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # A deliberately invalid ZIP stops the real harness before any download.
+            source = root / "fixture"
+            source.write_bytes(b"offline")
+            work = root / "build" / "full-stack-26.4.1"
+            env = dict(os.environ, SERVER_MINECRAFT_VERSION="26.4.1", SERVER_SOFTWARE="paper",
+                       SFL_EXPERIMENTAL_26_4="true", PURPUR_SMOKE_BUILD="", WORLDEDIT_RUNTIME_VERSION_ID="")
+            command = ["bash", str(HARNESS), str(source), str(source), str(work)]
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            evidence = work / "plugins" / "bStats" / "config.yml"
+            self.assertTrue(evidence.is_file(), result.stderr)
+            evidence.write_bytes(b"earlier run")
+            result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(0, result.returncode)
+            self.assertEqual(b"earlier run", evidence.read_bytes())
+
     def test_bash_syntax(self) -> None:
         result = subprocess.run(
             ["bash", "-n", str(HARNESS)], capture_output=True, text=True, check=False,
