@@ -1,0 +1,31 @@
+# Translation for the 4.1.86 release
+
+The intended release asset is SlimefunLegacyTranslation-1.0.0.jar, installed separately. Keep it outside the general addon archive while inventory projection targets native Paper 26.3. Never overwrite existing server catalogs. No conversion or inventory migration is part of installation or removal.
+
+## Build the candidate
+
+Use a clean checkout of wickidcow/SFL_SlimefunTranslation at the revision in scripts/v86-translation.json. With JDK 25 and absolute paths for PAPER_JAR (patched Paper 26.3), PAPER_LIBS (its libraries directory) and LEGACY_JAR, run from the Legacy repository
+
+```bash
+python3 scripts/stage_v86_translation.py --preview /path/to/SFL_SlimefunTranslation build/translation-preview
+(cd build/translation-preview && sha256sum -c SHA256SUMS.txt)
+```
+
+The script copies only pinned files to an isolated directory. The old root Gradle addon and test plugins are excluded. Preview accepts 4.1.85 as a baseline and 4.1.86 for qualification. Never distribute preview output.
+
+## Before attaching the asset
+
+- Run the connected tests in legacy/wire against the exact 4.1.86 release candidate, with Translation installed, removed and restored. Verify counts, normalized item bytes, crafting, dragging, creative transitions, language changes, backpacks, automatic Cargo, Quantum and QuickShop including actual economy settlement.
+- Resolve or isolate historical Quantum template incompatibilities without rewriting stock. Check English coverage against the release addon set, supported client paths and multiplayer load with matched controls. Record results and any unsupported platforms.
+- Once qualified, update the Translation version and build filename, pin its reviewed source revision and file digests, and record the tested final binary digest in approved_jar_sha256. Use the same toolchain. Never rename a development jar.
+- Run the same command without --preview into a new staging directory with the exact 4.1.86 core. Include the separate verified jar and its checksum line in the 4.1.86 assets and release notes. Preserve the other addon checksums. Verify the downloaded jar matches. The script does not publish or deploy.
+
+The current lock deliberately blocks final staging until qualification is complete.
+
+## Evidence for the development pin
+
+Paper 26.3 build 273 with Legacy 4.1.85 and an incomplete addon set. The first startup message counted 8,346 items. The later Legacy registry and Translation catalog both counted 10,003, with zero skipped. The source had 84 fields containing Chinese text. The effective English catalog passed the script check with five deliberately blank GUI labels preserved. All 78 changed item IDs compiled into inventory rules. Comparing the two catalogs showed equal ID sets and lore lengths, with energy values preserved. This is a catalog check, not visual proof for every item.
+
+The fixture lacked some dependencies including Kotlin libraries and WorldEdit. InfinityExpansion2 and FastMachines were unavailable, among other load failures. Repeat with the exact release bundle. Connected regressions in the Translation repository preceded the final built-in English corrections. Repeat those tests on the release jars.
+
+Two clean builds with Temurin 25.0.5.1+2 gave the same development SHA-256, `8c41ff5b5e15032dd6155e93d0ceaf10c38e3af5c17ed5408ad7afe35081c8ef`. A modified build script failed source verification and final staging was rejected.
