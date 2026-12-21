@@ -1,6 +1,6 @@
 # Translation for the 4.1.86 release
 
-The intended release asset is SlimefunLegacyTranslation-1.0.0.jar, installed separately. Keep it outside the general addon archive while inventory projection targets native Paper 26.3. Never overwrite existing server catalogs. No conversion or inventory migration is part of installation or removal.
+The intended release asset is SlimefunLegacyTranslation-1.0.0.jar, installed separately. Keep it outside the general addon archive while inventory projection targets native Paper 26.3, 26.4 and 26.4.1. Never overwrite existing server catalogs. No conversion or inventory migration is part of installation or removal.
 
 ## Build the candidate
 
@@ -41,3 +41,11 @@ The [eight-client fixture](https://github.com/wickidcow/SFL_SlimefunTranslation/
 ## Full r163 bundle on Paper 26.3
 
 The [complete catalog regression](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/ee7a795233fb8e1d035da233bc207746804e2e9b/legacy/test/BUNDLE.md) supersedes the partial addon-coverage result above. It used the same preview binary, the Legacy PR 799 build from ab94258f691f and all 45 r163 addon jars, including the bundled Networks 1.0.72. The separate Quantum repair build was excluded. All hashes matched and every addon enabled and disabled once. The native survival renderer checked 10,888 templates, including codec round trips for the 80 English corrections. No items were skipped. This covers the registered templates on Paper 26.3 build 273. Repeat with the final release binaries. Client compatibility, economy settlement and sustained server load still need independent checks.
+
+## Native protocol, QuickShop and sustained refresh preview
+
+The [December 20 development results](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/c37921d4db4b4eab289af9ecdfcb541da883d4a9/legacy/wire/QUALIFICATION.md) cover the pinned preview. The same binary passed native Paper 26.4 build 71 and 26.4.1 build 81 inventory checks across removal and restoration. QuickShop-Hikari 6.3.0.5 on Paper 26.3 rejected unfunded purchases and settled both directions through Vault with a disposable in-memory economy on all three boots. No live accounts were used.
+
+On Paper 26.3, eight clients checked 1,555,200 displayed stacks per run. Three ticks exceeded 50 ms with the new build and five without Translation. Treat this as one paired three-minute sample. The short shop runs also had slow ticks in both configurations. Repeat on the exact 4.1.86 core and addon bundle, including the storage regressions, and qualify real clients, protocol bridges and representative economy and load conditions before approval.
+
+Preview staging reproduced SHA-256 `5b5a2bd79aeba8603433db3e756e69cbda2e5e0513f0f745b5c0e6856e640c6c`. Final staging refused the development build as intended.
