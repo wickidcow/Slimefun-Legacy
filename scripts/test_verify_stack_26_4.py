@@ -81,6 +81,13 @@ class ExperimentalStackTest(unittest.TestCase):
                 "Previous clean shutdown: Yes", "Stopping server", "[Addon] Disabling Addon v1"]
         log = "".join(stamp + line + "\n" for line in body)
         stack.verify_boot(log, "paper", ["Addon"], True)
+        patch = log.replace("26.4-64", "26.4.1-73").replace("Minecraft 26.4", "Minecraft 26.4.1")
+        stack.verify_boot(patch, "paper", ["Addon"], True, "26.4.1")
+        for wrong in (log, patch.replace("26.4.1-73", "26.4.1-72"), patch.replace("Minecraft 26.4.1", "Minecraft 26.4")):
+            with self.assertRaises(ValueError):
+                stack.verify_boot(wrong, "paper", ["Addon"], True, "26.4.1")
+        with self.assertRaises(ValueError):
+            stack.profile("purpur", "26.4.1")
         stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2665"), "purpur", ["Addon"], True)
         with self.assertRaisesRegex(ValueError, "Wrong runtime"):
             stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2664"), "purpur", ["Addon"], True)

@@ -116,6 +116,10 @@ class CandidateTests(unittest.TestCase):
     def test_provider_adapter_and_addon_must_activate_each_boot(self):
         report = self.stage()
         log = self.root / "boot.log"
+        log.write_text(GOOD_LOG.replace("26.4-64", "26.4.1-73").replace("Minecraft 26.4", "Minecraft 26.4.1"))
+        self.assertEqual(we.verify_boot_log(self.root, log, "26.4.1"), report)
+        with self.assertRaises(ValueError):
+            we.verify_boot_log(self.root, log)
         for software in ("Paper", "Purpur"):
             log.write_text(GOOD_LOG.replace("Paper ", software + " "))
             self.assertEqual(we.verify_boot_log(self.root, log), report)

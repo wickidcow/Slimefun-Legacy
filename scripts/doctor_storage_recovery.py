@@ -82,17 +82,18 @@ def checked_profile(current, backup, key):
     return profile
 
 
-def links(db):
+def links(db, *, blocks=False):
     incoming, children, legacy = defaultdict(list), defaultdict(set), set()
-    rows = db.execute("SELECT b_id,i_slot,CASE WHEN length(i_item) BETWEEN 1 AND 1048576 THEN i_item END "
-                      "FROM backpack_inventory")
+    table, key = ("block_inventory", "loc") if blocks else ("backpack_inventory", "b_id")
+    rows = db.execute(f"SELECT {key},i_slot,CASE WHEN length(i_item) BETWEEN 1 AND 1048576 THEN i_item END "
+                      f"FROM {table}")
     for parent, slot, blob in rows:
-        require(isinstance(parent, str) and str(uuid.UUID(parent)) == parent
+        require(isinstance(parent, str) and parent and (blocks or str(uuid.UUID(parent)) == parent)
                 and isinstance(slot, int) and 0 <= slot < 54, "Invalid stored link source")
         try:
             references, aliases = backpack_links(blob)
         except (TypeError, ValueError) as error:
-            raise ValueError(f"Cannot verify backpack links at {parent} slot {slot}: {error}") from error
+            raise ValueError(f"Cannot verify backpack links in {table} at {parent} slot {slot}: {error}") from error
         legacy.update(aliases)
         for child, owner in references:
             incoming[child].append((parent, slot, owner, item_digest(blob)))
@@ -100,7 +101,29 @@ def links(db):
     return incoming, children, legacy
 
 
-def plan_backpacks(current, backup, keys, expand):
+def check_block_links(databases, profiles, parents):
+    """An unchanged outer reference is evidence only. Never change a block or count a template as a bag."""
+    (current, _, current_aliases), (before, _, old_aliases) = [links(db, blocks=True) for db in databases]
+    aliases = current_aliases | old_aliases
+    roots = []
+    for key, profile in sorted(profiles.items()):
+        require((profile[1], profile[2]) not in aliases, "Legacy block reference needs manual review")
+        require(len(current[key]) <= 1 and len(before[key]) <= 1, "Duplicate block reference")
+        require(current[key] == before[key], "Block reference, parent slot or item changed")
+        if not current[key]:
+            continue
+        require(not parents[key], "Nested backpack also referenced in block storage")
+        location, slot, owner, sha = current[key][0]
+        require(owner == profile[1], "Backpack owner mismatch in block storage")
+        records = [one(db, "SELECT loc,chunk,sf_id FROM block_record WHERE loc=?", location) for db in databases]
+        loc, chunk, item_id = records[0]
+        require(records[0] == records[1] and loc == location and chunk and item_id, "Block identity changed")
+        require(item_id not in TIERS, "Backpack in Quantum or IE2 storage needs separate review")
+        roots.append({"backpack": key, "location": location, "slot": slot, "item_sha256": sha})
+    return roots
+
+
+def plan_backpacks(current, backup, keys, expand, block_databases):
     # A new incoming reference can be in any saved backpack, including one outside the requested tree.
     current_in, current_out, current_aliases = links(current)
     old_in, old_out, old_aliases = links(backup)
@@ -158,7 +181,9 @@ def plan_backpacks(current, backup, keys, expand):
                           "parent_slot": old_in[key][0][1] if old_in[key] else None,
                           "parent_item_sha256": old_in[key][0][3] if old_in[key] else None,
                           "action": "restore missing profile only"})
-    return inserts, {"backpacks": summaries, "profiles_checked": len(profiles), "layers": max(levels.values())}
+    roots = check_block_links(block_databases, profiles, old_in) if block_databases else None
+    return inserts, {"backpacks": summaries, "profiles_checked": len(profiles), "layers": max(levels.values()),
+                     "block_snapshots_checked": bool(block_databases), "saved_block_references": roots}
 
 
 def unit(db, location):
@@ -334,17 +359,20 @@ def stage(current, backup, changes, destination, check):
         os.link(candidate, destination)
 
 
-def recover(current_path, checkpoint_path, action, keys, plain=False, confirm=None, output=None):
-    paths = [Path(p).resolve(strict=True) for p in (current_path, checkpoint_path)]
-    require(not paths[0].samefile(paths[1]), "Snapshots must be distinct")
+def recover(current_path, checkpoint_path, action, keys, plain=False, confirm=None, output=None, blocks=None):
     backpacks = action in {"backpack", "chain"}
+    require(blocks is None or (backpacks and len(blocks) == 2), "Use two block snapshots with backpack recovery")
+    paths = [Path(p).resolve(strict=True) for p in (current_path, checkpoint_path, *(blocks or ()))]
+    for i, path in enumerate(paths):
+        require(not any(path.samefile(other) for other in paths[:i]), "Snapshots must be distinct")
     require((backpacks and keys and len(set(keys)) == len(keys))
             or (action == "pair" and len(keys) == 2) or (action == "unit" and len(keys) == 1), "Invalid scope")
     hashes = [digest(p) for p in paths]
-    token = hashlib.sha256(json.dumps(["doctor-v3", hashes, action, keys, plain]).encode()).hexdigest()
-    with snapshot(paths[0]) as current, snapshot(paths[1]) as backup:
+    token = hashlib.sha256(json.dumps(["doctor-v4", hashes, action, keys, plain]).encode()).hexdigest()
+    with contextlib.ExitStack() as stack:
+        current, backup, *block_databases = [stack.enter_context(snapshot(path)) for path in paths]
         if backpacks:
-            changes, plan = plan_backpacks(current, backup, keys, action == "chain")
+            changes, plan = plan_backpacks(current, backup, keys, action == "chain", block_databases)
             resolved = [entry["backpack"] for entry in plan["backpacks"]]
         else:
             changes, plan = plan_units(current, backup, keys, plain)
@@ -377,6 +405,8 @@ def main():
     scope.add_argument("--backpack", nargs="+", metavar="ORPHAN_UUID")
     scope.add_argument("--chain", nargs="+", metavar="BACKPACK_UUID",
                        help="Find and verify missing profiles in the connected saved backpack tree")
+    parser.add_argument("--blocks", nargs=2, type=Path, metavar=("CURRENT_BLOCKS", "CHECKPOINT_BLOCKS"),
+                        help="Cross-check saved block inventories for competing backpack references")
     parser.add_argument("--plain", action="store_true", help="Both block databases use unencoded settings")
     parser.add_argument("--confirm")
     parser.add_argument("--output", type=Path)
@@ -384,7 +414,7 @@ def main():
     action = next(name for name in ("pair", "unit", "backpack", "chain") if getattr(args, name))
     try:
         print(json.dumps(recover(args.current, args.checkpoint, action, getattr(args, action),
-                                 args.plain, args.confirm, args.output), indent=2))
+                                 args.plain, args.confirm, args.output, args.blocks), indent=2))
     except (OSError, sqlite3.Error, ValueError, TypeError) as error:
         parser.error(str(error))
 

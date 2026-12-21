@@ -99,8 +99,8 @@ class StackWiringTests(unittest.TestCase):
         result = subprocess.run(["bash", "-n"], input=self.script, text=True, capture_output=True)
         self.assertEqual(0, result.returncode, result.stderr)
 
-    def test_all_three_lanes_retained(self):
-        self.assertIn("minecraft: ['1.21.11', '26.2', '26.3']", self.workflow)
+    def test_all_four_lanes_retained(self):
+        self.assertIn("minecraft: ['1.21.11', '26.2', '26.3', '26.4.1']", self.workflow)
         self.assertIn("matrix.minecraft == '1.21.11' && '21' || '25'", self.workflow)
 
     def test_dependency_prepared_before_enable_classification(self):

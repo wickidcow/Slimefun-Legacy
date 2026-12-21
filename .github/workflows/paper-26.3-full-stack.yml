@@ -13,6 +13,13 @@ on:
     paths:
       - '.github/workflows/paper-26.3-full-stack.yml'
       - 'scripts/full_stack_runtime_smoke.sh'
+      - 'compatibility/paper-26.4.1-build73.json'
+      - 'scripts/prepare_worldedit_26_4.py'
+      - 'scripts/verify_stack_26_4.py'
+      - 'scripts/paper_26_4_runtime_smoke.py'
+      - 'scripts/test_prepare_worldedit_26_4.py'
+      - 'scripts/test_verify_stack_26_4.py'
+      - 'compatibility/r163-official-addon-releases.json'
       - 'scripts/runtime/r135_fluffy_networks/**'
       - 'scripts/test_native_storage_probe_contracts.py'
       - 'scripts/test_failed_runtime_retention.py'
@@ -219,7 +226,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ['1.21.11', '26.2', '26.3']
+        minecraft: ['1.21.11', '26.2', '26.3', '26.4.1']
     steps:
       - uses: actions/checkout@v6
         with:
@@ -239,6 +246,7 @@ jobs:
       - name: Boot canonical stack twice
         env:
           SERVER_MINECRAFT_VERSION: ${{ matrix.minecraft }}
+          SFL_EXPERIMENTAL_26_4: ${{ matrix.minecraft == '26.4.1' && 'true' || 'false' }}
           SERVER_DOWNLOAD_USER_AGENT: Slimefun-Legacy-Full-Stack/1.0
         run: |
           chmod +x scripts/full_stack_runtime_smoke.sh
@@ -284,6 +292,7 @@ jobs:
             build/full-stack-${{ matrix.minecraft }}/*.console.log
             build/full-stack-${{ matrix.minecraft }}/*.normalized.log
             build/full-stack-${{ matrix.minecraft }}/runtime-build.txt
+            build/full-stack-${{ matrix.minecraft }}/stack-inputs.json
             build/full-stack-${{ matrix.minecraft }}/expected-addons.txt
             build/full-stack-${{ matrix.minecraft }}/dependency-gated-addons.txt
             build/full-stack-${{ matrix.minecraft }}/smoke-result.txt

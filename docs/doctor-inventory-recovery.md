@@ -68,7 +68,8 @@ python3 scripts/doctor_storage_recovery.py current/block-storage.db before/block
 python3 scripts/doctor_storage_recovery.py current/block-storage.db before/block-storage.db \
   --unit 'world;13:64:15'
 python3 scripts/doctor_storage_recovery.py current/profile.db before/profile.db \
-  --chain '2d40ff02-5c1d-4cf6-bc31-aafecef310fa'
+  --chain '2d40ff02-5c1d-4cf6-bc31-aafecef310fa' \
+  --blocks current/block-storage.db before/block-storage.db
 python3 scripts/doctor_storage_recovery.py current/profile.db before/profile.db \
   --backpack '2d40ff02-5c1d-4cf6-bc31-aafecef310fa' 'f7f1ce79-13f7-47e2-a53a-0015413f95e8'
 ```
@@ -77,7 +78,9 @@ python3 scripts/doctor_storage_recovery.py current/profile.db before/profile.db 
 
 - Start with `--chain` and one known backpack UUID. Doctor follows saved links in both directions, including links inside bundles and container items. It reports the number of profiles checked, the deepest backpack layer and each proposed insert with its owner, number, parent slot, parent item hash and surviving slot count. Check the whole tree, including siblings. The outer backpack is layer one. A fifth layer stops recovery.
 - Use `--backpack` to name the missing profiles explicitly. Include every missing profile in each selected tree. Both modes restore only missing profiles in one transaction. They preserve all existing profiles, UUIDs and item bytes. Every orphan slot must match the checkpoint byte for byte. An empty inventory qualifies only if it was also empty before and its original parent link survives.
-- Doctor checks every saved backpack inventory in both copies for competing references. An unreadable item anywhere in those inventories can block recovery. A changed or stacked link, conflicting owner or number, ambiguous legacy reference, duplicate or cycle requires manual review. The tool cannot verify links in player inventories, block storage, dropped items or other databases. Check those separately before restoring access. Never issue a replacement bag or remove orphan slots to make a check pass.
+- Doctor checks every saved backpack inventory in both copies for competing references. An unreadable item anywhere in those inventories can block recovery. A changed or stacked link, conflicting owner or number, ambiguous legacy reference, duplicate or cycle requires manual review. Never issue a replacement bag or remove orphan slots to make a check pass.
+- Add `--blocks CURRENT_BLOCKS CHECKPOINT_BLOCKS` to either backpack mode to check the matching block databases from the same two stops. Doctor scans all saved block inventory rows for competing references, including bags in bundles or container items. A nested bag must have no block reference. A single unchanged reference to the outer bag is reported with its location, slot and hash. A changed block, unreadable item, duplicate link or reference in a Networks Quantum or InfinityExpansion2 unit stops recovery for review. Doctor never writes to the block databases during backpack recovery.
+- If `block_snapshots_checked` is false, check block storage separately. Always check player inventories, dropped items, unsaved changes and third-party stores before restoring access. The absence of a saved reference cannot establish that a bag is unique across the server.
 
 **Networks Quantum Storage and InfinityExpansion2 storage units**
 
@@ -87,7 +90,7 @@ python3 scripts/doctor_storage_recovery.py current/profile.db before/profile.db 
 
 Storage checks read native SF2 items, including Base64-wrapped records. They compare typed fields including data version, material, Slimefun ID and custom metadata, excluding the stack count and verified display decorations. Quantum status lines must match the checkpoint ledger and IE2 requires its typed display marker. For a transfer, both display templates and each changed physical stack must agree. Unknown formats and backpack or container payloads require manual review. The offline tool never deserializes legacy Java objects. Run a new preview after an upgrade because previous confirmation codes expire.
 
-4. If the preview and independent evidence agree, repeat the same command with `--confirm FULL_FINGERPRINT --output NEW_FILE.db`. The fingerprint binds both complete input copies and the selected scope. The tool refuses an existing output. It checks foreign keys, verifies the selected records inside a transaction and reopens the new database to check it again. It never installs the file.
+4. If the preview and independent evidence agree, repeat the same command with `--confirm FULL_FINGERPRINT --output NEW_FILE.db`. The fingerprint binds every input copy, including both block snapshots when supplied, and the selected scope. The tool refuses an existing output. It checks foreign keys, verifies the selected records inside a transaction and reopens the new database to check it again. It never installs the file.
 5. Test the candidate with matching world and plugin copies on an isolated server. Check every affected inventory, count input, reserve and output on both sides, inspect nested contents and restart again. Retain the original files. Do not install a stale copy after the production server has resumed accepting changes.
 
 ## Recovering an affected inventory
