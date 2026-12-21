@@ -87,6 +87,8 @@ RELEASE_INPUTS = (
     "scripts/stage_unpublished_pair_candidate.py",
     "scripts/collect_release_runtime_evidence.py",
     "scripts/verify_release_runtime_evidence.py",
+    "scripts/verify_release_full_stack_evidence.py",
+    "scripts/test_release_full_stack_evidence.py",
     "scripts/test_release_runtime_evidence.py",
     "scripts/runtime/paired_addon_storage/**",
     "scripts/stage_current_release_pair.py",

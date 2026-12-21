@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Offline regression fixtures for exact-input release/full-stack acceptance."""
+import ast
 import copy
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.verify_release_full_stack_evidence import (
-    BUNDLE_NAME, BUNDLE_WORKFLOW, CORE_NAME,
+    ARTIFACT_JOBS, BUNDLE_NAME, BUNDLE_WORKFLOW, CORE_NAME, EXPECTED_JOBS,
     FullStackEvidenceError, WORKFLOW, verify_full_stack_evidence,
 )
 
@@ -34,11 +36,12 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
             'Resolve real Paper 26.3 API', 'Build universal candidate against 26.3',
             'Fetch exact addon bundle under test', 'Full stack Paper 1.21.11',
             'Full stack Paper 26.2', 'Full stack Paper 26.3',
-            'Full stack experimental Purpur 26.3 build 2646',
+            'Full stack experimental Purpur 26.3 build 2646', 'Full stack Paper 26.4.1',
         ]
         artifact_names = [
             'full-stack-core', 'full-stack-addon-bundle', 'full-stack-runtime-1.21.11',
             'full-stack-runtime-26.2', 'full-stack-runtime-26.3', 'full-stack-runtime-purpur-26.3',
+            'full-stack-runtime-26.4.1',
         ]
         self.jobs = [
             {'id': 300 + index, 'run_id': 200, 'run_attempt': 1, 'head_sha': self.source,
@@ -80,14 +83,24 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
     def verify(self):
         return verify_full_stack_evidence(self.root, self.core, self.bundle, self.source)
 
-    def test_exact_accepted_input_bytes_and_all_seven_jobs_pass_without_writes(self):
+    def test_required_paper_jobs_and_artifact_producers_match_the_workflow_matrix(self):
+        workflow = (Path(__file__).resolve().parents[1] / WORKFLOW).read_text(encoding='utf-8')
+        matrices = re.findall(r'^ +minecraft: (\[.*\])$', workflow, re.MULTILINE)
+        self.assertEqual(1, len(matrices))
+        versions = ast.literal_eval(matrices[0])
+        producers = {f'full-stack-runtime-{version}': f'Full stack Paper {version}' for version in versions}
+        self.assertEqual(len(versions), len(producers))
+        self.assertEqual(set(producers.values()), {job for job in EXPECTED_JOBS if job.startswith('Full stack Paper ')})
+        self.assertEqual(producers, {key: job for key, job in ARTIFACT_JOBS.items() if job.startswith('Full stack Paper ')})
+
+    def test_exact_accepted_input_bytes_and_all_required_jobs_pass_without_writes(self):
         before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         report = self.verify()
         after = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         self.assertEqual(before, after)
         self.assertEqual('PASS', report['status'])
-        self.assertEqual(7, report['required_jobs'])
-        self.assertEqual(4, report['runtime_lanes'])
+        self.assertEqual(8, report['required_jobs'])
+        self.assertEqual(5, report['runtime_lanes'])
         self.assertEqual(hashlib.sha256(self.bundle.read_bytes()).hexdigest(), report['bundle']['sha256'])
         self.assertEqual(100, report['bundle_run']['id'])
 
@@ -173,12 +186,14 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
                     self.verify()
 
     def test_any_skipped_failed_or_cancelled_required_job_blocks_release(self):
-        for conclusion in ('skipped', 'failure', 'cancelled', 'neutral', None):
-            with self.subTest(conclusion=conclusion):
-                self.jobs[-1]['conclusion'] = conclusion
-                self.write_metadata()
-                with self.assertRaisesRegex(FullStackEvidenceError, 'without skips'):
-                    self.verify()
+        for job in self.jobs:
+            for conclusion in ('skipped', 'failure', 'cancelled', 'neutral', None):
+                with self.subTest(job=job['name'], conclusion=conclusion):
+                    job['conclusion'] = conclusion
+                    self.write_metadata()
+                    with self.assertRaisesRegex(FullStackEvidenceError, 'without skips'):
+                        self.verify()
+                    job['conclusion'] = 'success'
 
     def test_missing_duplicate_or_unexpected_job_cannot_replace_a_runtime_lane(self):
         original = copy.deepcopy(self.jobs)
@@ -209,11 +224,15 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
                 with self.assertRaisesRegex(FullStackEvidenceError, 'Incomplete'):
                     self.verify()
 
-    def test_all_four_runtime_artifact_identities_are_required(self):
-        self.artifacts.pop()
-        self.write_metadata()
-        with self.assertRaisesRegex(FullStackEvidenceError, 'artifact is missing'):
-            self.verify()
+    def test_every_runtime_artifact_identity_is_required(self):
+        original = self.artifacts
+        for row in original:
+            if row['name'].startswith('full-stack-runtime-'):
+                with self.subTest(missing=row['name']):
+                    self.artifacts = [item for item in original if item is not row]
+                    self.write_metadata()
+                    with self.assertRaisesRegex(FullStackEvidenceError, 'artifact is missing'):
+                        self.verify()
 
     def test_duplicate_or_expired_required_artifact_is_rejected(self):
         original = copy.deepcopy(self.artifacts)
@@ -254,7 +273,7 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
     def test_unrelated_unique_artifact_metadata_is_not_a_required_lane(self):
         self.artifacts.append({'id': 999, 'name': 'additional-audit'})
         self.write_metadata()
-        self.assertEqual(6, len(self.verify()['artifacts']))
+        self.assertEqual(7, len(self.verify()['artifacts']))
 
     def test_extra_extracted_core_file_or_symlink_is_rejected(self):
         extra = self.core_dir / 'unselected.jar'
