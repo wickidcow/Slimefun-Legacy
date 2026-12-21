@@ -1,6 +1,7 @@
 """Build the separately installable Translation asset for Slimefun Legacy 4.1.86."""
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -18,18 +19,34 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def verify_pair(lock, core_bytes, bundle):
+    require(lock.get("approved_core_sha256") == digest(core_bytes),
+            "Legacy core differs from the tested release candidate")
+    require(bundle is not None and bundle.is_file(), "Final staging requires --addon-bundle")
+    with bundle.open("rb") as archive:
+        checksum = hashlib.sha256()
+        for block in iter(lambda: archive.read(1024 * 1024), b""):
+            checksum.update(block)
+    require(lock.get("approved_bundle_sha256") == checksum.hexdigest(),
+            "Addon archive differs from the tested release candidate")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path, help="SFL_SlimefunTranslation checkout")
     parser.add_argument("output", type=Path, help="New staging directory")
     parser.add_argument("--preview", action="store_true", help="Allow development builds for isolated tests")
+    parser.add_argument("--addon-bundle", type=Path, help="Exact tested addon archive for final staging")
     args = parser.parse_args()
     lock = json.loads(Path(__file__).with_name("v86-translation.json").read_text())
     version = lock["version"]
     if not args.preview:
         require(version == "1.0.0" and lock.get("approved_jar_sha256"),
                 "Translation is not qualified for publication")
-    with ZipFile(os.environ["LEGACY_JAR"]) as core:
+    core_bytes = Path(os.environ["LEGACY_JAR"]).read_bytes()
+    if not args.preview:
+        verify_pair(lock, core_bytes, args.addon_bundle)
+    with ZipFile(io.BytesIO(core_bytes)) as core:
         lines = core.read("plugin.yml").decode().splitlines()
         require("name: Slimefun" in lines and
                 "website: https://github.com/wickidcow/Slimefun-Legacy" in lines and
@@ -45,7 +62,11 @@ def main():
             dest = root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
-        subprocess.run(["bash", "legacy/build.sh"], cwd=root, check=True)
+        # Compile against the same bytes that passed the Legacy and release checks.
+        core_path = root / "Slimefun.jar"
+        core_path.write_bytes(core_bytes)
+        subprocess.run(["bash", "legacy/build.sh"], cwd=root, check=True,
+                       env={**os.environ, "LEGACY_JAR": str(core_path.resolve())})
         jar = root / "legacy/build" / f"SlimefunLegacyTranslation-{version}.jar"
         with ZipFile(jar) as plugin:
             names = plugin.namelist()

@@ -1,8 +1,10 @@
 {
   "repository": "wickidcow/SFL_SlimefunTranslation",
-  "revision": "21f4a01b68b73bb27cf987f19aba4ced2c05e7fa",
+  "revision": "3c03cb472faa07067736e937a2475f50e70e954a",
   "version": "1.0.0-dev",
   "approved_jar_sha256": null,
+  "approved_core_sha256": null,
+  "approved_bundle_sha256": null,
   "files": {
     "legacy/build.sh": "931e60d158a6b0e329670d6e09d5a20f4277636d4a00a475f611e6302492589a",
     "legacy/plugin.yml": "e311ce24bb301ebd4d42d07a7188229439656ede77bb859a92e1f4b37a47e63f",
