@@ -1,10 +1,10 @@
 {
   "repository": "wickidcow/SFL_SlimefunTranslation",
-  "revision": "f3fa32c9e71eb23b1537939db1e7960acdc745cf",
-  "version": "1.0.0-dev",
+  "revision": "a81b93eedce844ada1c8e7902ce4fd7bfe09678b",
+  "version": "1.0.0",
   "files": {
-    "legacy/build.sh": "931e60d158a6b0e329670d6e09d5a20f4277636d4a00a475f611e6302492589a",
-    "legacy/plugin.yml": "e311ce24bb301ebd4d42d07a7188229439656ede77bb859a92e1f4b37a47e63f",
+    "legacy/build.sh": "7d2a9c3286bdd2602d34968a70b1f8532d87f56162199321c43baf4402802c40",
+    "legacy/plugin.yml": "6351f8333c4c3f186bdb171ca743157107c140a1d4cefb795c390f7979dc233d",
     "legacy/src/dev/albionmc/translation/Catalog.java": "3d8356338d852bcbd4e84387a657fd45489c494f1fb06aee8c1af53665fc3b35",
     "legacy/src/dev/albionmc/translation/InventorySessions.java": "b5efb12ce6c1d313a7d8d342cbf64fd85944cb2f79eaf6d41190e42563fc5ae4",
     "legacy/src/dev/albionmc/translation/InventoryView.java": "cd8f20bd5581704dd0f81fbe1632b99a30111447cef02849f0e7d836f601c04b",

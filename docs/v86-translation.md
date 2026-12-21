@@ -11,7 +11,7 @@ python3 scripts/stage_v86_translation.py --preview /path/to/SFL_SlimefunTranslat
 (cd build/translation-preview && sha256sum -c SHA256SUMS.txt)
 ```
 
-The script copies only pinned files to an isolated directory. The old root Gradle addon and test plugins are excluded. Preview accepts 4.1.85 as a baseline and 4.1.86 for qualification. Never distribute preview output.
+The script copies only pinned files to an isolated directory. The old root Gradle addon and test plugins are excluded. The pinned source builds the final 1.0.0 filename. Preview accepts 4.1.85 as a baseline and 4.1.86 for qualification. Never distribute preview output, even though it has the final filename.
 
 ## Before attaching the asset
 
@@ -91,6 +91,8 @@ The [separate client JVM comparison](https://github.com/wickidcow/SFL_SlimefunTr
 The [headless Java client replay](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/30eb8541053689c109f55fa9f5aab24c6e3e32a4/legacy/client/README.md) passed on 26.3, 26.4 and 26.4.1 with the unchanged development jar and 4.1.85 baseline. Across 78 full inventory packets the vanilla clients checked 228 tooltips, slot and cursor merges, and 24 creative echoes. A deliberate mix of original and translated stacks failed to merge on all three clients. Every captured same-view merge passed. Keep creative transitions and consistent slot and cursor refreshes in the release checks. These results cover vanilla client code offline. Graphical rendering, real input timing and live Bedrock behavior remain unverified.
 
 The [open chest test](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/f3fa32c9e71eb23b1537939db1e7960acdc745cf/legacy/wire/QUALIFICATION.md#open-chest-and-occupied-cursor-december-21-2026) passed all 45 checkpoints on native Paper 26.3, 26.4 and 26.4.1 with Translation installed, removed and restored. The offhand, cursor, chest and player slots stayed consistent through language changes and creative transitions. All nine merges preserved counts and normalized server bytes. A disposable client that intentionally ignored the offhand refresh failed at the first language switch. This revision changes only test code and evidence. The runtime and the 4.1.85 baseline remain unchanged.
+
+The final artifact-identity commit [`a81b93eedce844ada1c8e7902ce4fd7bfe09678b`](https://github.com/wickidcow/SFL_SlimefunTranslation/commit/a81b93eedce844ada1c8e7902ce4fd7bfe09678b) changes the descriptor, build filename and test instructions from 1.0.0-dev to 1.0.0. The four runtime Java sources are byte-for-byte unchanged. Two isolated builds against Paper 26.3 build 273 and the published Legacy 4.1.85 jar produced identical `SlimefunLegacyTranslation-1.0.0.jar` bytes with SHA-256 `8fdda9e8ca073228326478075e37ae8222cd5778349ba45fa9bba31c060cf25a`. Pinned preview staging reproduced the same jar and checksum. This is a release candidate, not an approval receipt. Repeat the connected, storage, client and load checks with the exact 4.1.86 core and addon bundle before publication.
 
 When running the preview command above, add `--addon-bundle /path/to/tested-addon-archive.zip` to check the core and addon bundle, including nested jars. The staging and download checks reject embedded Translation copies and the disposable StackProbe, TranslationWireTest and SftTestLedger plugins. These fixtures can change test inventories, permissions or balances and must stay on isolated servers. This separation check is mandatory for final staging. Create an external qualification receipt only after the exact release candidates pass.
 
