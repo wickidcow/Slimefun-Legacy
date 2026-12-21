@@ -1,25 +1,43 @@
 """Synthetic release metadata and tiny ZIPs only. Does not publish or contact GitHub."""
 import io
+import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from zipfile import ZipFile
 
 if __package__:
     from .stage_v86_translation import digest, verify_separation
-    from .verify_v86_translation_release import CORE, RELEASE, TAG, TRANSLATION, verify_release
+    from .verify_v86_translation_release import CORE, RELEASE, TAG, TRANSLATION, preflight, verify_release
 else:
     from stage_v86_translation import digest, verify_separation
-    from verify_v86_translation_release import CORE, RELEASE, TAG, TRANSLATION, verify_release
+    from verify_v86_translation_release import CORE, RELEASE, TAG, TRANSLATION, preflight, verify_release
 
 BUNDLE = "SFLAddons_1.21.11-26.4.1.zip"
 
 
-def archive(name, data):
+def archive(name, data, *extra):
     out = io.BytesIO()
     with ZipFile(out, "w") as zipped:
         zipped.writestr(name, data)
+        for path, contents in extra:
+            zipped.writestr(path, contents)
     return out.getvalue()
+
+
+def core_jar(version="4.1.86"):
+    return archive("plugin.yml", f"name: Slimefun\nversion: {version}\n"
+                   "website: https://github.com/wickidcow/Slimefun-Legacy\n",
+                   ("io/github/thebusybiscuit/slimefun4/core/services/stability/ItemPresentationDoctor.class", b"test"))
+
+
+def translation_jar(version="1.0.0", *extra):
+    return archive("plugin.yml", f"name: SlimefunLegacyTranslation\nversion: {version}\n"
+                   "main: dev.albionmc.translation.LegacyTranslation\ndepend: [Slimefun]\n",
+                   ("dev/albionmc/translation/LegacyTranslation.class", b"test"), *extra)
 
 
 class TranslationReleaseTest(unittest.TestCase):
@@ -31,9 +49,9 @@ class TranslationReleaseTest(unittest.TestCase):
         self.release = {"tag_name": TAG, "html_url": RELEASE, "draft": False, "prerelease": False,
                         "published_at": "fixture", "assets": []}
         for name, field, data in [
-                (CORE, "approved_core_sha256", archive("plugin.yml", "name: Slimefun")),
+                (CORE, "approved_core_sha256", core_jar()),
                 (BUNDLE, "approved_bundle_sha256", archive("addon.jar", archive("plugin.yml", "name: Other"))),
-                (TRANSLATION, "approved_jar_sha256", archive("plugin.yml", "name: SlimefunLegacyTranslation"))]:
+                (TRANSLATION, "approved_jar_sha256", translation_jar())]:
             self.lock[field] = digest(data)
             (self.root / name).write_bytes(data)
             self.release["assets"].append({"name": name, "state": "uploaded", "size": len(data),
@@ -41,6 +59,57 @@ class TranslationReleaseTest(unittest.TestCase):
 
     def test_exact_match(self):
         verify_release(self.lock, self.release, self.root)
+
+    def test_offline_commands(self):
+        # Run both CLI paths with an isolated synthetic lock, never changing the repository lock.
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp)
+            for filename in ("stage_v86_translation.py", "verify_v86_translation_release.py"):
+                shutil.copy(Path(__file__).with_name(filename), fixture)
+            (fixture / "v86-translation.json").write_text(json.dumps(self.lock))
+            response = fixture / "release.json"
+            response.write_text(json.dumps(self.release))
+            for mode in ("--preflight", str(response)):
+                command = [sys.executable, fixture / "verify_v86_translation_release.py", mode, self.root]
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(TRANSLATION, result.stdout)
+
+    def test_preflight(self):
+        # Resource packs have their own validators and must remain separate.
+        (self.root / "SlimefunLegacyRPv2.zip").write_bytes(b"checked separately")
+        for field in ("approved_core_sha256", "approved_jar_sha256", "approved_bundle_sha256"):
+            with self.subTest(field=field), self.assertRaisesRegex(SystemExit, "not qualified"):
+                preflight({**self.lock, field: None}, self.root)
+        before = {path.name: path.read_bytes() for path in self.root.iterdir()}
+        preflight(self.lock, self.root)
+        self.assertEqual(before, {path.name: path.read_bytes() for path in self.root.iterdir()})
+        for extra in ("TranslationWireTest.jar", "SlimefunLegacyTranslation-1.0.0-dev.jar",
+                      "StackProbe.JAR", "SF_Addons_1.21.11-26.3.zip"):
+            path = self.root / extra
+            path.write_bytes(b"fixture")
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                preflight(self.lock, self.root)
+            path.unlink()
+        (self.root / TRANSLATION).unlink()
+        with self.assertRaisesRegex(SystemExit, "separate Translation"):
+            preflight(self.lock, self.root)
+        (self.root / TRANSLATION).symlink_to(self.root / CORE)
+        with self.assertRaisesRegex(SystemExit, "regular asset"):
+            preflight(self.lock, self.root)
+
+    def test_preflight_rejects_renamed_binaries_even_with_matching_digests(self):
+        for name, key, data, error in [
+                (CORE, "approved_core_sha256", core_jar("4.1.85"), "Unexpected Legacy version"),
+                (TRANSLATION, "approved_jar_sha256", translation_jar("1.0.0-dev"), "field version"),
+                (TRANSLATION, "approved_jar_sha256", translation_jar("1.0.0", ("test/Wire.class", b"test")),
+                 "Unexpected payload")]:
+            path = self.root / name
+            original = path.read_bytes()
+            path.write_bytes(data)
+            with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
+                preflight({**self.lock, key: digest(data)}, self.root)
+            path.write_bytes(original)
 
     def test_preview_and_historical_states(self):
         with self.assertRaisesRegex(SystemExit, "not qualified"):

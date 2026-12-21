@@ -73,6 +73,39 @@ def verify_pair(lock, core_bytes, bundle):
             "Addon archive differs from the tested release candidate")
 
 
+def verify_core(core_bytes, preview=False):
+    with ZipFile(io.BytesIO(core_bytes)) as core:
+        require(core.namelist().count("plugin.yml") == 1, "Expected one Legacy descriptor")
+        lines = core.read("plugin.yml").decode().splitlines()
+        require("name: Slimefun" in lines and
+                "website: https://github.com/wickidcow/Slimefun-Legacy" in lines and
+                "io/github/thebusybiscuit/slimefun4/core/services/stability/ItemPresentationDoctor.class" in core.namelist(),
+                "Expected Slimefun Legacy")
+        versions = [line for line in lines if line.startswith("version:")]
+        require(versions == ["version: 4.1.86"] or (preview and versions == ["version: 4.1.85"]),
+                "Unexpected Legacy version")
+
+
+def verify_translation(data, version, expected_descriptor=None):
+    with ZipFile(io.BytesIO(data)) as plugin:
+        names = plugin.namelist()
+        entry = "dev/albionmc/translation/LegacyTranslation.class"
+        require(entry in names and "plugin.yml" in names and len(names) == len(set(names)),
+                "Invalid entry point or duplicate files")
+        for name in names:
+            require(name.endswith("/") or name in ("META-INF/MANIFEST.MF", "plugin.yml") or
+                    (name.startswith("dev/albionmc/translation/") and name.endswith(".class")),
+                    f"Unexpected payload {name}")
+        descriptor = plugin.read("plugin.yml")
+        if expected_descriptor is not None:
+            require(descriptor == expected_descriptor, "Wrong plugin descriptor")
+        lines = descriptor.decode().splitlines()
+        for key, value in (("name", "SlimefunLegacyTranslation"), ("version", version),
+                           ("main", "dev.albionmc.translation.LegacyTranslation"), ("depend", "[Slimefun]")):
+            require([line for line in lines if line.startswith(key + ":")] == [f"{key}: {value}"],
+                    f"Wrong Translation descriptor field {key}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path, help="SFL_SlimefunTranslation checkout")
@@ -90,14 +123,7 @@ def main():
         verify_pair(lock, core_bytes, args.addon_bundle)
     if args.addon_bundle is not None:
         verify_separation(core_bytes, args.addon_bundle)
-    with ZipFile(io.BytesIO(core_bytes)) as core:
-        lines = core.read("plugin.yml").decode().splitlines()
-        require("name: Slimefun" in lines and
-                "website: https://github.com/wickidcow/Slimefun-Legacy" in lines and
-                "io/github/thebusybiscuit/slimefun4/core/services/stability/ItemPresentationDoctor.class" in core.namelist(),
-                "Expected Slimefun Legacy")
-        require("version: 4.1.86" in lines or (args.preview and "version: 4.1.85" in lines),
-                "Unexpected Legacy version")
+    verify_core(core_bytes, args.preview)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name, expected in lock["files"].items():
@@ -112,18 +138,8 @@ def main():
         subprocess.run(["bash", "legacy/build.sh"], cwd=root, check=True,
                        env={**os.environ, "LEGACY_JAR": str(core_path.resolve())})
         jar = root / "legacy/build" / f"SlimefunLegacyTranslation-{version}.jar"
-        with ZipFile(jar) as plugin:
-            names = plugin.namelist()
-            entry = "dev/albionmc/translation/LegacyTranslation.class"
-            require(entry in names and len(names) == len(set(names)), "Invalid entry point or duplicate files")
-            for name in names:
-                require(name.endswith("/") or name in ("META-INF/MANIFEST.MF", "plugin.yml") or
-                        (name.startswith("dev/albionmc/translation/") and name.endswith(".class")),
-                        f"Unexpected payload {name}")
-            descriptor = plugin.read("plugin.yml")
-            require(descriptor == (root / "legacy/plugin.yml").read_bytes() and
-                    f"version: {version}" in descriptor.decode().splitlines(), "Wrong plugin descriptor")
         data = jar.read_bytes()
+        verify_translation(data, version, (root / "legacy/plugin.yml").read_bytes())
         checksum = digest(data)
         if not args.preview:
             require(checksum == lock["approved_jar_sha256"], "Unqualified binary")

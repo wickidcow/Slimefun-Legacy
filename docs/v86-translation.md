@@ -90,7 +90,17 @@ The [separate client JVM comparison](https://github.com/wickidcow/SFL_SlimefunTr
 
 The [headless Java client replay](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/30eb8541053689c109f55fa9f5aab24c6e3e32a4/legacy/client/README.md) passed on 26.3, 26.4 and 26.4.1 with the unchanged development jar and 4.1.85 baseline. Across 78 full inventory packets the vanilla clients checked 228 tooltips, slot and cursor merges, and 24 creative echoes. A deliberate mix of original and translated stacks failed to merge on all three clients. Every captured same-view merge passed. Keep creative transitions and consistent slot and cursor refreshes in the release checks. These results cover vanilla client code offline. Graphical rendering, real input timing and live Bedrock behavior remain unverified.
 
+The [open chest test](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/f3fa32c9e71eb23b1537939db1e7960acdc745cf/legacy/wire/QUALIFICATION.md#open-chest-and-occupied-cursor-december-21-2026) passed all 45 checkpoints on native Paper 26.3, 26.4 and 26.4.1 with Translation installed, removed and restored. The offhand, cursor, chest and player slots stayed consistent through language changes and creative transitions. All nine merges preserved counts and normalized server bytes. A disposable client that intentionally ignored the offhand refresh failed at the first language switch. This revision changes only test code and evidence. The runtime and the 4.1.85 baseline remain unchanged.
+
 When running the preview command above, add `--addon-bundle /path/to/tested-addon-archive.zip` to check the core and addon bundle, including nested jars. The staging and download checks reject embedded Translation copies and the disposable StackProbe, TranslationWireTest and SftTestLedger plugins. These fixtures can change test inventories, permissions or balances and must stay on isolated servers. This separation check is mandatory for final staging. Keep the approval digests unset until the exact release candidates pass.
+
+After assembling the release files, run the following check before any upload.
+
+```sh
+python3 scripts/verify_v86_translation_release.py --preflight dist
+```
+
+The offline check requires the three approved digests and reads the actual files from the assembled directory. It checks the core and Translation filenames, both plugin descriptors, the Translation class layout, the exact addon archive bytes and separation from the core and nested addon jars. It rejects extra top-level jars, missing files, symbolic links for the three inputs and renamed development builds. Keep the existing validators for the pack files and full release list. Passing this command alone does not authorize publication.
 
 The existing release workflow enumerates a fixed set of assets. Its upload list and exact asset checks still need a reviewed 4.1.86-specific update before publication. Keep all existing pack checks. Do not append a jar to a historical release. Include the Translation checksum in the release notes.
 
