@@ -57,7 +57,9 @@ This is a separate console operation for a **placed, already loaded** store. It 
 
 Networks proves that changing only the lore on the existing template would give the exact registered item, recipe result and buffered output. Legacy checks the saved display against the historical flat-color conversion, including its unchanged status lines. An empty buffer, extra metadata, unrecognized formatting or changed stock prevents approval. Only the display slot is eligible for the verified database write. The item count, physical buffers and settings are never repair targets.
 
-On confirmation, Doctor reads the original slot bytes asynchronously. A server upgrade may change the native root `DataVersion`. The old payload must be reproducible byte for byte by changing only that integer back. The database still compares the exact original bytes for both slots and verifies the output is unchanged after commit.
+On confirmation, Doctor checks the saved owner, chunk, tier, reserve, void setting, optional capacity and both item slots in one asynchronous database read before changing the live template. Unexpected slots, missing output, ambiguous rows and a mismatched balance stop the repair. If the inventory read fails, leave the store paused and compare the saved data with your backup before trying again.
+
+A server upgrade may change the native root `DataVersion`. The old payload must be reproducible byte for byte by changing only that integer back. The write transaction checks the owner, settings, balance and original slot bytes again and verifies the output after commit. The first read does not reserve the store. Keep automation and logins paused through restart. If verification fails after submission, the live display may still be saved at shutdown. Follow the failed-verification procedure above.
 
 ## 🧰 Networks drawers
 

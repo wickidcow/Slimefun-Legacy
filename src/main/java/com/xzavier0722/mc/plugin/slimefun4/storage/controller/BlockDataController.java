@@ -1926,39 +1926,39 @@ public class BlockDataController extends ADataController {
         return !doctor.isServerRunActive() && !doctor.getResourcePackDoctor().isLegacyModelChangeBlocked();
     }
 
-    /** Fetch the two original SQL payloads off-thread. No Bukkit access, world loads or cache population. */
+    /** Freeze the live ledger on the server thread. Read both slots and verify the saved ledger off-thread. */
     @ApiStatus.Internal
     public CompletableFuture<byte[][]> readQuantumLoreAsync(@Nonnull SlimefunBlockData owner) {
-        if (!loreMaintenanceAllowed(owner) || !isCurrentBlockData(owner) || owner.isPendingRemove()) {
+        if (!loreMaintenanceAllowed(owner)
+                || !owner.isDataLoaded()
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()) {
             throw new IllegalStateException("Quantum owner is unavailable");
         }
-        String location = owner.getKey();
-        return CompletableFuture.supplyAsync(
-                () -> {
-                    var key = new RecordKey(DataScope.BLOCK_INVENTORY);
-                    key.addCondition(FieldKey.LOCATION, location);
-                    key.addField(FieldKey.INVENTORY_SLOT);
-                    key.addField(FieldKey.INVENTORY_ITEM);
-                    var slots = new byte[2][];
-                    for (var row : getData(key)) {
-                        int index =
-                                switch (row.getInt(FieldKey.INVENTORY_SLOT)) {
-                                    case 4 -> 0;
-                                    case 7 -> 1;
-                                    default -> throw new IllegalStateException("Unexpected Quantum slot");
-                                };
-                        if (slots[index] != null
-                                || !(row.getValue(FieldKey.INVENTORY_ITEM) instanceof byte[] bytes)
-                                || bytes.length > 256 * 1024) {
-                            throw new IllegalStateException("Unsupported Quantum inventory");
-                        }
-                        slots[index] = bytes.clone();
-                    }
-                    if (slots[0] == null || slots[1] == null)
-                        throw new IllegalStateException("Incomplete Quantum inventory");
-                    return slots;
-                },
-                readExecutor);
+        var expected = quantumOwner(
+                owner,
+                owner.getCacheInternal("stored_amount"),
+                owner.getCacheInternal("void_excess"),
+                owner.getCacheInternal("custom_max_amount"));
+        return CompletableFuture.supplyAsync(() -> readQuantumLore(expected), readExecutor);
+    }
+
+    private static QuantumDisplayStore.Owner quantumOwner(
+            SlimefunBlockData owner, String amount, String voiding, @Nullable String limit) {
+        long balance = Long.parseLong(amount);
+        if (balance <= 0
+                || !Long.toString(balance).equals(amount)
+                || !Set.of("true", "false").contains(voiding)
+                || limit != null && Long.parseLong(limit) < balance) {
+            throw new IllegalStateException("Invalid Quantum balance or settings");
+        }
+        return new QuantumDisplayStore.Owner(
+                owner.getKey(),
+                owner.getOwnerChunkKey(),
+                owner.getSfId(),
+                DataUtils.blockDataBase64(amount),
+                DataUtils.blockDataBase64(voiding),
+                limit == null ? null : DataUtils.blockDataBase64(limit));
     }
 
     private static boolean matchesQuantumSlots(byte[][] saved, ItemStack display, ItemStack output) {
@@ -2071,20 +2071,14 @@ public class BlockDataController extends ADataController {
         String amount = owner.getData("stored_amount");
         String voiding = owner.getData("void_excess");
         String limit = owner.getData("custom_max_amount");
-        long balance = Long.parseLong(amount);
-        if (balance <= 0
-                || !Long.toString(balance).equals(amount)
-                || !Set.of("true", "false").contains(voiding)
-                || limit != null && Long.parseLong(limit) < balance) {
-            throw new IllegalStateException("Invalid Quantum balance or settings");
-        }
+        var expected = quantumOwner(owner, amount, voiding, limit);
         var change = new QuantumDisplayStore.Change(
-                key,
-                owner.getOwnerChunkKey(),
-                owner.getSfId(),
-                DataUtils.blockDataBase64(amount),
-                DataUtils.blockDataBase64(voiding),
-                limit == null ? null : DataUtils.blockDataBase64(limit),
+                expected.location(),
+                expected.chunk(),
+                expected.id(),
+                expected.amount(),
+                expected.voidExcess(),
+                expected.capacity(),
                 saved == null ? before : saved[0],
                 after,
                 saved == null ? output : saved[1]);
