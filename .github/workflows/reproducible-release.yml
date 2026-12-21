@@ -8,6 +8,18 @@ on:
         type: boolean
         required: false
         default: false
+      translation_jar_sha256:
+        description: "v4.1.86 only: SHA-256 of the externally qualified Slimefun Legacy Translation 1.0.0 candidate."
+        type: string
+        required: false
+      translation_core_sha256:
+        description: "v4.1.86 only: SHA-256 of the exact externally qualified Slimefun Legacy core candidate."
+        type: string
+        required: false
+      translation_bundle_sha256:
+        description: "v4.1.86 only: SHA-256 of the exact externally qualified addon bundle."
+        type: string
+        required: false
   push:
     branches:
       - master
@@ -67,6 +79,12 @@ on:
       - 'scripts/test_current_native_pair_lock.py'
       - 'scripts/verify_release_resource_pack.py'
       - 'scripts/verify_sfl_release_assets.py'
+      - 'scripts/stage_v86_translation.py'
+      - 'scripts/test_stage_v86_translation.py'
+      - 'scripts/verify_v86_translation_release.py'
+      - 'scripts/test_verify_v86_translation_release.py'
+      - 'scripts/test_v86_translation_workflow.py'
+      - 'scripts/v86-translation.json'
 
 permissions:
   contents: write
@@ -82,6 +100,7 @@ env:
   CANONICAL_GEYSER_PACK: SlimefunLegacyRP_Geyser.zip
   V84_JAVA_PACK: SlimefunLegacyRPv2.zip
   V84_MODEL_PACK: SlimefunRP-item-models-yml.zip
+  TRANSLATION_OUTPUT_NAME: SlimefunLegacyTranslation-1.0.0.jar
   GEYSER_SOURCE_TAG: v4.1.78
   GEYSER_SOURCE_RELEASE_ID: "425012427"
   GEYSER_SOURCE_ASSET_ID: "682983055"
@@ -116,10 +135,17 @@ jobs:
           VERSION="$(sed -n 's/^projectVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
           test -n "$VERSION"
           # Do not silently carry old pack bytes into an unreviewed future release.
-          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and (tuple(map(int,v.split("."))) < (4,1,84) or v in ("4.1.84", "4.1.85")) else "New version requires a reviewed resource-pack contract")' "$VERSION"
+          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and (tuple(map(int,v.split("."))) < (4,1,84) or v in ("4.1.84", "4.1.85", "4.1.86")) else "New version requires a reviewed resource-pack contract")' "$VERSION"
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
-          if [[ "$VERSION" == "4.1.85" ]]; then
+          if [[ "$VERSION" == "4.1.85" || "$VERSION" == "4.1.86" ]]; then
             echo "CANONICAL_ADDON_BUNDLE=SFLAddons_1.21.11-26.4.1.zip" >> "$GITHUB_ENV"
+          fi
+          if [[ "$VERSION" == "4.1.86" ]]; then
+            test "$(jq -r '.version' scripts/v86-translation.json)" = "1.0.0"
+            TRANSLATION_REPOSITORY="$(jq -er '.repository | select(. == "wickidcow/SFL_SlimefunTranslation")' scripts/v86-translation.json)"
+            TRANSLATION_REVISION="$(jq -er '.revision | select(test("^[0-9a-f]{40}$"))' scripts/v86-translation.json)"
+            echo "TRANSLATION_REPOSITORY=$TRANSLATION_REPOSITORY" >> "$GITHUB_ENV"
+            echo "TRANSLATION_REVISION=$TRANSLATION_REVISION" >> "$GITHUB_ENV"
           fi
           echo "OUTPUT_NAME=Slimefun-Legacy${VERSION}.jar" >> "$GITHUB_ENV"
 
@@ -129,7 +155,7 @@ jobs:
           python3 -O -m unittest discover -s scripts -p 'test_*_v84_*.py' -v
 
       - name: Refuse unqualified v84 pack acceptance before expensive release builds
-        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85' || env.LEGACY_ARTIFACT_VERSION == '4.1.86'
         run: python3 scripts/stage_v84_pack_set.py --root . --preflight
 
       - name: Pin reproducible source identity
@@ -373,7 +399,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Require pinned official resource pack
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -410,7 +436,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require coordinated v4.1.84 texture coverage
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86'
         run: |
           set -euo pipefail
           python3 -m unittest scripts.test_verify_v84_texture_bundle -v
@@ -421,7 +447,7 @@ jobs:
             --jar "dist/${OUTPUT_NAME}" --pack "dist/${CANONICAL_RESOURCE_PACK}"
 
       - name: Carry unchanged optional server-side resource ZIP
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -454,7 +480,7 @@ jobs:
           echo "Optional server drop-in carried unchanged from $SOURCE; SHA-256 $GEYSER_SOURCE_SHA256" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require qualified v84 pack set from exact official source
-        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85' || env.LEGACY_ARTIFACT_VERSION == '4.1.86'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -463,6 +489,120 @@ jobs:
           python3 scripts/verify_v84_staged_receipt.py \
             --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
             --source "$GITHUB_SHA" --core "dist/${OUTPUT_NAME}" --bundle "dist/${CANONICAL_ADDON_BUNDLE}"
+
+      - name: Check out pinned Slimefun Legacy Translation source
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.86'
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.TRANSLATION_REPOSITORY }}
+          ref: ${{ env.TRANSLATION_REVISION }}
+          path: translation-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify pinned Slimefun Legacy Translation checkout
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.86'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C translation-source rev-parse HEAD)" = "$TRANSLATION_REVISION"
+          test -z "$(git -C translation-source status --porcelain --untracked-files=all)"
+          python3 -m unittest scripts.test_stage_v86_translation scripts.test_verify_v86_translation_release scripts.test_v86_translation_workflow -v
+          python3 -O -m unittest scripts.test_stage_v86_translation scripts.test_verify_v86_translation_release scripts.test_v86_translation_workflow -v
+
+      - name: Prepare pinned Paper compiler inputs for Translation
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.86'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PAPER_LABEL=paper-26.3-273
+          PAPER_LOCK=compatibility/resource-pack-doctor-runtimes.json
+          PAPER_URL="$(jq -er --arg label "$PAPER_LABEL" '(.runtimes + .additional_numeric_runtimes)[] | select(.label == $label) | .url' "$PAPER_LOCK")"
+          PAPER_SHA256="$(jq -er --arg label "$PAPER_LABEL" '(.runtimes + .additional_numeric_runtimes)[] | select(.label == $label) | .sha256' "$PAPER_LOCK")"
+          test "$PAPER_SHA256" = 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364
+          test "$PAPER_URL" = "https://fill-data.papermc.io/v1/objects/${PAPER_SHA256}/paper-26.3-273.jar"
+          rm -rf build/translation-paper
+          mkdir -p build/translation-paper
+          source scripts/runtime_download.sh
+          runtime_download "$PAPER_URL" build/translation-paper/server.jar
+          printf '%s  %s\n' "$PAPER_SHA256" build/translation-paper/server.jar | sha256sum --check --strict
+          (cd build/translation-paper && "$JAVA_HOME/bin/java" -jar server.jar --version)
+          test -s build/translation-paper/versions/26.3/paper-26.3.jar
+          test -d build/translation-paper/libraries
+
+      - name: Build isolated Translation candidate from pinned source
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.86'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build/translation-candidate
+          export LEGACY_JAR="$PWD/dist/${OUTPUT_NAME}"
+          export PAPER_JAR="$PWD/build/translation-paper/versions/26.3/paper-26.3.jar"
+          export PAPER_LIBS="$PWD/build/translation-paper/libraries"
+          python3 scripts/stage_v86_translation.py translation-source build/translation-candidate \
+            --preview --addon-bundle "dist/${CANONICAL_ADDON_BUNDLE}"
+          test -s "build/translation-candidate/${TRANSLATION_OUTPUT_NAME}"
+          (cd build/translation-candidate && sha256sum --check --strict SHA256SUMS.txt)
+          TRANSLATION_CANDIDATE_SHA256="$(sha256sum "build/translation-candidate/${TRANSLATION_OUTPUT_NAME}" | awk '{print $1}')"
+          echo "Translation candidate SHA-256: ${TRANSLATION_CANDIDATE_SHA256}" >> "$GITHUB_STEP_SUMMARY"
+          echo 'This Actions artifact is an unqualified exact-source candidate, not a release asset.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require external Translation qualification before final staging
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.86' && github.event_name == 'workflow_dispatch' && inputs.publish == true
+        env:
+          APPROVED_TRANSLATION_SHA256: ${{ inputs.translation_jar_sha256 }}
+          APPROVED_CORE_SHA256: ${{ inputs.translation_core_sha256 }}
+          APPROVED_BUNDLE_SHA256: ${{ inputs.translation_bundle_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LEGACY_JAR="$PWD/dist/${OUTPUT_NAME}"
+          export PAPER_JAR="$PWD/build/translation-paper/versions/26.3/paper-26.3.jar"
+          export PAPER_LIBS="$PWD/build/translation-paper/libraries"
+          export SOURCE_COMMIT="$GITHUB_SHA"
+          export APPROVAL_FILE="$RUNNER_TEMP/v86-translation-qualification.json"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          fields = {
+              "approved_jar_sha256": os.environ.get("APPROVED_TRANSLATION_SHA256", ""),
+              "approved_core_sha256": os.environ.get("APPROVED_CORE_SHA256", ""),
+              "approved_bundle_sha256": os.environ.get("APPROVED_BUNDLE_SHA256", ""),
+          }
+          if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in fields.values()):
+              raise SystemExit("Publishing v4.1.86 requires all three lowercase qualification digests")
+          receipt = {
+              "schema": 1,
+              "version": "1.0.0",
+              "translation_repository": os.environ["TRANSLATION_REPOSITORY"],
+              "translation_revision": os.environ["TRANSLATION_REVISION"],
+              "core_source_commit": os.environ["SOURCE_COMMIT"],
+              **fields,
+          }
+          Path(os.environ["APPROVAL_FILE"]).write_text(
+              json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          PY
+          rm -rf build/translation-final
+          python3 scripts/stage_v86_translation.py translation-source build/translation-final \
+            --addon-bundle "dist/${CANONICAL_ADDON_BUNDLE}" --approval-file "$APPROVAL_FILE"
+          cmp "build/translation-candidate/${TRANSLATION_OUTPUT_NAME}" \
+            "build/translation-final/${TRANSLATION_OUTPUT_NAME}"
+          cp "build/translation-final/${TRANSLATION_OUTPUT_NAME}" "dist/${TRANSLATION_OUTPUT_NAME}"
+          cp "$APPROVAL_FILE" build/release-verification/v86-translation-qualification.json
+          python3 scripts/verify_v86_translation_release.py \
+            --approval-file "$APPROVAL_FILE" --source-commit "$GITHUB_SHA" --preflight dist
+
+      - name: Preserve unqualified Translation candidate for exact-pair testing
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.86'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Slimefun-Legacy-Translation-1.0.0-unqualified-candidate
+          path: build/translation-candidate/
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Retain reproducible Java 21 and byte-identity verification
         if: always()
@@ -511,12 +651,21 @@ jobs:
           BUNDLE="dist/${CANONICAL_ADDON_BUNDLE}"
           RESOURCE_PACK="dist/${CANONICAL_RESOURCE_PACK}"
           GEYSER_RESOURCE_PACK="dist/${CANONICAL_GEYSER_PACK}"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
+          TRANSLATION_JAR="dist/${TRANSLATION_OUTPUT_NAME}"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
             RESOURCE_PACK="dist/$V84_JAVA_PACK"
             MODELS_PACK="dist/$V84_MODEL_PACK"
+            PACK_RELEASE_DIR=dist
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+              PACK_RELEASE_DIR=build/v86-pack-recheck
+              rm -rf "$PACK_RELEASE_DIR"
+              mkdir -p "$PACK_RELEASE_DIR"
+              cp "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK" "$PACK_RELEASE_DIR/"
+            fi
             python3 scripts/verify_v84_pack_set.py --manifest compatibility/v84-pack-set.json \
               --source-map src/main/resources/item-models.yml --java "$RESOURCE_PACK" \
-              --models "$MODELS_PACK" --geyser "$GEYSER_RESOURCE_PACK" --release-dir dist --core-version "$LEGACY_ARTIFACT_VERSION"
+              --models "$MODELS_PACK" --geyser "$GEYSER_RESOURCE_PACK" \
+              --release-dir "$PACK_RELEASE_DIR" --core-version "$LEGACY_ARTIFACT_VERSION"
             test -s build/release-verification/v84-pack-set.json
           fi
           NOTES_FILE="docs/releases/${LEGACY_ARTIFACT_VERSION}.md"
@@ -528,6 +677,13 @@ jobs:
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
           test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
           test -s "$JAR" && test -s "$BUNDLE" && test -s "$RESOURCE_PACK" && test -s "$GEYSER_RESOURCE_PACK"
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+            test -s "$TRANSLATION_JAR"
+            test -s build/release-verification/v86-translation-qualification.json
+            python3 scripts/verify_v86_translation_release.py \
+              --approval-file build/release-verification/v86-translation-qualification.json \
+              --source-commit "$GITHUB_SHA" --preflight dist
+          fi
           test -s "$NOTES_FILE"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             TAG_SHA="$(git rev-list -n 1 "$TAG")"
@@ -544,16 +700,33 @@ jobs:
               exit 1
             }
           fi
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
-            python3 scripts/stage_v84_pack_set.py --root . --dist dist --core-version "$LEGACY_ARTIFACT_VERSION" \
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+            python3 scripts/stage_v84_pack_set.py --root . --dist "$PACK_RELEASE_DIR" --core-version "$LEGACY_ARTIFACT_VERSION" \
               --verify-receipt build/release-verification/v84-pack-set.json
             python3 scripts/verify_v84_staged_receipt.py \
               --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
               --source "$GITHUB_SHA" --core "$JAR" --bundle "$BUNDLE"
             test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
-            gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --notes-file "$NOTES_FILE" --title "$TITLE"
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+              RELEASE_NOTES="$RUNNER_TEMP/v4.1.86-release-notes.md"
+              cp "$NOTES_FILE" "$RELEASE_NOTES"
+              {
+                echo
+                echo '## Verified artifact checksums'
+                echo
+                printf -- '- `%s` — `%s`\n' "$OUTPUT_NAME" "$(sha256sum "$JAR" | awk '{print $1}')"
+                printf -- '- `%s` — `%s`\n' "$TRANSLATION_OUTPUT_NAME" "$(sha256sum "$TRANSLATION_JAR" | awk '{print $1}')"
+                printf -- '- `%s` — `%s`\n' "$CANONICAL_ADDON_BUNDLE" "$(sha256sum "$BUNDLE" | awk '{print $1}')"
+              } >> "$RELEASE_NOTES"
+              gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" \
+                "$GEYSER_RESOURCE_PACK" "$TRANSLATION_JAR" \
+                --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --notes-file "$RELEASE_NOTES" --title "$TITLE"
+            else
+              gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_RESOURCE_PACK" \
+                --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --notes-file "$NOTES_FILE" --title "$TITLE"
+            fi
           else
             gh release create "$TAG" "$JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_RESOURCE_PACK" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
@@ -582,10 +755,13 @@ jobs:
           BUNDLE="$CANONICAL_ADDON_BUNDLE"
           RESOURCE_PACK="$CANONICAL_RESOURCE_PACK"
           GEYSER_PACK="$CANONICAL_GEYSER_PACK"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
             RESOURCE_PACK="$V84_JAVA_PACK"
             MODELS_PACK="$V84_MODEL_PACK"
             FILES=("$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_PACK")
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+              FILES+=("$TRANSLATION_OUTPUT_NAME")
+            fi
           else
             FILES=("$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$GEYSER_PACK")
           fi
@@ -594,7 +770,13 @@ jobs:
           # Validate and fail closed; never delete, replace or normalize assets.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > assets-after.txt
           ASSET_COUNT="$(wc -l < assets-after.txt | tr -d ' ')"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+            if [[ "$ASSET_COUNT" -ne 6 ]]; then
+              echo "Expected exactly six v4.1.86 release assets; found ${ASSET_COUNT}." >&2
+              cat assets-after.txt >&2
+              exit 1
+            fi
+          elif [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
             if [[ "$ASSET_COUNT" -ne 5 ]]; then
               echo "Expected exactly five v84 release assets; found ${ASSET_COUNT}." >&2
               cat assets-after.txt >&2
@@ -611,8 +793,11 @@ jobs:
           grep -Fxq "$BUNDLE" assets-after.txt
           grep -Fxq "$RESOURCE_PACK" assets-after.txt
           grep -Fxq "$GEYSER_PACK" assets-after.txt
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
             grep -Fxq "$MODELS_PACK" assets-after.txt
+          fi
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+            grep -Fxq "$TRANSLATION_OUTPUT_NAME" assets-after.txt
           fi
           printf '%s\n' "${FILES[@]}" | sort > expected-assets.txt
           cmp expected-assets.txt assets-after.txt || {
@@ -629,6 +814,7 @@ jobs:
               exit 1
             }
           done
+
           mkdir -p verify-release-bytes
           for file in "${FILES[@]}"; do
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir verify-release-bytes
@@ -637,6 +823,12 @@ jobs:
               exit 1
             }
           done
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+            python3 scripts/verify_v86_translation_release.py \
+              --approval-file build/release-verification/v86-translation-qualification.json \
+              --source-commit "$GITHUB_SHA" \
+              "$RUNNER_TEMP/published-java-assets.json" verify-release-bytes
+          fi
 
           if grep -Eq '^SF_.*\.jar$' assets-after.txt; then
             echo 'Raw addon JARs remain on the Slimefun Legacy release.' >&2
@@ -656,10 +848,15 @@ jobs:
             echo "- Core: ${CORE_JAR}"
             echo "- Addon bundle: ${BUNDLE}"
             echo "- Resource pack: ${RESOURCE_PACK}"
-            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" ]]; then
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
               echo "- Item-models configuration: ${MODELS_PACK}"
               echo "- Updated optional Geyser pack: ${GEYSER_PACK}"
-              echo '- Release assets: exactly five verified files'
+              if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" ]]; then
+                echo "- Optional Slimefun Legacy Translation: ${TRANSLATION_OUTPUT_NAME}"
+                echo '- Release assets: exactly six verified files'
+              else
+                echo '- Release assets: exactly five verified files'
+              fi
             else
               echo "- Optional unchanged server drop-in: ${GEYSER_PACK}"
               echo '- Release assets: exactly four (Java core, addons, Java pack, unchanged server drop-in)'

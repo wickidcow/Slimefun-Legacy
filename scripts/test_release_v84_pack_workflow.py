@@ -96,6 +96,11 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
         for folder in ("bin", "scripts", "compatibility", "source", "target", "dist", "tmp", "docs/releases",
                        "build/release-verification", "build/release-runtime-evidence"):
             (self.root / folder).mkdir(parents=True)
+        (self.root / "scripts/v86-translation.json").write_text(json.dumps({
+            "repository": "wickidcow/SFL_SlimefunTranslation",
+            "revision": "b" * 40,
+            "version": "1.0.0",
+        }))
         for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH)):
             path = self.root / "bin" / name
             path.write_text(body)
@@ -133,19 +138,21 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'", workflow_step(CARRY))
         for step in (PREFLIGHT, STAGE):
             self.assertIn("if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'", workflow_step(step))
-        for version in ("4.1.83", "4.1.84", "4.1.85", "4.1.86", "4.1.085"):
+        for version in ("4.1.83", "4.1.84", "4.1.85", "4.1.86", "4.1.87", "4.1.085"):
             with self.subTest(version=version):
                 (self.root / "gradle.properties").write_text("projectVersion=" + version + "\n")
                 output = self.root / "env"
                 output.unlink(missing_ok=True)
                 result = self.run_step("Resolve Slimefun Legacy version")
-                if version in ("4.1.86", "4.1.085"):
+                if version in ("4.1.87", "4.1.085"):
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("requires a reviewed resource-pack contract", result.stderr)
                     self.assertFalse(output.exists())
                 else:
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn("LEGACY_ARTIFACT_VERSION=" + version, output.read_text())
+                    if version == "4.1.86":
+                        self.assertIn("TRANSLATION_REVISION=" + "b" * 40, output.read_text())
                 self.assertEqual([], self.calls())
 
     def test_legacy_carry_still_uses_exact_historical_source(self):

@@ -91,6 +91,7 @@ class ReleaseAssetImmutability(unittest.TestCase):
             "CANONICAL_GEYSER_PACK": "SlimefunLegacyRP_Geyser.zip",
             "V84_JAVA_PACK": "SlimefunLegacyRPv2.zip",
             "V84_MODEL_PACK": "SlimefunRP-item-models-yml.zip",
+            "TRANSLATION_OUTPUT_NAME": "SlimefunLegacyTranslation-1.0.0.jar",
             "GH_TOKEN": "fixture-only-no-network",
         }
         (self.root / "docs/releases/4.1.78.md").write_text("Fixture notes", encoding="utf-8")
