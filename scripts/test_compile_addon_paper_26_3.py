@@ -77,6 +77,26 @@ def test_transient_repository_classification() -> None:
     )
 
 
+def test_partial_build_output_survives_runner_timeout() -> None:
+    # A stopped runner cannot rely on process exit or file close to flush either log.
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        line = "Resolving the candidate dependency\n"
+        with (root / "compile.log").open("w") as log, (root / "console").open("w") as console:
+            def output():
+                yield line
+                for path in (root / "compile.log", root / "console"):
+                    if not path.read_text().endswith(line):
+                        raise AssertionError(f"Missing live output in {path.name}")
+
+            with patch.object(probe.subprocess, "Popen") as spawn, patch.object(sys, "stdout", console):
+                spawn.return_value.stdout = output()
+                spawn.return_value.wait.return_value = 1
+                result = probe.stream_command(["mvn", "package"], cwd=root, env={}, log=log)
+                if result != 1:
+                    raise AssertionError("Compile failure was hidden")
+
+
 def test_maven_retry_backoff_remains_fail_closed() -> None:
     # Isolate network/build execution; simulate a transient 429 four times.
     # All five attempts must use the same Maven source inputs and never
@@ -614,6 +634,7 @@ tasks.register('verifyRouting') {
 def main() -> int:
     test_coordinate_classification()
     test_transient_repository_classification()
+    test_partial_build_output_survives_runner_timeout()
     test_maven_retry_backoff_remains_fail_closed()
     test_gradle_resolution_retry_keeps_exact_command_and_fails_closed()
     test_pinned_candidate_install_avoids_plugin_prefix_resolution()

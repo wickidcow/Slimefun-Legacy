@@ -168,7 +168,7 @@ def prepare_ephemeral_gradle_wrapper_timeout(project: Path) -> bool:
 
 def stream_command(command: list[str], *, cwd: Path, env: dict[str, str], log: TextIO) -> int:
     header = f"$ {' '.join(command)}\nWorking directory: {cwd}\n\n"
-    print(header, end="")
+    print(header, end="", flush=True)
     log.write(header)
     log.flush()
 
@@ -184,12 +184,14 @@ def stream_command(command: list[str], *, cwd: Path, env: dict[str, str], log: T
     )
     assert process.stdout is not None
     for line in process.stdout:
-        print(line, end="")
+        # A runner timeout can terminate Python before the next buffer flush or file close.
+        print(line, end="", flush=True)
         log.write(line)
+        log.flush()
 
     exit_code = process.wait()
     footer = f"\nProcess exit code: {exit_code}\n"
-    print(footer, end="")
+    print(footer, end="", flush=True)
     log.write(footer)
     log.flush()
     return exit_code
