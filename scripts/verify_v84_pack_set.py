@@ -155,7 +155,7 @@ def verify_atlas_files(atlas, names):
 
 # The pack generation and its immutable provenance remain v84. Only reviewed
 # core versions with the same exact embedded map can use these assets.
-REVIEWED_CORE_VERSIONS = ("4.1.84", "4.1.85")
+REVIEWED_CORE_VERSIONS = ("4.1.84", "4.1.85", "4.1.86")
 
 
 def core_name(version):
@@ -165,7 +165,7 @@ def core_name(version):
 
 def bundle_name(version):
     require(version in REVIEWED_CORE_VERSIONS, "Unreviewed core version for the addon bundle")
-    if version == "4.1.85":
+    if version in ("4.1.85", "4.1.86"):
         return "SFLAddons_1.21.11-26.4.1.zip"
     return "SF_Addons_1.21.11-26.3.zip"
 

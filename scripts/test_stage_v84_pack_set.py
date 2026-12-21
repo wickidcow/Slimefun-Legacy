@@ -203,7 +203,7 @@ class StagePackSetTests(unittest.TestCase):
             self.assertEqual({gate.CORE, gate.BUNDLE}, {p.name for p in dist.iterdir()})
 
     def test_staging_links_only_the_exact_five_validated_files(self):
-        for version in ("4.1.84", "4.1.85"):
+        for version in ("4.1.84", "4.1.85", "4.1.86"):
             with self.subTest(version=version):
                 self.check_staged_files(version)
 
@@ -219,7 +219,7 @@ class StagePackSetTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gate.stage(root, dist, core_version="4.1.85")
                 with self.assertRaisesRegex(ValueError, "Unreviewed core version"):
-                    gate.stage(root, dist, core_version="4.1.86")
+                    gate.stage(root, dist, core_version="4.1.87")
                 remote.assert_not_called()
 
     def test_v85_rejects_the_old_archive_with_the_correct_core(self):
@@ -234,7 +234,7 @@ class StagePackSetTests(unittest.TestCase):
                 remote.assert_not_called()
 
     def check_staged_files(self, version):
-        bundle = "SFLAddons_1.21.11-26.4.1.zip" if version == "4.1.85" else gate.BUNDLE
+        bundle = "SFLAddons_1.21.11-26.4.1.zip" if version in ("4.1.85", "4.1.86") else gate.BUNDLE
         core = f"Slimefun-Legacy{version}.jar"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
