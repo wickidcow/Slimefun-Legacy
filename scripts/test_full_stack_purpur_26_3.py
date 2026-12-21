@@ -60,7 +60,7 @@ class PurpurFullStackContractTests(unittest.TestCase):
         check = cycle.index('verify_runtime_configuration.py" "$normalized" --full-stack')
         self.assertLess(cycle.index('wait "$pid" || status=$?'), check)
         self.assertLess(cycle.index('normalize_log "$console" "$normalized"'), check)
-        self.assertLess(check, cycle.index('if [[ "$MC_VERSION" == "26.4" ]]'))
+        self.assertLess(check, cycle.index('if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]'))
 
     def test_successful_exit_cannot_mask_shutdown_errors(self) -> None:
         check = ROOT / 'scripts' / 'verify_runtime_configuration.py'
@@ -102,7 +102,7 @@ class PurpurFullStackContractTests(unittest.TestCase):
         self.assertNotIn("Unsupported full-stack", result.stderr)
         for software, version in (
             ("purpur", "26.2"), ("purpur", "26.4"),
-            ("folia", "26.3"), ("leaf", "26.3"), ("paper", "26.4"),
+            ("folia", "26.3"), ("leaf", "26.3"), ("paper", "26.4"), ("paper", "26.4.1"), ("purpur", "26.4.1"),
         ):
             with self.subTest(software=software, version=version):
                 invalid = probe(software, version)
@@ -128,7 +128,7 @@ class PurpurFullStackContractTests(unittest.TestCase):
         self.assertIn('run_cycle first false\nrun_cycle second true', self.source)
 
     def test_retains_existing_paper_matrix_and_purpur_evidence(self) -> None:
-        self.assertIn("minecraft: ['1.21.11', '26.2', '26.3']", self.workflow)
+        self.assertIn("minecraft: ['1.21.11', '26.2', '26.3', '26.4.1']", self.workflow)
         self.assertIn("Full stack experimental Purpur 26.3 build 2646", self.workflow)
         self.assertIn("name: full-stack-runtime-purpur-26.3", self.workflow)
         self.assertIn('verify_runtime_configuration.py', self.source)
