@@ -49,3 +49,11 @@ The [December 20 development results](https://github.com/wickidcow/SFL_SlimefunT
 On Paper 26.3, eight clients checked 1,555,200 displayed stacks per run. Three ticks exceeded 50 ms with the new build and five without Translation. Treat this as one paired three-minute sample. The short shop runs also had slow ticks in both configurations. Repeat on the exact 4.1.86 core and addon bundle, including the storage regressions, and qualify real clients, protocol bridges and representative economy and load conditions before approval.
 
 Preview staging reproduced SHA-256 `5b5a2bd79aeba8603433db3e756e69cbda2e5e0513f0f745b5c0e6856e640c6c`. Final staging refused the development build as intended.
+
+## Tagged-template preview, December 21, 2026
+
+The current [Translation revision](https://github.com/wickidcow/SFL_SlimefunTranslation/commit/21f4a01b68b73bb27cf987f19aba4ced2c05e7fa) covers tagged stacks with native item names. Paper 26.4.1 build 81 with the PR 799 core and r163 registered 10,923 templates. The [full catalog audit](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/21f4a01b68b73bb27cf987f19aba4ced2c05e7fa/legacy/test/BUNDLE.md) verified unique overrides for all 10,913 tagged items, including 1,738 without a custom name. Ten untagged vanilla recipe outputs remain lookup-only to protect ordinary items. The default English run rendered 80 corrections. Template bytes were preserved in both runs.
+
+The [connected and load checks](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/21f4a01b68b73bb27cf987f19aba4ced2c05e7fa/legacy/wire/QUALIFICATION.md) passed installation, removal and restoration on 26.4.1 for crafting, drags, mode changes, storage and isolated Vault settlement. With 45 addons and eight clients the p99 tick duration was 13.23 ms enabled and 10.53 ms removed. Two ticks exceeded 50 ms enabled and one removed. Keep the earlier limitations and release gates. This build still needs the exact release core and bundle, supported client paths, and representative environment testing.
+
+The staging preview reproduced SHA-256 `696468f67d599f649b3a5cfd7e63af7be333a9fcf07f9a8532c08ed33abdd5a1`. The publication gate remains closed.
