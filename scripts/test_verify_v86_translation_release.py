@@ -45,20 +45,26 @@ class TranslationReleaseTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.lock = {"version": "1.0.0"}
+        self.source = "1" * 40
+        self.lock = {"repository": "wickidcow/SFL_SlimefunTranslation",
+                     "revision": "2" * 40, "version": "1.0.0"}
+        self.approval = {"schema": 1, "version": "1.0.0",
+                         "translation_repository": self.lock["repository"],
+                         "translation_revision": self.lock["revision"],
+                         "core_source_commit": self.source}
         self.release = {"tag_name": TAG, "html_url": RELEASE, "draft": False, "prerelease": False,
-                        "published_at": "fixture", "assets": []}
+                        "published_at": "fixture", "target_commitish": self.source, "assets": []}
         for name, field, data in [
                 (CORE, "approved_core_sha256", core_jar()),
                 (BUNDLE, "approved_bundle_sha256", archive("addon.jar", archive("plugin.yml", "name: Other"))),
                 (TRANSLATION, "approved_jar_sha256", translation_jar())]:
-            self.lock[field] = digest(data)
+            self.approval[field] = digest(data)
             (self.root / name).write_bytes(data)
             self.release["assets"].append({"name": name, "state": "uploaded", "size": len(data),
                                            "digest": "sha256:" + digest(data)})
 
     def test_exact_match(self):
-        verify_release(self.lock, self.release, self.root)
+        verify_release(self.lock, self.approval, self.release, self.root)
 
     def test_offline_commands(self):
         # Run both CLI paths with an isolated synthetic lock, never changing the repository lock.
@@ -67,10 +73,13 @@ class TranslationReleaseTest(unittest.TestCase):
             for filename in ("stage_v86_translation.py", "verify_v86_translation_release.py"):
                 shutil.copy(Path(__file__).with_name(filename), fixture)
             (fixture / "v86-translation.json").write_text(json.dumps(self.lock))
+            approval = fixture / "approval.json"
+            approval.write_text(json.dumps(self.approval))
             response = fixture / "release.json"
             response.write_text(json.dumps(self.release))
             for mode in ("--preflight", str(response)):
-                command = [sys.executable, fixture / "verify_v86_translation_release.py", mode, self.root]
+                command = [sys.executable, fixture / "verify_v86_translation_release.py",
+                           "--approval-file", approval, "--source-commit", self.source, mode, self.root]
                 result = subprocess.run(command, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(TRANSLATION, result.stdout)
@@ -79,24 +88,24 @@ class TranslationReleaseTest(unittest.TestCase):
         # Resource packs have their own validators and must remain separate.
         (self.root / "SlimefunLegacyRPv2.zip").write_bytes(b"checked separately")
         for field in ("approved_core_sha256", "approved_jar_sha256", "approved_bundle_sha256"):
-            with self.subTest(field=field), self.assertRaisesRegex(SystemExit, "not qualified"):
-                preflight({**self.lock, field: None}, self.root)
+            with self.subTest(field=field), self.assertRaises(SystemExit):
+                preflight(self.lock, {**self.approval, field: None}, self.root)
         before = {path.name: path.read_bytes() for path in self.root.iterdir()}
-        preflight(self.lock, self.root)
+        preflight(self.lock, self.approval, self.root)
         self.assertEqual(before, {path.name: path.read_bytes() for path in self.root.iterdir()})
         for extra in ("TranslationWireTest.jar", "SlimefunLegacyTranslation-1.0.0-dev.jar",
                       "StackProbe.JAR", "SF_Addons_1.21.11-26.3.zip"):
             path = self.root / extra
             path.write_bytes(b"fixture")
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
-                preflight(self.lock, self.root)
+                preflight(self.lock, self.approval, self.root)
             path.unlink()
         (self.root / TRANSLATION).unlink()
         with self.assertRaisesRegex(SystemExit, "separate Translation"):
-            preflight(self.lock, self.root)
+            preflight(self.lock, self.approval, self.root)
         (self.root / TRANSLATION).symlink_to(self.root / CORE)
         with self.assertRaisesRegex(SystemExit, "regular asset"):
-            preflight(self.lock, self.root)
+            preflight(self.lock, self.approval, self.root)
 
     def test_preflight_rejects_renamed_binaries_even_with_matching_digests(self):
         for name, key, data, error in [
@@ -108,26 +117,27 @@ class TranslationReleaseTest(unittest.TestCase):
             original = path.read_bytes()
             path.write_bytes(data)
             with self.subTest(error=error), self.assertRaisesRegex(SystemExit, error):
-                preflight({**self.lock, key: digest(data)}, self.root)
+                preflight(self.lock, {**self.approval, key: digest(data)}, self.root)
             path.write_bytes(original)
 
     def test_preview_and_historical_states(self):
-        with self.assertRaisesRegex(SystemExit, "not qualified"):
-            verify_release({**self.lock, "version": "1.0.0-dev"}, self.release, self.root)
+        with self.assertRaisesRegex(SystemExit, "field version"):
+            verify_release({**self.lock, "version": "1.0.0-dev"}, self.approval, self.release, self.root)
         for change in ({"draft": True}, {"prerelease": True}, {"published_at": None},
-                       {"tag_name": "v4.1.85"}, {"html_url": "https://example.org/"}):
+                       {"tag_name": "v4.1.85"}, {"html_url": "https://example.org/"},
+                       {"target_commitish": "3" * 40}):
             with self.subTest(change=change), self.assertRaisesRegex(SystemExit, "stable Legacy"):
-                verify_release(self.lock, {**self.release, **change}, self.root)
+                verify_release(self.lock, self.approval, {**self.release, **change}, self.root)
 
     def test_missing_extra_or_unapproved_assets(self):
         assets = self.release["assets"]
         for group in (assets[:-1], assets + [assets[0]], assets + [{"name": "StackProbe.jar"}],
                       [assets[0], assets[2]], [*assets[:2], {**assets[2], "state": "new"}]):
             with self.assertRaises(SystemExit):
-                verify_release(self.lock, {**self.release, "assets": group}, self.root)
+                verify_release(self.lock, self.approval, {**self.release, "assets": group}, self.root)
         for key in ("approved_jar_sha256", "approved_core_sha256", "approved_bundle_sha256"):
             with self.assertRaises(SystemExit):
-                verify_release({**self.lock, key: None}, self.release, self.root)
+                verify_release(self.lock, {**self.approval, key: None}, self.release, self.root)
 
     def test_same_size_different_bytes(self):
         for name in (CORE, TRANSLATION, BUNDLE):
@@ -135,7 +145,7 @@ class TranslationReleaseTest(unittest.TestCase):
             data = path.read_bytes()
             path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "differs"):
-                verify_release(self.lock, self.release, self.root)
+                verify_release(self.lock, self.approval, self.release, self.root)
             path.write_bytes(data)
 
     def test_embedded_copies(self):

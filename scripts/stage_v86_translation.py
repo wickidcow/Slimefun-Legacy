@@ -29,6 +29,26 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+APPROVAL_DIGESTS = ("approved_jar_sha256", "approved_core_sha256", "approved_bundle_sha256")
+
+
+def load_approval(lock, path, source_commit):
+    require(path is not None and path.is_file(), "Final staging requires --approval-file")
+    approval = json.loads(path.read_text(encoding="utf-8"))
+    require(approval.get("schema") == 1, "Unsupported Translation approval receipt")
+    require(lock.get("version") == "1.0.0" and approval.get("version") == lock["version"],
+            "Translation is not qualified for publication")
+    require(approval.get("translation_repository") == lock.get("repository")
+            and approval.get("translation_revision") == lock.get("revision"),
+            "Translation approval does not match the pinned source")
+    require(re.fullmatch("[0-9a-f]{40}", str(source_commit or "")) is not None
+            and approval.get("core_source_commit") == source_commit,
+            "Translation approval does not match the exact core source")
+    require(all(re.fullmatch("[0-9a-f]{64}", str(approval.get(field))) for field in APPROVAL_DIGESTS),
+            "Translation approval is missing an exact artifact digest")
+    return approval
+
+
 def check_container(archive, label):
     """Inspect entries without extracting or executing the reviewed release inputs."""
     for entry in archive.infolist():
@@ -61,15 +81,15 @@ def verify_separation(core_bytes, bundle):
         raise SystemExit(f"Unreadable release archive: {exc}") from exc
 
 
-def verify_pair(lock, core_bytes, bundle):
-    require(lock.get("approved_core_sha256") == digest(core_bytes),
+def verify_pair(approval, core_bytes, bundle):
+    require(approval.get("approved_core_sha256") == digest(core_bytes),
             "Legacy core differs from the tested release candidate")
     require(bundle is not None and bundle.is_file(), "Final staging requires --addon-bundle")
     with bundle.open("rb") as archive:
         checksum = hashlib.sha256()
         for block in iter(lambda: archive.read(1024 * 1024), b""):
             checksum.update(block)
-    require(lock.get("approved_bundle_sha256") == checksum.hexdigest(),
+    require(approval.get("approved_bundle_sha256") == checksum.hexdigest(),
             "Addon archive differs from the tested release candidate")
 
 
@@ -112,15 +132,15 @@ def main():
     parser.add_argument("output", type=Path, help="New staging directory")
     parser.add_argument("--preview", action="store_true", help="Allow development builds for isolated tests")
     parser.add_argument("--addon-bundle", type=Path, help="Exact tested addon archive for final staging")
+    parser.add_argument("--approval-file", type=Path, help="External exact-commit qualification receipt")
     args = parser.parse_args()
     lock = json.loads(Path(__file__).with_name("v86-translation.json").read_text())
     version = lock["version"]
-    if not args.preview:
-        require(version == "1.0.0" and lock.get("approved_jar_sha256"),
-                "Translation is not qualified for publication")
+    require(not (args.preview and args.approval_file), "Preview staging cannot consume a release approval")
+    approval = None if args.preview else load_approval(lock, args.approval_file, os.environ.get("SOURCE_COMMIT"))
     core_bytes = Path(os.environ["LEGACY_JAR"]).read_bytes()
     if not args.preview:
-        verify_pair(lock, core_bytes, args.addon_bundle)
+        verify_pair(approval, core_bytes, args.addon_bundle)
     if args.addon_bundle is not None:
         verify_separation(core_bytes, args.addon_bundle)
     verify_core(core_bytes, args.preview)
@@ -142,7 +162,7 @@ def main():
         verify_translation(data, version, (root / "legacy/plugin.yml").read_bytes())
         checksum = digest(data)
         if not args.preview:
-            require(checksum == lock["approved_jar_sha256"], "Unqualified binary")
+            require(checksum == approval["approved_jar_sha256"], "Unqualified binary")
         args.output.mkdir(parents=True, exist_ok=False)
         (args.output / jar.name).write_bytes(data)
         (args.output / "SHA256SUMS.txt").write_text(f"{checksum}  {jar.name}\n")

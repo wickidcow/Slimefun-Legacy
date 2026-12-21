@@ -17,10 +17,10 @@ The script copies only pinned files to an isolated directory. The old root Gradl
 
 - Run the connected tests in legacy/wire against the exact 4.1.86 release candidate, with Translation installed, removed and restored. Verify counts, normalized item bytes, crafting, dragging, creative transitions, language changes, backpacks, automatic Cargo, Quantum and QuickShop including actual economy settlement.
 - Resolve or isolate historical Quantum template incompatibilities without rewriting stock. Check English coverage against the release addon set, supported client paths and multiplayer load with matched controls. Record results and any unsupported platforms.
-- Once qualified, update the Translation version and build filename, pin its reviewed source revision and file digests, and record the tested final binary digest in approved_jar_sha256. Pin the SHA-256 digests of the exact tested Legacy jar and release addon archive in approved_core_sha256 and approved_bundle_sha256. Leave all three unset until qualification passes. Use the same toolchain. Never rename a development jar.
-- Set LEGACY_JAR to the tested 4.1.86 core. Run the same command without --preview into a new directory and supply `--addon-bundle /path/to/tested-addon-archive.zip`. Staging checks the archive as an input and keeps Translation separate. Include the separate verified jar and its checksum line in the 4.1.86 assets and release notes. Preserve the other addon checksums. Verify the downloaded jar matches. The script does not publish or deploy.
+- Once qualified, update the Translation version and build filename and pin its reviewed source revision and file digests. Keep the three artifact digests in a separate qualification receipt. The core jar embeds its source commit, so committing its digest beside the build inputs would change the commit and invalidate that digest. Never rename a development jar into a final jar.
+- Set `LEGACY_JAR` and `SOURCE_COMMIT` to the tested 4.1.86 core and exact 40-character Legacy commit. Run the same command without `--preview` into a new directory and supply both `--addon-bundle /path/to/tested-addon-archive.zip` and `--approval-file /path/to/qualification.json`. Staging checks the receipt, core and archive as inputs and keeps Translation separate. Include the separate verified jar and its checksum line in the 4.1.86 assets and release notes. Preserve the other addon checksums. Verify the downloaded jar matches. The script does not publish or deploy.
 
-The current lock deliberately blocks final staging until qualification is complete.
+The source lock deliberately remains independent of the qualification receipt. Final staging fails closed without the external receipt. The receipt uses schema 1 and contains `version`, `translation_repository`, `translation_revision`, `core_source_commit`, `approved_jar_sha256`, `approved_core_sha256` and `approved_bundle_sha256`. All commits and digests must be lowercase full-length hexadecimal values. Keep the receipt with the exact candidate evidence. Do not commit it back into the source commit it approves.
 
 ## Evidence for the development pin
 
@@ -78,7 +78,7 @@ The pinned [development preview](https://github.com/wickidcow/SFL_SlimefunTransl
 
 The [master build](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/50735397501) still reports 4.1.85. The preview passed three native sequences, [both ViaVersion paths](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/6b4e4db3255040c00a6637eaf5744b634850d151/legacy/wire/BRIDGE.md) and [75 scripted Geyser requests](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/6b4e4db3255040c00a6637eaf5744b634850d151/legacy/bedrock/README.md) against that core. Backpack, automatic Cargo, Quantum and QuickShop tests passed, including settlement with an isolated Vault ledger. The [Quantum control](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/6b4e4db3255040c00a6637eaf5744b634850d151/legacy/wire/STORAGE.md#matching-fresh-and-restarted-quantum-controls-december-21-2026) reproduced the initial display-count change without Translation. Stored data matched at each equivalent stage.
 
-Eight connected clients sustained approximately 20 TPS over three minutes per boot. The longest tick was 214.36 ms installed and 165.90 ms removed. Keep approval digests empty. Recheck the final core and addon archive, long-duration load, persistent economy, graphical clients and live Bedrock interactions before distribution. Do not attach this preview or any probes to a release.
+Eight connected clients sustained approximately 20 TPS over three minutes per boot. The longest tick was 214.36 ms installed and 165.90 ms removed. Do not create a qualification receipt from this preview. Recheck the final core and addon archive, long-duration load, persistent economy, graphical clients and live Bedrock interactions before distribution. Do not attach this preview or any probes to a release.
 
 ## Verification before and after release, December 21, 2026
 
@@ -92,12 +92,14 @@ The [headless Java client replay](https://github.com/wickidcow/SFL_SlimefunTrans
 
 The [open chest test](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/f3fa32c9e71eb23b1537939db1e7960acdc745cf/legacy/wire/QUALIFICATION.md#open-chest-and-occupied-cursor-december-21-2026) passed all 45 checkpoints on native Paper 26.3, 26.4 and 26.4.1 with Translation installed, removed and restored. The offhand, cursor, chest and player slots stayed consistent through language changes and creative transitions. All nine merges preserved counts and normalized server bytes. A disposable client that intentionally ignored the offhand refresh failed at the first language switch. This revision changes only test code and evidence. The runtime and the 4.1.85 baseline remain unchanged.
 
-When running the preview command above, add `--addon-bundle /path/to/tested-addon-archive.zip` to check the core and addon bundle, including nested jars. The staging and download checks reject embedded Translation copies and the disposable StackProbe, TranslationWireTest and SftTestLedger plugins. These fixtures can change test inventories, permissions or balances and must stay on isolated servers. This separation check is mandatory for final staging. Keep the approval digests unset until the exact release candidates pass.
+When running the preview command above, add `--addon-bundle /path/to/tested-addon-archive.zip` to check the core and addon bundle, including nested jars. The staging and download checks reject embedded Translation copies and the disposable StackProbe, TranslationWireTest and SftTestLedger plugins. These fixtures can change test inventories, permissions or balances and must stay on isolated servers. This separation check is mandatory for final staging. Create an external qualification receipt only after the exact release candidates pass.
 
 After assembling the release files, run the following check before any upload.
 
 ```sh
-python3 scripts/verify_v86_translation_release.py --preflight dist
+python3 scripts/verify_v86_translation_release.py \
+  --approval-file /path/to/qualification.json --source-commit "$SOURCE_COMMIT" \
+  --preflight dist
 ```
 
 The offline check requires the three approved digests and reads the actual files from the assembled directory. It checks the core and Translation filenames, both plugin descriptors, the Translation class layout, the exact addon archive bytes and separation from the core and nested addon jars. It rejects extra top-level jars, missing files, symbolic links for the three inputs and renamed development builds. Keep the existing validators for the pack files and full release list. Passing this command alone does not authorize publication.
@@ -108,7 +110,9 @@ After publication, save the GitHub REST response for the stable tag and download
 
 ```sh
 python3 -m unittest scripts.test_stage_v86_translation scripts.test_verify_v86_translation_release
-python3 scripts/verify_v86_translation_release.py release.json /path/to/fresh-downloads
+python3 scripts/verify_v86_translation_release.py \
+  --approval-file /path/to/qualification.json --source-commit "$SOURCE_COMMIT" \
+  release.json /path/to/fresh-downloads
 ```
 
 The verifier checks the repository URL, tag, release state, asset names, uploaded sizes, GitHub digests, local file hashes and separation against the reviewed approvals. It cannot authenticate the origin of a supplied JSON file. Obtain the response and downloads directly from the published GitHub release. This check covers only the three Translation-related assets. It does not modify a release or replace the normal release checks.
