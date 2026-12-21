@@ -79,3 +79,20 @@ The pinned [development preview](https://github.com/wickidcow/SFL_SlimefunTransl
 The [master build](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/50735397501) still reports 4.1.85. The preview passed three native sequences, [both ViaVersion paths](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/6b4e4db3255040c00a6637eaf5744b634850d151/legacy/wire/BRIDGE.md) and [75 scripted Geyser requests](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/6b4e4db3255040c00a6637eaf5744b634850d151/legacy/bedrock/README.md) against that core. Backpack, automatic Cargo, Quantum and QuickShop tests passed, including settlement with an isolated Vault ledger. The [Quantum control](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/6b4e4db3255040c00a6637eaf5744b634850d151/legacy/wire/STORAGE.md#matching-fresh-and-restarted-quantum-controls-december-21-2026) reproduced the initial display-count change without Translation. Stored data matched at each equivalent stage.
 
 Eight connected clients sustained approximately 20 TPS over three minutes per boot. The longest tick was 214.36 ms installed and 165.90 ms removed. Keep approval digests empty. Recheck the final core and addon archive, long-duration load, persistent economy, graphical clients and live Bedrock interactions before distribution. Do not attach this preview or any probes to a release.
+
+## Verification before and after release, December 21, 2026
+
+The [persistent QuickShop check](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/2726c1eae41a76cbbafe7c0bd0528ade2ef50060/legacy/wire/ECONOMY.md) passed on the master 4.1.85 baseline with Vault and EssentialsX. The connected buyer's paid items, listing, stock and balances survived restarts across Translation removal and restoration. The shop reported fallback display logic. Verify visuals and repeat the [longer paired load test](https://github.com/wickidcow/SFL_SlimefunTranslation/blob/2726c1eae41a76cbbafe7c0bd0528ade2ef50060/legacy/wire/QUALIFICATION.md#persistent-economy-and-longer-load-control-december-21-2026) on the exact final builds. These test-only changes leave the pinned runtime inputs and development jar unchanged.
+
+When running the preview command above, add `--addon-bundle /path/to/tested-addon-archive.zip` to check that Translation is absent from the core and addon bundle, including nested jars. This separation check is mandatory for final staging. Keep the approval digests unset until the exact release candidates pass.
+
+The existing release workflow enumerates a fixed set of assets. Its upload list and exact asset checks still need a reviewed 4.1.86-specific update before publication. Keep all existing pack checks. Do not append a jar to a historical release. Include the Translation checksum in the release notes.
+
+After publication, save the GitHub REST response for the stable tag and download the core, canonical addon archive and separate Translation jar under their original filenames. From the approved checkout, run the following offline checks.
+
+```sh
+python3 -m unittest scripts.test_stage_v86_translation scripts.test_verify_v86_translation_release
+python3 scripts/verify_v86_translation_release.py release.json /path/to/fresh-downloads
+```
+
+The verifier checks the repository URL, tag, release state, asset names, uploaded sizes, GitHub digests, local file hashes and separation against the reviewed approvals. It cannot authenticate the origin of a supplied JSON file. Obtain the response and downloads directly from the published GitHub release. This check covers only the three Translation-related assets. It does not modify a release or replace the normal release checks.

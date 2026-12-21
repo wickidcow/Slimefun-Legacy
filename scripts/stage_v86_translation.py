@@ -5,9 +5,10 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 
 def require(condition, message):
@@ -17,6 +18,34 @@ def require(condition, message):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def check_container(archive, label):
+    """Inspect entries without extracting or executing the reviewed release inputs."""
+    for entry in archive.infolist():
+        name = entry.filename.replace("\\", "/").lower()
+        require("dev/albionmc/translation/" not in name,
+                f"Translation classes embedded in {label}")
+        if name in ("plugin.yml", "paper-plugin.yml"):
+            descriptor = archive.read(entry).decode("utf-8")
+            require(not re.search(r"""(?im)^name:\s*['"]?Slimefun(?:Legacy)?Translation\b""", descriptor),
+                    f"Translation plugin embedded in {label}")
+        if name.endswith(".jar"):
+            require("slimefunlegacytranslation" not in name and "slimefuntranslation" not in name,
+                    f"Translation jar embedded in {label}")
+            with ZipFile(io.BytesIO(archive.read(entry))) as child:
+                check_container(child, f"{label}/{entry.filename}")
+
+
+def verify_separation(core_bytes, bundle):
+    try:
+        with ZipFile(io.BytesIO(core_bytes)) as core:
+            check_container(core, "Legacy core")
+        with ZipFile(bundle) as addons:
+            require(any(name.lower().endswith(".jar") for name in addons.namelist()), "Empty addon bundle")
+            check_container(addons, "addon bundle")
+    except BadZipFile as exc:
+        raise SystemExit(f"Unreadable release archive: {exc}") from exc
 
 
 def verify_pair(lock, core_bytes, bundle):
@@ -46,6 +75,8 @@ def main():
     core_bytes = Path(os.environ["LEGACY_JAR"]).read_bytes()
     if not args.preview:
         verify_pair(lock, core_bytes, args.addon_bundle)
+    if args.addon_bundle is not None:
+        verify_separation(core_bytes, args.addon_bundle)
     with ZipFile(io.BytesIO(core_bytes)) as core:
         lines = core.read("plugin.yml").decode().splitlines()
         require("name: Slimefun" in lines and
