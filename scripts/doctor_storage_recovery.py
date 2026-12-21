@@ -7,11 +7,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import tempfile
 import uuid
-import zlib
+from collections import defaultdict
+
+from doctor_saved_items import backpack_links, require, stock_item
 
 # Indexed by persisted ID, not the Networks registration order.
 QUANTUM = (64, 4096, 32768, 262144, 2097152, 16777216, 134217728, 1073741824,
@@ -19,11 +20,6 @@ QUANTUM = (64, 4096, 32768, 262144, 2097152, 16777216, 134217728, 1073741824,
 IE2 = (1024, 6400, 25600, 102400, 409600, 1600000000)
 TIERS = {f"NTW_QUANTUM_STORAGE_{i}": (4, (1, 7), n) for i, n in enumerate(QUANTUM)}
 TIERS.update({f"IE_STORAGE_UNIT_{i}": (13, (10, 16), n) for i, n in enumerate(IE2, 1)})
-
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
 
 
 def digest(path):
@@ -66,24 +62,103 @@ def slots(db, table, key, identity):
     return result
 
 
-def backpack(current, backup, key):
+PROFILE = "SELECT b_id,p_uuid,b_num,b_name,b_size FROM player_backpack WHERE b_id=?"
+
+
+def checked_profile(current, backup, key):
     require(str(uuid.UUID(key)) == key, "Use the exact canonical backpack UUID")
-    require(not current.execute("SELECT 1 FROM player_backpack WHERE b_id=?", (key,)).fetchone(),
-            "An existing profile must never be replaced")
-    profile = one(backup, "SELECT b_id,p_uuid,b_num,b_name,b_size FROM player_backpack WHERE b_id=?", key)
+    profile = one(backup, PROFILE, key)
     identity, owner, number, _, size = profile
-    require(identity == key and str(uuid.UUID(owner)) == owner and isinstance(number, int) and number >= 0
-            and isinstance(size, int) and size in range(9, 55, 9), "Invalid checkpoint profile")
+    require(identity == key and isinstance(owner, str) and str(uuid.UUID(owner)) == owner
+            and isinstance(number, int) and number >= 0 and isinstance(size, int) and size in range(9, 55, 9),
+            "Invalid checkpoint profile")
     for db in (current, backup):
-        player, counter = one(db, "SELECT p_uuid,b_num FROM player_profile WHERE p_uuid=?", owner)
+        player, counter = one(db, "SELECT p_uuid,b_num FROM player_profile WHERE p_uuid=? COLLATE NOCASE", owner)
         require(player == owner and isinstance(counter, int) and counter >= number, "Missing or stale owner profile")
-        require(not db.execute("SELECT 1 FROM player_backpack WHERE p_uuid=? AND b_num=? AND b_id<>?",
+        require(not db.execute("SELECT 1 FROM player_backpack WHERE b_id=? COLLATE NOCASE AND b_id<>? COLLATE BINARY",
+                               (key, key)).fetchone(), "Noncanonical backpack UUID alias")
+        require(not db.execute("SELECT 1 FROM player_backpack WHERE p_uuid=? COLLATE NOCASE AND b_num=? AND b_id<>?",
                                (owner, number, key)).fetchone(), "Backpack number has another owner")
-    original = slots(current, "backpack_inventory", "b_id", key)
-    require(original and max(original) < size and original == slots(backup, "backpack_inventory", "b_id", key),
-            "Orphan inventory must match every checkpoint slot byte for byte")
-    return [("INSERT INTO player_backpack(b_id,p_uuid,b_num,b_name,b_size) VALUES (?,?,?,?,?)", profile)], {
-        "backpack": key, "unchanged_slots": len(original), "action": "restore missing profile only"}
+    return profile
+
+
+def links(db):
+    incoming, children, legacy = defaultdict(list), defaultdict(set), set()
+    rows = db.execute("SELECT b_id,i_slot,CASE WHEN length(i_item) BETWEEN 1 AND 1048576 THEN i_item END "
+                      "FROM backpack_inventory")
+    for parent, slot, blob in rows:
+        require(isinstance(parent, str) and str(uuid.UUID(parent)) == parent
+                and isinstance(slot, int) and 0 <= slot < 54, "Invalid stored link source")
+        try:
+            references, aliases = backpack_links(blob)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"Cannot verify backpack links at {parent} slot {slot}: {error}") from error
+        legacy.update(aliases)
+        for child, owner in references:
+            incoming[child].append((parent, slot, owner, item_digest(blob)))
+            children[parent].add(child)
+    return incoming, children, legacy
+
+
+def plan_backpacks(current, backup, keys, expand):
+    # A new incoming reference can be in any saved backpack, including one outside the requested tree.
+    current_in, current_out, current_aliases = links(current)
+    old_in, old_out, old_aliases = links(backup)
+    aliases = current_aliases | old_aliases
+    profiles, missing = {}, set()
+    pending = list(keys)
+    while pending:
+        key = pending.pop()
+        if key in profiles:
+            continue
+        profile = checked_profile(current, backup, key)
+        profiles[key] = profile
+        present = current.execute(PROFILE, (key,)).fetchmany(2)
+        if present:
+            require(expand or key not in keys, "An existing profile must never be replaced")
+            require(len(present) == 1 and present[0][:3] == profile[:3] and present[0][4] == profile[4],
+                    "Linked backpack identity or size changed")
+        else:
+            missing.add(key)
+        require((profile[1], profile[2]) not in aliases,
+                "Legacy owner-number reference needs manual review")
+        require(len(current_in[key]) <= 1 and len(old_in[key]) <= 1, "Duplicate backpack reference")
+        require(current_in[key] == old_in[key] and current_out[key] == old_out[key],
+                "Nested backpack link or parent slot changed")
+        if old_in[key]:
+            parent, _, owner, _ = old_in[key][0]
+            require(owner == profile[1], "Nested backpack owner mismatch")
+            pending.append(parent)
+        pending.extend(old_out[key])
+
+    require(missing, "No missing backpack profile")
+    require(expand or missing == set(keys), "Select all missing profiles in the tree or use --chain")
+    levels = {}
+    for key in profiles:
+        path, node = {key}, key
+        while old_in[node]:
+            parent, slot, _, _ = old_in[node][0]
+            require(slot < profiles[parent][4], "Link outside parent inventory")
+            require(parent not in path, "Backpack cycle requires manual review")
+            path.add(parent)
+            require(len(path) <= 4, "More than four backpack layers")
+            node = parent
+        levels[key] = len(path)
+    inserts, summaries = [], []
+    for key in sorted(missing, key=lambda k: (levels[k], k)):
+        profile = profiles[key]
+        original = slots(current, "backpack_inventory", "b_id", key)
+        require(original == slots(backup, "backpack_inventory", "b_id", key)
+                and max(original, default=-1) < profile[4], "Orphan inventory must match every checkpoint slot byte for byte")
+        require(original or old_in[key], "Empty backpack has no surviving parent link")
+        inserts.append(("INSERT INTO player_backpack(b_id,p_uuid,b_num,b_name,b_size) VALUES (?,?,?,?,?)", profile))
+        summaries.append({"backpack": key, "owner": profile[1], "number": profile[2],
+                          "unchanged_slots": len(original), "layer": levels[key],
+                          "parent": old_in[key][0][0] if old_in[key] else None,
+                          "parent_slot": old_in[key][0][1] if old_in[key] else None,
+                          "parent_item_sha256": old_in[key][0][3] if old_in[key] else None,
+                          "action": "restore missing profile only"})
+    return inserts, {"backpacks": summaries, "profiles_checked": len(profiles), "layers": max(levels.values())}
 
 
 def unit(db, location):
@@ -96,14 +171,29 @@ def unit(db, location):
     return record, data, slots(db, "block_inventory", "loc", location)
 
 
+def setting(raw, plain):
+    require(isinstance(raw, str) and len(raw) <= 64, "Missing or oversized setting")
+    return raw if plain else base64.b64decode(raw, validate=True).decode("ascii")
+
+
+def check_damaged_reserve(raw, before):
+    # Even over-capacity stock could be real. Do not discard a readable balance
+    # just because its formatting or encoding no longer matches the checkpoint.
+    require(isinstance(raw, str) and len(raw) <= 64, "Unsupported damaged reserve")
+    for plain in (True, False):
+        try:
+            amount = int(setting(raw, plain))
+        except ValueError:
+            continue
+        require(amount < 0 or amount == before, "Readable reserve differs from checkpoint")
+
+
 def validate(checkpoint, plain):
     record, data, inventory = checkpoint
     display, _, capacity = TIERS[record[2]]
 
     def field(name):
-        raw = data.get(name)
-        require(isinstance(raw, str) and len(raw) <= 64, "Missing or oversized setting")
-        return raw if plain else base64.b64decode(raw, validate=True).decode("ascii")
+        return setting(data.get(name), plain)
 
     def number(name):
         value = field(name)
@@ -117,86 +207,15 @@ def validate(checkpoint, plain):
     reserve = number("stored_amount")
     require(reserve <= capacity and field("void_excess") in ("true", "false"), "Invalid balance or void flag")
     require(display in inventory, "No typed display for this checkpoint")
-    return reserve, capacity
+    return reserve, capacity, field("void_excess") == "true", display == 4 and "custom_max_amount" in data
 
 
-def unpack(blob):
-    require(isinstance(blob, bytes) and blob.startswith(b"SF2\0") and len(blob) <= 1048576,
-            "Unknown storage item or display template format")
-    decoder = zlib.decompressobj(31)
-    try:
-        raw = decoder.decompress(blob[4:], 1048577)
-    except zlib.error as error:
-        raise ValueError("Unreadable storage item") from error
-    require(decoder.eof and not decoder.unused_data and len(raw) <= 1048576, "Invalid storage item")
-    return raw
-
-
-def stock_item(blob):
-    """Read only the known Paper native header. Never search nested data for the root id or count."""
-    raw = unpack(blob)
-    head = b"\x0a\0\0\x03\0\x0bDataVersion"
-    key = b"\x08\0\x02id"
-    offset = len(head) + 4
-    require(raw.startswith(head) and raw.startswith(key, offset), "Unrecognized native item header")
-    offset += len(key)
-    length = int.from_bytes(raw[offset:offset + 2], "big")
-    material = raw[offset + 2:offset + 2 + length]
-    offset += 2 + length
-    counter = b"\x03\0\x05count"
-    require(re.fullmatch(rb"minecraft:[a-z0-9_./-]+", material) and raw.startswith(counter, offset),
-            "Unrecognized native material or count")
-    offset += len(counter)
-    amount = int.from_bytes(raw[offset:offset + 4], "big")
-    require(1 <= amount <= 99 and len(raw) > offset + 4 and raw.endswith(b"\0"), "Invalid physical stack count")
-    # A reference or nested inventory can outlive both units. Never add or remove it on a stock-only rollback.
-    for marker in (b"slimefun:b_uuid", b"slimefun:owner_uuid", b"BACKPACK", b"minecraft:bundle_contents",
-                   b"minecraft:container", b"minecraft:block_entity_data"):
-        require(marker not in raw, "Backpack or container identity requires separate recovery")
-    sf_key = b"slimefun:slimefun_item"
-    sf_id = None
-    if sf_key in raw:
-        field = b"\x08" + len(sf_key).to_bytes(2, "big") + sf_key
-        require(raw.count(sf_key) == 1 and field in raw, "Ambiguous Slimefun item identity")
-        value = raw.split(field, 1)[1]
-        size = int.from_bytes(value[:2], "big")
-        sf_id = value[2:2 + size]
-        require(len(sf_id) == size and re.fullmatch(rb"[A-Za-z0-9_.:-]{1,128}", sf_id), "Invalid Slimefun ID")
-    return (material, sf_id), amount, raw[:offset] + raw[offset + 4:]
-
-
-def buffer_delta(previous, current, identity):
+def buffer_delta(previous, current, template):
     before = stock_item(previous) if previous is not None else None
     after = stock_item(current) if current is not None else None
     for item in (before, after):
-        require(item is None or item[0] == identity, "Buffer item does not match the storage templates")
-    require(not before or not after or before[2] == after[2], "Buffer metadata changed beyond its count")
+        require(item is None or item[2] == template, "Buffer metadata does not match both storage templates")
     return (after[1] if after else 0) - (before[1] if before else 0)
-
-
-def quantum_display_matches(old, current, before, now, capacity):
-    """Compare the exact SF2 payloads, allowing only Networks' generated Stored counter to differ."""
-    # Match the complete Paper NBT component, including colours, capacity, and separator.
-    # Never deserialize, edit or re-encode the player's item. Other encodings need review.
-    def label(amount):
-        def string(text):
-            raw = text.encode("ascii")
-            return len(raw).to_bytes(2, "big") + raw
-
-        def field(name, value):
-            return b"\x08" + string(name) + string(value)
-
-        def component(color, text):
-            return field("color", color) + field("text", text) + b"\0"
-
-        return (field("color", "gray") + b"\x09" + string("extra") + b"\x0a\0\0\0\x03"
-                + component("yellow", f"{amount:,}") + component("gray", " / ")
-                + component("gold", f"{capacity:,}") + field("text", "Stored: ") + b"\0")
-
-    prior, latest = unpack(old), unpack(current)
-    previous_label, current_label = label(before), label(now)
-    return (before != now and prior.count(previous_label) == latest.count(current_label) == 1
-            and prior.split(previous_label) == latest.split(current_label))
 
 
 def item_digest(blob):
@@ -209,7 +228,7 @@ def plan_units(current, backup, locations, plain):
     paired = len(locations) == 2
     changes, details = [], []
     changed = 0
-    identity = None
+    expected = None
     for index, key in enumerate(locations):
         old = unit(backup, key)
         live = unit(current, key)
@@ -218,29 +237,39 @@ def plan_units(current, backup, locations, plain):
         require(record == live[0], "Location, chunk or storage tier changed")
         if paired:
             require(display == (4, 13)[index], "Supply Quantum first and IE2 second")
-        before, capacity = validate(old, plain)
-        template, count, payload = stock_item(items[display])
-        require(count == 1, "Expected exactly one display item")
-        if display == 13:
-            require(b"\x01\0\x1finfinityexpansion2:display_item" in payload, "Missing typed IE2 display marker")
-        require(identity is None or identity == template, "Storage templates disagree on material or Slimefun ID")
-        identity = template
+        settings = validate(old, plain)
+        before = settings[0]
+        identity, _, template = stock_item(items[display], display, settings)
+        require(expected is None or expected == template, "Storage templates disagree on material or metadata")
+        expected = template
         delta = None
+        proof = {}
         altered = {k for k in data.keys() | live[1].keys() if k not in data or k not in live[1] or data[k] != live[1][k]}
         different = {k for k in items.keys() | live[2].keys() if items.get(k) != live[2].get(k)}
+        output = buffers[-1]
+        if output in items and output not in different:
+            require(stock_item(items[output])[2] == template, "Physical output disagrees with checkpoint template")
         if paired:
-            now, _ = validate(live, plain)
+            observed = validate(live, plain)
+            now = observed[0]
             if display in different:
                 require(display == 4 and altered == {"stored_amount"}
-                        and quantum_display_matches(items[display], live[2][display], before, now, capacity),
+                        and stock_item(live[2][display], display, observed)[2] == template,
                         "Different display template, check item identity manually")
             moved = different - {display}
             require(altered <= {"stored_amount"} and moved <= set(buffers), "Non-transfer fields changed")
             require(len(altered) + len(moved) <= 1, "Multiple transfer changes on one side require manual review")
             delta = now - before
             for slot in moved:
-                delta = buffer_delta(items.get(slot), live[2].get(slot), identity)
+                delta = buffer_delta(items.get(slot), live[2].get(slot), template)
             require(not (altered or moved) or delta != 0, "No physical quantity change to recover")
+        elif not altered and different == {display} and display not in live[2]:
+            # Private display slots are not physical inventory. Never replace an occupied slot,
+            # and never infer a template from a balance or from a pending deposit.
+            require(before > 0 and output in items, "Missing display requires positive reserve and matching output")
+            now, delta = before, 0
+            proof = {"action": "restore missing display only", "unchanged_output_slot": output,
+                     "unchanged_output_sha256": item_digest(items[output])}
         else:
             try:
                 validate(live, plain)
@@ -253,9 +282,11 @@ def plan_units(current, backup, locations, plain):
                 allowed.add("custom_max_amount")
             require(not different and len(altered) == 1 and altered <= allowed and altered <= data.keys(),
                     "Only one damaged setting with identical inventory can be restored")
+            if "stored_amount" in altered and "stored_amount" in live[1]:
+                check_damaged_reserve(live[1]["stored_amount"], before)
         if altered or different:
             changed += 1
-        details.append({"location": key, "id": record[2], "current_reserve": now,
+        details.append({**proof, "location": key, "id": record[2], "current_reserve": now,
                         "material": identity[0].decode(), "slimefun_id": identity[1].decode() if identity[1] else None,
                         "current_minus_checkpoint": delta,
                         "checkpoint_reserve": before, "fields": sorted(altered),
@@ -267,9 +298,12 @@ def plan_units(current, backup, locations, plain):
             else:
                 changes.append(("INSERT INTO block_data(loc,data_key,data_val) VALUES (?,?,?)", (key, name, data[name])))
         for slot in sorted(different):
-            if slot in live[2]:
+            if slot in live[2] and slot in items:
+                changes.append(("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=?",
+                                (items[slot], key, slot)))
+            elif slot in live[2]:
                 changes.append(("DELETE FROM block_inventory WHERE loc=? AND i_slot=?", (key, slot)))
-            if slot in items:
+            else:
                 changes.append(("INSERT INTO block_inventory(loc,i_slot,i_item) VALUES (?,?,?)", (key, slot, items[slot])))
     require(changed == 1, "Expected exactly one changed side. No replay or guessed refund")
     return changes, {"action": "stage checkpoint state", "units": details}
@@ -288,8 +322,10 @@ def stage(current, backup, changes, destination, check):
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA journal_mode=DELETE")
             db.execute("BEGIN IMMEDIATE")
+            initial = db.total_changes
             for query, values in changes:
                 require(db.execute(query, values).rowcount == 1, "Affected row count changed")
+            require(db.total_changes - initial == len(changes), "Unexpected cascading change in candidate")
             require(not db.execute("PRAGMA foreign_key_check").fetchone(), "Unresolved foreign keys in candidate")
             check(db, backup)
             db.commit()
@@ -301,17 +337,15 @@ def stage(current, backup, changes, destination, check):
 def recover(current_path, checkpoint_path, action, keys, plain=False, confirm=None, output=None):
     paths = [Path(p).resolve(strict=True) for p in (current_path, checkpoint_path)]
     require(not paths[0].samefile(paths[1]), "Snapshots must be distinct")
-    require((action == "backpack" and keys and len(set(keys)) == len(keys))
+    backpacks = action in {"backpack", "chain"}
+    require((backpacks and keys and len(set(keys)) == len(keys))
             or (action == "pair" and len(keys) == 2) or (action == "unit" and len(keys) == 1), "Invalid scope")
     hashes = [digest(p) for p in paths]
-    token = hashlib.sha256(json.dumps(["doctor-v2", hashes, action, keys, plain]).encode()).hexdigest()
+    token = hashlib.sha256(json.dumps(["doctor-v3", hashes, action, keys, plain]).encode()).hexdigest()
     with snapshot(paths[0]) as current, snapshot(paths[1]) as backup:
-        if action == "backpack":
-            changes, plan = [], {"backpacks": []}
-            for key in keys:
-                inserts, summary = backpack(current, backup, key)
-                changes.extend(inserts)
-                plan["backpacks"].append(summary)
+        if backpacks:
+            changes, plan = plan_backpacks(current, backup, keys, action == "chain")
+            resolved = [entry["backpack"] for entry in plan["backpacks"]]
         else:
             changes, plan = plan_units(current, backup, keys, plain)
         require((confirm is None) == (output is None), "Supply both --confirm and --output for a new candidate")
@@ -319,10 +353,9 @@ def recover(current_path, checkpoint_path, action, keys, plain=False, confirm=No
             require(confirm == token, "Inputs or recovery scope changed. Preview again")
 
             def check(db, reference):
-                if action == "backpack":
-                    sql = "SELECT b_id,p_uuid,b_num,b_name,b_size FROM player_backpack WHERE b_id=?"
-                    for key in keys:
-                        require(one(db, sql, key) == one(reference, sql, key), "Backpack profile mismatch")
+                if backpacks:
+                    for key in resolved:
+                        require(one(db, PROFILE, key) == one(reference, PROFILE, key), "Backpack profile mismatch")
                         require(slots(db, "backpack_inventory", "b_id", key)
                                 == slots(reference, "backpack_inventory", "b_id", key), "Backpack contents changed")
                 else:
@@ -342,11 +375,13 @@ def main():
     scope.add_argument("--pair", nargs=2, metavar=("QUANTUM_LOCATION", "IE2_LOCATION"))
     scope.add_argument("--unit", nargs=1, metavar="DAMAGED_LOCATION")
     scope.add_argument("--backpack", nargs="+", metavar="ORPHAN_UUID")
+    scope.add_argument("--chain", nargs="+", metavar="BACKPACK_UUID",
+                       help="Find and verify missing profiles in the connected saved backpack tree")
     parser.add_argument("--plain", action="store_true", help="Both block databases use unencoded settings")
     parser.add_argument("--confirm")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    action = "pair" if args.pair else "unit" if args.unit else "backpack"
+    action = next(name for name in ("pair", "unit", "backpack", "chain") if getattr(args, name))
     try:
         print(json.dumps(recover(args.current, args.checkpoint, action, getattr(args, action),
                                  args.plain, args.confirm, args.output), indent=2))
