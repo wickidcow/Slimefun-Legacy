@@ -11,6 +11,15 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 
+# These plugins manipulate inventories, permissions or test balances. They belong only on loopback fixtures.
+TEST_PLUGINS = {"StackProbe": "StackProbe", "TranslationWireTest": "WirePlugin", "SftTestLedger": "Ledger"}
+TEST_CLASSES = {f"test/{cls.lower()}.class" for cls in TEST_PLUGINS.values()}
+TEST_JAR = re.compile(r"(?:%s)(?:[-_.0-9].*)?\.jar" % "|".join(TEST_PLUGINS), re.IGNORECASE)
+TEST_DESCRIPTOR = re.compile(
+    r"""^(?:name:\s*['"]?(?:%s)|main:\s*['"]?test\.(?:%s))\b"""
+    % ("|".join(TEST_PLUGINS), "|".join(TEST_PLUGINS.values())), re.IGNORECASE | re.MULTILINE)
+
+
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
@@ -26,11 +35,15 @@ def check_container(archive, label):
         name = entry.filename.replace("\\", "/").lower()
         require("dev/albionmc/translation/" not in name,
                 f"Translation classes embedded in {label}")
+        require(name not in TEST_CLASSES, f"Translation test fixture class embedded in {label}")
         if name in ("plugin.yml", "paper-plugin.yml"):
             descriptor = archive.read(entry).decode("utf-8")
+            require(not TEST_DESCRIPTOR.search(descriptor), f"Translation test fixture embedded in {label}")
             require(not re.search(r"""(?im)^name:\s*['"]?Slimefun(?:Legacy)?Translation\b""", descriptor),
                     f"Translation plugin embedded in {label}")
         if name.endswith(".jar"):
+            require(not TEST_JAR.fullmatch(Path(name).name),
+                    f"Translation test fixture jar embedded in {label}")
             require("slimefunlegacytranslation" not in name and "slimefuntranslation" not in name,
                     f"Translation jar embedded in {label}")
             with ZipFile(io.BytesIO(archive.read(entry))) as child:

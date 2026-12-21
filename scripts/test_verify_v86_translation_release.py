@@ -84,6 +84,19 @@ class TranslationReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Unreadable"):
             verify_separation((self.root / CORE).read_bytes(), io.BytesIO(archive("broken.jar", b"bad")))
 
+    def test_disposable_plugins_never_ship(self):
+        for plugin, entry in (("StackProbe", "StackProbe"), ("TranslationWireTest", "WirePlugin"),
+                              ("SftTestLedger", "Ledger")):
+            for fixture in (archive("plugin.yml", f"name: '{plugin}'"),
+                            archive("paper-plugin.yml", f"name: Other\nmain: test.{entry}"),
+                            archive(f"test/{entry}.class", b"fixture"),
+                            archive(f"lib/{plugin}-1.jar", archive("plugin.yml", "name: Other"))):
+                with self.subTest(plugin=plugin), self.assertRaisesRegex(SystemExit, "test fixture"):
+                    verify_separation(fixture, self.root / BUNDLE)
+                nested = archive("renamed.jar", archive("internal.jar", fixture))
+                with self.subTest(plugin=plugin), self.assertRaisesRegex(SystemExit, "test fixture"):
+                    verify_separation((self.root / CORE).read_bytes(), io.BytesIO(nested))
+
 
 if __name__ == "__main__":
     unittest.main()
