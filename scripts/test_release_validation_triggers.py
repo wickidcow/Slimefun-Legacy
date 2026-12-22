@@ -28,6 +28,7 @@ GENERATED_CORE_INPUTS = (
     "compatibility/r161-official-addon-releases.json",
     "compatibility/r162-official-addon-releases.json",
     "compatibility/r163-official-addon-releases.json",
+    "compatibility/r164-official-addon-releases.json",
 )
 CORE_BUILD_INPUTS = (
     "src/**",
@@ -70,6 +71,7 @@ RELEASE_INPUTS = (
     "compatibility/r161-official-addon-releases.json",
     "compatibility/r162-official-addon-releases.json",
     "compatibility/r163-official-addon-releases.json",
+    "compatibility/r164-official-addon-releases.json",
     "scripts/r158_official_addons.py",
     "scripts/stage_r158_official_addons.py",
     "scripts/test_r158_official_addons.py",
@@ -79,6 +81,7 @@ RELEASE_INPUTS = (
     "scripts/fixtures/r160-addon-release-matrix.json",
     "scripts/fixtures/r161-addon-release-matrix.json",
     "scripts/fixtures/r162-addon-release-matrix.json",
+    "scripts/fixtures/r163-addon-release-matrix.json",
     "compatibility/release-baselines.json",
     "compatibility/support-contract.json",
     "compatibility/resource-pack-release.json",
@@ -186,11 +189,25 @@ sleep() {
                         self.assertIn("run=not-started" if state == "missing" else "run=13, status=in_progress", result.stderr)
                         self.assertEqual(3 if state == "missing" else 6, result.stdout.count("Waiting for"))
 
+    def test_addon_floor_retries_keep_full_verification_tasks(self):
+        workflow = BUNDLE.read_text(encoding="utf-8").replace(chr(92) + "\n", " ")
+        commands = [" ".join(line.split()) for line in workflow.splitlines()]
+        for runner, log, task in (
+            ("maven", "tests", "mvn --batch-mode --no-transfer-progress clean verify"),
+            ("gradle", "tests", "./gradlew clean test shadowJar"),
+            ("gradle", "compile", "./gradlew clean build cargoRegressionJar"),
+            ("gradle", "tests", "./gradlew build"),
+        ):
+            with self.subTest(task=task):
+                expected = (f"../tools/scripts/run_{runner}_with_repository_retry.py "
+                            f"--log ../report-native-floor/{log}.log -- {task}")
+                self.assertEqual(1, sum(expected in line for line in commands))
+
     def test_exact_build_retry_paths_and_commands(self):
         full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
         wrapper = "scripts/run_gradle_with_repository_retry.py"
         # Both full-stack and Folia admission wait for their matching addon bundle.
-        for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+        for path in (wrapper, "scripts/run_maven_with_repository_retry.py", "scripts/compile_addon_paper_26_3.py"):
             for workflow in (LIVE_MONITOR, full_stack, FOLIA_ADMISSION, BUNDLE):
                 for event in (("pull_request",) if workflow == full_stack else ("pull_request", "push")):
                     with self.subTest(path=path, workflow=workflow.name, event=event):

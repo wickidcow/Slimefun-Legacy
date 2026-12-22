@@ -102,7 +102,7 @@ class PrepareR161Test(unittest.TestCase):
         self.assertEqual(45, self.binary.call_count)
         self.assertEqual(45, len(set(self.downloads)))
         self.assertEqual(self.originals, stage.baseline())
-        self.assertEqual(163, official.CURRENT_REVISION)
+        self.assertEqual(164, official.CURRENT_REVISION)
         self.assertIn(161, official.REVIEWED_REVISIONS)
         paths = {p.relative_to(self.out).as_posix() for p in self.out.rglob("*") if p.is_file()}
         archive = "scripts/fixtures/r160-addon-release-matrix.json"

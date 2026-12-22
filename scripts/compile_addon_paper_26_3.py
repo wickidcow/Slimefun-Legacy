@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -53,7 +54,6 @@ INSTRUMENTATION_ERROR = "INSTRUMENTATION_ERROR"
 EXIT_CODES = {PASS: 0, COMPILE_FAILED: 20, INSTRUMENTATION_ERROR: 30}
 
 TRANSIENT_REPOSITORY_FAILURE_MARKERS = (
-    "429",
     "too many requests",
     "bad gateway",
     "service unavailable",
@@ -199,7 +199,28 @@ def stream_command(command: list[str], *, cwd: Path, env: dict[str, str], log: T
 
 def is_transient_repository_failure(text: str) -> bool:
     lowered = text.lower()
-    return any(marker in lowered for marker in TRANSIENT_REPOSITORY_FAILURE_MARKERS)
+    return bool(re.search(r"\b(?:http(?:/\d(?:\.\d)?)?|status(?: code)?)\s*[:=]?\s*(?:429|502|503|504)\b", lowered)) or any(
+        marker in lowered for marker in TRANSIENT_REPOSITORY_FAILURE_MARKERS
+    )
+
+
+def is_transient_maven_resolution_failure(text: str) -> bool:
+    """Require the Maven error itself to report an interrupted artifact transfer."""
+    lowered = text.lower()
+    if any(marker in lowered for marker in (
+        "compilation failure", "compilation error", "cannot find symbol",
+        "there are test failures", "there were failing tests", "unresolved reference",
+    )):
+        return False
+    return any(
+        ("[error]" in line or "[fatal]" in line)
+        and any(marker in line for marker in (
+            "could not transfer artifact", "could not transfer metadata",
+            "failed to transfer", "transfer failed for",
+        ))
+        and is_transient_repository_failure(line)
+        for line in lowered.splitlines()
+    )
 
 
 def stream_maven_command(
@@ -227,7 +248,7 @@ def stream_maven_command(
             current_log.seek(start_offset)
             attempt_text = current_log.read().decode("utf-8", errors="replace")
 
-        if not is_transient_repository_failure(attempt_text) or attempt >= max_attempts:
+        if not is_transient_maven_resolution_failure(attempt_text) or attempt >= max_attempts:
             return last_code
 
         if "-U" not in retry_command:

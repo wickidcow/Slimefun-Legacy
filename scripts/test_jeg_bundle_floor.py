@@ -32,11 +32,13 @@ class JegBundleFloorTest(unittest.TestCase):
         self.assertIn('1.21.11-R0.1-SNAPSHOT --report-dir', self.step)
 
     def test_gradle_project_checks_are_not_skipped(self):
-        self.assertIn('PAPER_API_VERSION=1.21.11-R0.1-SNAPSHOT ./gradlew build', self.step)
+        self.assertIn('PAPER_API_VERSION=1.21.11-R0.1-SNAPSHOT python3 -B ../tools/scripts/run_gradle_with_repository_retry.py', self.step)
+        self.assertIn('--log ../report-native-floor/tests.log -- ./gradlew build', self.step)
         self.assertIn('--no-build-cache --no-configuration-cache', self.step)
         self.assertNotIn('-x test', self.step)
 
     def test_packaged_methods_are_executed_with_independent_floor_dependencies(self):
+        self.assertIn('run_maven_with_repository_retry.py --log report-native-floor/classpath.log --', self.step)
         self.assertIn('dependency:build-classpath', self.step)
         self.assertIn('<version>1.21.11-R0.1-SNAPSHOT</version>', self.step)
         self.assertIn('javac --release 21', self.step)

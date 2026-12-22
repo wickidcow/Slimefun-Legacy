@@ -26,6 +26,7 @@ on:
       - 'compatibility/r161-official-addon-releases.json'
       - 'compatibility/r162-official-addon-releases.json'
       - 'compatibility/r163-official-addon-releases.json'
+      - 'compatibility/r164-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
@@ -35,6 +36,7 @@ on:
       - 'scripts/fixtures/r160-addon-release-matrix.json'
       - 'scripts/fixtures/r161-addon-release-matrix.json'
       - 'scripts/fixtures/r162-addon-release-matrix.json'
+      - 'scripts/fixtures/r163-addon-release-matrix.json'
       - 'compatibility/r156-official-addon-releases.json'
       - 'compatibility/r157-infernal-expansion-release.json'
       - 'scripts/stage_r157_infernal_release.py'
@@ -48,6 +50,7 @@ on:
       - 'scripts/test_stage_r156_official_addons.py'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/run_maven_with_repository_retry.py'
       - 'scripts/install_maven_3_10.sh'
       - 'scripts/paper_candidate_versions.py'
       - 'scripts/test_paper_candidate_versions.py'
@@ -93,6 +96,7 @@ on:
       - 'compatibility/r161-official-addon-releases.json'
       - 'compatibility/r162-official-addon-releases.json'
       - 'compatibility/r163-official-addon-releases.json'
+      - 'compatibility/r164-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
@@ -102,6 +106,7 @@ on:
       - 'scripts/fixtures/r160-addon-release-matrix.json'
       - 'scripts/fixtures/r161-addon-release-matrix.json'
       - 'scripts/fixtures/r162-addon-release-matrix.json'
+      - 'scripts/fixtures/r163-addon-release-matrix.json'
       - 'compatibility/r156-official-addon-releases.json'
       - 'compatibility/r157-infernal-expansion-release.json'
       - 'scripts/stage_r157_infernal_release.py'
@@ -115,6 +120,7 @@ on:
       - 'scripts/test_stage_r156_official_addons.py'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/run_maven_with_repository_retry.py'
       - 'scripts/install_maven_3_10.sh'
       - 'scripts/paper_candidate_versions.py'
       - 'scripts/test_paper_candidate_versions.py'
@@ -476,15 +482,15 @@ jobs:
             addon "$SLIMEFUN_COMPATIBILITY_JAR" \
             1.21.11-R0.1-SNAPSHOT --report-dir "$PWD/report-native-floor"
           if [[ "$ADDON_SLUG" == 'crystamaehistoria' ]]; then
-            (cd addon && mvn --batch-mode --no-transfer-progress clean verify) \
-              2>&1 | tee report-native-floor/tests.log
+            (cd addon && python3 -B ../tools/scripts/run_maven_with_repository_retry.py \
+              --log ../report-native-floor/tests.log -- mvn --batch-mode --no-transfer-progress clean verify)
             cp -r addon/target/surefire-reports report-native-floor/test-results
           else
-            (cd addon && PAPER_API_VERSION=1.21.11-R0.1-SNAPSHOT ./gradlew clean test shadowJar \
+            (cd addon && PAPER_API_VERSION=1.21.11-R0.1-SNAPSHOT python3 -B ../tools/scripts/run_gradle_with_repository_retry.py \
+              --log ../report-native-floor/tests.log -- ./gradlew clean test shadowJar \
               -Pplatform=paper -PplatformVersion=1.21.11-R0.1-SNAPSHOT -PreleaseJvm=21 \
               --no-daemon --no-build-cache --no-configuration-cache \
-              -I .slimefun-paper-26.3.init.gradle) \
-              2>&1 | tee report-native-floor/tests.log
+              -I .slimefun-paper-26.3.init.gradle)
             cp -r addon/build/test-results/test report-native-floor/test-results
           fi
       - name: Rebuild native SlimeEasy against the supported floor
@@ -497,10 +503,10 @@ jobs:
           cp candidate-core/Slimefun-Legacy-candidate.jar addon/libs/Slimefun-Legacy-Core.jar
           chmod +x addon/gradlew
           # The newer-native-API build is a probe only. Never distribute its output.
-          (cd addon && ./gradlew clean build cargoRegressionJar \
+          (cd addon && python3 -B ../tools/scripts/run_gradle_with_repository_retry.py \
+            --log ../report-native-floor/compile.log -- ./gradlew clean build cargoRegressionJar \
             -PpaperDevBundleVersion=1.21.11-R0.1-SNAPSHOT \
-            --no-daemon --no-build-cache --no-configuration-cache) \
-            2>&1 | tee report-native-floor/compile.log
+            --no-daemon --no-build-cache --no-configuration-cache)
       - name: Rebuild JEG against the supported API floor
         if: matrix.slug == 'justenoughguide'
         shell: bash
@@ -514,17 +520,17 @@ jobs:
           python3 tools/scripts/compile_addon_paper_26_3.py \
             addon "$SLIMEFUN_COMPATIBILITY_JAR" \
             1.21.11-R0.1-SNAPSHOT --report-dir "$PWD/report-native-floor"
-          (cd addon && PAPER_API_VERSION=1.21.11-R0.1-SNAPSHOT ./gradlew build \
+          (cd addon && PAPER_API_VERSION=1.21.11-R0.1-SNAPSHOT python3 -B ../tools/scripts/run_gradle_with_repository_retry.py \
+            --log ../report-native-floor/tests.log -- ./gradlew build \
             --no-daemon --no-build-cache --no-configuration-cache \
-            -I .slimefun-paper-26.3.init.gradle) \
-            2>&1 | tee report-native-floor/tests.log
+            -I .slimefun-paper-26.3.init.gradle)
           # Resolve an independent floor API classpath, not the addon's transitive compile graph.
           cat > report-native-floor/linkage-pom.xml <<'XML'
           <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>audit</groupId><artifactId>jeg-floor-linkage</artifactId><version>1</version><repositories><repository><id>paper</id><url>https://repo.papermc.io/repository/maven-public/</url></repository></repositories><dependencies><dependency><groupId>io.papermc.paper</groupId><artifactId>paper-api</artifactId><version>1.21.11-R0.1-SNAPSHOT</version></dependency></dependencies></project>
           XML
-          mvn --batch-mode --no-transfer-progress -f report-native-floor/linkage-pom.xml \
-            dependency:build-classpath "-Dmdep.outputFile=$PWD/report-native-floor/classpath.txt" \
-            > report-native-floor/classpath.log 2>&1
+          python3 -B tools/scripts/run_maven_with_repository_retry.py --log report-native-floor/classpath.log -- \
+            mvn --batch-mode --no-transfer-progress -f report-native-floor/linkage-pom.xml \
+            dependency:build-classpath "-Dmdep.outputFile=$PWD/report-native-floor/classpath.txt"
           mapfile -t JEG_JARS < <(find addon/build/libs -maxdepth 1 -type f -name 'SF_JustEnoughGuide*.jar' \
             ! -name '*-sources.jar' ! -name '*-javadoc.jar' | sort)
           test "${#JEG_JARS[@]}" -eq 1
