@@ -50,6 +50,7 @@ on:
       - 'compatibility/r161-official-addon-releases.json'
       - 'compatibility/r162-official-addon-releases.json'
       - 'compatibility/r163-official-addon-releases.json'
+      - 'compatibility/r164-official-addon-releases.json'
       - 'scripts/r158_official_addons.py'
       - 'scripts/stage_r158_official_addons.py'
       - 'scripts/test_r158_official_addons.py'
@@ -59,6 +60,7 @@ on:
       - 'scripts/fixtures/r160-addon-release-matrix.json'
       - 'scripts/fixtures/r161-addon-release-matrix.json'
       - 'scripts/fixtures/r162-addon-release-matrix.json'
+      - 'scripts/fixtures/r163-addon-release-matrix.json'
       - 'compatibility/release-baselines.json'
       - 'compatibility/support-contract.json'
       - 'compatibility/resource-pack-release.json'
@@ -240,11 +242,14 @@ jobs:
           rm -f "$BUNDLE"
 
           RUN_ID=''
-          for attempt in $(seq 1 180); do
+          # A queued matrix can already be building addons. Give a matching run the
+          # same hour as full-stack validation, but keep a shorter wait for no run.
+          WAIT_START=$SECONDS
+          while true; do
             MATCH="$(gh run list \
               --repo "$GITHUB_REPOSITORY" \
               --workflow build-sfl-addons-compat-bundle.yml \
-              --branch master \
+              --branch master --commit "$GITHUB_SHA" \
               --limit 50 \
               --json databaseId,headSha,status,conclusion \
               | jq --arg sha "$GITHUB_SHA" '[.[] | select(.headSha == $sha)] | sort_by(.databaseId) | reverse | .[0] // {}')"
@@ -263,14 +268,18 @@ jobs:
               exit 1
             fi
 
-            if [[ "$attempt" -eq 180 ]]; then
-              echo "No successful addon bundle for exact release source $GITHUB_SHA became available." >&2
-              echo "Run Build SF Addons 1.21.11-26.3 Bundle at this exact commit before publishing." >&2
+            ELAPSED=$((SECONDS - WAIT_START))
+            LIMIT=1800
+            if [[ -n "$MATCH_ID" ]]; then
+              LIMIT=3600
+            fi
+            if (( ELAPSED >= LIMIT )); then
+              echo "No successful addon bundle for exact release source $GITHUB_SHA became available. Timed out after ${ELAPSED}s (run=${MATCH_ID:-not-started}, status=${MATCH_STATUS:-unknown})." >&2
               exit 1
             fi
 
-            echo "Waiting for exact-source addon bundle for $GITHUB_SHA (attempt ${attempt}/180; run=${MATCH_ID:-not-started}; status=${MATCH_STATUS:-unknown})."
-            sleep 10
+            echo "Waiting for exact-source addon bundle for $GITHUB_SHA (${ELAPSED}s of ${LIMIT}s, run=${MATCH_ID:-not-started}, status=${MATCH_STATUS:-unknown})."
+            sleep 20
           done
 
           test -n "$RUN_ID"

@@ -102,6 +102,8 @@ NETWORK_VERSIONS = {
 
 
 def network_release(revision: int) -> tuple[str, str]:
+    if revision == 164:
+        return "SF_Networks1.0.73.jar", "4095d505a0b94b14e7efb797c57c72a1129cd521"
     if revision in (162, 163):
         return "SF_Networks1.0.72.jar", "9b1a0b4251af6d4cda981b454999ee6714ea78eb"
     if revision != 161:
@@ -137,12 +139,12 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
     with zipfile.ZipFile(bundle) as archive:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
-    if type(revision) is not int or (revision not in (161, 162, 163) and revision not in NETWORK_VERSIONS):
-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163; found bundle revision {revision!r}")
+    if type(revision) is not int or (revision not in (161, 162, 163, 164) and revision not in NETWORK_VERSIONS):
+        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164; found bundle revision {revision!r}")
     expected_versions = dict(EXPECTED_VERSIONS)
-    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163):
+    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164):
         expected_versions["wickidcow/SF_FluffyMachines"] = (
-            FLUFFY_R159 if revision in (159, 160, 161, 162, 163)
+            FLUFFY_R159 if revision in (159, 160, 161, 162, 163, 164)
             else FLUFFY_R158 if revision == 158
             else FLUFFY_R157 if revision == 157
             else FLUFFY_R156 if revision == 156

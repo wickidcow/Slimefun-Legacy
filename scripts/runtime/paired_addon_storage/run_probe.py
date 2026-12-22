@@ -119,7 +119,10 @@ def relative_file(root: Path, name: str) -> Path:
 def release_fixture_sources(historical: dict, networks: dict) -> list[dict]:
     """Pin the Doctor transfer-hold assertions only for the reviewed Networks source."""
     sources = historical["fixture_sources"]
-    if networks["source"] != "9b1a0b4251af6d4cda981b454999ee6714ea78eb":
+    if networks["source"] not in {
+        "9b1a0b4251af6d4cda981b454999ee6714ea78eb",  # 1.0.72
+        "4095d505a0b94b14e7efb797c57c72a1129cd521",  # 1.0.73
+    }:
         return sources
     # Only the storage probe changed. The topology and original test lane stay intact.
     require(len(sources) == 2 and sources[0]["path"] == "tests/runtime/PairedIE2StorageProbe.java",

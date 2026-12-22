@@ -28,6 +28,7 @@ GENERATED_CORE_INPUTS = (
     "compatibility/r161-official-addon-releases.json",
     "compatibility/r162-official-addon-releases.json",
     "compatibility/r163-official-addon-releases.json",
+    "compatibility/r164-official-addon-releases.json",
 )
 CORE_BUILD_INPUTS = (
     "src/**",
@@ -70,6 +71,7 @@ RELEASE_INPUTS = (
     "compatibility/r161-official-addon-releases.json",
     "compatibility/r162-official-addon-releases.json",
     "compatibility/r163-official-addon-releases.json",
+    "compatibility/r164-official-addon-releases.json",
     "scripts/r158_official_addons.py",
     "scripts/stage_r158_official_addons.py",
     "scripts/test_r158_official_addons.py",
@@ -79,6 +81,7 @@ RELEASE_INPUTS = (
     "scripts/fixtures/r160-addon-release-matrix.json",
     "scripts/fixtures/r161-addon-release-matrix.json",
     "scripts/fixtures/r162-addon-release-matrix.json",
+    "scripts/fixtures/r163-addon-release-matrix.json",
     "compatibility/release-baselines.json",
     "compatibility/support-contract.json",
     "compatibility/resource-pack-release.json",
@@ -135,11 +138,76 @@ def covered_by(paths: set[str], required: str) -> bool:
 
 
 class ReleaseValidationTriggerTest(unittest.TestCase):
+    def test_release_wait_distinguishes_slow_absent_and_failed_bundles(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        start = source.index("          RUN_ID=''")
+        end = source.index('          gh run download "$RUN_ID"', start)
+        # Run the real selection loop with a virtual clock and no GitHub calls.
+        fixture = r"""
+set -euo pipefail
+SECONDS=0
+gh() {
+    local status="$STATE" conclusion=""
+    if [[ "$STATE" == missing ]]; then
+        echo '[{"databaseId":99,"headSha":"other","status":"completed","conclusion":"success"}]'
+        return
+    elif [[ "$STATE" == queued && $SECONDS -ge 2400 ]]; then
+        status=completed
+        conclusion=success
+    elif [[ "$STATE" == failure || "$STATE" == cancelled || "$STATE" == timed_out ]]; then
+        status=completed
+        conclusion="$STATE"
+    fi
+    echo '[{"databaseId":99,"headSha":"other","status":"completed","conclusion":"success"},
+           {"databaseId":12,"headSha":"target","status":"completed","conclusion":"success"},
+           {"databaseId":13,"headSha":"target","status":"'"$status"'","conclusion":"'"$conclusion"'"}]'
+}
+sleep() {
+    # Advance in ten-minute increments, keeping Bash's elapsed-time clock.
+    SECONDS=$((SECONDS + 600))
+}
+"""
+        for state in ("queued", "missing", "in_progress", "failure", "cancelled", "timed_out"):
+            with self.subTest(state=state):
+                result = subprocess.run(
+                    ["bash", "-c", fixture + textwrap.dedent(source[start:end]) + 'echo "selected=$RUN_ID"'],
+                    env={**os.environ, "STATE": state, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": "target"},
+                    timeout=30, text=True, capture_output=True,
+                )
+                if state == "queued":
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertIn("selected=13", result.stdout)
+                    self.assertIn("run=13, status=queued", result.stdout)
+                else:
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertNotIn("selected=", result.stdout)
+                    if state in ("failure", "cancelled", "timed_out"):
+                        self.assertIn(f"completed with {state}", result.stderr)
+                        self.assertNotIn("Waiting for", result.stdout)
+                    else:
+                        self.assertIn("target", result.stderr)
+                        self.assertIn("run=not-started" if state == "missing" else "run=13, status=in_progress", result.stderr)
+                        self.assertEqual(3 if state == "missing" else 6, result.stdout.count("Waiting for"))
+
+    def test_addon_floor_retries_keep_full_verification_tasks(self):
+        workflow = BUNDLE.read_text(encoding="utf-8").replace(chr(92) + "\n", " ")
+        commands = [" ".join(line.split()) for line in workflow.splitlines()]
+        for runner, log, task in (
+            ("maven", "tests", "mvn --batch-mode --no-transfer-progress clean verify"),
+            ("gradle", "tests", "./gradlew clean test shadowJar"),
+            ("gradle", "compile", "./gradlew clean build cargoRegressionJar"),
+            ("gradle", "tests", "./gradlew build"),
+        ):
+            with self.subTest(task=task):
+                expected = (f"../tools/scripts/run_{runner}_with_repository_retry.py "
+                            f"--log ../report-native-floor/{log}.log -- {task}")
+                self.assertEqual(1, sum(expected in line for line in commands))
+
     def test_exact_build_retry_paths_and_commands(self):
         full_stack = ROOT / ".github/workflows/paper-26.3-full-stack.yml"
         wrapper = "scripts/run_gradle_with_repository_retry.py"
         # Both full-stack and Folia admission wait for their matching addon bundle.
-        for path in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+        for path in (wrapper, "scripts/run_maven_with_repository_retry.py", "scripts/compile_addon_paper_26_3.py"):
             for workflow in (LIVE_MONITOR, full_stack, FOLIA_ADMISSION, BUNDLE):
                 for event in (("pull_request",) if workflow == full_stack else ("pull_request", "push")):
                     with self.subTest(path=path, workflow=workflow.name, event=event):
