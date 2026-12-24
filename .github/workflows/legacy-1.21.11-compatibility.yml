@@ -12,6 +12,8 @@ on:
       - 'gradle.properties'
       - 'compatibility/**'
       - 'scripts/legacy_1_21_11_runtime_smoke.sh'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/verify_legacy.py'
       - 'scripts/check_addon_binary_linkage.py'
       - 'scripts/check_platform_binary_linkage.py'
@@ -126,8 +128,8 @@ jobs:
       - name: Build production Slimefun JAR
         run: |
           chmod +x gradlew scripts/legacy_1_21_11_runtime_smoke.sh
-          ./gradlew spotlessApply --no-daemon
-          ./gradlew clean shadowJar --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/legacy-format.log" -- ./gradlew spotlessApply --no-daemon
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/legacy-build.log" -- ./gradlew clean shadowJar --no-daemon
 
       - name: Locate candidate JAR
         id: candidate

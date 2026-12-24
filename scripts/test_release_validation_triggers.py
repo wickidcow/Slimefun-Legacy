@@ -289,6 +289,17 @@ sleep() {
                 for python in ("python3", "python3 -O"):
                     self.assertIn(f"{python} -m unittest discover -s scripts -p 'test_*_v84_*.py' -v", source)
 
+    def test_floor_boot_build_retries_only_dependency_resolution(self):
+        workflow = (ROOT / ".github/workflows/legacy-1.21.11-compatibility.yml").read_text(encoding="utf-8")
+        wrapper = "scripts/run_gradle_with_repository_retry.py"
+        for dependency in (wrapper, "scripts/compile_addon_paper_26_3.py"):
+            self.assertTrue(covered_by(event_paths(workflow, "push"), dependency))
+        for label, tasks in (("format", "spotlessApply"), ("build", "clean shadowJar")):
+            command = f'python3 {wrapper} --log "$RUNNER_TEMP/legacy-{label}.log" -- ./gradlew {tasks} --no-daemon'
+            self.assertEqual(1, workflow.count(command))
+        self.assertEqual(2, workflow.count(f"python3 {wrapper} "))
+        self.assertEqual(1, workflow.count("bash scripts/legacy_1_21_11_runtime_smoke.sh "))
+
     def test_release_workflow_change_starts_all_acceptance_lanes(self):
         lanes = (
             "api-compatibility.yml",
