@@ -37,11 +37,12 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
             'Fetch exact addon bundle under test', 'Full stack Paper 1.21.11',
             'Full stack Paper 26.2', 'Full stack Paper 26.3',
             'Full stack experimental Purpur 26.3 build 2646', 'Full stack Paper 26.4.1',
+            'Full stack experimental Purpur 26.4 build 2667', 'Full stack experimental Purpur 26.4.1 build 2668',
         ]
         artifact_names = [
             'full-stack-core', 'full-stack-addon-bundle', 'full-stack-runtime-1.21.11',
             'full-stack-runtime-26.2', 'full-stack-runtime-26.3', 'full-stack-runtime-purpur-26.3',
-            'full-stack-runtime-26.4.1',
+            'full-stack-runtime-26.4.1', 'full-stack-runtime-purpur-26.4', 'full-stack-runtime-purpur-26.4.1',
         ]
         self.jobs = [
             {'id': 300 + index, 'run_id': 200, 'run_attempt': 1, 'head_sha': self.source,
@@ -93,14 +94,24 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
         self.assertEqual(set(producers.values()), {job for job in EXPECTED_JOBS if job.startswith('Full stack Paper ')})
         self.assertEqual(producers, {key: job for key, job in ARTIFACT_JOBS.items() if job.startswith('Full stack Paper ')})
 
+    def test_each_purpur_build_produces_required_release_evidence(self):
+        workflow = (Path(__file__).resolve().parents[1] / WORKFLOW).read_text(encoding='utf-8')
+        matrix = workflow.split("  purpur-full-stack:", 1)[1].split("    steps:", 1)[0]
+        pairs = re.findall(r"- minecraft: '([0-9.]+)'\n +build: '([0-9]+)'", matrix)
+        self.assertEqual([('26.3', '2646'), ('26.4', '2667'), ('26.4.1', '2668')], pairs)
+        producers = {f'full-stack-runtime-purpur-{version}': f'Full stack experimental Purpur {version} build {build}'
+                     for version, build in pairs}
+        self.assertEqual(set(producers.values()), {job for job in EXPECTED_JOBS if 'Purpur' in job})
+        self.assertEqual(producers, {key: job for key, job in ARTIFACT_JOBS.items() if 'Purpur' in job})
+
     def test_exact_accepted_input_bytes_and_all_required_jobs_pass_without_writes(self):
         before = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         report = self.verify()
         after = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         self.assertEqual(before, after)
         self.assertEqual('PASS', report['status'])
-        self.assertEqual(8, report['required_jobs'])
-        self.assertEqual(5, report['runtime_lanes'])
+        self.assertEqual(10, report['required_jobs'])
+        self.assertEqual(7, report['runtime_lanes'])
         self.assertEqual(hashlib.sha256(self.bundle.read_bytes()).hexdigest(), report['bundle']['sha256'])
         self.assertEqual(100, report['bundle_run']['id'])
 
@@ -273,7 +284,7 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
     def test_unrelated_unique_artifact_metadata_is_not_a_required_lane(self):
         self.artifacts.append({'id': 999, 'name': 'additional-audit'})
         self.write_metadata()
-        self.assertEqual(7, len(self.verify()['artifacts']))
+        self.assertEqual(9, len(self.verify()['artifacts']))
 
     def test_extra_extracted_core_file_or_symlink_is_rejected(self):
         extra = self.core_dir / 'unselected.jar'

@@ -1,4 +1,4 @@
-"""Experimental PR boots only. Never use a successful smoke run as release evidence."""
+"""Verify the experimental 26.4 family against the reviewed launchers and exact addon set."""
 import argparse
 import hashlib
 import json
@@ -10,20 +10,23 @@ from prepare_worldedit_runtime import object_json
 from verify_runtime_configuration import full_stack_failures
 
 PINS = Path(__file__).resolve().parents[1] / "compatibility/resource-pack-doctor-runtimes.json"
-SERVERS = {"paper": ("Paper", "64", "alpha"), "purpur": ("Purpur", "2665", "experimental")}
+# Full-stack builds are independent of the historical numeric Doctor replay pins.
+# Each tuple contains the reviewed build, byte count and launcher SHA-256.
+PURPUR = {
+    "26.4": ("2667", 58579711, "0a0720b1cb2f372c6f4c9019b390e5eb38fbfa30a222c6e79798ccd571733b03"),
+    "26.4.1": ("2668", 58582959, "2c5b990c0524a3d28fc93987fc6880c65f06d44568416aeb71a317497fd3e886"),
+}
 
 
-def pin(software, path=PINS):
-    name, build, channel = SERVERS[software]
-    label = f"{software}-26.4-{build}-{channel}"
+def paper_pin(path=PINS):
+    label = "paper-26.4-64-alpha"
     data = object_json(path.read_bytes(), "server pins")
     rows = [row for row in data["additional_numeric_runtimes"] if row["label"] == label]
     if len(rows) != 1:
         raise ValueError("Missing or ambiguous 26.4 runtime pin")
     row = rows[0]
     sha = row["sha256"]
-    url = (f"https://fill-data.papermc.io/v1/objects/{sha}/paper-26.4-{build}.jar" if name == "Paper"
-           else f"https://api.purpurmc.org/v2/purpur/26.4/{build}/download")
+    url = f"https://fill-data.papermc.io/v1/objects/{sha}/paper-26.4-64.jar"
     if (row["url"] != url or row["java"] != "25" or row["experimental"] is not True
             or not re.fullmatch("[0-9a-f]{64}", sha) or type(row["size"]) is not int or row["size"] <= 0):
         raise ValueError("Unexpected 26.4 server pin")
@@ -31,8 +34,15 @@ def pin(software, path=PINS):
 
 
 def profile(software, minecraft):
-    if minecraft == "26.4":
-        return (*SERVERS[software], pin(software))
+    if software == "purpur" and minecraft in PURPUR:
+        build, size, sha = PURPUR[minecraft]
+        return "Purpur", build, "experimental", {
+            "label": f"purpur-{minecraft}-{build}-experimental",
+            "url": f"https://api.purpurmc.org/v2/purpur/{minecraft}/{build}/download",
+            "size": size, "sha256": sha, "java": "25", "experimental": True,
+        }
+    if software == "paper" and minecraft == "26.4":
+        return "Paper", "64", "alpha", paper_pin()
     if software != "paper" or minecraft != "26.4.1":
         raise ValueError("No reviewed launcher for this runtime")
     row = load_pin(PINS.with_name("paper-26.4.1-build73.json"))
@@ -50,7 +60,7 @@ def digest(path):
 def inspect_stack(root, server):
     launcher = root / "server.jar"
     if launcher.stat().st_size != server["size"] or digest(launcher) != server["sha256"]:
-        raise ValueError("26.4 launcher digest or size mismatch")
+        raise ValueError("Launcher digest or size mismatch")
     plugins = root / "plugins"
     manifest = root / "bundle/SF_ADDON_MANIFEST.json"
     records = object_json(manifest.read_bytes(), "addon manifest")["addons"]
@@ -87,9 +97,15 @@ def verify_boot(text, software, addons, second, minecraft="26.4"):
     if (len(starts) != 1 or not starts[0].startswith(f"[bootstrap] Loading {name} {minecraft}-{build}-")
             or not starts[0].endswith(f"for Minecraft {minecraft}")):
         raise ValueError("Wrong runtime or mixed boot logs")
-    if (sum(line.startswith("Done (") for line in live) != 1 or "Pending database writes: 0" not in live
-            or "Currently failing machines: 0" not in live or second and "Previous clean shutdown: Yes" not in live):
-        raise ValueError("Missing Doctor or restart evidence")
+    if sum(line.startswith("Done (") for line in live) != 1:
+        raise ValueError("Missing or duplicate startup")
+    required = ["Pending database writes: 0", "Currently failing machines: 0"]
+    if second:
+        required.append("Previous clean shutdown: Yes")
+    for expected in required:
+        prefix = expected.split(":", 1)[0] + ":"
+        if [line for line in live if line.startswith(prefix)] != [expected]:
+            raise ValueError(f"Missing or conflicting Doctor evidence: {expected}")
     for plugin in ["Slimefun", "WorldEdit", *addons]:
         if (sum(f"] Enabling {plugin} v" in line for line in live) != 1
                 or any(f"] Disabling {plugin} v" in line for line in live)):
@@ -99,7 +115,7 @@ def verify_boot(text, software, addons, second, minecraft="26.4"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("software", choices=SERVERS)
+    parser.add_argument("software", choices=("paper", "purpur"))
     parser.add_argument("--minecraft", choices=("26.4", "26.4.1"), default="26.4")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pin", action="store_true")

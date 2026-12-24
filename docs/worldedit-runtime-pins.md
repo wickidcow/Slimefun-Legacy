@@ -76,19 +76,36 @@ restart evidence and existing conservation/receipt probes before merging this
 CI-only change. Then revalidate other active candidates on the integrated
 source. No original failed run is retroactively called green.
 
-## Experimental 26.4 full-stack tests for v84
+## Experimental 26.4 and 26.4.1 full-stack tests
 
-The Paper 26.4 Integrated Preflight workflow uses its PR baseline JAR and the addon archive
-built for the same PR head and test merge. It checks the installed bytes before startup and
-after each of two boots on Paper 26.4 build 64 and Purpur 26.4 build 2665. The existing
-26.3 full-stack release checks keep their original inputs and required job set.
+The [full-stack workflow](../.github/workflows/paper-26.3-full-stack.yml) runs the
+same candidate core and addon ZIP on all three Purpur builds. The original 26.3
+build 2646 remains a baseline. The newer builds match the
+[separate v86 inventory tests](https://github.com/wickidcow/Slimefun-Legacy/pull/803).
 
-Both the numeric Doctor checks and the full-stack tests use the same
-[launcher pins](../compatibility/resource-pack-doctor-runtimes.json). The
-[numbered Purpur build](https://api.purpurmc.org/v2/purpur/26.4/2665) is experimental.
-Its 58,579,921-byte launcher matches the published MD5. Its locally computed SHA-256 is
+| Minecraft | Purpur build | Required evidence artifact |
+| --- | --- | --- |
+| 26.3 | [2646](https://api.purpurmc.org/v2/purpur/26.3/2646) | `full-stack-runtime-purpur-26.3` |
+| 26.4 | [2667](https://api.purpurmc.org/v2/purpur/26.4/2667) | `full-stack-runtime-purpur-26.4` |
+| 26.4.1 | [2668](https://api.purpurmc.org/v2/purpur/26.4.1/2668) | `full-stack-runtime-purpur-26.4.1` |
+
+For the two newer versions, the [stack verifier](../scripts/verify_stack_26_4.py)
+checks the launcher size and SHA-256 before Java starts. It compares the installed
+core, WorldEdit and all 45 addon jars again after each shutdown. Both boots
+must report zero pending database writes and zero failing machines. The second
+must confirm the previous clean shutdown. The disposable Black Market probe
+then checks receipt persistence over four more boots, including a missing and restored cycle marker.
+If the server exceeds the 420-second startup limit or the 90-second shutdown
+limit, the harness attempts to capture the live JVM stack in
+`<boot>.<phase>.threads.log`. Compare the server thread, worker threads and last
+console events before retrying only failed jobs. A timeout fails the run even
+when the process exits cleanly during cleanup.
+Keep the historical [numeric Doctor replay](../compatibility/resource-pack-doctor-runtimes.json)
+on its own inputs, including Purpur 26.4 build 2665.
+
+The v84 full-stack preflight used Purpur 26.4 build 2665. The historical 58,579,921-byte
+launcher matched the published MD5. Its locally computed SHA-256 was
 `73fc943a9bd8aaa5d9c5572310abccb06f4eef12a1e173d34be5d3bb4eeb1a77`.
-The tests use the numbered download because the latest alias can point to a different build.
 
 The Doctor numeric migration matrix also tests [Folia 26.3 build 31](https://fill.papermc.io/v3/projects/folia/versions/26.3/builds/31)
 (stable) and [Leaf 26.3 build 39](https://dl.leafmc.one/v3/projects/leaf/versions/26.3/builds/39)
@@ -101,7 +118,7 @@ The four-boot tests exercise numeric model migration, deferred frame repair, car
 and repeat visits. The existing Paper and Purpur 1.21.11 checks on Java 21 remain the minimum
 version checks. The 26.x probes use Java 25.
 
-The 26.4 full-stack test uses [EngineHub build 7748](https://builds.enginehub.org/job/worldedit/30836)
+Both 26.4 and 26.4.1 use [EngineHub build 7748](https://builds.enginehub.org/job/worldedit/30836)
 from [WorldEdit revision 1eb4453](https://github.com/EngineHub/WorldEdit/commit/1eb44536c08f6a6aec23c46882bbf43bff2e025f).
 The Bukkit descriptor reports `7.4.7-SNAPSHOT+7748-1eb4453`. The server must actually select
 the `v26_4` Paperweight adapter and enable WorldEditSlimefun. A 26.3 adapter can load with
@@ -115,8 +132,8 @@ size, both hashes, Java 25 class files, plugin identity and adapter class before
 If the snapshot expires, review a successor explicitly. Keep this dependency out of the addon archive.
 
 For a disposable local run, set `SERVER_SOFTWARE` to `paper` or `purpur`,
-`SERVER_MINECRAFT_VERSION=26.4` and `SFL_EXPERIMENTAL_26_4=true`. Run
+`SERVER_MINECRAFT_VERSION` to `26.4` or `26.4.1`, and `SFL_EXPERIMENTAL_26_4=true`. Run
 `bash scripts/full_stack_runtime_smoke.sh CORE_JAR ADDON_ZIP NEW_WORK_DIRECTORY` with Java 25.
-The experimental profile requires a new directory under an existing parent. Its results cover
+Use a fresh directory for each experimental run. Its results cover
 startup, plugin enablement, Doctor status and clean restart. Player interactions, long-running
 tick performance, other forks and release approval each need their own evidence.

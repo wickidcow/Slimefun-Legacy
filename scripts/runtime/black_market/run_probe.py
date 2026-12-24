@@ -96,7 +96,10 @@ MAGIC_VERSIONS = {
     163: "1.1.24",
     164: "1.1.24",
 }
-DIRECTORIES = {"full-stack-1.21.11", "full-stack-26.2", "full-stack-26.3", "full-stack-26.4.1", "full-stack-purpur-26.3"}
+DIRECTORIES = {
+    "full-stack-1.21.11", "full-stack-26.2", "full-stack-26.3", "full-stack-26.4.1",
+    "full-stack-purpur-26.3", "full-stack-purpur-26.4", "full-stack-purpur-26.4.1",
+}
 PLUGIN = "BlackMarketRestartProbe"
 PHASES = ("seed", "verify", "missing", "restored")
 DESCRIPTOR = """name: BlackMarketRestartProbe
