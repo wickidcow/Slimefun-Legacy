@@ -32,6 +32,8 @@ EXPECTED_JOBS = frozenset({
     'Full stack Paper 26.3',
     'Full stack Paper 26.4.1',
     'Full stack experimental Purpur 26.3 build 2646',
+    'Full stack experimental Purpur 26.4 build 2667',
+    'Full stack experimental Purpur 26.4.1 build 2668',
 })
 ARTIFACT_JOBS = {
     'full-stack-core': 'Build universal candidate against 26.3',
@@ -41,6 +43,8 @@ ARTIFACT_JOBS = {
     'full-stack-runtime-26.3': 'Full stack Paper 26.3',
     'full-stack-runtime-26.4.1': 'Full stack Paper 26.4.1',
     'full-stack-runtime-purpur-26.3': 'Full stack experimental Purpur 26.3 build 2646',
+    'full-stack-runtime-purpur-26.4': 'Full stack experimental Purpur 26.4 build 2667',
+    'full-stack-runtime-purpur-26.4.1': 'Full stack experimental Purpur 26.4.1 build 2668',
 }
 
 
