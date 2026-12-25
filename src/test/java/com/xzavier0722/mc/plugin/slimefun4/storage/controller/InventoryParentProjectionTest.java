@@ -1,6 +1,7 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -58,6 +59,49 @@ class InventoryParentProjectionTest {
             assertTrue(next.records().stream().allMatch(row -> row.ownerSlimefunId() == null));
             assertThrows(
                     IllegalArgumentException.class, () -> adapter.readInventoryParents(DataScope.BACKPACK_PROFILE));
+        }
+    }
+
+    @Test
+    void sqliteRejectsAnAliasAddedAfterScanAndKeepsOpaqueParentsReadable() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE block_record(loc TEXT, sf_id TEXT)");
+            sql.execute("CREATE TABLE block_inventory(loc TEXT, i_slot INTEGER, i_item BLOB)");
+            sql.execute("CREATE TABLE universal_record(universal_uuid TEXT, sf_id TEXT)");
+            sql.execute("CREATE TABLE universal_inventory(universal_uuid TEXT, i_slot INTEGER, i_item BLOB)");
+            sql.execute("INSERT INTO universal_record VALUES ('0000000a-0001-0001-0001-000000000001', 'MACHINE'), "
+                    + "('old-machine-key', 'LEGACY')");
+            sql.execute("INSERT INTO universal_inventory VALUES ('0000000a-0001-0001-0001-000000000001', 0, x'01'), "
+                    + "('old-machine-key', 1, x'02')");
+            var maintenance = maintenance(new DirectAdapter(db));
+            var initial = maintenance.snapshotOwned().records();
+            var saved = initial.getFirst();
+            assertEquals("MACHINE", saved.ownerSlimefunId());
+            assertEquals("LEGACY", initial.getLast().ownerSlimefunId());
+            var replacement = PersistedItemStorageMaintenance.StoredItemValue.copyOf(new byte[] {9});
+            var plain = new PersistedItemStorageMaintenance.RewriteRequest(saved.record(), replacement);
+            var owned = new PersistedItemStorageMaintenance.OwnedRewriteRequest(saved, replacement);
+
+            sql.execute("INSERT INTO universal_record VALUES ('a-1-1-1-1', 'MACHINE')");
+            sql.execute("INSERT INTO universal_inventory VALUES ('a-1-1-1-1', 0, x'03')");
+            assertEquals(0, maintenance.rewrite(List.of(plain)).rewritten());
+            assertTrue(maintenance
+                    .rewriteOwnedWithReceipt(List.of(owned))
+                    .verifiedIdentities()
+                    .isEmpty());
+            var after = maintenance.snapshotOwned().records();
+            assertEquals(3, after.size());
+            assertNull(after.getFirst().ownerSlimefunId());
+            assertNull(after.get(1).ownerSlimefunId());
+            assertEquals("LEGACY", after.getLast().ownerSlimefunId());
+            try (var rows = sql.executeQuery("SELECT hex(i_item) FROM universal_inventory ORDER BY rowid")) {
+                for (String expected : List.of("01", "02", "03")) {
+                    assertTrue(rows.next());
+                    assertEquals(expected, rows.getString(1));
+                }
+                assertFalse(rows.next());
+            }
         }
     }
 

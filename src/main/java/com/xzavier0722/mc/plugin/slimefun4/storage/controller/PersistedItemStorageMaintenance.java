@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nonnull;
@@ -73,7 +74,7 @@ public final class PersistedItemStorageMaintenance {
     }
 
     private OwnedSnapshotResult readOwnedWhileGated() {
-        Map<InventoryOwner, String> owners = readInventoryOwnerIds();
+        Map<InventoryOwner, String> owners = readInventoryOwnerIds(new InventoryScopes(true, true));
         Set<String> cachedBlocks = new HashSet<>();
         Set<String> coldBlocks = new HashSet<>();
         Set<String> cachedUniversal = new HashSet<>();
@@ -215,6 +216,7 @@ public final class PersistedItemStorageMaintenance {
         key.addField(FieldKey.INVENTORY_SLOT);
         key.addField(FieldKey.INVENTORY_ITEM);
 
+        UniversalKeys keys = new UniversalKeys();
         for (RecordSet record : controller.getData(key)) {
             String owner = stringValue(record, ownerField);
             String slot = stringValue(record, FieldKey.INVENTORY_SLOT);
@@ -222,12 +224,14 @@ public final class PersistedItemStorageMaintenance {
             if (owner == null || owner.isBlank() || slot == null || slot.isBlank() || rawValue == null) {
                 continue;
             }
-            if (loadedOwners.contains(owner)) {
+            String cachedKey =
+                    scope == DataScope.UNIVERSAL_INVENTORY && !loadedOwners.isEmpty() ? keys.canonical(owner) : owner;
+            if (loadedOwners.contains(cachedKey)) {
                 if (cold != null
-                        && coldOwners.contains(owner)
+                        && coldOwners.contains(cachedKey)
                         && (rawValue instanceof byte[] || rawValue instanceof String)) {
                     cold.rows++;
-                    cold.owners.add(new InventoryOwner(scope, owner));
+                    cold.owners.add(new InventoryOwner(scope, cachedKey));
                 }
                 continue;
             }
@@ -244,11 +248,12 @@ public final class PersistedItemStorageMaintenance {
             Set<String> requested,
             @Nullable Map<String, String> expectedOwners,
             @Nullable Set<String> verifiedIdentities) {
-        Map<InventoryOwner, String> currentOwners = expectedOwners == null ? Map.of() : readInventoryOwnerIds();
-        Map<String, PersistedItemRecord> live = readPersistedRows(requested);
+        InventoryScopes scopes = InventoryScopes.requested(requested);
+        Map<InventoryOwner, String> currentOwners = expectedOwners == null ? Map.of() : readInventoryOwnerIds(scopes);
+        Map<String, PersistedItemRecord> live = readPersistedRows(requested, scopes);
 
-        Set<String> loadedBlocks = loadedBlockKeys();
-        Set<String> loadedUniversal = loadedUniversalKeys();
+        Set<String> loadedBlocks = scopes.block() ? loadedBlockKeys() : Set.of();
+        Set<String> loadedUniversal = scopes.universal() ? loadedUniversalKeys() : Set.of();
         int stale = 0;
         int loaded = 0;
         int missing = 0;
@@ -319,10 +324,11 @@ public final class PersistedItemStorageMaintenance {
     }
 
     /** Display identities can collide. Never pick a winner from multiple matches. */
-    private Map<String, PersistedItemRecord> readPersistedRows(Set<String> requested) {
+    private Map<String, PersistedItemRecord> readPersistedRows(Set<String> requested, InventoryScopes scopes) {
         Map<String, PersistedItemRecord> rows = new HashMap<>();
-        readScopeIncludingLoaded(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, requested, rows);
-        readScopeIncludingLoaded(DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, requested, rows);
+        if (scopes.block()) readScopeIncludingLoaded(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, requested, rows);
+        if (scopes.universal())
+            readScopeIncludingLoaded(DataScope.UNIVERSAL_INVENTORY, FieldKey.UNIVERSAL_UUID, requested, rows);
         rows.values().removeIf(Objects::isNull);
         return rows;
     }
@@ -334,10 +340,11 @@ public final class PersistedItemStorageMaintenance {
      */
     private Map<String, PersistedItemRecord> readEligibleRows(
             Set<String> requested, @Nullable Map<String, String> expectedOwners) {
-        Map<InventoryOwner, String> owners = expectedOwners == null ? Map.of() : readInventoryOwnerIds();
-        Map<String, PersistedItemRecord> rows = readPersistedRows(requested);
-        Set<String> blocks = loadedBlockKeys();
-        Set<String> universal = loadedUniversalKeys();
+        InventoryScopes scopes = InventoryScopes.requested(requested);
+        Map<InventoryOwner, String> owners = expectedOwners == null ? Map.of() : readInventoryOwnerIds(scopes);
+        Map<String, PersistedItemRecord> rows = readPersistedRows(requested, scopes);
+        Set<String> blocks = scopes.block() ? loadedBlockKeys() : Set.of();
+        Set<String> universal = scopes.universal() ? loadedUniversalKeys() : Set.of();
         rows.entrySet().removeIf(entry -> {
             var row = entry.getValue();
             if (isLoaded(row, blocks, universal)) return true;
@@ -385,10 +392,27 @@ public final class PersistedItemStorageMaintenance {
         }
     }
 
-    private Map<InventoryOwner, String> readInventoryOwnerIds() {
+    /** Inventory identities have a fixed scope prefix. Owner and slot keys themselves can contain colons. */
+    private record InventoryScopes(boolean block, boolean universal) {
+        static InventoryScopes requested(Set<String> identities) {
+            String blockPrefix = DataScope.BLOCK_INVENTORY.name() + ':';
+            String universalPrefix = DataScope.UNIVERSAL_INVENTORY.name() + ':';
+            boolean block = false;
+            boolean universal = false;
+            for (String identity : identities) {
+                block |= identity.startsWith(blockPrefix);
+                universal |= identity.startsWith(universalPrefix);
+                if (block && universal) break;
+            }
+            return new InventoryScopes(block, universal);
+        }
+    }
+
+    private Map<InventoryOwner, String> readInventoryOwnerIds(InventoryScopes scopes) {
         Map<InventoryOwner, String> owners = new HashMap<>();
-        readOwnerIds(DataScope.BLOCK_RECORD, FieldKey.LOCATION, DataScope.BLOCK_INVENTORY, owners);
-        readOwnerIds(DataScope.UNIVERSAL_RECORD, FieldKey.UNIVERSAL_UUID, DataScope.UNIVERSAL_INVENTORY, owners);
+        if (scopes.block()) readOwnerIds(DataScope.BLOCK_RECORD, FieldKey.LOCATION, DataScope.BLOCK_INVENTORY, owners);
+        if (scopes.universal())
+            readOwnerIds(DataScope.UNIVERSAL_RECORD, FieldKey.UNIVERSAL_UUID, DataScope.UNIVERSAL_INVENTORY, owners);
         return Map.copyOf(owners);
     }
 
@@ -400,9 +424,10 @@ public final class PersistedItemStorageMaintenance {
             if (ownerKey == null || ownerKey.isBlank()) {
                 continue;
             }
-            InventoryOwner owner = new InventoryOwner(inventoryScope, ownerKey);
+            String key = inventoryScope == DataScope.UNIVERSAL_INVENTORY ? universalKey(ownerKey) : ownerKey;
+            InventoryOwner owner = new InventoryOwner(inventoryScope, key);
             // Never select one of multiple parent rows, even if their IDs agree.
-            if (!seen.add(owner)) {
+            if (!seen.add(owner) || !key.equals(ownerKey)) {
                 owners.remove(owner);
                 continue;
             }
@@ -410,6 +435,33 @@ public final class PersistedItemStorageMaintenance {
             if (rawId instanceof String id && !id.isBlank()) {
                 owners.put(owner, id);
             }
+        }
+    }
+
+    // The runtime indexes universal data by parsed UUID. An alias can veto a write,
+    // but it must never authorize one or become the selector for another row.
+    @Nonnull
+    private static String universalKey(String key) {
+        if (key.indexOf('-') < 0) return key;
+        try {
+            return UUID.fromString(key).toString();
+        } catch (IllegalArgumentException malformed) {
+            // Preserve opaque legacy keys exactly. The selector checks still reject wildcards.
+            return key;
+        }
+    }
+
+    /** Consecutive slots usually share one UUID. Retain only the last lookup within this read. */
+    private static final class UniversalKeys {
+        private String last;
+        private String canonical;
+
+        String canonical(String owner) {
+            if (!owner.equals(last)) {
+                last = owner;
+                canonical = universalKey(owner);
+            }
+            return canonical;
         }
     }
 
@@ -421,14 +473,13 @@ public final class PersistedItemStorageMaintenance {
 
     private void readScopeIncludingLoaded(
             DataScope scope, FieldKey ownerField, Set<String> requested, Map<String, PersistedItemRecord> rows) {
-        // Only the scope prefix is unambiguous. Never split owner or slot keys on colons.
         String prefix = scope.name() + ':';
-        if (requested.stream().noneMatch(id -> id.startsWith(prefix))) return;
 
         RecordKey key = new RecordKey(scope);
         key.addField(ownerField);
         key.addField(FieldKey.INVENTORY_SLOT);
         key.addField(FieldKey.INVENTORY_ITEM);
+        UniversalKeys keys = new UniversalKeys();
         for (RecordSet record : controller.getData(key)) {
             String owner = stringValue(record, ownerField);
             String slot = stringValue(record, FieldKey.INVENTORY_SLOT);
@@ -436,10 +487,11 @@ public final class PersistedItemStorageMaintenance {
             if (owner == null || owner.isBlank() || slot == null || slot.isBlank()) {
                 continue;
             }
-            // Keep copies only for this batch. Null is a permanent ambiguity marker for this read.
-            String id = prefix + owner + ':' + slot;
+            // A noncanonical owner can only invalidate the corresponding canonical slot.
+            String canonical = scope == DataScope.UNIVERSAL_INVENTORY ? keys.canonical(owner) : owner;
+            String id = prefix + canonical + ':' + slot;
             if (!requested.contains(id)) continue;
-            if (rows.containsKey(id)) {
+            if (!canonical.equals(owner) || rows.containsKey(id)) {
                 rows.put(id, null);
                 continue;
             }
