@@ -13,6 +13,7 @@ on:
       - 'compatibility/paper-26.4-final-build61.json'
       - 'compatibility/paper-26.4-final-build63.json'
       - 'compatibility/paper-26.4-final-build64.json'
+      - 'compatibility/paper-26.4.1-build73.json'
       - 'compatibility/resource-pack-doctor-runtimes.json'
       - 'scripts/prepare_worldedit_26_4.py'
       - 'scripts/test_prepare_worldedit_26_4.py'
@@ -139,6 +140,19 @@ jobs:
             --pin "$PIN" --launcher candidate/final/paper.jar --core candidate/Slimefun.jar \
             --work-dir "$RUNNER_TEMP/paper264-final-build64"
           sha256sum --check --strict candidate/core.sha256
+      - name: Verify the same core on Paper 26.4.1 build 73 twice
+        run: |
+          set -euo pipefail
+          PIN=compatibility/paper-26.4.1-build73.json
+          source scripts/runtime_download.sh
+          runtime_download "$(jq -er '.url' "$PIN")" candidate/patch.jar
+          test "$(stat -c %s candidate/patch.jar)" -eq "$(jq -er '.launcher_bytes' "$PIN")"
+          printf '%s  candidate/patch.jar\n' "$(jq -er '.sha256' "$PIN")" | sha256sum --check --strict
+          sha256sum --check --strict candidate/core.sha256
+          python3 scripts/paper_26_4_runtime_smoke.py \
+            --pin "$PIN" --launcher candidate/patch.jar --core candidate/Slimefun.jar \
+            --work-dir "$RUNNER_TEMP/paper2641-build73"
+          sha256sum --check --strict candidate/core.sha256
       - name: Retain exact experimental scope and source evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -166,6 +180,9 @@ jobs:
             candidate/source.txt
             candidate/core.sha256
             compatibility/paper-26.4-final-build64.json
+            compatibility/paper-26.4.1-build73.json
+            ${{ runner.temp }}/paper2641-build73/*.log
+            ${{ runner.temp }}/paper2641-build73/evidence.json
             ${{ runner.temp }}/paper264-final-build64/*.log
             ${{ runner.temp }}/paper264-final-build64/evidence.json
           if-no-files-found: warn

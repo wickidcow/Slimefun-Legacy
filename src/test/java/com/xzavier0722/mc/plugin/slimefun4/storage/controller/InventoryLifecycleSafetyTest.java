@@ -5,9 +5,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import city.norain.slimefun4.api.menu.UniversalMenu;
 import city.norain.slimefun4.api.menu.UniversalMenuPreset;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlCondition;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlite.SqliteConfig;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
@@ -928,6 +931,196 @@ class InventoryLifecycleSafetyTest {
         int submitted = controller.inventorySubmissions.size();
         assertNull(controller.saveCurrentBlockInventoryAsync(replacement).join());
         assertEquals(submitted, controller.inventorySubmissions.size());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "IE_STORAGE_UNIT_1,13,16,715,699",
+        "NTW_QUANTUM_STORAGE_0,4,7,63,61",
+        "NTW_QUANTUM_STORAGE_14,4,7,5000000715,5000000699"
+    })
+    void storageUnitsSaveCompleteSnapshotsAndKeepNewerWithdrawalsDirty(
+            String id, int display, int output, String amount, String withdrawn) throws Exception {
+        var unit = new SlimefunBlockData(location, id);
+        unit.setIsDataLoaded(true);
+        chunk.addBlockCacheInternal(unit, true);
+        var menu = new BlockMenu(BlockMenuPreset.getPreset("LIFECYCLE_BLOCK"), location);
+        unit.setBlockMenu(menu);
+        field(BlockDataController.class, "enableDelayedSaving").set(controller, true);
+        field(BlockDataController.class, "delayedSecond").set(controller, 5);
+        var path = directory.resolve("ie2.db");
+        var adapter = new SqliteAdapter();
+        adapter.prepare(new SqliteConfig(path.toString(), 1));
+        var start = new CountDownLatch(1);
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + path);
+                var sql = db.createStatement()) {
+            adapter.initStorage(DataType.BLOCK_STORAGE);
+            sql.execute("INSERT INTO block_record VALUES('old_world;10:64:-20','old_world;0:-2','" + id + "')");
+            field(ADataController.class, "dataAdapter").set(controller, adapter);
+            controller.writeExecutor = worker;
+            worker.submit(() -> start.await(10, TimeUnit.SECONDS));
+            menu.replaceExistingItem(display, new ItemStack(Material.DIAMOND));
+            menu.replaceExistingItem(output, new ItemStack(Material.DIAMOND, 64));
+            unit.setData("stored_amount", amount);
+            unit.setData("void_excess", "true");
+            if (id.endsWith("_14")) unit.setData("custom_max_amount", "6000000000");
+            assertEquals(1, controller.getPendingDelayedWriteTaskCount());
+            var saved = controller.saveBlockInventoryAsync(unit);
+            unit.setData("stored_amount", withdrawn);
+            start.countDown();
+            saved.get(10, TimeUnit.SECONDS);
+            assertTrue(menu.isDirty());
+            try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='stored_amount'")) {
+                assertTrue(r.next());
+                assertEquals(DataUtils.blockDataBase64(amount), r.getString(1));
+            }
+            controller.saveBlockInventoryAsync(unit).get(10, TimeUnit.SECONDS);
+            assertFalse(menu.isDirty());
+            try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='stored_amount'")) {
+                assertTrue(r.next());
+                assertEquals(DataUtils.blockDataBase64(withdrawn), r.getString(1));
+            }
+            try (var r = sql.executeQuery("SELECT i_item FROM block_inventory WHERE i_slot=" + output)) {
+                assertTrue(r.next());
+                assertArrayEquals(
+                        DataUtils.serializeItemStackBytesForStorage(menu.getItemInSlot(output)), r.getBytes(1));
+            }
+            if (id.endsWith("_14")) {
+                try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='custom_max_amount'")) {
+                    assertTrue(r.next());
+                    assertEquals(DataUtils.blockDataBase64("6000000000"), r.getString(1));
+                }
+                unit.removeData("custom_max_amount");
+                controller.saveBlockInventoryAsync(unit).get(10, TimeUnit.SECONDS);
+                try (var r = sql.executeQuery("SELECT data_val FROM block_data WHERE data_key='custom_max_amount'")) {
+                    assertFalse(r.next());
+                }
+                unit.setData("custom_max_amount", "1");
+                assertTrue(controller.saveBlockInventoryAsync(unit).isCompletedExceptionally());
+                assertTrue(menu.isDirty());
+            }
+            assertTrue(controller.inventorySubmissions.isEmpty());
+            assertTrue(controller.metadataSubmissions.isEmpty());
+        } finally {
+            start.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(10, TimeUnit.SECONDS));
+            adapter.shutdown();
+        }
+    }
+
+    // MockBukkit drops modern model data on clone. Preserve the numeric component and
+    // expose deterministic bytes for this queue test. Native bytes are tested by StorageProbe.
+    private static final class QuantumDisplay extends ItemStack {
+        private List<Float> model = List.of();
+
+        QuantumDisplay() {
+            super(Material.DIAMOND);
+        }
+
+        @Override
+        public org.bukkit.inventory.meta.ItemMeta getItemMeta() {
+            var meta = super.getItemMeta();
+            var component = meta.getCustomModelDataComponent();
+            component.setFloats(model);
+            meta.setCustomModelDataComponent(component);
+            return meta;
+        }
+
+        @Override
+        public boolean setItemMeta(org.bukkit.inventory.meta.ItemMeta meta) {
+            model = List.copyOf(meta.getCustomModelDataComponent().getFloats());
+            return super.setItemMeta(meta);
+        }
+
+        @Override
+        public QuantumDisplay clone() {
+            QuantumDisplay copy = new QuantumDisplay();
+            copy.setItemMeta(getItemMeta());
+            return copy;
+        }
+
+        @Override
+        public byte[] serializeAsBytes() {
+            return (model.toString() + getItemMeta().isUnbreakable()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"verified", "withdraw", "retire", "buffer", "refill", "different", "unrelated"})
+    void quantumDoctorUsesTheScopedWorkerAndRejectsStaleOwners(String mode) throws Exception {
+        var quantum = new SlimefunBlockData(location, "NTW_QUANTUM_STORAGE_1");
+        quantum.setIsDataLoaded(true);
+        quantum.setCacheInternal("stored_amount", "43", false);
+        quantum.setCacheInternal("void_excess", "false", false);
+        chunk.addBlockCacheInternal(quantum, true);
+        var menu = new BlockMenu(BlockMenuPreset.getPreset("LIFECYCLE_BLOCK"), location);
+        quantum.setBlockMenu(menu);
+        menu.replaceExistingItem(4, new QuantumDisplay());
+        int submissions = controller.inventorySubmissions.size();
+        byte[] before = ItemStackDataCodec.serialize(menu.getItemInSlot(4));
+        var path = directory.resolve("quantum.db");
+        var adapter = new SqliteAdapter();
+        adapter.prepare(new SqliteConfig(path.toString(), 1));
+        var start = new CountDownLatch(1);
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + path);
+                var sql = db.createStatement()) {
+            adapter.initStorage(DataType.BLOCK_STORAGE);
+            sql.execute(
+                    "INSERT INTO block_record VALUES('old_world;10:64:-20','old_world;0:-2','NTW_QUANTUM_STORAGE_1')");
+            try (var row = db.prepareStatement("INSERT INTO block_data VALUES(?,?,?)")) {
+                for (var entry : quantum.getAllData().entrySet()) {
+                    row.setString(1, quantum.getKey());
+                    row.setString(2, entry.getKey());
+                    row.setString(3, DataUtils.blockDataBase64(entry.getValue()));
+                    row.executeUpdate();
+                }
+            }
+            field(ADataController.class, "dataAdapter").set(controller, adapter);
+            controller.writeExecutor = worker;
+            // Establish the real ordinary-save baseline before testing the display-only Doctor path.
+            controller.saveBlockInventoryAsync(quantum).get(10, TimeUnit.SECONDS);
+            worker.submit(() -> start.await(10, TimeUnit.SECONDS));
+            var display = menu.getItemInSlot(4).clone();
+            display.editMeta(meta -> {
+                var model = meta.getCustomModelDataComponent();
+                model.setFloats(List.of(1001F));
+                meta.setCustomModelDataComponent(model);
+                if (mode.equals("unrelated")) meta.setUnbreakable(true);
+            });
+            if (mode.equals("different")) display = new ItemStack(Material.EMERALD);
+            menu.replaceExistingItem(4, display, false);
+            if (mode.equals("buffer")) menu.replaceExistingItem(7, new ItemStack(Material.IRON_INGOT, 2));
+            var future = controller.saveCurrentBlockInventoryAsync(quantum);
+            if (mode.equals("verified")) assertFalse(Arrays.equals(before, ItemStackDataCodec.serialize(display)));
+            if (Set.of("buffer", "different", "unrelated").contains(mode))
+                assertTrue(future.isCompletedExceptionally());
+            else assertFalse(future.isDone());
+            if (mode.equals("withdraw")) quantum.setCacheInternal("stored_amount", "42", true);
+            if (mode.equals("retire")) quantum.retireInventoryPersistence();
+            if (mode.equals("refill")) {
+                menu.replaceExistingItem(7, new ItemStack(Material.IRON_INGOT, 2));
+                menu.replaceExistingItem(7, null);
+            }
+            start.countDown();
+            boolean success = mode.equals("verified");
+            if (success) assertNull(future.get(10, TimeUnit.SECONDS));
+            else assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
+            assertEquals(!success, menu.isDirty());
+            assertEquals(submissions, controller.inventorySubmissions.size());
+            try (var rows = sql.executeQuery("SELECT i_item FROM block_inventory")) {
+                assertTrue(rows.next());
+                assertArrayEquals(success ? ItemStackDataCodec.serialize(display) : before, rows.getBytes(1));
+                assertFalse(rows.next());
+            }
+        } finally {
+            start.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(10, TimeUnit.SECONDS));
+            adapter.shutdown();
+        }
     }
 
     @Test

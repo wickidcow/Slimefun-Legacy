@@ -25,10 +25,7 @@ import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
-import org.bukkit.block.BlockState;
-import org.bukkit.block.Container;
 import org.bukkit.entity.EntityType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
@@ -54,16 +51,11 @@ public final class ItemPresentationDoctor {
     private final ItemModelRepairExecutor itemModelInspector = new ItemModelRepairExecutor(false);
 
     public boolean repairInventory(@Nonnull Inventory inventory, boolean repair, @Nonnull ItemDoctorReport report) {
-        return repairInventory(inventory, repair, report, 0);
-    }
-
-    private boolean repairInventory(
-            @Nonnull Inventory inventory, boolean repair, @Nonnull ItemDoctorReport report, int depth) {
         boolean changed = false;
         report.inventoryScanned();
         for (int slot = 0; slot < inventory.getSize(); slot++) {
             ItemStack item = inventory.getItem(slot);
-            if (inspectItem(item, repair, report, depth)) {
+            if (inspectItem(item, repair, report)) {
                 inventory.setItem(slot, item);
                 changed = true;
             }
@@ -72,18 +64,30 @@ public final class ItemPresentationDoctor {
     }
 
     public boolean inspectItem(@Nullable ItemStack item, boolean repair, @Nonnull ItemDoctorReport report) {
-        return inspectItem(item, repair, report, 0);
-    }
-
-    private boolean inspectItem(@Nullable ItemStack item, boolean repair, @Nonnull ItemDoctorReport report, int depth) {
-        if (item == null || item.getType() == Material.AIR) {
-            return false;
-        }
+        if (item == null || item.getType().isAir()) return false;
         // Slimefun Legacy 4.1.18 Item Doctor failure isolation.
-        report.stackScanned();
-        boolean changed = false;
         try {
-            changed = inspectSlimefunPresentation(item, repair, report);
+            var pass = new PresentationPass(repair);
+            ItemMeta original = repair ? item.getItemMeta() : null;
+            boolean container = original instanceof BundleMeta || original instanceof BlockStateMeta;
+            ItemStack staged = container ? item.clone() : item;
+            if (container && (staged == item || !ResourcePackModelExecutor.sameNumericSlot(item, staged))) {
+                throw new IllegalStateException("Could not isolate the original container");
+            }
+            long failures = report.getFailures();
+            if (!pass.inspect(staged, report, 0)) return false;
+            if (container) {
+                if (report.getFailures() != failures) return false;
+                try {
+                    NestedModelItems.publish(item, staged.getItemMeta());
+                } catch (RuntimeException | LinkageError failure) {
+                    if (!ResourcePackModelExecutor.sameNumericMeta(original, item.getItemMeta(), 0))
+                        NestedModelItems.publish(item, original);
+                    throw failure;
+                }
+            }
+            report.stacksRepaired(pass.repairs);
+            return true;
         } catch (RuntimeException | LinkageError ex) {
             report.failure();
             Slimefun.logger()
@@ -92,21 +96,40 @@ public final class ItemPresentationDoctor {
                             "Item doctor skipped a failing stack [" + describeStack(item)
                                     + "]. The scan will continue.",
                             ex);
+            return false;
         }
-        if (depth < MAX_CONTAINER_DEPTH) {
-            try {
-                changed |= inspectNestedItems(item, repair, report, depth + 1);
-            } catch (RuntimeException | LinkageError ex) {
-                report.failure();
-                Slimefun.logger()
-                        .log(
-                                Level.WARNING,
-                                "Item doctor could not inspect a nested container [" + describeStack(item)
-                                        + "]. The scan will continue.",
-                                ex);
+    }
+
+    /** Count nested repairs only once the enclosing stack has accepted all of its children. */
+    private final class PresentationPass implements NestedModelItems.ChildInspector {
+        private final boolean repair;
+        private int repairs;
+
+        PresentationPass(boolean repair) {
+            this.repair = repair;
+        }
+
+        @Override
+        public boolean inspect(@Nullable ItemStack item, ItemDoctorReport report, int depth) {
+            if (item == null || item.getType().isAir()) return false;
+            report.stackScanned();
+            if (item.hasItemMeta()) {
+                String hold = ItemModelEnableExecutor.genericStorageHold(
+                        item.getItemMeta().getPersistentDataContainer());
+                if (hold != null) {
+                    report.itemModelReadinessDeferred(hold);
+                    return false;
+                }
             }
+            boolean changed = inspectSlimefunPresentation(item, repair, report);
+            if (changed) repairs++;
+            if (depth < MAX_CONTAINER_DEPTH) {
+                changed |= NestedModelItems.inspect(item, report, depth + 1, this);
+            } else if (ItemModelEnableExecutor.hasStorageBeyondDepthLimit(item.getItemMeta())) {
+                report.itemModelReadinessDeferred(ItemModelEnableExecutor.NESTED_DEPTH_DEFERRED);
+            }
+            return changed;
         }
-        return changed;
     }
 
     private static String describeStack(ItemStack item) {
@@ -291,7 +314,6 @@ public final class ItemPresentationDoctor {
                     || (finalLore != null && ItemDoctorText.containsCjk(finalLore))) {
                 report.unresolvedTemplateFound(itemId);
             }
-            report.stackRepaired();
             return true;
         } catch (RuntimeException | LinkageError ex) {
             report.failure();
@@ -335,7 +357,6 @@ public final class ItemPresentationDoctor {
             String fallbackName = ItemDoctorText.humanizeItemId(itemId);
             setLegacyName(currentMeta, ItemDoctorText.preserveLeadingFormatting(legacyName(currentMeta), fallbackName));
             item.setItemMeta(currentMeta);
-            report.stackRepaired();
             return true;
         } catch (RuntimeException | LinkageError ex) {
             report.failure();
@@ -472,35 +493,6 @@ public final class ItemPresentationDoctor {
         lore.set(1, legacy("&0" + ownerId));
         setLegacyLore(meta, lore);
         item.setItemMeta(meta);
-    }
-
-    private boolean inspectNestedItems(ItemStack item, boolean repair, ItemDoctorReport report, int depth) {
-        ItemMeta meta = item.getItemMeta();
-        boolean changed = false;
-        if (meta instanceof BundleMeta bundleMeta && bundleMeta.hasItems()) {
-            // Some servers expose live child mirrors even from cloned bundle metadata.
-            List<ItemStack> contents =
-                    bundleMeta.getItems().stream().map(ItemStack::clone).toList();
-            for (ItemStack nested : contents) {
-                changed |= inspectItem(nested, repair, report, depth);
-            }
-            if (changed && repair) {
-                bundleMeta.setItems(contents);
-                item.setItemMeta(bundleMeta);
-            }
-        }
-        meta = item.getItemMeta();
-        if (meta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
-            BlockState blockState = blockStateMeta.getBlockState();
-            if (blockState instanceof Container container) {
-                changed |= repairInventory(container.getInventory(), repair, report, depth);
-                if (changed && repair) {
-                    blockStateMeta.setBlockState(container);
-                    item.setItemMeta(blockStateMeta);
-                }
-            }
-        }
-        return changed;
     }
 
     private static @Nonnull String legacy(@Nonnull String value) {

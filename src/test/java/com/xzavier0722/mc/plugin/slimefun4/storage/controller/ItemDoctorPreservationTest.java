@@ -30,6 +30,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.Damageable;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.util.io.BukkitObjectOutputStream;
@@ -185,6 +186,94 @@ class ItemDoctorPreservationTest {
         assertEquals(OWNER, PlayerBackpack.getOwnerUUID(item.getItemMeta()).orElseThrow());
         assertProtectedMetadata(original, item);
         assertEquals(0, report.getFailures());
+    }
+
+    @Test
+    void nestedDamagedIdentityAndPrivateDisplaysKeepTheirExactMetadata() {
+        register(new CanonicalItem("DOCTOR_BOUND_BACKPACK", Material.CHEST));
+        for (var problem : List.of("missing", "wrong-type", "invalid", "private-display")) {
+            var leaf = oldItem("DOCTOR_BOUND_BACKPACK", Material.CHEST, 1, true);
+            PlayerBackpack.setItemPdc(leaf, BACKPACK, OWNER);
+            var meta = leaf.getItemMeta();
+            var data = meta.getPersistentDataContainer();
+            switch (problem) {
+                case "missing" -> data.remove(key("slimefun:owner_uuid"));
+                case "wrong-type" -> data.set(key("slimefun:b_uuid"), PersistentDataType.INTEGER, 7);
+                case "invalid" -> data.set(key("slimefun:b_uuid"), PersistentDataType.STRING, "1-1-1-1-1");
+                case "private-display" ->
+                    data.set(key("infinityexpansion2:display_item"), PersistentDataType.BYTE, (byte) 5);
+            }
+            assertTrue(leaf.setItemMeta(meta));
+            ItemStack tree = bundle(bundle(bundle(bundle(leaf))));
+            ItemStack before = tree.clone();
+            var report = new ItemDoctorReport(true);
+            assertFalse(doctor.inspectItem(tree, true, report), problem);
+            assertEquals(1, report.getItemModelReadinessDeferrals(), problem);
+            assertEquals(0, report.getRepairedStacks());
+            assertEquals(0, report.getFailures());
+            assertComplete(before, tree);
+        }
+    }
+
+    private static ItemStack bundle(ItemStack... items) {
+        ItemStack result = new ItemStack(Material.BUNDLE);
+        BundleMeta meta = (BundleMeta) result.getItemMeta();
+        meta.setItems(List.of(items));
+        assertTrue(result.setItemMeta(meta));
+        return result;
+    }
+
+    private static ItemStack firstChild(ItemStack item) {
+        return ((BundleMeta) item.getItemMeta()).getItems().getFirst();
+    }
+
+    @Test
+    void fourLayersKeepBackpackIdentityAndNeverTouchTheFifthLayer() {
+        register(new CanonicalItem("DOCTOR_BOUND_BACKPACK", Material.CHEST));
+        ItemStack leaf = oldItem("DOCTOR_BOUND_BACKPACK", Material.CHEST, 1, true);
+        PlayerBackpack.setItemPdc(leaf, BACKPACK, OWNER);
+        ItemStack original = leaf.clone();
+        ItemStack tree = bundle(bundle(bundle(bundle(leaf))));
+        var preview = new ItemDoctorReport(false);
+        assertFalse(doctor.inspectItem(tree, false, preview));
+        assertEquals(5, preview.getScannedStacks());
+        assertEquals(0, preview.getFailures());
+        assertComplete(original, firstChild(firstChild(firstChild(firstChild(tree)))));
+        var tooDeep = bundle(tree);
+        var held = new ItemDoctorReport(true);
+        assertFalse(doctor.inspectItem(tooDeep, true, held));
+        assertEquals(5, held.getScannedStacks());
+        assertEquals(1, held.getItemModelReadinessDeferrals());
+        assertEquals(0, held.getRepairedStacks());
+        var repair = new ItemDoctorReport(true);
+        assertTrue(doctor.inspectItem(tree, true, repair));
+        assertEquals(1, repair.getRepairedStacks());
+        assertEquals(0, repair.getFailures());
+        var result = firstChild(firstChild(firstChild(firstChild(tree))));
+        assertProtectedMetadata(original, result);
+        assertEquals(
+                BACKPACK, PlayerBackpack.getBackpackUUID(result.getItemMeta()).orElseThrow());
+        assertEquals(OWNER, PlayerBackpack.getOwnerUUID(result.getItemMeta()).orElseThrow());
+        assertComplete(original, firstChild(firstChild(firstChild(firstChild(firstChild(tooDeep))))));
+        assertComplete(original, leaf);
+    }
+
+    @Test
+    void failedSiblingDiscardsPreparedRepairsAndTheirCount() {
+        register(new CanonicalItem("DOCTOR_BOUND_BACKPACK", Material.CHEST));
+        register(new ChargedItem(Mode.THROW_RESTORE));
+        var pack = oldItem("DOCTOR_BOUND_BACKPACK", Material.CHEST, 1, true);
+        PlayerBackpack.setItemPdc(pack, BACKPACK, OWNER);
+        var tool = oldItem(ID, Material.DIAMOND_PICKAXE, 1, true);
+        var tree = bundle(bundle(pack, tool));
+        var report = new ItemDoctorReport(true);
+        assertFalse(doctor.inspectItem(tree, true, report));
+        assertEquals(1, report.getFailures());
+        assertEquals(0, report.getRepairedStacks());
+        var contents = ((BundleMeta) firstChild(tree).getItemMeta()).getItems();
+        assertEquals(2, contents.size());
+        assertComplete(pack, contents.get(0));
+        assertComplete(tool, contents.get(1));
     }
 
     @Test

@@ -77,6 +77,61 @@ def test_transient_repository_classification() -> None:
     )
 
 
+def test_partial_build_output_survives_runner_timeout() -> None:
+    # A stopped runner cannot rely on process exit or file close to flush either log.
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        line = "Resolving the candidate dependency\n"
+        with (root / "compile.log").open("w") as log, (root / "console").open("w") as console:
+            def output():
+                yield line
+                for path in (root / "compile.log", root / "console"):
+                    if not path.read_text().endswith(line):
+                        raise AssertionError(f"Missing live output in {path.name}")
+
+            with patch.object(probe.subprocess, "Popen") as spawn, patch.object(sys, "stdout", console):
+                spawn.return_value.stdout = output()
+                spawn.return_value.wait.return_value = 1
+                result = probe.stream_command(["mvn", "package"], cwd=root, env={}, log=log)
+                if result != 1:
+                    raise AssertionError("Compile failure was hidden")
+
+
+def test_only_retry_failed_maven_transfers() -> None:
+    transfer = "[ERROR] Could not transfer artifact org.example:jar:1.0 from central: status code: 429"
+    assert probe.is_transient_maven_resolution_failure(transfer)
+    assert probe.is_transient_maven_resolution_failure(transfer.replace("429", "503"))
+    assert probe.is_transient_maven_resolution_failure(transfer.replace("status code: 429", "Read timed out"))
+    assert not probe.is_transient_maven_resolution_failure(transfer.replace("429", "404"))
+    assert not probe.is_transient_maven_resolution_failure(transfer.replace("status code: 429", "artifact-429.jar"))
+    assert not probe.is_transient_maven_resolution_failure(transfer.replace("[ERROR]", "[WARNING]"))
+    assert not probe.is_transient_maven_resolution_failure(transfer + "\n[ERROR] There are test failures.")
+    assert not probe.is_transient_maven_resolution_failure(transfer + "\n[ERROR] COMPILATION ERROR")
+    assert not probe.is_transient_maven_resolution_failure("[ERROR] HTTP 429 in a test assertion")
+
+
+def test_failed_floor_build_preserves_last_exit_and_each_attempt() -> None:
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        path = root / "tests.log"
+        calls = []
+        command = ["mvn", "--batch-mode", "clean", "verify"]
+
+        def run(args, *, cwd, env, log):
+            calls.append(list(args))
+            log.write("[ERROR] Could not transfer artifact from central: HTTP 429\n")
+            return 10 + len(calls)
+
+        with path.open("x", encoding="utf-8") as log, patch.object(
+            probe, "stream_command", side_effect=run
+        ), patch("time.sleep") as delay:
+            result = probe.stream_maven_command(command, cwd=root, env={}, log=log, max_attempts=3)
+        assert result == 13 and delay.call_count == 2
+        retry = ["mvn", "-U", *command[1:]]
+        assert calls == [command, retry, retry]
+        assert path.read_text().count("HTTP 429") == 3
+
+
 def test_maven_retry_backoff_remains_fail_closed() -> None:
     # Isolate network/build execution; simulate a transient 429 four times.
     # All five attempts must use the same Maven source inputs and never
@@ -89,7 +144,7 @@ def test_maven_retry_backoff_remains_fail_closed() -> None:
         def flaky_maven(command, *, cwd, env, log):
             commands.append(list(command))
             if len(commands) < 5:
-                log.write("HTTP 429 Too Many Requests\n")
+                log.write("[ERROR] Could not transfer artifact x: HTTP 429 Too Many Requests\n")
                 return 1
             log.write("BUILD SUCCESS\n")
             return 0
@@ -614,6 +669,9 @@ tasks.register('verifyRouting') {
 def main() -> int:
     test_coordinate_classification()
     test_transient_repository_classification()
+    test_partial_build_output_survives_runner_timeout()
+    test_only_retry_failed_maven_transfers()
+    test_failed_floor_build_preserves_last_exit_and_each_attempt()
     test_maven_retry_backoff_remains_fail_closed()
     test_gradle_resolution_retry_keeps_exact_command_and_fails_closed()
     test_pinned_candidate_install_avoids_plugin_prefix_resolution()

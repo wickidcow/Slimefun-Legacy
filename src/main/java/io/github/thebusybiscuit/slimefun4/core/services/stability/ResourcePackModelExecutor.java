@@ -28,6 +28,18 @@ import org.bukkit.inventory.meta.ItemMeta;
 /** Stages changes on clones and journals the original stack before publishing metadata. */
 final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
     private final boolean repair;
+    private boolean includeStorage;
+
+    void includeStorageTemplates() {
+        if (!(models instanceof ItemModelEnableExecutor enabled) || !enabled.isServerUpdate())
+            throw new IllegalStateException("Only server updates can include managed storage");
+        includeStorage = true;
+    }
+
+    ItemModelEnableExecutor storageModels() {
+        return includeStorage ? (ItemModelEnableExecutor) models : null;
+    }
+
     private final ItemDoctorTraversalExecutor models;
     private final BeforeChange backup;
     private final ResourcePackDoctorBackup physicalBackup;
@@ -379,7 +391,7 @@ final class ResourcePackModelExecutor extends ItemDoctorTraversalExecutor {
         return sameNumericSlot(expected, actual, 0);
     }
 
-    private static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
+    static boolean sameNumericSlot(ItemStack expected, @Nullable ItemStack actual, int depth) {
         return actual != null
                 && expected.equals(actual)
                 && sameNumericMeta(expected.getItemMeta(), actual.getItemMeta(), depth);

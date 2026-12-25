@@ -30,7 +30,10 @@ EXPECTED_JOBS = frozenset({
     'Full stack Paper 1.21.11',
     'Full stack Paper 26.2',
     'Full stack Paper 26.3',
+    'Full stack Paper 26.4.1',
     'Full stack experimental Purpur 26.3 build 2646',
+    'Full stack experimental Purpur 26.4 build 2667',
+    'Full stack experimental Purpur 26.4.1 build 2668',
 })
 ARTIFACT_JOBS = {
     'full-stack-core': 'Build universal candidate against 26.3',
@@ -38,7 +41,10 @@ ARTIFACT_JOBS = {
     'full-stack-runtime-1.21.11': 'Full stack Paper 1.21.11',
     'full-stack-runtime-26.2': 'Full stack Paper 26.2',
     'full-stack-runtime-26.3': 'Full stack Paper 26.3',
+    'full-stack-runtime-26.4.1': 'Full stack Paper 26.4.1',
     'full-stack-runtime-purpur-26.3': 'Full stack experimental Purpur 26.3 build 2646',
+    'full-stack-runtime-purpur-26.4': 'Full stack experimental Purpur 26.4 build 2667',
+    'full-stack-runtime-purpur-26.4.1': 'Full stack experimental Purpur 26.4.1 build 2668',
 }
 
 
@@ -183,7 +189,7 @@ def file_identity(data: bytes) -> dict:
 
 
 def verify_full_stack_evidence(evidence_dir: Path, core: Path, bundle: Path, expected_source: str) -> dict:
-    """Reject a release unless the exact bytes passed all seven full-stack jobs."""
+    """Reject a release unless the exact bytes passed all required full-stack jobs."""
     require(isinstance(expected_source, str) and re.fullmatch(r'[0-9a-f]{40}', expected_source) is not None,
             'Expected a complete release source commit')
     root = evidence_dir / 'fullstack'
@@ -219,7 +225,8 @@ def verify_full_stack_evidence(evidence_dir: Path, core: Path, bundle: Path, exp
         'scope': 'Exact-input full-stack workflow acceptance binding; no independent runtime-log inspection.',
         'fullstack_run': {'id': run['id'], 'attempt': run['run_attempt'], 'event': run['event']},
         'bundle_run': {'id': bundle_run['id'], 'attempt': bundle_run['run_attempt'], 'event': bundle_run['event']},
-        'required_jobs': len(jobs), 'runtime_lanes': 4,
+        'required_jobs': len(jobs),
+        'runtime_lanes': sum(name.startswith('full-stack-runtime-') for name in artifacts),
         'core': file_identity(tested_core), 'bundle': file_identity(tested_bundle),
         'artifacts': {name: {'id': row['id'], 'digest': row['digest'], 'size_in_bytes': row['size_in_bytes']}
                       for name, row in artifacts.items()},

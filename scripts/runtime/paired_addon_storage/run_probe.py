@@ -116,6 +116,24 @@ def relative_file(root: Path, name: str) -> Path:
     return path
 
 
+def release_fixture_sources(historical: dict, networks: dict) -> list[dict]:
+    """Pin the Doctor transfer-hold assertions only for the reviewed Networks source."""
+    sources = historical["fixture_sources"]
+    if networks["source"] not in {
+        "9b1a0b4251af6d4cda981b454999ee6714ea78eb",  # 1.0.72
+        "4095d505a0b94b14e7efb797c57c72a1129cd521",  # 1.0.73
+    }:
+        return sources
+    # Only the storage probe changed. The topology and original test lane stay intact.
+    require(len(sources) == 2 and sources[0]["path"] == "tests/runtime/PairedIE2StorageProbe.java",
+            "Historical storage probe mismatch")
+    return [{
+        "path": sources[0]["path"],
+        "git_blob": "52deef5d5ea6f186453b5737fe8083de45c659ae",
+        "sha256": "d41dbc64d2c39d0c6004bb6338130b2519187aaef7a25f7e6d011821fa32506b",
+    }, sources[1]]
+
+
 def load_lock() -> dict:
     lock = read_json(LOCK_PATH)
     require(PAIR_MODE in {"historical", "release"}, "Unknown paired storage source mode")
@@ -149,6 +167,10 @@ def load_lock() -> dict:
                 and isinstance(published["sha256"], str)
                 and re.fullmatch(r"[0-9a-f]{64}", published["sha256"]) is not None,
                 "Invalid published addon size or digest")
+    if PAIR_MODE == "release":
+        historical = read_json(HERE / "fixture-lock.json")
+        require(lock.get("fixture_sources") == release_fixture_sources(historical, lock["addons"]["networks"]),
+                "Release fixture differs from the reviewed Networks probe")
     platforms = lock.get("platforms", {})
     require(set(platforms) == {"purpur-1.21.11-2568", "purpur-26.3-2652"}, "Unreviewed native platform")
     for platform in platforms.values():

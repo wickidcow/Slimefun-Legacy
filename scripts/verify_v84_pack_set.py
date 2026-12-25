@@ -153,7 +153,24 @@ def verify_atlas_files(atlas, names):
                     "Missing Bedrock texture file: " + target)
 
 
-def verify(manifest, source, paths, release_dir=None):
+# The pack generation and its immutable provenance remain v84. Only reviewed
+# core versions with the same exact embedded map can use these assets.
+REVIEWED_CORE_VERSIONS = ("4.1.84", "4.1.85", "4.1.86")
+
+
+def core_name(version):
+    require(version in REVIEWED_CORE_VERSIONS, "Unreviewed core version for the v84 pack set")
+    return f"Slimefun-Legacy{version}.jar"
+
+
+def bundle_name(version):
+    require(version in REVIEWED_CORE_VERSIONS, "Unreviewed core version for the addon bundle")
+    if version in ("4.1.85", "4.1.86"):
+        return "SFLAddons_1.21.11-26.4.1.zip"
+    return "SF_Addons_1.21.11-26.3.zip"
+
+
+def verify(manifest, source, paths, release_dir=None, *, core_version="4.1.84"):
     require(manifest.get("schema") == 1 and manifest.get("release") == "4.1.84",
             "Wrong pack-set schema or release")
     pins = manifest["assets"]
@@ -256,8 +273,8 @@ def verify(manifest, source, paths, release_dir=None):
         bedrock_client_review = metadata.bedrock_review(
             manifest, inventory["members"], provenance, armor_audit, receipt)
     if release_dir is not None:
-        core = "Slimefun-Legacy4.1.84.jar"
-        bundle = "SF_Addons_1.21.11-26.3.zip"
+        core = core_name(core_version)
+        bundle = bundle_name(core_version)
         expected = set(NAMES.values()) | {core, bundle}
         require({p.name for p in release_dir.iterdir()} == expected, "Unexpected five-asset release layout")
         for key, name in NAMES.items():
@@ -308,9 +325,10 @@ def main():
     for name in ("manifest", "source-map", "java", "models", "geyser"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--release-dir", type=Path)
+    parser.add_argument("--core-version", choices=REVIEWED_CORE_VERSIONS, default="4.1.84")
     args = parser.parse_args()
     result = verify(unique_json(args.manifest.read_bytes()), args.source_map.read_bytes(),
-                    {key: getattr(args, key) for key in NAMES}, args.release_dir)
+                    {key: getattr(args, key) for key in NAMES}, args.release_dir, core_version=args.core_version)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

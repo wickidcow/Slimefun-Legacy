@@ -13,6 +13,16 @@ on:
     paths:
       - '.github/workflows/paper-26.3-full-stack.yml'
       - 'scripts/full_stack_runtime_smoke.sh'
+      - 'compatibility/paper-26.4.1-build73.json'
+      - 'scripts/prepare_worldedit_26_4.py'
+      - 'scripts/verify_stack_26_4.py'
+      - 'scripts/paper_26_4_runtime_smoke.py'
+      - 'scripts/test_prepare_worldedit_26_4.py'
+      - 'scripts/test_verify_stack_26_4.py'
+      - 'scripts/verify_release_full_stack_evidence.py'
+      - 'scripts/test_release_full_stack_evidence.py'
+      - 'compatibility/r163-official-addon-releases.json'
+      - 'compatibility/r164-official-addon-releases.json'
       - 'scripts/runtime/r135_fluffy_networks/**'
       - 'scripts/test_native_storage_probe_contracts.py'
       - 'scripts/test_failed_runtime_retention.py'
@@ -25,6 +35,7 @@ on:
       - 'scripts/download_candidate_bundle.py'
       - 'scripts/compile_addon_paper_26_3.py'
       - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/run_maven_with_repository_retry.py'
       - 'scripts/test_release_validation_triggers.py'
       - 'scripts/test_download_candidate_bundle.py'
       - 'scripts/test_workflow_run_trust_boundary.py'
@@ -65,15 +76,17 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/verify_core_platform_phase1d.py
-          if grep -Fxq 'projectVersion=4.1.84' gradle.properties; then
-            python3 -m unittest scripts.test_release_candidate_metadata -v
-          fi
+          python3 -m unittest scripts.test_release_candidate_metadata -v
       - name: Verify trusted workflow-run admission
         run: python3 scripts/test_workflow_run_trust_boundary.py
       - name: Verify WorldEdit setup contracts offline
         run: python3 -m unittest discover -s scripts -p 'test_*worldedit*.py' -v
       - name: Verify Purpur full-stack offline contracts
         run: python3 -m unittest discover -s scripts -p 'test_full_stack_purpur_26_3.py' -v
+      - name: Verify experimental launchers and release evidence
+        run: |
+          PYTHONPATH=scripts python3 -m unittest test_verify_stack_26_4 scripts.test_release_full_stack_evidence -v
+          PYTHONPATH=scripts python3 -O -m unittest test_verify_stack_26_4 scripts.test_release_full_stack_evidence -v
       - name: Verify native Black Market admission contracts
         run: python3 -m unittest discover -s scripts -p 'test_black_market_probe_contracts.py' -v
       - name: Verify stopped-runtime failure retention contracts
@@ -221,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ['1.21.11', '26.2', '26.3']
+        minecraft: ['1.21.11', '26.2', '26.3', '26.4.1']
     steps:
       - uses: actions/checkout@v6
         with:
@@ -241,6 +254,7 @@ jobs:
       - name: Boot canonical stack twice
         env:
           SERVER_MINECRAFT_VERSION: ${{ matrix.minecraft }}
+          SFL_EXPERIMENTAL_26_4: ${{ matrix.minecraft == '26.4.1' && 'true' || 'false' }}
           SERVER_DOWNLOAD_USER_AGENT: Slimefun-Legacy-Full-Stack/1.0
         run: |
           chmod +x scripts/full_stack_runtime_smoke.sh
@@ -284,8 +298,10 @@ jobs:
           name: full-stack-runtime-${{ matrix.minecraft }}
           path: |
             build/full-stack-${{ matrix.minecraft }}/*.console.log
+            build/full-stack-${{ matrix.minecraft }}/*.threads.log
             build/full-stack-${{ matrix.minecraft }}/*.normalized.log
             build/full-stack-${{ matrix.minecraft }}/runtime-build.txt
+            build/full-stack-${{ matrix.minecraft }}/stack-inputs.json
             build/full-stack-${{ matrix.minecraft }}/expected-addons.txt
             build/full-stack-${{ matrix.minecraft }}/dependency-gated-addons.txt
             build/full-stack-${{ matrix.minecraft }}/smoke-result.txt
@@ -298,11 +314,21 @@ jobs:
             build/full-stack-${{ matrix.minecraft }}/plugins/BlackMarketRestartProbe/*.result
           if-no-files-found: warn
 
-  purpur-26-3-full-stack:
-    name: Full stack experimental Purpur 26.3 build 2646
+  purpur-full-stack:
+    name: Full stack experimental Purpur ${{ matrix.minecraft }} build ${{ matrix.build }}
     needs: [build-core, fetch-bundle]
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - minecraft: '26.3'
+            build: '2646'
+          - minecraft: '26.4'
+            build: '2667'
+          - minecraft: '26.4.1'
+            build: '2668'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -319,12 +345,13 @@ jobs:
         with:
           name: full-stack-addon-bundle
           path: bundle
-      - name: Boot canonical addon bundle twice on pinned Purpur 26.3
+      - name: Boot canonical addon bundle twice on pinned Purpur
         env:
           SERVER_SOFTWARE: purpur
-          SERVER_MINECRAFT_VERSION: '26.3'
-          PURPUR_SMOKE_BUILD: '2646'
-          SERVER_DOWNLOAD_USER_AGENT: Slimefun-Legacy-Purpur-26.3-Full-Stack/1.0
+          SERVER_MINECRAFT_VERSION: ${{ matrix.minecraft }}
+          PURPUR_SMOKE_BUILD: ${{ matrix.minecraft == '26.3' && matrix.build || '' }}
+          SFL_EXPERIMENTAL_26_4: ${{ matrix.minecraft != '26.3' && 'true' || 'false' }}
+          SERVER_DOWNLOAD_USER_AGENT: Slimefun-Legacy-Purpur-Full-Stack/1.0
         shell: bash
         run: |
           set -euo pipefail
@@ -332,24 +359,25 @@ jobs:
           bash scripts/full_stack_runtime_smoke.sh \
             candidate/Slimefun-Legacy-full-stack.jar \
             bundle/SF_Addons_1.21.11-26.3.zip \
-            build/full-stack-purpur-26.3
+            build/full-stack-purpur-${{ matrix.minecraft }}
+          grep -Fxq "Purpur build: ${{ matrix.build }}" build/full-stack-purpur-${{ matrix.minecraft }}/smoke-result.txt
       - name: Probe native Black Market receipts across four JVM boots
         run: |
           python3 scripts/runtime/black_market/run_probe.py \
-            --runtime-dir build/full-stack-purpur-26.3 \
+            --runtime-dir build/full-stack-purpur-${{ matrix.minecraft }} \
             --bundle bundle/SF_Addons_1.21.11-26.3.zip \
             --allow-disposable-writes
       - name: Publish Purpur build and bundle provenance
         if: always()
         shell: bash
         run: |
-          if [[ -f build/full-stack-purpur-26.3/runtime-build.txt ]]; then
-            echo '### Experimental Purpur 26.3 build and manifest evidence' >> "$GITHUB_STEP_SUMMARY"
-            cat build/full-stack-purpur-26.3/runtime-build.txt >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f build/full-stack-purpur-${{ matrix.minecraft }}/runtime-build.txt ]]; then
+            echo '### Experimental Purpur ${{ matrix.minecraft }} build and manifest evidence' >> "$GITHUB_STEP_SUMMARY"
+            cat build/full-stack-purpur-${{ matrix.minecraft }}/runtime-build.txt >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [[ -f build/full-stack-purpur-26.3/smoke-result.txt ]]; then
+          if [[ -f build/full-stack-purpur-${{ matrix.minecraft }}/smoke-result.txt ]]; then
             echo '### Full-stack runtime result' >> "$GITHUB_STEP_SUMMARY"
-            cat build/full-stack-purpur-26.3/smoke-result.txt >> "$GITHUB_STEP_SUMMARY"
+            cat build/full-stack-purpur-${{ matrix.minecraft }}/smoke-result.txt >> "$GITHUB_STEP_SUMMARY"
           fi
           if [[ -f bundle/bundle-source.txt ]]; then
             echo '### Exact addon bundle provenance' >> "$GITHUB_STEP_SUMMARY"
@@ -359,17 +387,19 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: full-stack-runtime-purpur-26.3
+          name: full-stack-runtime-purpur-${{ matrix.minecraft }}
           path: |
-            build/full-stack-purpur-26.3/*.console.log
-            build/full-stack-purpur-26.3/*.normalized.log
-            build/full-stack-purpur-26.3/runtime-build.txt
-            build/full-stack-purpur-26.3/expected-addons.txt
-            build/full-stack-purpur-26.3/dependency-gated-addons.txt
-            build/full-stack-purpur-26.3/smoke-result.txt
-            build/full-stack-purpur-26.3/plugins/worldedit-runtime.json
-            build/full-stack-purpur-26.3/black-market-result.json
-            build/full-stack-purpur-26.3/black-market-compile.log
-            build/full-stack-purpur-26.3/plugins/BlackMarketRestartProbe/*.result
+            build/full-stack-purpur-${{ matrix.minecraft }}/*.console.log
+            build/full-stack-purpur-${{ matrix.minecraft }}/*.threads.log
+            build/full-stack-purpur-${{ matrix.minecraft }}/*.normalized.log
+            build/full-stack-purpur-${{ matrix.minecraft }}/runtime-build.txt
+            build/full-stack-purpur-${{ matrix.minecraft }}/stack-inputs.json
+            build/full-stack-purpur-${{ matrix.minecraft }}/expected-addons.txt
+            build/full-stack-purpur-${{ matrix.minecraft }}/dependency-gated-addons.txt
+            build/full-stack-purpur-${{ matrix.minecraft }}/smoke-result.txt
+            build/full-stack-purpur-${{ matrix.minecraft }}/plugins/worldedit-runtime.json
+            build/full-stack-purpur-${{ matrix.minecraft }}/black-market-result.json
+            build/full-stack-purpur-${{ matrix.minecraft }}/black-market-compile.log
+            build/full-stack-purpur-${{ matrix.minecraft }}/plugins/BlackMarketRestartProbe/*.result
             bundle/bundle-source.txt
           if-no-files-found: warn

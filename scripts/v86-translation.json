@@ -1,0 +1,13 @@
+{
+  "repository": "wickidcow/SFL_SlimefunTranslation",
+  "revision": "a81b93eedce844ada1c8e7902ce4fd7bfe09678b",
+  "version": "1.0.0",
+  "files": {
+    "legacy/build.sh": "7d2a9c3286bdd2602d34968a70b1f8532d87f56162199321c43baf4402802c40",
+    "legacy/plugin.yml": "6351f8333c4c3f186bdb171ca743157107c140a1d4cefb795c390f7979dc233d",
+    "legacy/src/dev/albionmc/translation/Catalog.java": "3d8356338d852bcbd4e84387a657fd45489c494f1fb06aee8c1af53665fc3b35",
+    "legacy/src/dev/albionmc/translation/InventorySessions.java": "b5efb12ce6c1d313a7d8d342cbf64fd85944cb2f79eaf6d41190e42563fc5ae4",
+    "legacy/src/dev/albionmc/translation/InventoryView.java": "cd8f20bd5581704dd0f81fbe1632b99a30111447cef02849f0e7d836f601c04b",
+    "legacy/src/dev/albionmc/translation/LegacyTranslation.java": "5a01ed4e4328f5f44d59c3734b44b94c45b4a08236a023697e31ade99926258a"
+  }
+}

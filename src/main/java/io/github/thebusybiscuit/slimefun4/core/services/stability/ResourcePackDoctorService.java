@@ -1265,7 +1265,11 @@ public final class ResourcePackDoctorService {
         });
     }
 
-    public synchronized void serverUpdate(String[] args, Consumer<String> send) {
+    public void serverUpdate(String[] args, Consumer<String> send) {
+        serverUpdate(args, send, () -> {});
+    }
+
+    public synchronized void serverUpdate(String[] args, Consumer<String> send, Runnable previewNetworks) {
         if ((args.length == 3 || args.length == 4 && args[3].equalsIgnoreCase("resume"))
                 && args[2].equalsIgnoreCase("networks")) {
             updateNetworks(args.length == 4, send);
@@ -1293,12 +1297,18 @@ public final class ResourcePackDoctorService {
             if (pendingUpdate != null) send.accept("Pending update review " + pendingUpdate.review());
             return;
         }
+        boolean storage = (args.length == 5
+                        && args[2].equalsIgnoreCase("confirm")
+                        && args[4].equalsIgnoreCase("storage"))
+                || (args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("storage"));
+        if (storage) args = java.util.Arrays.copyOf(args, args.length - 1);
         boolean later = args.length == 3 && args[2].equalsIgnoreCase("catchup");
         boolean combined = args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("catchup");
         boolean automatic = combined || later || (args.length == 3 && args[2].equalsIgnoreCase("auto"));
         boolean repair = automatic || (args.length == 4 && args[2].equalsIgnoreCase("confirm"));
         if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
-            send.accept("Use /sf doctor update auto, catchup, off, status, scan, confirm <code> or networks [resume].");
+            send.accept(
+                    "Use /sf doctor update auto [storage], catchup, off, status, scan, confirm <code> [storage], quantum bulk [world] or networks [resume].");
             return;
         }
         if (catchup != null) {
@@ -1332,6 +1342,7 @@ public final class ResourcePackDoctorService {
             var executor = repair
                     ? new ResourcePackModelExecutor(journal, models)
                     : new ResourcePackModelExecutor(false, (id, item) -> {}, models);
+            if (storage || !repair) executor.includeStorageTemplates();
             if (later) {
                 startCatchup(executor, send);
                 return;
@@ -1358,8 +1369,12 @@ public final class ResourcePackDoctorService {
                         "Catch-up requested after the sweep. Use /sf doctor update off to cancel pending catch-up.");
             send.accept("Started item update "
                     + (repair ? "repair. Journal " + journal.directory() : "preview. No items will be written."));
+            if (!repair) previewNetworks.run();
             send.accept(
-                    "Coverage excludes offline players, unloaded vanilla storage, managed shops and private addon storage.");
+                    "Offline players, unloaded vanilla storage and shops are excluded. Networks has its own report and authorization.");
+            if (storage || !repair)
+                send.accept(
+                        "Loaded barrel and drawer templates require an idle, supported owner. Portable storage and BetterChests IE caches are never rewritten.");
         } catch (IOException | RuntimeException failure) {
             plugin.getLogger().log(Level.WARNING, "Unable to prepare item update", failure);
             send.accept("Could not prepare update. Check the server log and scan again.");
@@ -1370,6 +1385,7 @@ public final class ResourcePackDoctorService {
             ServerItemUpdate update, SweepResult result, boolean repair, Consumer<String> send) {
         var live = result.loaded();
         var saved = result.persisted();
+        live.storageSummary().forEach(send);
         long failures = live.getFailures() + saved.getFailures();
         long candidates = live.getItemModelCandidates() + saved.getItemModelCandidates();
         send.accept("Item update " + (repair ? "repair" : "preview") + " | scanned "
@@ -1404,6 +1420,9 @@ public final class ResourcePackDoctorService {
                         + ". Only YES lines apply. Verify renamed items and lore individually.");
                 send.accept("After a full backup, during maintenance run /sf doctor update confirm " + code
                         + " within 30 minutes.");
+                if (live.storage.hasCandidates())
+                    send.accept(
+                            "To include eligible loaded Fluffy barrels and BetterChests drawers, append storage to that confirmation in the local console. Otherwise those templates stay unchanged.");
             } catch (IOException failure) {
                 plugin.getLogger().log(Level.WARNING, "Item update review unavailable", failure);
                 send.accept("Review could not be saved. No update authorized.");

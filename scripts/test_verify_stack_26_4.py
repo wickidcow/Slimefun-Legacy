@@ -1,4 +1,4 @@
-"""Fail-closed checks for the separate experimental v84 full-stack runs."""
+"""Reject inconsistent experimental full-stack launchers, logs and installed plugins."""
 import hashlib
 import json
 from pathlib import Path
@@ -15,27 +15,28 @@ class ExperimentalStackTest(unittest.TestCase):
         self.root = Path(temp.name)
 
     def test_pins_and_no_fallback(self):
-        for software in stack.SERVERS:
-            row = stack.pin(software)
-            path = self.root / "pins.json"
-            for rows in ([], [row, row], [dict(row, experimental=False)], [dict(row, sha256="xyz")],
-                         [dict(row, url=row["url"] + "?latest")], [dict(row, size=True)], [dict(row, java="21")]):
-                path.write_text(json.dumps({"additional_numeric_runtimes": rows, "runtimes": [row]}))
-                with self.subTest(software=software, rows=rows), self.assertRaises(ValueError):
-                    stack.pin(software, path)
-
-    def test_previous_purpur_pin_cannot_substitute_for_current_build(self):
-        previous = dict(stack.pin("purpur"), label="purpur-26.4-2664-experimental",
-                        url="https://api.purpurmc.org/v2/purpur/26.4/2664/download", size=58578766,
-                        sha256="82932239474549b82a0df2ecdee7239c232c35c6fbd5f0393a7436f0b0049528")
-        current = stack.pin("purpur")
+        row = stack.paper_pin()
         path = self.root / "pins.json"
-        for rows in ([previous], [dict(previous, label=current["label"])], [dict(current, url=previous["url"])]):
-            path.write_text(json.dumps({"additional_numeric_runtimes": rows}))
+        for rows in ([], [row, row], [dict(row, experimental=False)], [dict(row, sha256="xyz")],
+                     [dict(row, url=row["url"] + "?latest")], [dict(row, size=True)], [dict(row, java="21")]):
+            path.write_text(json.dumps({"additional_numeric_runtimes": rows, "runtimes": [row]}))
             with self.subTest(rows=rows), self.assertRaises(ValueError):
-                stack.pin("purpur", path)
-        path.write_text(json.dumps({"additional_numeric_runtimes": [previous, current]}))
-        self.assertEqual(current, stack.pin("purpur", path))
+                stack.paper_pin(path)
+
+    def test_purpur_launchers_are_version_specific_and_do_not_follow_latest(self):
+        for version, build, size, sha in (
+            ("26.4", "2667", 58579711, "0a0720b1cb2f372c6f4c9019b390e5eb38fbfa30a222c6e79798ccd571733b03"),
+            ("26.4.1", "2668", 58582959, "2c5b990c0524a3d28fc93987fc6880c65f06d44568416aeb71a317497fd3e886"),
+        ):
+            name, actual, channel, row = stack.profile("purpur", version)
+            self.assertEqual(("Purpur", build, "experimental"), (name, actual, channel))
+            self.assertEqual(f"https://api.purpurmc.org/v2/purpur/{version}/{build}/download", row["url"])
+            self.assertEqual((size, sha), (row["size"], row["sha256"]))
+            self.assertTrue(row["experimental"])
+            self.assertEqual("25", row["java"])
+        for software, version in [("purpur", "26.4.2"), ("leaf", "26.4.1"), ("folia", "26.4")]:
+            with self.subTest(software=software, version=version), self.assertRaises(ValueError):
+                stack.profile(software, version)
 
     def test_all_45_installed_files_are_checked(self):
         root = self.root
@@ -81,12 +82,26 @@ class ExperimentalStackTest(unittest.TestCase):
                 "Previous clean shutdown: Yes", "Stopping server", "[Addon] Disabling Addon v1"]
         log = "".join(stamp + line + "\n" for line in body)
         stack.verify_boot(log, "paper", ["Addon"], True)
-        stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2665"), "purpur", ["Addon"], True)
-        with self.assertRaisesRegex(ValueError, "Wrong runtime"):
-            stack.verify_boot(log.replace("Paper 26.4-64", "Purpur 26.4-2664"), "purpur", ["Addon"], True)
+        patch = log.replace("26.4-64", "26.4.1-73").replace("Minecraft 26.4", "Minecraft 26.4.1")
+        stack.verify_boot(patch, "paper", ["Addon"], True, "26.4.1")
+        for wrong in (log, patch.replace("26.4.1-73", "26.4.1-72"), patch.replace("Minecraft 26.4.1", "Minecraft 26.4")):
+            with self.assertRaises(ValueError):
+                stack.verify_boot(wrong, "paper", ["Addon"], True, "26.4.1")
+        for version, original, previous, current in (
+            ("26.4", log, "Paper 26.4-64", "Purpur 26.4-2667"),
+            ("26.4.1", patch, "Paper 26.4.1-73", "Purpur 26.4.1-2668"),
+        ):
+            good = original.replace(previous, current)
+            stack.verify_boot(good, "purpur", ["Addon"], True, version)
+            for wrong in (original, original.replace(previous, "Purpur 26.4-2665"),
+                          original.replace(previous, "Purpur 26.4.1-2667"), good + good):
+                with self.subTest(version=version, wrong=wrong), self.assertRaises(ValueError):
+                    stack.verify_boot(wrong, "purpur", ["Addon"], True, version)
         for wrong in [log + log, log.replace("-64-", "-640-"), log.replace("Yes", "No"),
                       log.replace("Addon v1", "Another v1"), log.replace("Stopping server", "Crash"),
                       log.replace("Done (18s)!", "[Addon] Disabling Addon v1\n" + stamp + "Done (18s)!"),
+                      log.replace("Stopping server", "Pending database writes: 1\n" + stamp + "Stopping server"),
+                      log.replace("Stopping server", "Previous clean shutdown: No\n" + stamp + "Stopping server"),
                       log.replace("writes: 0", "writes: 1"), log + "[12:34:57 ERROR]: late error\n",
                       log + "Accessing poi chunk off-main", log + "InvalidConfigurationException"]:
             with self.subTest(log=wrong), self.assertRaises(ValueError):

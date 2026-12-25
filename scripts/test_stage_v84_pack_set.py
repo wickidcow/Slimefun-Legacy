@@ -203,11 +203,44 @@ class StagePackSetTests(unittest.TestCase):
             self.assertEqual({gate.CORE, gate.BUNDLE}, {p.name for p in dist.iterdir()})
 
     def test_staging_links_only_the_exact_five_validated_files(self):
+        for version in ("4.1.84", "4.1.85", "4.1.86"):
+            with self.subTest(version=version):
+                self.check_staged_files(version)
+
+    def test_v85_rejects_v84_core_and_unreviewed_successor_before_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             dist = root / "dist"
             dist.mkdir()
             for name in (gate.CORE, gate.BUNDLE):
+                (dist / name).write_bytes(b"synthetic release input")
+            with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
+                    gate, "remote_receipt") as remote:
+                with self.assertRaises(ValueError):
+                    gate.stage(root, dist, core_version="4.1.85")
+                with self.assertRaisesRegex(ValueError, "Unreviewed core version"):
+                    gate.stage(root, dist, core_version="4.1.87")
+                remote.assert_not_called()
+
+    def test_v85_rejects_the_old_archive_with_the_correct_core(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            for name in (packs.core_name("4.1.85"), gate.BUNDLE):
+                (dist / name).write_bytes(b"synthetic input")
+            with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
+                    gate, "remote_receipt") as remote:
+                with self.assertRaisesRegex(ValueError, "exactly the two verified"):
+                    gate.stage(dist, dist, core_version="4.1.85")
+                remote.assert_not_called()
+
+    def check_staged_files(self, version):
+        bundle = "SFLAddons_1.21.11-26.4.1.zip" if version in ("4.1.85", "4.1.86") else gate.BUNDLE
+        core = f"Slimefun-Legacy{version}.jar"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            for name in (core, bundle):
                 (dist / name).write_bytes(b"synthetic release input")
             mapping = root / "src/main/resources/item-models.yml"
             mapping.parent.mkdir(parents=True)
@@ -216,7 +249,7 @@ class StagePackSetTests(unittest.TestCase):
                     gate, "remote_receipt", return_value={"state": "same"}), patch.object(
                     gate, "download", side_effect=self.fake_download), patch.object(
                     packs, "verify", return_value={"synthetic": True}), patch.object(gate.textures, "verify"):
-                receipt = gate.stage(root, dist)
+                receipt = gate.stage(root, dist, core_version=version)
             self.assertEqual({"synthetic": True}, receipt["verification"])
             self.assertEqual({p.name: gate.promotion.fingerprint(p) for p in dist.iterdir()},
                              receipt["file_sha256"])
@@ -224,11 +257,11 @@ class StagePackSetTests(unittest.TestCase):
             receipt_path.write_text(json.dumps(receipt))
             with patch.object(gate, "preflight", return_value=(self.manifest, self.source, {})), patch.object(
                     gate, "remote_receipt", return_value={"state": "same"}):
-                gate.verify_staged_receipt(root, dist, receipt_path)
-                (dist / gate.CORE).write_bytes(b"changed core")
+                gate.verify_staged_receipt(root, dist, receipt_path, core_version=version)
+                (dist / core).write_bytes(b"changed core")
                 with self.assertRaisesRegex(ValueError, "bytes changed before publication"):
-                    gate.verify_staged_receipt(root, dist, receipt_path)
-            self.assertEqual({gate.CORE, gate.BUNDLE, *packs.NAMES.values()}, {p.name for p in dist.iterdir()})
+                    gate.verify_staged_receipt(root, dist, receipt_path, core_version=version)
+            self.assertEqual({core, bundle, *packs.NAMES.values()}, {p.name for p in dist.iterdir()})
             for name in packs.NAMES.values():
                 self.assertEqual(name.encode(), (dist / name).read_bytes())
 

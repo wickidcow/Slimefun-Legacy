@@ -5,9 +5,11 @@ import static io.papermc.paper.datacomponent.DataComponentTypes.CUSTOM_NAME;
 import static io.papermc.paper.datacomponent.DataComponentTypes.ITEM_NAME;
 import static io.papermc.paper.datacomponent.DataComponentTypes.LORE;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.SlimefunBlockData;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.papermc.paper.datacomponent.item.CustomModelData;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -23,10 +25,12 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import me.mrCookieSlime.Slimefun.api.inventory.BlockMenu;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -109,6 +113,49 @@ final class ServerItemUpdate {
             seen = true;
         }
         return seen;
+    }
+
+    // A review can wait for 30 minutes. Never keep an unloaded block or its inventory alive for it.
+    private record StorageReview(
+            String fingerprint,
+            long menuSequence,
+            WeakReference<SlimefunBlockData> block,
+            WeakReference<BlockMenu> menu,
+            WeakReference<Inventory> inventory) {}
+
+    private final TreeMap<String, StorageReview> storageSnapshots = new TreeMap<>();
+
+    synchronized boolean acceptStorage(
+            String identity,
+            String snapshot,
+            SlimefunBlockData block,
+            BlockMenu menu,
+            Inventory inventory,
+            boolean repair) {
+        if (automaticRules != null) return repair;
+        if (repair) {
+            if (approved == null) return false;
+            // Consume even a mismatch. Identical stock at the same coordinates can belong to a new owner.
+            var prior = storageSnapshots.remove(identity);
+            return prior != null
+                    && block != null
+                    && prior.block.refersTo(block)
+                    && menu != null
+                    && prior.menu.refersTo(menu)
+                    && inventory != null
+                    && prior.inventory.refersTo(inventory)
+                    // A withdrawal and refill can restore identical bytes, even on a clean, saved menu.
+                    && prior.menuSequence == menu.captureChangeSequence()
+                    && prior.fingerprint.equals(snapshot);
+        }
+        if (issued != 0 || storageSnapshots.size() >= 4096) return false;
+        var entry = new StorageReview(
+                snapshot,
+                menu.captureChangeSequence(),
+                new WeakReference<>(block),
+                new WeakReference<>(menu),
+                new WeakReference<>(inventory));
+        return storageSnapshots.putIfAbsent(identity, entry) == null;
     }
 
     synchronized boolean observe(String key, String description) {

@@ -91,6 +91,7 @@ class ReleaseAssetImmutability(unittest.TestCase):
             "CANONICAL_GEYSER_PACK": "SlimefunLegacyRP_Geyser.zip",
             "V84_JAVA_PACK": "SlimefunLegacyRPv2.zip",
             "V84_MODEL_PACK": "SlimefunRP-item-models-yml.zip",
+            "TRANSLATION_OUTPUT_NAME": "SlimefunLegacyTranslation-1.0.0.jar",
             "GH_TOKEN": "fixture-only-no-network",
         }
         (self.root / "docs/releases/4.1.78.md").write_text("Fixture notes", encoding="utf-8")
@@ -147,13 +148,13 @@ class ReleaseAssetImmutability(unittest.TestCase):
                 ["api", "repos/fixture/not-a-real-repository/git/ref/heads/master"],
             ])
 
-    def select_v84_fixture(self):
+    def select_v84_fixture(self, version="4.1.84"):
         # Replace only synthetic test inputs; this is not a real release operation.
         for folder in ("dist", "remote"):
             for path in (self.root / folder).iterdir():
                 path.unlink()
-        self.env["LEGACY_ARTIFACT_VERSION"] = "4.1.84"
-        self.env["OUTPUT_NAME"] = "Slimefun-Legacy4.1.84.jar"
+        self.env["LEGACY_ARTIFACT_VERSION"] = version
+        self.env["OUTPUT_NAME"] = f"Slimefun-Legacy{version}.jar"
         self.state["assets"] = []
         for key in ("OUTPUT_NAME", "CANONICAL_ADDON_BUNDLE", "V84_JAVA_PACK",
                     "V84_MODEL_PACK", "CANONICAL_GEYSER_PACK"):
@@ -187,6 +188,20 @@ class ReleaseAssetImmutability(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assert_read_only(before)
         self.assertEqual(5, len(list((self.root / "verify-release-bytes").iterdir())))
+
+    def test_v85_publishes_the_renamed_bundle_unchanged(self):
+        env_file = self.root / "version.env"
+        self.env["GITHUB_ENV"] = str(env_file)
+        (self.root / "gradle.properties").write_text("projectVersion=4.1.85\n")
+        result = self.run_step("Resolve Slimefun Legacy version")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.env.update(dict(line.split("=", 1) for line in env_file.read_text().splitlines()))
+        self.assertEqual("SFLAddons_1.21.11-26.4.1.zip", self.env["CANONICAL_ADDON_BUNDLE"])
+        self.select_v84_fixture("4.1.85")
+        before = self.remote_snapshot()
+        result = self.verify_assets()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assert_read_only(before)
 
     def test_v84_extra_asset_fails_before_downloading(self):
         self.select_v84_fixture()

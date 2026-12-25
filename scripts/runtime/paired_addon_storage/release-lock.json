@@ -5,36 +5,36 @@
   "addons": {
     "networks": {
       "repository": "wickidcow/SF_NetworksExp",
-      "source": "411416714c0d257a54193610f20f72067258bf09",
-      "tree": "44672b43368d59b39d164e9f0274555921273124",
+      "source": "4095d505a0b94b14e7efb797c57c72a1129cd521",
+      "tree": "f29adb13a2c2d85897544cac445697ba24c5832c",
       "plugin": "Networks",
-      "version": "1.0.71",
-      "jar": "build/libs/SF_Networks1.0.71.jar",
+      "version": "1.0.73",
+      "jar": "build/libs/SF_Networks1.0.73.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.71/SF_Networks1.0.71.jar",
-        "bytes": 1932100,
-        "sha256": "b2f04a094db65f81d8878b3c3c747bfe0401dd52c19e160152b59d4adb7712fa"
+        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.73/SF_Networks1.0.73.jar",
+        "bytes": 1986817,
+        "sha256": "807c87e90884cfd1875ac2a485042c7cb5836e0290ba94b4fd4dbccf909316a9"
       }
     },
     "ie2": {
       "repository": "wickidcow/SF_InfinityExpansion2",
-      "source": "870ee0e23d1b75f9c25e967cbc3123f2a41ebd24",
-      "tree": "98017a95894d524dc18fad957aeebc9863d384a9",
+      "source": "86d4ef8466c4d2d19a6d4b788472fb53474301ce",
+      "tree": "7162975e252bdd272c9ad6269b3090563e6c0625",
       "plugin": "InfinityExpansion2",
-      "version": "2.0.24",
-      "jar": "build/libs/SF_InfinityExpansion2.0.24.jar",
+      "version": "2.0.25",
+      "jar": "build/libs/SF_InfinityExpansion2.0.25.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.24/SF_InfinityExpansion2.0.24.jar",
-        "bytes": 1804283,
-        "sha256": "2f710d8c00eed6efa329d1e0e5ae9ee8622f936335acfdd4c04df05a7cb39840"
+        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.25/SF_InfinityExpansion2.0.25.jar",
+        "bytes": 1804731,
+        "sha256": "0187388db281dadb8cadb3c3be456c38767bcf6a551b2972a8f0079d94c3d776"
       }
     }
   },
   "fixture_sources": [
     {
       "path": "tests/runtime/PairedIE2StorageProbe.java",
-      "git_blob": "ff59aef0703b08c532fcb038a688103ff925368f",
-      "sha256": "089dc2713a455514812749a26dcbc05000b106bc88492a8493e9600be1c54dd4"
+      "git_blob": "52deef5d5ea6f186453b5737fe8083de45c659ae",
+      "sha256": "d41dbc64d2c39d0c6004bb6338130b2519187aaef7a25f7e6d011821fa32506b"
     },
     {
       "path": "tests/runtime/PairedIE2Topology.java",

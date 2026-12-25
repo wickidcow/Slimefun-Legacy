@@ -96,6 +96,11 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
         for folder in ("bin", "scripts", "compatibility", "source", "target", "dist", "tmp", "docs/releases",
                        "build/release-verification", "build/release-runtime-evidence"):
             (self.root / folder).mkdir(parents=True)
+        (self.root / "scripts/v86-translation.json").write_text(json.dumps({
+            "repository": "wickidcow/SFL_SlimefunTranslation",
+            "revision": "b" * 40,
+            "version": "1.0.0",
+        }))
         for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH)):
             path = self.root / "bin" / name
             path.write_text(body)
@@ -130,22 +135,24 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn(call[:2], (["release", "view"], ["release", "download"]))
 
     def test_version_routing_and_future_release_guard(self):
-        self.assertIn("if: env.LEGACY_ARTIFACT_VERSION != '4.1.84'", workflow_step(CARRY))
+        self.assertIn("if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'", workflow_step(CARRY))
         for step in (PREFLIGHT, STAGE):
-            self.assertIn("if: env.LEGACY_ARTIFACT_VERSION == '4.1.84'", workflow_step(step))
-        for version in ("4.1.83", "4.1.84", "4.1.85"):
+            self.assertIn("if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'", workflow_step(step))
+        for version in ("4.1.83", "4.1.84", "4.1.85", "4.1.86", "4.1.87", "4.1.085"):
             with self.subTest(version=version):
                 (self.root / "gradle.properties").write_text("projectVersion=" + version + "\n")
                 output = self.root / "env"
                 output.unlink(missing_ok=True)
                 result = self.run_step("Resolve Slimefun Legacy version")
-                if version == "4.1.85":
+                if version in ("4.1.87", "4.1.085"):
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("requires a reviewed resource-pack contract", result.stderr)
                     self.assertFalse(output.exists())
                 else:
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn("LEGACY_ARTIFACT_VERSION=" + version, output.read_text())
+                    if version == "4.1.86":
+                        self.assertIn("TRANSLATION_REVISION=" + "b" * 40, output.read_text())
                 self.assertEqual([], self.calls())
 
     def test_legacy_carry_still_uses_exact_historical_source(self):
@@ -254,8 +261,8 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
         (self.dist / "SlimefunLegacyRP.zip").write_bytes(b"legacy player pack")
         self.check_create([self.core, BUNDLE, "SlimefunLegacyRP.zip", GEYSER])
 
-    def prepare_v84(self):
-        self.prepare_inputs("4.1.84")
+    def prepare_v84(self, version="4.1.84"):
+        self.prepare_inputs(version)
         self.files = [self.core, BUNDLE, JAVA, MODELS, GEYSER]
         for name in (JAVA, MODELS, GEYSER):
             (self.dist / name).write_bytes(("synthetic v84 " + name).encode())
@@ -264,8 +271,8 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
         self.assets = [dict(name=name, digest="sha256:" + sha(self.dist / name)) for name in self.files]
         (self.root / "target.json").write_text(json.dumps({"assets": self.assets}))
 
-    def prepare_publication(self):
-        self.prepare_v84()
+    def prepare_publication(self, version="4.1.84"):
+        self.prepare_v84(version)
         # Stand in for external pack qualification only. The actual acceptance gates have
         # their own archive fixtures. These doubles require the correct publication arguments.
         scripts = self.root / "scripts"
@@ -275,19 +282,21 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
 import os, sys
 expected = ["--manifest", "compatibility/v84-pack-set.json", "--source-map", "src/main/resources/item-models.yml",
             "--java", "dist/SlimefunLegacyRPv2.zip", "--models", "dist/SlimefunRP-item-models-yml.zip",
-            "--geyser", "dist/SlimefunLegacyRP_Geyser.zip", "--release-dir", "dist"]
+            "--geyser", "dist/SlimefunLegacyRP_Geyser.zip", "--release-dir", "dist",
+            "--core-version", os.environ["LEGACY_ARTIFACT_VERSION"]]
 if sys.argv[1:] != expected or os.environ.get("REFUSE_PACK"):
     sys.exit("Pack rejected by fixture")
 """)
         (scripts / "stage_v84_pack_set.py").write_text("""
-import json, sys
+import json, os, sys
 from pathlib import Path
 from verify_v84_staged_receipt import verify
-expected = ["--root", ".", "--dist", "dist", "--verify-receipt", "build/release-verification/v84-pack-set.json"]
+expected = ["--root", ".", "--dist", "dist", "--core-version", os.environ["LEGACY_ARTIFACT_VERSION"],
+            "--verify-receipt", "build/release-verification/v84-pack-set.json"]
 if sys.argv[1:] != expected:
     sys.exit("Unexpected receipt arguments")
 verify(Path("dist"), json.loads(Path(sys.argv[-1]).read_text()), "fixture",
-       json.loads(Path("pins.json").read_text()), ("Slimefun-Legacy4.1.84.jar", "SF_Addons_1.21.11-26.3.zip"),
+       json.loads(Path("pins.json").read_text()), (os.environ["OUTPUT_NAME"], "SF_Addons_1.21.11-26.3.zip"),
        lambda: "fixture-assets")
 """)
         hashes = {name: sha(self.dist / name) for name in self.files}
@@ -307,6 +316,11 @@ verify(Path("dist"), json.loads(Path(sys.argv[-1]).read_text()), "fixture",
     def test_v84_create_has_exactly_five_separate_files(self):
         self.prepare_publication()
         self.check_create(self.files)
+
+    def test_v85_requires_five_files_and_its_own_core_receipt(self):
+        self.prepare_publication("4.1.85")
+        self.check_create(self.files)
+        self.assertIn("Slimefun-Legacy4.1.85.jar", self.files)
 
     def test_publish_and_verify_require_approved_manual_master_dispatch(self):
         self.prepare_publication()

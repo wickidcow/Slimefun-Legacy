@@ -29,6 +29,11 @@ public class SlimefunBlockData extends ASlimefunDataContainer {
     private final Object inventoryPersistenceLock = new Object();
     private volatile boolean inventoryPersistenceRetired;
 
+    // Guarded by the menu monitor alongside its change sequence. A clean ledger
+    // must never be reconstructed from a failed read or a default value.
+    boolean storageLedgerDirty;
+    boolean customLimitDirty;
+
     Object inventoryPersistenceLock() {
         return inventoryPersistenceLock;
     }

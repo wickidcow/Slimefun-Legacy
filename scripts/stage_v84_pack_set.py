@@ -31,8 +31,8 @@ REPOSITORY = packs.metadata.REPOSITORY
 # This compatibility name belongs to the official pack release only.
 HOSTED_ALIAS = packs.metadata.HOSTED_ALIAS
 SOURCE_ASSETS = {**packs.NAMES, "hosted_alias": HOSTED_ALIAS}
-CORE = "Slimefun-Legacy4.1.84.jar"
-BUNDLE = "SF_Addons_1.21.11-26.3.zip"
+CORE = packs.core_name("4.1.84")
+BUNDLE = packs.bundle_name("4.1.84")
 PIN_PATH = "compatibility/v84-pack-set.json"
 TEXTURE_PATH = "compatibility/v84-texture-bundle.json"
 
@@ -108,19 +108,21 @@ def preflight(root: Path):
     return manifest, source, lock
 
 
-def stage(root: Path, dist: Path):
+def stage(root: Path, dist: Path, *, core_version="4.1.84"):
+    core = packs.core_name(core_version)
+    bundle = packs.bundle_name(core_version)
     manifest, source, lock = preflight(root)
     require(dist.is_dir() and not dist.is_symlink()
-            and {p.name for p in dist.iterdir()} == {CORE, BUNDLE},
+            and {p.name for p in dist.iterdir()} == {core, bundle},
             "Pack staging requires exactly the two verified Java release inputs")
-    for name in (CORE, BUNDLE):
+    for name in (core, bundle):
         require((dist / name).is_file() and not (dist / name).is_symlink(), "Invalid release input")
     before = remote_receipt(manifest, source)
     with tempfile.TemporaryDirectory(prefix=".v84-pack-stage-", dir=dist.parent) as temporary:
         staged = Path(temporary)
-        for name in (CORE, BUNDLE):
+        for name in (core, bundle):
             shutil.copyfile(dist / name, staged / name)
-        expected = {name: promotion.fingerprint(staged / name) for name in (CORE, BUNDLE)}
+        expected = {name: promotion.fingerprint(staged / name) for name in (core, bundle)}
         expected.update({pin["name"]: pin["sha256"] for pin in manifest["assets"].values()})
         for name in packs.NAMES.values():
             download(source, name, staged)
@@ -131,29 +133,32 @@ def stage(root: Path, dist: Path):
             alias = packs.check_file(Path(hosted) / HOSTED_ALIAS, manifest["assets"]["java"])
             require(alias == paths["java"].read_bytes(), "Hosted SlimefunLegacyRP.zip differs from Java v2")
         result = packs.verify(manifest, (root / "src/main/resources/item-models.yml").read_bytes(),
-                              paths, release_dir=staged)
+                              paths, release_dir=staged, core_version=core_version)
         java_pin = dict(manifest["assets"]["java"], release_tag=source["release_tag"], stability="stable")
         # Keep stdout a machine-readable receipt even when the texture gate logs.
         with redirect_stdout(sys.stderr):
-            textures.verify(root, lock, java_pin, staged / CORE, paths["java"])
+            textures.verify(root, lock, java_pin, staged / core, paths["java"])
         require(remote_receipt(manifest, source) == before, "Official pack release changed during download")
         # Refuse input drift, verify actual final digests, and roll back only
         # our own newly linked files if local promotion fails.
-        promotion.promote(staged, dist, (CORE, BUNDLE), packs.NAMES.values(), expected)
+        promotion.promote(staged, dist, (core, bundle), packs.NAMES.values(), expected)
         return {"source": source, "assets": before, "verification": result, "file_sha256": expected}
 
 
-def verify_staged_receipt(root: Path, dist: Path, receipt_path: Path):
+def verify_staged_receipt(root: Path, dist: Path, receipt_path: Path, *, core_version="4.1.84"):
+    core = packs.core_name(core_version)
+    bundle = packs.bundle_name(core_version)
     manifest, source, _ = preflight(root)
     receipt = packs.unique_json(receipt_path.read_bytes())
     pins = {pin["name"]: pin["sha256"] for pin in manifest["assets"].values()}
-    staged_receipt.verify(dist, receipt, source, pins, (CORE, BUNDLE),
+    staged_receipt.verify(dist, receipt, source, pins, (core, bundle),
                           lambda: remote_receipt(manifest, source))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--core-version", choices=packs.REVIEWED_CORE_VERSIONS, default="4.1.84")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dist", type=Path)
     mode.add_argument("--preflight", action="store_true")
@@ -162,13 +167,13 @@ def main():
     if args.verify_receipt is not None:
         if args.dist is None:
             parser.error("--verify-receipt requires --dist")
-        verify_staged_receipt(args.root, args.dist, args.verify_receipt)
+        verify_staged_receipt(args.root, args.dist, args.verify_receipt, core_version=args.core_version)
         print("All five staged release assets and official source still match.")
     elif args.preflight:
         preflight(args.root)
         print("Exact v84 pack acceptance records are qualified; native release gates remain required.")
     else:
-        print(json.dumps(stage(args.root, args.dist), indent=2, sort_keys=True))
+        print(json.dumps(stage(args.root, args.dist, core_version=args.core_version), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -11,13 +11,13 @@ case "$SOFTWARE" in
     purpur) SOFTWARE_NAME="Purpur" ;;
     *) echo "Unsupported full-stack server software: $SOFTWARE" >&2; exit 1 ;;
 esac
-if [[ "$MC_VERSION" == "26.4" ]]; then
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
     if [[ "${SFL_EXPERIMENTAL_26_4:-}" != "true" || -n "${WORLDEDIT_RUNTIME_VERSION_ID:-}" || -n "${PURPUR_SMOKE_BUILD:-}" ]]; then
-        echo "Unsupported full-stack override. 26.4 requires the explicit experimental profile and fixed pins." >&2
+        echo "Unsupported full-stack override. $MC_VERSION requires the explicit experimental profile and fixed pins." >&2
         exit 1
     fi
 elif [[ "$SOFTWARE" == "purpur" && "$MC_VERSION" != "26.3" ]]; then
-    echo "Unsupported full-stack server/version combination: ${SOFTWARE} ${MC_VERSION} (Purpur full-stack milestone is 26.3 only)." >&2
+    echo "Unsupported full-stack server/version combination: ${SOFTWARE} ${MC_VERSION}." >&2
     exit 1
 elif [[ "$SOFTWARE" == "paper" && "$MC_VERSION" != "1.21.11" && "$MC_VERSION" != "26.2" && "$MC_VERSION" != "26.3" ]]; then
     echo "Unsupported full-stack server/version combination: ${SOFTWARE} ${MC_VERSION}." >&2
@@ -39,8 +39,9 @@ done
 
 test -s "$SLIMEFUN_JAR"
 test -s "$ADDON_BUNDLE"
-if [[ "$MC_VERSION" == "26.4" ]]; then
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
     # This lane never resumes a world or replaces existing test evidence.
+    mkdir -p -- "$(dirname -- "$WORK_DIR")"
     mkdir -- "$WORK_DIR"
 else
     rm -rf "$WORK_DIR"
@@ -52,8 +53,8 @@ unzip -q "$ADDON_BUNDLE" -d "$WORK_DIR/bundle"
 cp "$SLIMEFUN_JAR" "$WORK_DIR/plugins/Slimefun-Legacy-full-stack.jar"
 
 # A missing WorldEdit dependency must fail the lane, not exempt SFWorldEdit.
-if [[ "$MC_VERSION" == "26.4" ]]; then
-    WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_26_4.py")
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+    WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_26_4.py" --minecraft "$MC_VERSION" --software "$SOFTWARE")
 else
     WORLDEDIT=(python3 "$REPO_ROOT/scripts/prepare_worldedit_runtime.py" --minecraft "$MC_VERSION")
     if [[ "$MC_VERSION" == "26.3" ]]; then WORLDEDIT+=(--allow-prerelease); fi
@@ -211,9 +212,9 @@ PROPERTIES
 SERVER_URL=""
 SERVER_BUILD=""
 SERVER_CHANNEL=""
-if [[ "$MC_VERSION" == "26.4" ]]; then
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
     printf 'server-ip=127.0.0.1\nserver-port=0\nwhite-list=true\n' >> "$WORK_DIR/server.properties"
-    configuration="$(python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --pin)"
+    configuration="$(python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --minecraft "$MC_VERSION" --pin)"
     IFS=$'\t' read -r SERVER_BUILD SERVER_CHANNEL SERVER_URL <<< "$configuration"
 elif [[ "$SOFTWARE" == "purpur" ]]; then
     # The experimental Purpur milestone must use the same reviewed build on
@@ -256,8 +257,8 @@ if [[ -z "$SERVER_URL" || -z "$SERVER_BUILD" ]]; then
 fi
 
 runtime_download "$SERVER_URL" "$WORK_DIR/server.jar"
-if [[ "$MC_VERSION" == "26.4" ]]; then
-    python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE"
+if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+    python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --minecraft "$MC_VERSION"
 fi
 MANIFEST_ADDON_COUNT=$(( $(wc -l < "$WORK_DIR/expected-addons.txt") + $(wc -l < "$WORK_DIR/dependency-gated-addons.txt") ))
 printf 'Software: %s\nMinecraft: %s\n%s build: %s\nChannel: %s\nManifest addons: %s\nRequired-enable addons: %s\nDependency-gated addons: %s\n' \
@@ -276,13 +277,34 @@ Path(sys.argv[2]).write_text(text, encoding="utf-8")
 PY
 }
 
+report_timeout() {
+    local pid="$1" label="$2" phase="$3" limit="$4"
+    local diagnostic="$WORK_DIR/${label}.${phase}.threads.log"
+    echo "${SOFTWARE_NAME} ${MC_VERSION}/${label} ${phase} timed out after ${limit}s" >&2
+    # Capture the live server before requesting a stop. Diagnostics may fail if it just exited.
+    if command -v jcmd >/dev/null && command -v timeout >/dev/null; then
+        timeout --kill-after=2s 10s jcmd "$pid" Thread.print > "$diagnostic" 2>&1 ||
+            echo "Could not capture a complete JVM thread dump" >&2
+    fi
+}
+
 stop_process() {
     local pid="$1"
-    local fd="$2"
+    local fd="$2" label="$3"
     if kill -0 "$pid" >/dev/null 2>&1; then printf 'stop\n' >&"$fd" || true; fi
     local deadline=$((SECONDS + SHUTDOWN_TIMEOUT_SECONDS))
     while kill -0 "$pid" >/dev/null 2>&1 && (( SECONDS < deadline )); do sleep 1; done
-    if kill -0 "$pid" >/dev/null 2>&1; then kill "$pid" >/dev/null 2>&1 || true; sleep 2; fi
+    if kill -0 "$pid" >/dev/null 2>&1; then
+        report_timeout "$pid" "$label" shutdown "$SHUTDOWN_TIMEOUT_SECONDS"
+        kill "$pid" >/dev/null 2>&1 || true
+        local grace=$((SECONDS + 15))
+        while kill -0 "$pid" >/dev/null 2>&1 && (( SECONDS < grace )); do sleep 1; done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
+        return 1
+    fi
+    return 0
 }
 
 run_cycle() {
@@ -292,7 +314,8 @@ run_cycle() {
     local normalized="$WORK_DIR/${label}.normalized.log"
     local fifo="$WORK_DIR/${label}.stdin"
     rm -f "$fifo"; mkfifo "$fifo"; exec 3<>"$fifo"
-    (cd "$WORK_DIR"; java -Xms768M -Xmx3G -jar server.jar --nogui <&3 > "${label}.console.log" 2>&1) &
+    # Keep the actual JVM PID for diagnostics, exit status and bounded cleanup.
+    (cd "$WORK_DIR" && exec java -Xms768M -Xmx3G -jar server.jar --nogui <&3 > "${label}.console.log" 2>&1) &
     local pid=$!
     local deadline=$((SECONDS + STARTUP_TIMEOUT_SECONDS))
     local started=false
@@ -302,7 +325,14 @@ run_cycle() {
         sleep 2
     done
     if [[ "$started" != true ]]; then
-        stop_process "$pid" 3; wait "$pid" >/dev/null 2>&1 || true; exec 3>&-
+        if (( SECONDS >= deadline )) && kill -0 "$pid" 2>/dev/null; then
+            report_timeout "$pid" "$label" startup "$STARTUP_TIMEOUT_SECONDS"
+        else
+            echo "${SOFTWARE_NAME} ${MC_VERSION}/${label} failed before startup completed" >&2
+        fi
+        stop_process "$pid" 3 "$label" || true
+        wait "$pid" >/dev/null 2>&1 || true
+        exec 3>&-
         cat "$console" >&2 || true
         return 1
     fi
@@ -310,10 +340,11 @@ run_cycle() {
     printf 'sf doctor status\n' >&3
     printf 'sf doctor registry\n' >&3
     sleep 8
-    stop_process "$pid" 3
+    local clean_stop=true
+    stop_process "$pid" 3 "$label" || clean_stop=false
     local status=0; wait "$pid" || status=$?; exec 3>&-
     normalize_log "$console" "$normalized"
-    if (( status != 0 )); then cat "$normalized" >&2; return 1; fi
+    if [[ "$clean_stop" != true ]] || (( status != 0 )); then cat "$normalized" >&2; return 1; fi
 
     if ! grep -Fq "Enabling Slimefun v${EXPECTED_SLIMEFUN_VERSION}" "$normalized"; then
         echo "Expected Slimefun ${EXPECTED_SLIMEFUN_VERSION} did not enable" >&2; return 1
@@ -326,8 +357,8 @@ run_cycle() {
 
     python3 "$REPO_ROOT/scripts/verify_runtime_configuration.py" "$normalized" --full-stack
     "${WORLDEDIT[@]}" --output "$WORK_DIR/plugins" --verify-log "$normalized"
-    if [[ "$MC_VERSION" == "26.4" ]]; then
-        python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --log "$normalized"
+    if [[ "$MC_VERSION" == "26.4" || "$MC_VERSION" == "26.4.1" ]]; then
+        python3 "$REPO_ROOT/scripts/verify_stack_26_4.py" "$WORK_DIR" "$SOFTWARE" --minecraft "$MC_VERSION" --log "$normalized"
     fi
 
     while IFS=$'\t' read -r jar plugin; do

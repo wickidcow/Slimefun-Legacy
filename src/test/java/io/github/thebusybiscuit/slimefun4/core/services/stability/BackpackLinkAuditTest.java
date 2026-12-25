@@ -1,0 +1,140 @@
+package io.github.thebusybiscuit.slimefun4.core.services.stability;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.SlotKind;
+import java.util.List;
+import java.util.UUID;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BundleMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+
+class BackpackLinkAuditTest {
+    private static final String OWNER = UUID.randomUUID().toString();
+    private final BackpackLinkAudit audit = new BackpackLinkAudit();
+
+    @BeforeEach
+    void start() {
+        MockBukkit.mock();
+        for (int i = 1; i <= 5; i++) audit.profile(id(i), OWNER, i);
+    }
+
+    @AfterEach
+    void stop() {
+        MockBukkit.unmock();
+    }
+
+    private String id(int number) {
+        return new UUID(0, number).toString();
+    }
+
+    private ItemStack bag(int number) {
+        var item = new ItemStack(Material.PLAYER_HEAD);
+        var meta = item.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(new NamespacedKey("slimefun", "b_uuid"), PersistentDataType.STRING, id(number));
+        meta.getPersistentDataContainer()
+                .set(new NamespacedKey("slimefun", "owner_uuid"), PersistentDataType.STRING, OWNER);
+        assertTrue(item.setItemMeta(meta));
+        return item;
+    }
+
+    @Test
+    void fourSavedLayersAndEmptyStorageDisplaysAreNotDuplicates() {
+        audit.inspect(bag(3), id(2), "inner", 1);
+        audit.inspect(bag(2), id(1), "outer", 1);
+        audit.inspect(bag(4), id(3), "deep", 1);
+        audit.inspect(bag(1), null, "IE2 input", 1);
+        audit.inspect(bag(1), null, "IE2 display", 0);
+        audit.inspect(bag(1), null, "Quantum unknown reserve", -1);
+        var result = audit.finish();
+        assertEquals(4, result.layers());
+        assertEquals(6, result.references());
+        assertEquals(0, result.report().flagged());
+    }
+
+    @Test
+    void secondParentCannotConcealCycle() {
+        audit.inspect(bag(2), id(1), "first", 1);
+        audit.inspect(bag(3), id(2), "second", 1);
+        audit.inspect(bag(2), id(3), "last", 1);
+        var examples = audit.finish().report().examples();
+        assertTrue(examples.stream().anyMatch(x -> x.contains("cycle")));
+        assertTrue(examples.stream().anyMatch(x -> x.contains("repeated")));
+    }
+
+    @Test
+    void fifthLayerAndDuplicateReservesAreReportedWithoutChangingItems() {
+        for (int i = 1; i <= 4; i++) audit.inspect(bag(i + 1), id(i), "link", 1);
+        var root = bag(1);
+        var before = root.clone();
+        audit.inspect(root, null, "quantum", Long.MAX_VALUE);
+        audit.inspect(root, null, "output", 1);
+        var result = audit.finish();
+        assertEquals(4, result.layers());
+        assertEquals(3, result.report().flagged());
+        assertTrue(result.report().examples().stream().anyMatch(x -> x.contains("exceeds four")));
+        assertEquals(before, root);
+    }
+
+    @Test
+    void missingProfileInsideFourBundlesAndMalformedSlotsAreIsolated() {
+        ItemStack nested = bag(6);
+        for (int i = 0; i < 4; i++) {
+            var bundle = new ItemStack(Material.BUNDLE);
+            var meta = (BundleMeta) bundle.getItemMeta();
+            meta.setItems(List.of(nested));
+            assertTrue(bundle.setItemMeta(meta));
+            nested = bundle;
+        }
+        var original = nested.clone();
+        audit.slot("quantum", 7, SlotKind.BUFFER, 0, new byte[] {1, 2, 3});
+        audit.slot("ie", 10, SlotKind.BUFFER, 0, null);
+        audit.inspect(nested, id(1), "bag slot 7", 1);
+        var result = audit.finish();
+        assertEquals(3, result.report().flagged());
+        assertEquals(1, result.references());
+        assertTrue(result.report().examples().stream().anyMatch(x -> x.contains(id(6)) && x.contains("7/0/0/0/0")));
+        assertEquals(original, nested);
+    }
+
+    @Test
+    void legacyOwnerAndNumberMustResolveUniquely() {
+        var item = new ItemStack(Material.CHEST);
+        var meta = item.getItemMeta();
+        meta.setLore(List.of("§7ID: " + OWNER + "#1"));
+        item.setItemMeta(meta);
+        var before = item.clone();
+        audit.inspect(item, id(2), "old", 1);
+        audit.profile(id(6), OWNER, 1);
+        audit.inspect(item, id(3), "ambiguous", 1);
+        var result = audit.finish();
+        assertEquals(2, result.references());
+        assertEquals(2, result.report().flagged());
+        assertEquals(before, item);
+    }
+
+    @Test
+    void wrongOwnerTypedIdentityAndInvalidUuidDoNotCreateEdges() {
+        var item = bag(3);
+        var meta = item.getItemMeta();
+        var owner = new NamespacedKey("slimefun", "owner_uuid");
+        for (String value : List.of(id(1), "1-1-1-1-1")) {
+            meta.getPersistentDataContainer().set(owner, PersistentDataType.STRING, value);
+            item.setItemMeta(meta);
+            audit.inspect(item, id(2), "slot", 1);
+        }
+        meta.getPersistentDataContainer().set(owner, PersistentDataType.BYTE, (byte) 1);
+        item.setItemMeta(meta);
+        audit.inspect(item, id(2), "slot", 1);
+        var result = audit.finish();
+        assertEquals(1, result.layers());
+        assertEquals(3, result.report().flagged());
+    }
+}

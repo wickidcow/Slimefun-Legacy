@@ -79,6 +79,14 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         this.bundledModels = refresh.targets();
     }
 
+    ServerItemUpdate storageUpdate() {
+        return java.util.Objects.requireNonNull(update);
+    }
+
+    boolean isServerUpdate() {
+        return update != null;
+    }
+
     boolean isNumericRefresh() {
         return refresh != null;
     }
@@ -101,8 +109,10 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         report.stackScanned();
         boolean changed = false;
         try {
-            if (refresh != null && item.hasItemMeta()) {
-                String privateReason = privateStorageReason(item.getItemMeta().getPersistentDataContainer());
+            if (item.hasItemMeta()) {
+                var data = item.getItemMeta().getPersistentDataContainer();
+                String privateReason = refresh == null ? genericStorageHold(data) : BackpackLinkAudit.repairHold(data);
+                if (privateReason == null && refresh != null) privateReason = privateStorageReason(data);
                 if (privateReason != null) {
                     report.itemModelReadinessDeferred(privateReason);
                     return false;
@@ -143,6 +153,13 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     // Exact owner keys, including malformed/partial records: do not invoke an addon
     // codec from a generic scan or update the outer model independently of its owner.
+    static @Nullable String genericStorageHold(PersistentDataContainer data) {
+        if (data.has(IE2_STORAGE_DISPLAY) || data.has(FLUFFY_STORAGE_DISPLAY)) {
+            return "private storage display requires its owner";
+        }
+        return BackpackLinkAudit.repairHold(data);
+    }
+
     private static @Nullable String privateStorageReason(PersistentDataContainer data) {
         for (NamespacedKey key : DANK_PRIVATE_KEYS) {
             if (data.has(key)) {
@@ -329,7 +346,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
     // At the boundary, only establish whether a detached snapshot is empty.
     // Never inspect its children, resolve loot or obtain a live inventory.
-    private static boolean hasStorageBeyondDepthLimit(@Nullable ItemMeta meta) {
+    static boolean hasStorageBeyondDepthLimit(@Nullable ItemMeta meta) {
         if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
             return true;
         }

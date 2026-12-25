@@ -40,7 +40,7 @@ final class ResourcePackDoctorBackup {
         ResourcePackDoctorBackup.atomicWrite(
                 directory.resolve("README.txt"),
                 "Slimefun resource-pack Doctor " + operation
-                        + "\nitems.tsv contains original item payloads before live inventory changes.\nrows.tsv contains exact original database values before guarded rewrites.\nFields are tab-separated; identities and payloads use Base64. B = binary, T = UTF-8 text.\nRestore individual records only while the server is stopped, with a full server backup.\nThis journal is not an automatic rollback command or a complete world backup.\n");
+                        + "\nitems.tsv contains original item payloads before live inventory changes.\nrows.tsv contains exact original database values before guarded rewrites.\nstorage.tsv contains the storage identity, original reserve count and original v2 drawer payload where applicable.\nFields are tab-separated; identities and payloads use Base64. B = binary, T = UTF-8 text.\nRestore individual records only while the server is stopped, with a full server backup.\nThis journal is not an automatic rollback command or a complete world backup.\n");
         return new ResourcePackDoctorBackup(directory);
     }
 
@@ -82,6 +82,12 @@ final class ResourcePackDoctorBackup {
                 "rows.tsv",
                 ResourcePackDoctorBackup.encode(identity.getBytes(StandardCharsets.UTF_8)) + "\t"
                         + (original.isBinary() ? "B" : "T") + "\t" + ResourcePackDoctorBackup.encode(payload) + "\n");
+    }
+
+    void storageBalance(String identity, String balance, String encodedTemplate) throws IOException {
+        append(
+                "storage.tsv",
+                encode(identity.getBytes(StandardCharsets.UTF_8)) + "\t" + balance + "\t" + encodedTemplate + "\n");
     }
 
     void appendPhysical(String lines) throws IOException {

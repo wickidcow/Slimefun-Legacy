@@ -98,6 +98,7 @@ def main() -> int:
         "verify_doctor_upgrade_workflow.py",
         "verify_doctor_world_migration.py",
         "verify_doctor_backpack_item_id_migration.py",
+        "test_doctor_storage_recovery.py",
         "verify_storage_migration_scope_coverage.py",
         "verify_inventory_persistence_correctness.py",
         "test_java_layout.py",

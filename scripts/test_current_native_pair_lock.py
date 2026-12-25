@@ -33,16 +33,31 @@ class CurrentPublishedStoragePairTests(unittest.TestCase):
         self.assertEqual(distribution["addons"], selected["addons"])
         self.assertEqual({"networks", "ie2"}, set(selected["addons"]))
 
-    def test_original_fixture_sources_and_purpur_platforms_are_preserved(self):
+    def test_only_the_storage_probe_advances_for_the_reviewed_networks_source(self):
         historical = json.loads(HISTORICAL.read_text(encoding="utf-8"))
         release = json.loads(RELEASE.read_text(encoding="utf-8"))
-        for key in ("fixture_sources", "jeg_compile_dependency", "platforms"):
+        self.assertEqual(historical["fixture_sources"][1], release["fixture_sources"][1])
+        self.assertEqual("52deef5d5ea6f186453b5737fe8083de45c659ae", release["fixture_sources"][0]["git_blob"])
+        self.assertEqual("ff59aef0703b08c532fcb038a688103ff925368f", historical["fixture_sources"][0]["git_blob"])
+        self.assertEqual(historical["fixture_sources"],
+                         paired.release_fixture_sources(historical, historical["addons"]["networks"]))
+        for key in ("jeg_compile_dependency", "platforms"):
             with self.subTest(key=key):
                 self.assertEqual(historical[key], release[key])
         self.assertNotEqual(historical["addons"]["networks"]["source"],
                             release["addons"]["networks"]["source"])
         self.assertNotEqual(historical["addons"]["ie2"]["source"],
                             release["addons"]["ie2"]["source"])
+
+    def test_release_refuses_old_or_substituted_doctor_probe(self):
+        original = json.loads(RELEASE.read_bytes())
+        old = json.loads(HISTORICAL.read_bytes())["fixture_sources"]
+        self._reject(dict(original, fixture_sources=old))
+        for index in (0, 1):
+            for key in ("path", "git_blob", "sha256"):
+                changed = deepcopy(original)
+                changed["fixture_sources"][index][key] += "0"
+                self._reject(changed)
 
     def test_invalid_mode_rejected(self):
         with patch.object(paired, "PAIR_MODE", "latest"), patch.object(paired, "LOCK_PATH", HISTORICAL):

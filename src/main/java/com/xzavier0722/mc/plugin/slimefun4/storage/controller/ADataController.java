@@ -4,8 +4,12 @@ import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.OrdinaryRelocationStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
@@ -730,6 +734,54 @@ public abstract class ADataController {
         } else {
             callbackExecutor.submit(cb);
         }
+    }
+
+    public CompletableFuture<Void> readStorageLinksAsync(boolean encoded, StorageRecoveryReader.LinkVisitor visitor) {
+        checkDestroy();
+        if (!(dataAdapter instanceof StorageRecoveryReader reader)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Storage links unavailable"));
+        }
+        return CompletableFuture.runAsync(() -> reader.readLinks(dataType, encoded, visitor), readExecutor);
+    }
+
+    /** Inspect saved structure and detached IE2 displays on the inventory read executor. No cache population. */
+    public CompletableFuture<StorageRecoveryReader.Report> inspectStorageRecoveryAsync(boolean encoded) {
+        checkDestroy();
+        if (!(dataAdapter instanceof StorageRecoveryReader reader)) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Recovery projection unavailable"));
+        }
+        return CompletableFuture.supplyAsync(() -> reader.inspectRecovery(dataType, encoded), readExecutor);
+    }
+
+    void saveStorageUnit(StorageUnitStore.Save save) {
+        if (dataAdapter instanceof StorageUnitStore store) {
+            store.saveStorageUnit(save);
+        } else if (Ie2StorageStore.UNITS.contains(save.id())) {
+            saveIe2Storage(new Ie2StorageStore.Snapshot(
+                    save.location(), save.chunk(), save.id(), save.fields(), save.slots()));
+        } else {
+            throw new IllegalStateException("Storage cannot save Quantum atomically");
+        }
+    }
+
+    void saveIe2Storage(Ie2StorageStore.Snapshot snapshot) {
+        if (!(dataAdapter instanceof Ie2StorageStore store))
+            throw new IllegalStateException("Storage cannot save IE2 atomically");
+        store.saveIe2Storage(snapshot);
+    }
+
+    byte[][] readQuantumLore(QuantumDisplayStore.Owner expected) {
+        if (!(dataAdapter instanceof QuantumDisplayStore store)) {
+            throw new IllegalStateException("Storage cannot verify Quantum displays");
+        }
+        return store.readQuantumLore(expected);
+    }
+
+    void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
+        if (!(dataAdapter instanceof QuantumDisplayStore store)) {
+            throw new IllegalStateException("Storage cannot verify Quantum displays");
+        }
+        store.verifyAndSaveQuantumDisplay(change);
     }
 
     protected void scheduleReadTask(Runnable run) {

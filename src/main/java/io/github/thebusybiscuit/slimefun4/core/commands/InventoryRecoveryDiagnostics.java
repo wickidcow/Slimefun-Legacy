@@ -1,22 +1,127 @@
 package io.github.thebusybiscuit.slimefun4.core.commands;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryRecoverySnapshot.Kind;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.BackpackLinkAudit;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.command.CommandSender;
 
-/** Read-only operator access to the live recovery holds; does not fetch or repair stored items. */
+/** Read-only live holds, stored structural reports and explicit backpack link audits. */
 public final class InventoryRecoveryDiagnostics {
     private static final String PERMISSION = "slimefun.command.doctor";
+
+    private static final java.util.concurrent.atomic.AtomicBoolean SCANNING =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private InventoryRecoveryDiagnostics() {}
 
     public static void sendReport(CommandSender sender, String[] args) {
+        if (args.length == 4 && (args[3].equalsIgnoreCase("scan") || args[3].equalsIgnoreCase("links"))) {
+            inspectStored(sender, args[3].equalsIgnoreCase("links"));
+            return;
+        }
         execute(sender, args, InventoryRecoveryDiagnostics::capture);
+    }
+
+    private static void inspectStored(CommandSender sender, boolean links) {
+        if (!sender.hasPermission(PERMISSION)) {
+            send(sender, "&cYou do not have permission to use Slimefun Doctor.");
+            return;
+        }
+        var database = Slimefun.getDatabaseManager();
+        if (database == null
+                || database.getBlockDataController() == null
+                || database.getProfileDataController() == null) {
+            send(sender, "&cStorage controllers are not ready.");
+            return;
+        }
+        if (!SCANNING.compareAndSet(false, true)) {
+            send(sender, "&eA stored recovery scan is already running.");
+            return;
+        }
+        try {
+            var blocks = database.getBlockDataController();
+            var profiles = database.getProfileDataController();
+            boolean encoded = database.isBlockDataBase64Enabled();
+            CompletableFuture<List<String>> result;
+            if (links) {
+                send(
+                        sender,
+                        "&7Checking saved backpack links in backpacks, Quantum and IE2. No items will be changed.");
+                var audit = new BackpackLinkAudit();
+                result = profiles.readStorageLinksAsync(false, audit)
+                        .thenCompose(unused -> blocks.readStorageLinksAsync(encoded, audit))
+                        .thenApply(unused -> renderLinks(audit.finish()));
+            } else {
+                send(
+                        sender,
+                        "&7Checking saved Quantum and IE2 units and backpack ownership. No items will be changed.");
+                var units = blocks.inspectStorageRecoveryAsync(encoded);
+                var packs = profiles.inspectStorageRecoveryAsync(false);
+                result = units.thenCombine(packs, InventoryRecoveryDiagnostics::renderStored);
+            }
+            result.whenComplete((lines, error) -> {
+                SCANNING.set(false);
+                Runnable reply = () -> {
+                    if (!sender.hasPermission(PERMISSION)) return;
+                    if (error != null)
+                        send(
+                                sender,
+                                "&cStored recovery scan failed. No repair was attempted. Check database availability.");
+                    else lines.forEach(line -> send(sender, line));
+                };
+                if (sender instanceof org.bukkit.entity.Player player)
+                    Slimefun.getSchedulerService().runFor(player, reply);
+                else Slimefun.runSync(reply);
+            });
+        } catch (RuntimeException failure) {
+            SCANNING.set(false);
+            send(sender, "&cCould not start the stored recovery scan. Check database availability.");
+        }
+    }
+
+    static List<String> renderLinks(BackpackLinkAudit.Summary summary) {
+        List<String> lines = new ArrayList<>();
+        lines.add("&6Saved backpack links &7(read-only)");
+        appendStored(lines, "Saved slots", summary.report());
+        lines.add(
+                "&7References &f" + summary.references() + " &7| Backpack layers seen (up to 4) &f" + summary.layers());
+        lines.add(
+                "&7Includes saved backpacks, Quantum and IE2. References include displays. Pending saves can change results.");
+        if (summary.report().flagged() > 0) {
+            lines.add("&eVerify with a stopped backup. Do not recreate bags or delete slots based on these findings.");
+        }
+        return List.copyOf(lines);
+    }
+
+    static List<String> renderStored(StorageRecoveryReader.Report units, StorageRecoveryReader.Report packs) {
+        List<String> lines = new ArrayList<>();
+        lines.add("&6Stored inventory recovery &7(read-only)");
+        appendStored(lines, "Quantum and IE2", units);
+        appendStored(lines, "Backpack identities", packs);
+        lines.add("&7Check nested item references separately with &e/sf doctor storage recovery links&7.");
+        lines.add(
+                "&7Checks saved records and IE2 displays. Pending saves can change results. Transfer history is not verified.");
+        if (units.flagged() + packs.flagged() > 0) {
+            lines.add(
+                    "&ePause transfers and back up the world and databases together. Compare a stopped copy with a known good backup.");
+            lines.add(
+                    "&eDo not delete orphaned inventory rows or guess missing balances. See docs/doctor-inventory-recovery.md.");
+        }
+        return List.copyOf(lines);
+    }
+
+    private static void appendStored(List<String> lines, String label, StorageRecoveryReader.Report report) {
+        lines.add("&7" + label + " checked &f" + report.checked() + " &7| flagged &e" + report.flagged());
+        for (String sample : report.examples()) lines.add("&e  " + display(sample));
+        if (report.flagged() > report.examples().size())
+            lines.add("&7Showing the first " + report.examples().size() + " findings.");
     }
 
     public static void sendSummary(CommandSender sender) {
@@ -86,6 +191,7 @@ public final class InventoryRecoveryDiagnostics {
     static List<String> render(InventoryRecoverySnapshot snapshot, int page) {
         List<String> lines = new ArrayList<>();
         lines.add("&6Slimefun Inventory Recovery &8(read-only)");
+        lines.add("&7For persisted storage and orphan backpack checks, use &e/sf doctor storage recovery scan&7.");
         lines.add("&7Load holds: block &e" + snapshot.count(Kind.BLOCK_LOAD) + " &8| &7universal &e"
                 + snapshot.count(Kind.UNIVERSAL_LOAD) + " &8| &7backpack &e" + snapshot.count(Kind.BACKPACK_LOAD));
         lines.add("&7Pending universal migrations: &e" + snapshot.count(Kind.UNIVERSAL_MIGRATION));

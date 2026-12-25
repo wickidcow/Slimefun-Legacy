@@ -5,6 +5,8 @@ import city.norain.slimefun4.api.menu.UniversalMenuPreset;
 import city.norain.slimefun4.utils.InventoryUtil;
 import city.norain.slimefun4.utils.StringUtil;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.callback.IAsyncReadCallback;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BlockStorageMigration;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
@@ -112,6 +114,12 @@ public class BlockDataController extends ADataController {
      * 延时加载模式标志
      */
     private boolean enableDelayedSaving = false;
+
+    private volatile boolean drainingInventories;
+    private final java.util.concurrent.ConcurrentLinkedQueue<SlimefunBlockData> storageCaptureQueue =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicBoolean storagePumpScheduled = new AtomicBoolean();
+    private final Set<SlimefunBlockData> pendingStorageCaptures = ConcurrentHashMap.newKeySet();
 
     private int delayedSecond = 0;
     private TaskHandle looperTask;
@@ -1800,7 +1808,8 @@ public class BlockDataController extends ADataController {
                 return;
             }
 
-            saveBlockInventory(block);
+            if (!drainingInventories && isStorageUnit(block)) requestStorageCapture(block);
+            else saveBlockInventory(block);
         }));
     }
 
@@ -1889,14 +1898,230 @@ public class BlockDataController extends ADataController {
     /**
      * Queue a Doctor menu save only for the current block generation. Fail if the owner
      * retires before the queue finishes, including when the writer skipped this save.
-     * A successful queue completion can include a no-op. It provides neither a fresh
-     * database readback nor an exclusive reservation for a subsequent transfer.
+     * Networks Quantum displays require an exact database comparison and post-commit readback.
+     * Other menu saves can include a no-op without readback. Neither reserves later transfers.
      */
     @ApiStatus.Internal
     public CompletableFuture<Void> saveCurrentBlockInventoryAsync(@Nonnull SlimefunBlockData blockData) {
+        if (blockData.getSfId() != null && blockData.getSfId().startsWith("NTW_QUANTUM_STORAGE_")) {
+            try {
+                return saveQuantumDisplay(blockData, null);
+            } catch (RuntimeException | LinkageError failure) {
+                return CompletableFuture.failedFuture(failure);
+            }
+        }
         return saveBlockInventoryQueueReceiptAsync(blockData).thenAccept(receipt -> {
             if (receipt != BlockInventoryQueueReceipt.QUEUE_COMPLETED) {
                 throw new IllegalStateException("Inventory owner changed during Doctor save: " + receipt);
+            }
+        });
+    }
+
+    private static boolean loreMaintenanceAllowed(SlimefunBlockData owner) {
+        if (!Bukkit.isPrimaryThread()
+                || !Bukkit.getOnlinePlayers().isEmpty()
+                || !StorageUnitStore.QUANTUM.contains(owner.getSfId())
+                || Slimefun.getSchedulerService().isFolia()) return false;
+        var doctor = Slimefun.getItemDoctorService();
+        return !doctor.isServerRunActive() && !doctor.getResourcePackDoctor().isLegacyModelChangeBlocked();
+    }
+
+    /** Freeze the live ledger on the server thread. Read both slots and verify the saved ledger off-thread. */
+    @ApiStatus.Internal
+    public CompletableFuture<byte[][]> readQuantumLoreAsync(@Nonnull SlimefunBlockData owner) {
+        if (!loreMaintenanceAllowed(owner)
+                || !owner.isDataLoaded()
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()) {
+            throw new IllegalStateException("Quantum owner is unavailable");
+        }
+        var expected = quantumOwner(
+                owner,
+                owner.getCacheInternal("stored_amount"),
+                owner.getCacheInternal("void_excess"),
+                owner.getCacheInternal("custom_max_amount"));
+        return CompletableFuture.supplyAsync(() -> readQuantumLore(expected), readExecutor);
+    }
+
+    private static QuantumDisplayStore.Owner quantumOwner(
+            SlimefunBlockData owner, String amount, String voiding, @Nullable String limit) {
+        long balance = Long.parseLong(amount);
+        if (balance <= 0
+                || !Long.toString(balance).equals(amount)
+                || !Set.of("true", "false").contains(voiding)
+                || limit != null && Long.parseLong(limit) < balance) {
+            throw new IllegalStateException("Invalid Quantum balance or settings");
+        }
+        return new QuantumDisplayStore.Owner(
+                owner.getKey(),
+                owner.getOwnerChunkKey(),
+                owner.getSfId(),
+                DataUtils.blockDataBase64(amount),
+                DataUtils.blockDataBase64(voiding),
+                limit == null ? null : DataUtils.blockDataBase64(limit));
+    }
+
+    private static boolean matchesQuantumSlots(byte[][] saved, ItemStack display, ItemStack output) {
+        return saved.length == 2
+                && QuantumLoreRepair.sameSavedItem(saved[0], DataUtils.serializeItemStackBytesForStorage(display))
+                && QuantumLoreRepair.sameSavedItem(saved[1], DataUtils.serializeItemStackBytesForStorage(output));
+    }
+
+    /** Read-only preflight for a single Networks Doctor lore repair, before either live copy changes. */
+    @ApiStatus.Internal
+    public boolean canRepairQuantumLore(
+            @Nonnull SlimefunBlockData owner, @Nonnull ItemStack proposed, @Nullable byte[][] saved) {
+        if (!loreMaintenanceAllowed(owner)) return false;
+        String key = owner.getKey();
+        requireCompleteInventoryLoad(key);
+        requireNoPendingUniversalMigration(key);
+        var baseline = invSnapshots.get(key);
+        if (baseline == null
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()
+                || owner.getBlockMenu() == null
+                || uncertainInventoryBaselines.contains(key)) return false;
+        var contents = owner.getMenuContents();
+        if (contents == null
+                || contents.length != 54
+                || contents[1] != null
+                || !baseline.getChangedSlots(contents).isEmpty()) return false;
+        var prior = baseline.getSnapshot();
+        return prior.size() == 54
+                && QuantumLoreRepair.matches(prior.get(4).getFirstValue(), proposed, contents[7])
+                && (saved == null || matchesQuantumSlots(saved, prior.get(4).getFirstValue(), contents[7]));
+    }
+
+    /** Separate from the model-only API so an older core cannot silently save a different change. */
+    @ApiStatus.Internal
+    public CompletableFuture<Void> saveQuantumLoreAsync(@Nonnull SlimefunBlockData owner, @Nonnull byte[][] saved) {
+        try {
+            if (!loreMaintenanceAllowed(owner)) {
+                throw new IllegalStateException(
+                        "Quantum lore repair requires an idle server and a placed Quantum owner");
+            }
+            return saveQuantumDisplay(owner, new byte[][] {saved[0].clone(), saved[1].clone()});
+        } catch (RuntimeException | LinkageError failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
+    private static void verifyQuantumModel(ItemStack original, ItemStack target, byte[] after) {
+        var model = target.getItemMeta().getCustomModelDataComponent();
+        var numbers = model.getFloats();
+        if (numbers.size() != 1
+                || !(numbers.getFirst() > 0 && numbers.getFirst() <= 16777216F)
+                || numbers.getFirst() != Math.rint(numbers.getFirst())
+                || !model.getColors().isEmpty()
+                || !model.getStrings().isEmpty()
+                || !model.getFlags().isEmpty()
+                || target.getAmount() != 1
+                || original.getAmount() != 1
+                || original.getType() != target.getType()) {
+            throw new IllegalStateException("Expected one numeric Quantum display correction");
+        }
+        // This detached copy must become the exact candidate by changing the model alone.
+        if (!original.editMeta(meta -> meta.setCustomModelDataComponent(model))
+                || !java.util.Arrays.equals(DataUtils.serializeItemStackBytesForStorage(original), after)) {
+            throw new IllegalStateException("Quantum display differs beyond the model");
+        }
+    }
+
+    // Ordinary gameplay saves keep their existing path. Never flush a buffer as part of Doctor.
+    private CompletableFuture<Void> saveQuantumDisplay(SlimefunBlockData owner, @Nullable byte[][] saved) {
+        String key = owner.getKey();
+        requireCompleteInventoryLoad(key);
+        requireNoPendingUniversalMigration(key);
+        BlockMenu menu = owner.getBlockMenu();
+        InvSnapshot baseline = invSnapshots.get(key);
+        if (menu == null
+                || baseline == null
+                || !isCurrentBlockData(owner)
+                || owner.isPendingRemove()
+                || uncertainInventoryBaselines.contains(key)) {
+            throw new IllegalStateException("Quantum inventory needs a settled owner and saved baseline");
+        }
+        long sequence = menu.captureChangeSequence();
+        var contents = copyInventoryContents(owner.getMenuContents());
+        if (contents == null
+                || contents.length != 54
+                || contents[1] != null
+                || contents[4] == null
+                || !Set.of(4).containsAll(baseline.getChangedSlots(contents))) {
+            throw new IllegalStateException("Quantum buffers or other slots have unsaved changes");
+        }
+        var prior = baseline.getSnapshot();
+        if (prior.size() != 54 || prior.get(4).getFirstValue() == null) {
+            throw new IllegalStateException("No saved Quantum display");
+        }
+        ItemStack original = prior.get(4).getFirstValue();
+        ItemStack target = contents[4];
+        byte[] before = DataUtils.serializeItemStackBytesForStorage(original);
+        byte[] after = DataUtils.serializeItemStackBytesForStorage(target);
+        byte[] output = contents[7] == null ? null : DataUtils.serializeItemStackBytesForStorage(contents[7]);
+        if (saved != null) {
+            if (!QuantumLoreRepair.matches(original, target, contents[7])
+                    || !QuantumLoreRepair.sameSavedItem(saved[0], before)
+                    || !QuantumLoreRepair.sameSavedItem(saved[1], output)) {
+                throw new IllegalStateException("Unverified Quantum lore change");
+            }
+        } else {
+            verifyQuantumModel(original, target, after);
+        }
+        String amount = owner.getData("stored_amount");
+        String voiding = owner.getData("void_excess");
+        String limit = owner.getData("custom_max_amount");
+        var expected = quantumOwner(owner, amount, voiding, limit);
+        var change = new QuantumDisplayStore.Change(
+                expected.location(),
+                expected.chunk(),
+                expected.id(),
+                expected.amount(),
+                expected.voidExcess(),
+                expected.capacity(),
+                saved == null ? before : saved[0],
+                after,
+                saved == null ? output : saved[1]);
+        var staged = new InvSnapshot(contents);
+        Runnable check = () -> {
+            requireCompleteInventoryLoad(key);
+            requireNoPendingUniversalMigration(key);
+            var chunk = loadedChunk.get(change.chunk());
+            if (isShuttingDown()
+                    || isDestroyed()
+                    || !owner.isDataLoaded()
+                    || owner.isInventoryPersistenceRetired()
+                    || chunk == null
+                    || chunk.isPersistenceRetired()
+                    || chunk.getBlockCacheInternal(key) != owner
+                    || owner.isPendingRemove()
+                    || owner.getBlockMenu() != menu
+                    || baseline != invSnapshots.get(key)
+                    || uncertainInventoryBaselines.contains(key)
+                    || menu.captureChangeSequence() != sequence
+                    || !amount.equals(owner.getCacheInternal("stored_amount"))
+                    || !voiding.equals(owner.getCacheInternal("void_excess"))
+                    || !java.util.Objects.equals(limit, owner.getCacheInternal("custom_max_amount"))) {
+                throw new IllegalStateException("Quantum storage changed during Doctor save");
+            }
+        };
+        return chainInventorySave("block:" + key, () -> {
+            synchronized (owner.inventoryPersistenceLock()) {
+                check.run();
+                // A parent-scoped barrier prevents compaction across this comparison. Only the
+                // display is writable. Never hold the inventory monitor across JDBC execution.
+                var parent = new RecordKey(DataScope.BLOCK_RECORD);
+                parent.addCondition(FieldKey.LOCATION, key);
+                return scheduleBlockRecordWriteWithReceipt(new LocationKey(DataScope.NONE, key), parent, () -> {
+                            check.run();
+                            verifyAndSaveQuantumDisplay(change);
+                        })
+                        .thenRun(() -> {
+                            synchronized (owner.inventoryPersistenceLock()) {
+                                check.run();
+                                acknowledgeInventoryStage(key, staged, menu, sequence);
+                            }
+                        });
             }
         });
     }
@@ -1933,10 +2158,36 @@ public class BlockDataController extends ADataController {
             }
             return CompletableFuture.completedFuture(null);
         }
+        boolean storageUnit = isStorageUnit(blockData) && blockData.getBlockMenu() != null;
+        if (storageUnit
+                && !drainingInventories
+                && !Slimefun.getSchedulerService().isOwnedByCurrentRegion(blockData.getLocation())) {
+            CompletableFuture<Void> result = new CompletableFuture<>();
+            var task = Slimefun.runSyncAt(blockData.getLocation(), () -> {
+                try {
+                    saveBlockInventoryAsync(blockData, receipt).whenComplete((ignored, error) -> {
+                        if (error != null) result.completeExceptionally(error);
+                        else result.complete(null);
+                    });
+                } catch (RuntimeException | LinkageError failure) {
+                    result.completeExceptionally(failure);
+                }
+            });
+            if (task == null && !result.isDone())
+                result.completeExceptionally(new IllegalStateException("Storage unit capture unavailable"));
+            return result;
+        }
         try {
             requireCompleteInventoryLoad(blockData.getKey());
             BlockMenu menu = blockData.getBlockMenu();
             long changeSequence = menu == null ? 0L : menu.captureChangeSequence();
+            Map<String, String> ledger = null;
+            if (storageUnit) {
+                synchronized (menu) {
+                    ledger = blockData.storageLedgerDirty ? captureStorageLedger(blockData) : Map.of();
+                }
+            }
+            final var capturedLedger = ledger;
             ItemStack[] contents = copyInventoryContents(blockData.getMenuContents());
             String snapshotKey = blockData.getKey();
             String chainKey = "block:" + snapshotKey;
@@ -1944,6 +2195,9 @@ public class BlockDataController extends ADataController {
             Map<Integer, InventoryWrite> stagedWrites =
                     stageInventoryWrites(DataScope.BLOCK_INVENTORY, FieldKey.LOCATION, snapshotKey, contents);
 
+            if (storageUnit && (menu != blockData.getBlockMenu() || changeSequence != menu.captureChangeSequence())) {
+                throw new IllegalStateException("Storage unit menu changed during capture");
+            }
             return chainInventorySave(chainKey, () -> {
                 synchronized (blockData.inventoryPersistenceLock()) {
                     if (isInactiveInventoryOwner(blockData, requireCurrentOwner)) {
@@ -1960,7 +2214,8 @@ public class BlockDataController extends ADataController {
                             stagedWrites,
                             menu,
                             changeSequence,
-                            blockData);
+                            blockData,
+                            capturedLedger);
                     if (receipt == null) {
                         return persisted;
                     }
@@ -2093,6 +2348,7 @@ public class BlockDataController extends ADataController {
                             stagedWrites,
                             menu,
                             changeSequence,
+                            null,
                             null));
         } catch (RuntimeException | LinkageError failure) {
             // No write has been submitted and no dirty token/snapshot was acknowledged.
@@ -2140,12 +2396,45 @@ public class BlockDataController extends ADataController {
             @Nonnull Map<Integer, InventoryWrite> stagedWrites,
             @Nullable DirtyChestMenu menu,
             long changeSequence,
-            @Nullable SlimefunBlockData blockOwner) {
+            @Nullable SlimefunBlockData blockOwner,
+            @Nullable Map<String, String> ledger) {
         requireCompleteInventoryLoad(snapshotKey);
         InvSnapshot acknowledged = invSnapshots.get(snapshotKey);
         Set<Integer> changed = uncertainInventoryBaselines.contains(snapshotKey)
                 ? new HashSet<>(stagedWrites.keySet())
                 : InvStorageUtils.getChangedSlots(acknowledged, contents);
+
+        if (ledger != null && blockOwner != null && (!changed.isEmpty() || !ledger.isEmpty())) {
+            Map<Integer, byte[]> slots = new HashMap<>();
+            for (int slot : changed) {
+                var write = java.util.Objects.requireNonNull(stagedWrites.get(slot));
+                slots.put(
+                        slot,
+                        write.data() == null ? null : (byte[]) write.data().getValue(FieldKey.INVENTORY_ITEM));
+            }
+            var snapshot = new StorageUnitStore.Save(
+                    snapshotKey, blockOwner.getOwnerChunkKey(), blockOwner.getSfId(), ledger, slots);
+            var parent = new RecordKey(DataScope.BLOCK_RECORD);
+            parent.addCondition(FieldKey.LOCATION, snapshotKey);
+            return scheduleBlockRecordWriteWithReceipt(scopeKey, parent, () -> {
+                        if (blockOwner.isInventoryPersistenceRetired() || blockOwner.getBlockMenu() != menu)
+                            throw new IllegalStateException("Retired storage unit owner");
+                        saveStorageUnit(snapshot);
+                    })
+                    .whenComplete((ignored, failure) -> {
+                        synchronized (blockOwner.inventoryPersistenceLock()) {
+                            if (!blockOwner.isInventoryPersistenceRetired()) {
+                                synchronized (menu) {
+                                    if (failure == null && menu.captureChangeSequence() == changeSequence) {
+                                        blockOwner.storageLedgerDirty = false;
+                                        blockOwner.customLimitDirty = false;
+                                    }
+                                    completeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence, failure);
+                                }
+                            }
+                        }
+                    });
+        }
 
         if (changed.isEmpty()) {
             acknowledgeInventoryStage(snapshotKey, stagedSnapshot, menu, changeSequence);
@@ -2392,6 +2681,9 @@ public class BlockDataController extends ADataController {
 
     @Override
     public void shutdown() {
+        drainingInventories = true;
+        storageCaptureQueue.clear();
+        pendingStorageCaptures.clear();
         saveAllBlockInventories();
         saveAllUniversalInventories();
         if (enableDelayedSaving) {
@@ -2444,11 +2736,118 @@ public class BlockDataController extends ADataController {
         }
     }
 
+    private static boolean isStorageUnit(SlimefunBlockData owner) {
+        String id = owner.getSfId();
+        return id != null && (StorageUnitStore.UNITS.contains(id) || StorageUnitStore.QUANTUM.contains(id));
+    }
+
+    private static Map<String, String> captureStorageLedger(SlimefunBlockData owner) {
+        String amount = owner.getData("stored_amount");
+        String flag = owner.getData("void_excess");
+
+        boolean quantum = StorageUnitStore.QUANTUM.contains(owner.getSfId());
+        long reserve = quantum ? Long.parseLong(amount) : Integer.parseInt(amount);
+        if (reserve < 0 || !"true".equals(flag) && !"false".equals(flag))
+            throw new IllegalStateException("Incomplete storage ledger at " + owner.getKey());
+        var fields = new HashMap<String, String>();
+        fields.put("stored_amount", DataUtils.blockDataBase64(amount));
+        fields.put("void_excess", DataUtils.blockDataBase64(flag));
+        String limit = quantum ? owner.getData("custom_max_amount") : null;
+        if (limit != null) {
+            long capacity = Long.parseLong(limit);
+            if (capacity < 1 || capacity < reserve)
+                throw new IllegalStateException("Invalid Quantum capacity at " + owner.getKey());
+            fields.put("custom_max_amount", DataUtils.blockDataBase64(limit));
+        } else if (quantum && owner.customLimitDirty) {
+            // A missing setting on an old unit is not an instruction to delete a stored limit.
+            fields.put("custom_max_amount", null);
+        }
+        return java.util.Collections.unmodifiableMap(fields);
+    }
+
+    // Never capture the middle of a debit/credit pair, even with delayed writing disabled.
+    private void requestStorageCapture(SlimefunBlockData owner) {
+        if (drainingInventories || owner.isInventoryPersistenceRetired() || !pendingStorageCaptures.add(owner)) return;
+        if (!Slimefun.getSchedulerService().isFolia()) {
+            storageCaptureQueue.add(owner);
+            scheduleStoragePump();
+            return;
+        }
+        try {
+            var task = Slimefun.runSyncAt(owner.getLocation(), () -> captureDirtyStorage(owner), 1L);
+            if (task == null) pendingStorageCaptures.remove(owner);
+        } catch (RuntimeException | LinkageError failure) {
+            pendingStorageCaptures.remove(owner);
+            throw failure;
+        }
+    }
+
+    private void captureDirtyStorage(SlimefunBlockData owner) {
+        pendingStorageCaptures.remove(owner);
+        if (!drainingInventories
+                && isCurrentBlockData(owner)
+                && !owner.isPendingRemove()
+                && owner.getBlockMenu() != null
+                && owner.getBlockMenu().isDirty()) saveBlockInventory(owner);
+    }
+
+    private void scheduleStoragePump() {
+        if (drainingInventories || !storagePumpScheduled.compareAndSet(false, true)) return;
+        try {
+            if (Slimefun.runSync(this::drainStorageCaptures, 1L) == null) storagePumpScheduled.set(false);
+        } catch (RuntimeException | LinkageError failure) {
+            storagePumpScheduled.set(false);
+            throw failure;
+        }
+    }
+
+    // On Paper coalesce bursts of delayed saves. Check elapsed time between
+    // units. One expensive item can exceed this soft budget on its own.
+    private void drainStorageCaptures() {
+        long start = System.nanoTime();
+        try {
+            for (int n = 0; n < 16; n++) {
+                var owner = storageCaptureQueue.poll();
+                if (owner == null) return;
+                captureDirtyStorage(owner);
+                if (System.nanoTime() - start >= 1_000_000L) return;
+            }
+        } finally {
+            storagePumpScheduled.set(false);
+            if (!storageCaptureQueue.isEmpty()) scheduleStoragePump();
+        }
+    }
+
     void scheduleDelayedBlockDataUpdate(SlimefunBlockData blockData, String key) {
         if (blockData.isInventoryPersistenceRetired()) {
             return;
         }
         requireNoPendingUniversalMigration(blockData.getKey());
+        if (isStorageUnit(blockData)
+                && ("stored_amount".equals(key)
+                        || "void_excess".equals(key)
+                        || "custom_max_amount".equals(key) && StorageUnitStore.QUANTUM.contains(blockData.getSfId()))
+                && blockData.getBlockMenu() != null) {
+            // A player withdrawal can change only the reserve. Include it in unload and shutdown saves.
+            var unitMenu = blockData.getBlockMenu();
+            synchronized (unitMenu) {
+                blockData.storageLedgerDirty = true;
+                if ("custom_max_amount".equals(key)) blockData.customLimitDirty = true;
+                unitMenu.markDirty();
+            }
+            if (enableDelayedSaving) {
+                var field = new RecordKey(DataScope.BLOCK_DATA);
+                field.addCondition(FieldKey.LOCATION, blockData.getKey());
+                field.addCondition(FieldKey.DATA_KEY, "stored_amount");
+                field.addField(FieldKey.DATA_VALUE);
+                var linked = new LinkedKey(new LocationKey(DataScope.NONE, blockData.getLocation()), field);
+                synchronized (delayedWriteTasks) {
+                    if (!blockData.isInventoryPersistenceRetired())
+                        scheduleDelayedUpdateTask(linked, () -> requestStorageCapture(blockData));
+                }
+            } else requestStorageCapture(blockData);
+            return;
+        }
         var scopeKey = new LocationKey(DataScope.NONE, blockData.getLocation());
         var reqKey = new RecordKey(DataScope.BLOCK_DATA);
         reqKey.addCondition(FieldKey.LOCATION, blockData.getKey());

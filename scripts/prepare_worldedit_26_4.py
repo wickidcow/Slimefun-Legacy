@@ -102,7 +102,7 @@ def stage(output):
         raise
 
 
-def verify_boot_log(output, log):
+def verify_boot_log(output, log, minecraft="26.4", software="paper"):
     report = verify_staged(output)
     text = log.read_text(encoding="utf-8", errors="replace")
     if len(re.findall(r"^\[\d\d:\d\d:\d\d INFO\]: \[bootstrap\] Loading ", text, re.MULTILINE)) != 1:
@@ -113,8 +113,10 @@ def verify_boot_log(output, log):
         raise ValueError("WorldEdit disabled early or runtime linkage failed")
     # Match ordered console messages, not the startup plugin list or shutdown output.
     messages = re.findall(r"^\[\d\d:\d\d:\d\d INFO\]: (.+)$", running, re.MULTILINE)
+    product = {"paper": "Paper", "purpur": "Purpur"}[software]
+    version = re.escape(minecraft)
     expected = [
-        r"\[bootstrap\] Loading (?:Paper|Purpur) 26\.4-\S+ .*for Minecraft 26\.4",
+        rf"\[bootstrap\] Loading {product} {version}-\S+ .*for Minecraft {version}",
         re.escape(f"[WorldEdit] Enabling WorldEdit v{VERSION}"),
         re.escape(f"Using {ADAPTER} as the Bukkit adapter"),
         r"\[WorldEditSlimefun\] Enabling WorldEditSlimefun v\S+",
@@ -131,13 +133,15 @@ def verify_boot_log(output, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--software", choices=("paper", "purpur"), default="paper")
+    parser.add_argument("--minecraft", choices=("26.4", "26.4.1"), default="26.4")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-staged", action="store_true")
     mode.add_argument("--verify-log", type=Path)
     args = parser.parse_args()
     try:
         if args.verify_log:
-            report = verify_boot_log(args.output, args.verify_log)
+            report = verify_boot_log(args.output, args.verify_log, args.minecraft, args.software)
         elif args.check_staged:
             report = verify_staged(args.output)
         else:

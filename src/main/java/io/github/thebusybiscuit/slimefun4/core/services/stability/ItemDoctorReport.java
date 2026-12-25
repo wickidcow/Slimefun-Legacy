@@ -21,6 +21,12 @@ public final class ItemDoctorReport {
     private static final int SAMPLE_LIMIT = 12;
     private static final long MAX_IDENTITY_INSPECTIONS = 20_000L;
 
+    final StorageInspection storage = new StorageInspection();
+
+    public java.util.List<String> storageSummary() {
+        return storage.summary();
+    }
+
     private final boolean repairMode;
     private final long startedAtNanos = System.nanoTime();
     private final AtomicBoolean complete = new AtomicBoolean();
@@ -141,6 +147,10 @@ public final class ItemDoctorReport {
 
     void cjkStackFound() {
         cjkStacks.incrementAndGet();
+    }
+
+    void stacksRepaired(int count) {
+        repairedStacks.addAndGet(count);
     }
 
     void stackRepaired() {

@@ -390,6 +390,9 @@ class SqlUniversalBlockMigrationTest {
                             var committed = SqlMigrationFixtures.dump(connection, prefix);
                             SqlUniversalBlockMigration.execute(connection, prefix, SqlMigrationFixtures.plan());
                             assertEquals(committed, SqlMigrationFixtures.dump(connection, prefix));
+                            // A subsequent Doctor operation must preserve every migrated and unrelated row.
+                            SqlQuantumDisplayTest.verifyAlongsideMigratedRows(connection, prefix);
+                            SqlIe2StorageTest.verifyAlongsideMigratedRows(connection, prefix);
                         } finally {
                             try (var statement = connection.createStatement()) {
                                 for (String table : List.of(
