@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 164,
+  "bundle_revision": 165,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -122,7 +122,7 @@
     {
       "repository": "wickidcow/SF_FinalTECH",
       "slug": "finaltech",
-      "source_commit": "cfd78995a061339a7f9160d9f6056440706737ae"
+      "source_commit": "a69dbffb70c2610658b90ffff3769b17b0792b03"
     },
     {
       "repository": "wickidcow/SF_FlowerPower",

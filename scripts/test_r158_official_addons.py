@@ -1,4 +1,4 @@
-"""Reject source/byte drift and mismatched historical r158/r159/r160/r161/r162/r163/current r164 locks."""
+"""Reject source/byte drift and mismatched historical r158/r159/r160/r161/r162/r163/r164/current r165 locks."""
 from copy import deepcopy
 import hashlib
 import io
@@ -163,7 +163,7 @@ class R158ProvenanceTest(unittest.TestCase):
             storage["addons"]["networks"] = r161.storage_pin(previous[r161.NETWORKS])
             original = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()
             self.assertEqual(r161.BASELINE[name], hashlib.sha256(original).hexdigest())
-        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r164-official-addon-releases.json"))',
+        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r165-official-addon-releases.json"))',
                       (official.ROOT / "build.gradle.kts").read_text())
 
     def test_r162_updates_only_the_three_released_storage_addons(self):
@@ -200,7 +200,31 @@ class R158ProvenanceTest(unittest.TestCase):
         for field in ("release_id", "asset_id"):
             self.assertEqual(45, len({row[field] for row in rows}))
 
+    def test_r165_only_replaces_finaltech_and_preserves_the_v86_bundle(self):
+        matrix = (official.ROOT / "scripts/fixtures/r164-addon-release-matrix.json").read_bytes()
+        lock = official.lock_path(164).read_bytes()
+        self.assertEqual("c21783cc97861b31857c1dc70a44fb4c47b37c62a175d9f09b0e47ff07dc5b0c", hashlib.sha256(matrix).hexdigest())
+        self.assertEqual("e9f4c7418c8e4fb5d3d48a41935a5cdb26b0f17b380853130b960efb1e7f08c6", hashlib.sha256(lock).hexdigest())
+        previous, previous_lock = json.loads(matrix), json.loads(lock)
+        official.validate_local(previous, previous_lock, require_complete=True)
+        rows = official.validate_local(self.matrix, self.lock, require_complete=True)
+        repo = "wickidcow/SF_FinalTECH"
+        old = next(row for row in previous_lock["releases"] if row["repository"] == repo)
+        new = next(row for row in rows if row["repository"] == repo)
+        self.assertEqual(("v3.0.19", "SF_FinalTECH3.0.19.jar"), (new["tag"], new["jar"]))
+        for field in ("source_commit", "source_tree", "release_id", "asset_id", "sha256"):
+            self.assertNotEqual(old[field], new[field])
+        for field in ("plugin_name", "main_class", "api_version", "folia_declared"):
+            self.assertEqual(old[field], new[field])
+        previous["bundle_revision"] = previous_lock["bundle_revision"] = 165
+        next(row for row in previous["addons"] if row["repository"] == repo)["source_commit"] = new["source_commit"]
+        previous_lock["releases"][previous_lock["releases"].index(old)] = new
+        self.assertEqual(previous, self.matrix)
+        self.assertEqual(previous_lock, self.lock)
+
     def test_r164_changes_only_networks_and_matches_both_storage_locks(self):
+        self.matrix = json.loads((official.ROOT / "scripts/fixtures/r164-addon-release-matrix.json").read_bytes())
+        self.lock = json.loads(official.lock_path(164).read_bytes())
         matrix = (official.ROOT / "scripts/fixtures/r163-addon-release-matrix.json").read_bytes()
         self.assertEqual("3bae9923a4385f5b930340bdd27363278fee01dcdc85768e175f5900f3075c01",
                          hashlib.sha256(matrix).hexdigest())
@@ -267,8 +291,8 @@ class R158ProvenanceTest(unittest.TestCase):
 
     def test_historical_and_current_lock_selection_rejects_cross_revision_and_unknown_inputs(self):
         matrices = {revision: json.loads((official.ROOT / f"scripts/fixtures/r{revision}-addon-release-matrix.json")
-                                         .read_text()) for revision in (158, 159, 160, 161, 162, 163)}
-        matrices[164] = self.matrix
+                                         .read_text()) for revision in (158, 159, 160, 161, 162, 163, 164)}
+        matrices[165] = self.matrix
         for revision, matrix in matrices.items():
             self.assertEqual(f"r{revision}-official-addon-releases.json", official.lock_path(revision).name)
             for lock_revision in matrices:
@@ -279,7 +303,7 @@ class R158ProvenanceTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "matching"):
                             official.validate_local(matrix, lock)
-        for revision in (157, 165, 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 159.0, "159", 160.0, "160", True, None):
+        for revision in (157, 166, 165.0, "165", 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 159.0, "159", 160.0, "160", True, None):
             with self.subTest(revision=revision):
                 with self.assertRaisesRegex(ValueError, "reviewed"):
                     official.lock_path(revision)
@@ -533,7 +557,7 @@ class R158StagingTest(unittest.TestCase):
         manifest = self.manifest()
         manifest["compatibility"] = self.matrix["compatibility"]
         bundle = self.root / "invalid-revision.zip"
-        for revision in (165, 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
+        for revision in (166, 165.0, "165", 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
             with self.subTest(revision=revision):
                 manifest["bundle_revision"] = revision
                 with zipfile.ZipFile(bundle, "w") as archive:

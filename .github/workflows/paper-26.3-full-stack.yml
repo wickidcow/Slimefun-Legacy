@@ -23,6 +23,7 @@ on:
       - 'scripts/test_release_full_stack_evidence.py'
       - 'compatibility/r163-official-addon-releases.json'
       - 'compatibility/r164-official-addon-releases.json'
+      - 'compatibility/r165-official-addon-releases.json'
       - 'scripts/runtime/r135_fluffy_networks/**'
       - 'scripts/test_native_storage_probe_contracts.py'
       - 'scripts/test_failed_runtime_retention.py'
