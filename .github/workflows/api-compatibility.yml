@@ -20,6 +20,7 @@ on:
       - 'compatibility/r164-official-addon-releases.json'
       - 'compatibility/r165-official-addon-releases.json'
       - 'compatibility/r166-official-addon-releases.json'
+      - 'compatibility/r167-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'
