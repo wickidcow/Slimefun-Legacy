@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.LinkVisitor;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.Report;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader.SlotKind;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.Ie2DisplayCheck;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.ItemStackDataCodec;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import java.util.ArrayDeque;
@@ -47,7 +48,10 @@ public final class BackpackLinkAudit implements LinkVisitor {
             flag("invalid backpack profile " + id);
             return;
         }
-        owners.put(id, owner);
+        if (owners.putIfAbsent(id, owner) != null) {
+            owners.put(id, "");
+            flag("ambiguous backpack profile " + id);
+        }
         String key = owner + ":" + number;
         if (legacy.putIfAbsent(key, id) != null) {
             legacy.put(key, "");
@@ -77,10 +81,28 @@ public final class BackpackLinkAudit implements LinkVisitor {
                 flag("invalid saved stack at " + source);
                 return;
             }
-            inspect(stack, kind == SlotKind.BACKPACK ? parent : null, source, kind == SlotKind.DISPLAY ? reserve : 1);
+            inspectSlot(stack, parent, slot, kind, reserve, source);
         } catch (Exception | LinkageError unreadable) {
             flag("unreadable row at " + source);
         }
+    }
+
+    void inspectSlot(ItemStack stack, String parent, int slot, SlotKind kind, long reserve, String source) {
+        if (kind == SlotKind.DISPLAY) {
+            if (reserve < 0 || (slot == 13 && reserve > 0 && !Ie2DisplayCheck.valid(stack))) {
+                flag("unverified storage display at " + source);
+                reserve = -1;
+            }
+            // Only the ledger owns stock. A GUI stack may show an arbitrary amount.
+            inspect(stack, null, source, reserve);
+        } else {
+            if (kind == SlotKind.BACKPACK && !validProfile(parent)) flag("orphaned backpack slot at " + source);
+            inspect(stack, kind == SlotKind.BACKPACK ? parent : null, source, stack.getAmount());
+        }
+    }
+
+    private boolean validProfile(String id) {
+        return !owners.getOrDefault(id, "").isEmpty();
     }
 
     void inspect(ItemStack stack, String parent, String source, long copies) {
@@ -96,7 +118,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
         }
         if (!stack.hasItemMeta()) return;
         var meta = stack.getItemMeta();
-        if (copies == 1 && stack.getAmount() > 1) copies = stack.getAmount();
+        if (depth > 0 && copies == 1 && stack.getAmount() > 1) copies = stack.getAmount();
         link(meta, parent, source, copies);
         if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
             if (depth == MAX_LAYERS) {
@@ -105,6 +127,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
             }
             int index = 0;
             for (var child : bundle.getItems()) {
+                if (remaining < 0) break;
                 walk(child, parent, source + "/" + index++, copies, depth + 1);
             }
         } else if (meta instanceof BlockStateMeta state
@@ -119,7 +142,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
                 if (!inventory.isEmpty()) flag("nested container beyond four levels at " + source);
                 return;
             }
-            for (int i = 0; i < inventory.getSize(); i++) {
+            for (int i = 0; remaining >= 0 && i < inventory.getSize(); i++) {
                 walk(inventory.getItem(i), parent, source + "/" + i, copies, depth + 1);
             }
         }
@@ -160,7 +183,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
             }
             target = data.get(ID, PersistentDataType.STRING);
             String owner = data.get(OWNER, PersistentDataType.STRING);
-            if (!owners.containsKey(target)) {
+            if (!validProfile(target)) {
                 flag("missing profile " + target + " from " + source);
                 return;
             }
@@ -176,7 +199,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
             if (old.isEmpty()) return;
             references++;
             target = legacy.get(old.get());
-            if (target == null || target.isEmpty()) {
+            if (target == null || !validProfile(target)) {
                 flag("unresolved legacy backpack " + old.get() + " at " + source);
                 return;
             }
@@ -187,7 +210,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
         if (copies > 1) flag("multiple copies of " + target + " at " + source);
         String previous = sources.putIfAbsent(target, source);
         if (previous != null) flag("repeated link " + target + " at " + previous + " and " + source);
-        if (parent != null && owners.containsKey(parent)) {
+        if (parent != null && validProfile(parent)) {
             children.computeIfAbsent(parent, unused -> new HashSet<>()).add(target);
         }
     }

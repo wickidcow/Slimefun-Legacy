@@ -71,11 +71,16 @@ final class SqlStorageRecovery {
 
     // This more expensive projection runs only for the explicit links command. Exclude decorative menu slots.
     private static final String STORAGE_ITEMS = """
-        SELECT r.loc,i.i_slot,r.sf_id,a.data_val,
+        SELECT r.loc,i.i_slot,r.sf_id,
+               CASE WHEN i.i_slot IN (4,13) THEN (
+                   SELECT CASE WHEN COUNT(*)=1 THEN MIN(a.data_val) END FROM %1$sblock_data a
+                    WHERE a.loc=r.loc AND a.data_key='stored_amount') END,
+               CASE WHEN i.i_slot=4 THEN (
+                   SELECT CASE WHEN COUNT(*)>1 THEN '' ELSE MIN(c.data_val) END FROM %1$sblock_data c
+                    WHERE c.loc=r.loc AND c.data_key='custom_max_amount') END,
                CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END
           FROM %1$sblock_record r
           JOIN %1$sblock_inventory i ON r.loc=i.loc
-          LEFT JOIN %1$sblock_data a ON a.loc=r.loc AND a.data_key='stored_amount'
           WHERE r.sf_id IN (%2$s)
             AND ((r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND i.i_slot IN (10,13,16))
               OR (r.sf_id LIKE 'NTW!_QUANTUM!_STORAGE!_%%' ESCAPE '!' AND i.i_slot IN (1,4,7)))
@@ -119,6 +124,7 @@ final class SqlStorageRecovery {
                     if (display) {
                         try {
                             reserve = count(rows.getString(4), encoded);
+                            if (reserve > capacity(id, rows.getString(5), encoded)) reserve = -1;
                         } catch (IllegalArgumentException invalid) {
                             // Never infer stock from a display. Structural scan reports the invalid ledger.
                             reserve = -1;
@@ -129,7 +135,7 @@ final class SqlStorageRecovery {
                             slot,
                             display ? SlotKind.DISPLAY : SlotKind.BUFFER,
                             reserve,
-                            rows.getBytes(5));
+                            rows.getBytes(6));
                 }
             }
         }
@@ -201,6 +207,15 @@ final class SqlStorageRecovery {
         return parsed;
     }
 
+    private static long capacity(String id, String limit, boolean encoded) {
+        int tier = Integer.parseInt(id.substring(id.lastIndexOf('_') + 1));
+        if (!StorageUnitStore.QUANTUM.contains(id)) return IE2_LIMITS[tier - 1];
+        long maximum = QUANTUM_LIMITS[tier];
+        if (limit == null) return maximum;
+        long custom = count(limit, encoded);
+        return custom < 1 || custom > maximum ? -1 : custom;
+    }
+
     private static String unit(
             String id,
             String balance,
@@ -213,13 +228,8 @@ final class SqlStorageRecovery {
         if (!quantum && !StorageUnitStore.UNITS.contains(id)) return "ambiguous storage ID";
         if (balance == null && flag == null && limit == null && displayBytes == 0) return null;
         try {
-            int tier = Integer.parseInt(id.substring(id.lastIndexOf('_') + 1));
-            long capacity = quantum ? QUANTUM_LIMITS[tier] : IE2_LIMITS[tier - 1];
-            if (quantum && limit != null) {
-                long custom = count(limit, encoded);
-                if (custom < 1 || custom > capacity) return "invalid custom limit";
-                capacity = custom;
-            }
+            long capacity = capacity(id, limit, encoded);
+            if (capacity < 0) return "invalid custom limit";
             long reserve = count(balance, encoded);
             if (reserve > capacity) return "reserve exceeds capacity";
             String voiding = decode(flag, encoded);

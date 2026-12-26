@@ -7,6 +7,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlConstants.METADATA_VERSION;
 
 import city.norain.slimefun4.timings.entry.SQLEntry;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.InventoryParentReader;
@@ -31,12 +32,14 @@ import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Level;
 
 public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
         implements IDataSourceAdapter<T>,
                 InventoryParentReader,
+                BackpackRepairStore,
                 OrdinaryRelocationStore,
                 BlockIdentityStore,
                 QuantumDisplayStore,
@@ -96,6 +99,18 @@ public abstract class SqlCommonAdapter<T extends ISqlCommonConfig>
             throw new BlockStorageMigration.Failure(
                     "Atomic universal migration could not be confirmed", failure, false);
         }
+    }
+
+    @Override
+    public Map<String, BackpackRepairStore.Owner> backpackOwners() {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return withTransactionConnection("Read backpack owners", db -> SqlBackpackRepair.owners(db, prefix));
+    }
+
+    @Override
+    public boolean repairBackpacks(List<BackpackRepairStore.Change> changes) {
+        String prefix = config instanceof SqlCommonConfig common ? common.tablePrefix() : "";
+        return withTransactionConnection("Repair saved backpacks", db -> SqlBackpackRepair.apply(db, prefix, changes));
     }
 
     @Override

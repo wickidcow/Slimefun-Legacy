@@ -329,7 +329,7 @@ jobs:
           - minecraft: '26.4'
             build: '2667'
           - minecraft: '26.4.1'
-            build: '2668'
+            build: '2669'
     steps:
       - uses: actions/checkout@v6
         with:

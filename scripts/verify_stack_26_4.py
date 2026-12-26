@@ -14,7 +14,7 @@ PINS = Path(__file__).resolve().parents[1] / "compatibility/resource-pack-doctor
 # Each tuple contains the reviewed build, byte count and launcher SHA-256.
 PURPUR = {
     "26.4": ("2667", 58579711, "0a0720b1cb2f372c6f4c9019b390e5eb38fbfa30a222c6e79798ccd571733b03"),
-    "26.4.1": ("2668", 58582959, "2c5b990c0524a3d28fc93987fc6880c65f06d44568416aeb71a317497fd3e886"),
+    "26.4.1": ("2669", 58656012, "4c6e57420e29dde177ce2650f1701d0e7c70a9849c263eff9a9c3f8e1939983d"),
 }
 
 

@@ -20,7 +20,7 @@ public final class Ie2DisplayCheck {
         }
     }
 
-    static boolean valid(ItemStack item) {
+    public static boolean valid(ItemStack item) {
         return item != null
                 && !item.getType().isAir()
                 && item.getAmount() == 1

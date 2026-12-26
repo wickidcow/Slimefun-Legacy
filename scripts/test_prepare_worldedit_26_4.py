@@ -123,7 +123,7 @@ class CandidateTests(unittest.TestCase):
         for software in ("Paper", "Purpur"):
             log.write_text(GOOD_LOG.replace("Paper ", software + " "))
             self.assertEqual(we.verify_boot_log(self.root, log, software=software.lower()), report)
-        log.write_text(GOOD_LOG.replace("Paper 26.4-64", "Purpur 26.4.1-2668")
+        log.write_text(GOOD_LOG.replace("Paper 26.4-64", "Purpur 26.4.1-2669")
                        .replace("Minecraft 26.4", "Minecraft 26.4.1"))
         self.assertEqual(we.verify_boot_log(self.root, log, "26.4.1", "purpur"), report)
         with self.assertRaises(ValueError):

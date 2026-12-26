@@ -140,4 +140,34 @@ class SqlStorageRecoveryTest {
             assertTrue(result.examples().stream().anyMatch(x -> x.contains("outside")));
         }
     }
+
+    @Test
+    void rejectsImpossibleAndAmbiguousLedgersWithoutMultiplyingPhysicalBuffers() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE block_record(loc TEXT, sf_id TEXT)");
+            sql.execute("CREATE TABLE block_inventory(loc TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("CREATE TABLE block_data(loc TEXT,data_key TEXT,data_val TEXT)");
+            sql.execute(
+                    "INSERT INTO block_record VALUES ('q','NTW_QUANTUM_STORAGE_0'),('ie','IE_STORAGE_UNIT_1'),('dup','NTW_QUANTUM_STORAGE_4'),('cap','NTW_QUANTUM_STORAGE_4')");
+            sql.execute(
+                    "INSERT INTO block_data VALUES ('q','stored_amount','65'),('ie','stored_amount','1025'),('dup','stored_amount','1'),('dup','stored_amount','1'),('cap','stored_amount','9'),('cap','custom_max_amount','8')");
+            sql.execute(
+                    "INSERT INTO block_inventory VALUES ('q',4,x'01'),('ie',13,x'01'),('dup',4,x'01'),('dup',1,x'01'),('cap',4,x'01')");
+            sql.execute("PRAGMA query_only=ON");
+            var rows = new java.util.HashSet<String>();
+            SqlStorageRecovery.readLinks(
+                    db, "", DataType.BLOCK_STORAGE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {
+                            fail();
+                        }
+
+                        public void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            assertTrue(rows.add(parent + slot));
+                            assertEquals(kind == SlotKind.BUFFER ? 0 : -1, reserve);
+                        }
+                    });
+            assertEquals(5, rows.size());
+        }
+    }
 }

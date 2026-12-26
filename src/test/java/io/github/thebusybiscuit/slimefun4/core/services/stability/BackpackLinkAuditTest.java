@@ -137,4 +137,43 @@ class BackpackLinkAuditTest {
         assertEquals(1, result.layers());
         assertEquals(3, result.report().flagged());
     }
+
+    @Test
+    void physicalBuffersCountStacksWhileDisplaysUseOnlyVerifiedReserves() {
+        var quantum = bag(1);
+        quantum.setAmount(64);
+        var copy = quantum.clone();
+        audit.inspectSlot(quantum, "q", 4, SlotKind.DISPLAY, 1, "quantum");
+        audit.inspectSlot(quantum, "q", 7, SlotKind.BUFFER, 0, "quantum buffer");
+        var ie = bag(2);
+        audit.inspectSlot(ie, "ie", 13, SlotKind.DISPLAY, 3, "bad IE2");
+        var meta = ie.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(new NamespacedKey("infinityexpansion2", "display_item"), PersistentDataType.BYTE, (byte) 1);
+        ie.setItemMeta(meta);
+        audit.inspectSlot(ie, "ie", 13, SlotKind.DISPLAY, 2, "valid IE2");
+        audit.inspectSlot(ie, "ie", 13, SlotKind.DISPLAY, 0, "empty IE2");
+        var summary = audit.finish();
+        var issues = summary.report().examples();
+        assertEquals(5, summary.references());
+        assertEquals(4, summary.report().flagged(), issues.toString());
+        assertTrue(issues.get(0).contains("multiple copies") && issues.get(0).endsWith("quantum buffer"));
+        assertTrue(issues.get(1).contains("repeated link"));
+        assertTrue(issues.get(2).contains("unverified storage display"));
+        assertTrue(issues.get(3).contains("multiple copies") && issues.get(3).endsWith("valid IE2"));
+        assertEquals(copy, quantum);
+    }
+
+    @Test
+    void duplicateProfilesAndOrphansNeverSupplyAnOwnerOrHideAnIndependentFourLayerPath() {
+        audit.profile(id(5), id(6), 6);
+        audit.inspectSlot(bag(5), "q", 4, SlotKind.DISPLAY, 1, "ambiguous");
+        audit.inspectSlot(bag(1), id(7), 1, SlotKind.BACKPACK, 0, "orphan");
+        for (int i = 1; i < 4; i++) audit.inspectSlot(bag(i + 1), id(i), 2, SlotKind.BACKPACK, 0, "layer " + i);
+        audit.inspectSlot(bag(1), "q", 4, SlotKind.DISPLAY, -1, "invalid ledger");
+        var summary = audit.finish();
+        assertEquals(4, summary.layers());
+        assertEquals(4, summary.report().flagged(), summary.toString());
+        assertTrue(summary.report().examples().stream().anyMatch(message -> message.contains("orphaned")));
+    }
 }

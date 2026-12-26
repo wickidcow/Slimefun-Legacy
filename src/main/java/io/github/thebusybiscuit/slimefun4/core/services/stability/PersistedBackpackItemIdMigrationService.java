@@ -12,7 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.bukkit.Material;
@@ -23,8 +22,8 @@ public final class PersistedBackpackItemIdMigrationService {
 
     private static final long PLAN_TTL_MILLIS = 10L * 60L * 1000L;
 
-    private final AtomicLong generation = new AtomicLong();
-    private volatile PersistedBackpackItemIdMigrationPlan preparedPlan;
+    private final MachineInventoryPlans<PersistedBackpackItemIdMigrationPlan> plans =
+            new MachineInventoryPlans<>(PersistedBackpackItemIdMigrationPlan::getExpiresAtMillis);
 
     /** Read-only classification that never creates or consumes an execution fingerprint. */
     public @Nonnull AuditResult audit() {
@@ -43,13 +42,13 @@ public final class PersistedBackpackItemIdMigrationService {
     }
 
     public @Nonnull ScanResult preparePlan() {
-        preparedPlan = null;
+        long generation = plans.beginScan();
         ScanComputation computation = scanStorage();
         if (computation.busy()) return new ScanResult(true, null);
 
         long now = System.currentTimeMillis();
         PersistedBackpackItemIdMigrationPlan plan = new PersistedBackpackItemIdMigrationPlan(
-                generation.incrementAndGet(),
+                generation,
                 now,
                 PLAN_TTL_MILLIS,
                 computation.entries(),
@@ -60,8 +59,7 @@ public final class PersistedBackpackItemIdMigrationService {
                 computation.unknownIdRecords(),
                 computation.missingTargetRecords(),
                 computation.unreadableRecords());
-        preparedPlan = plan;
-        return new ScanResult(false, plan);
+        return plans.publish(generation, plan) ? new ScanResult(false, plan) : new ScanResult(true, null);
     }
 
     private @Nonnull ScanComputation scanStorage() {
@@ -107,7 +105,7 @@ public final class PersistedBackpackItemIdMigrationService {
             }
 
             entries.add(new PersistedBackpackItemIdMigrationPlan.Entry(
-                    record.backpackId(), record.slotKey(), storedId, canonicalId, hash(record.storedValue())));
+                    record.backpackId(), record.slotKey(), storedId, canonicalId, hash(record)));
         }
 
         return new ScanComputation(
@@ -123,17 +121,11 @@ public final class PersistedBackpackItemIdMigrationService {
     }
 
     public @Nonnull Optional<PersistedBackpackItemIdMigrationPlan> getPreparedPlan() {
-        PersistedBackpackItemIdMigrationPlan plan = preparedPlan;
-        if (plan == null) return Optional.empty();
-        if (plan.isExpired(System.currentTimeMillis())) {
-            preparedPlan = null;
-            return Optional.empty();
-        }
-        return Optional.of(plan);
+        return plans.active();
     }
 
     public void invalidatePreparedPlan() {
-        preparedPlan = null;
+        plans.invalidate();
     }
 
     public long getPlanTtlMillis() {
@@ -147,7 +139,7 @@ public final class PersistedBackpackItemIdMigrationService {
         if (!plan.matchesFingerprint(suppliedFingerprint)) {
             return new ExecutionResult(ExecutionStatus.BAD_FINGERPRINT, null);
         }
-        preparedPlan = null;
+        if (!plans.consume(plan)) return new ExecutionResult(ExecutionStatus.NO_PLAN, null);
 
         if (plan.getRewriteCount() == 0) {
             return new ExecutionResult(ExecutionStatus.SUCCESS, new RewriteSummary(false, 0, 0, 0, 0, 0, true));
@@ -158,12 +150,15 @@ public final class PersistedBackpackItemIdMigrationService {
         if (!snapshot.available()) return new ExecutionResult(ExecutionStatus.STORAGE_BUSY, null);
 
         Map<String, BackpackItemRecord> live = new HashMap<>();
-        for (BackpackItemRecord record : snapshot.records()) live.put(record.identity(), record);
+        for (BackpackItemRecord record : snapshot.records()) {
+            if (live.putIfAbsent(record.identity(), record) != null)
+                return new ExecutionResult(ExecutionStatus.STALE, null);
+        }
 
         List<RewriteRequest> requests = new ArrayList<>(plan.getRewriteCount());
         for (PersistedBackpackItemIdMigrationPlan.Entry entry : plan.entries()) {
             BackpackItemRecord current = live.get(entry.identity());
-            if (current == null || !entry.expectedValueHash().equals(hash(current.storedValue()))) {
+            if (current == null || !entry.expectedValueHash().equals(hash(current))) {
                 return new ExecutionResult(ExecutionStatus.STALE, null);
             }
 
@@ -233,9 +228,13 @@ public final class PersistedBackpackItemIdMigrationService {
         }
     }
 
-    private String hash(StoredItemValue value) {
-        return PersistedItemFormatMigrationPlan.hashStoredValue(
-                value.isBinary(), value.binaryCopy(), value.textValue());
+    private String hash(BackpackItemRecord record) {
+        StoredItemValue value = record.storedValue();
+        var owner = record.owner();
+        String identity = owner == null ? "unverified" : owner.player() + ":" + owner.number() + ":" + owner.size();
+        return identity + ":"
+                + PersistedItemFormatMigrationPlan.hashStoredValue(
+                        value.isBinary(), value.binaryCopy(), value.textValue());
     }
 
     private PersistedBackpackItemStorageMaintenance maintenance() {
