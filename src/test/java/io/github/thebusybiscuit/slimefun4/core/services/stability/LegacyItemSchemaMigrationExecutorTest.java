@@ -140,6 +140,45 @@ class LegacyItemSchemaMigrationExecutorTest {
     }
 
     @Test
+    void replacingAnInventorySlotDuringMigrationDoesNotResurrectTheOldStack() {
+        var inventory = org.bukkit.Bukkit.createInventory(null, 9);
+        inventory.setItem(0, live);
+        var moved = new ItemStack(Material.DIAMOND, 7);
+        var executor = executor(item -> {
+            set(item, SCHEMA, "new");
+            inventory.setItem(0, moved);
+            return true;
+        });
+        assertFalse(executor.inspectInventory(inventory, report));
+        assertEquals(moved, inventory.getItem(0));
+        assertEquals("old", schema(live));
+        assertEquals(1, executor.getFailures());
+        assertEquals(0, executor.getMigrated());
+        assertEquals(0, report.getRepairedStacks());
+    }
+
+    @Test
+    void staleParentDoesNotOverwriteContentsOrReportAChildRepair() {
+        live.setAmount(1);
+        var parent = new ItemStack(Material.BUNDLE);
+        var meta = (BundleMeta) parent.getItemMeta();
+        meta.setItems(List.of(live));
+        assertTrue(parent.setItemMeta(meta));
+        var executor = executor(item -> {
+            set(item, SCHEMA, "new");
+            set(parent, SCHEMA, "changed-by-owner");
+            return true;
+        });
+        assertFalse(executor.inspectItem(parent, report));
+        assertEquals("changed-by-owner", schema(parent));
+        assertEquals(
+                "old", schema(((BundleMeta) parent.getItemMeta()).getItems().getFirst()));
+        assertEquals(1, executor.getFailures());
+        assertEquals(0, executor.getMigrated());
+        assertEquals(0, report.getRepairedStacks());
+    }
+
+    @Test
     void repairsOnlyTheAuthorizedChildThroughFourBundleLayers() {
         live.setAmount(1);
         ItemStack outer = live;

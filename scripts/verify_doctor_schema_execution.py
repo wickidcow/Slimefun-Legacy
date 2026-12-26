@@ -118,7 +118,8 @@ require("ItemStack original = item.clone()" in executor and "ItemStack staged = 
         and ".setType(" not in executor,
         "addon schema callbacks must only receive detached copies and never require material rollback")
 require("staged.getType() != original.getType()" in executor and "protectedContents(replacement)" in executor
-        and 0 <= executor.find("!trial.equals(staged)") < executor.find("!item.equals(original)") < executor.find("!item.setItemMeta(replacement)"),
+        and 0 <= executor.find("!trial.equals(staged)") < executor.rfind("!item.equals(original)") < executor.rfind("owner.changed(original)")
+        < executor.find("!item.setItemMeta(replacement)"),
         "schema publication requires unchanged owners and a complete metadata round-trip")
 require("!slimefunId.equals(resultingId.get())" in executor,
         "same-ID execution must reject addon attempts to rewrite the Slimefun item ID")

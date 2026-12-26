@@ -10,6 +10,42 @@ Keep data-sensitive compatibility bridges until their replacements have behavior
 
 GuGu is the sole active upstream maintenance and future interchange target. Historical data readers, addon contracts and prior fork-validation evidence remain intact; United is no longer an ongoing validation goal. Pin the exact GuGu and Legacy commits, Minecraft version and addons before claiming interoperability. Test switching Slimefun implementations on the same Minecraft version separately from changing Minecraft versions. Do not infer Minecraft downgrade safety from successful plugin rollback. See [ADR 0003](adr/0003-gugu-only-upstream-maintenance.md).
 
+## 4.1.87 development checks
+
+For a suspected item problem, take a backup and start with the read-only
+`/sf doctor storage recovery scan` and `/sf doctor storage recovery links`.
+The first checks supported storage records. The second follows backpack references through four
+layers. A clean result does not attest to every unloaded inventory or to an unsupported addon.
+Follow the [inventory recovery procedure](doctor-inventory-recovery.md) for ambiguous owners,
+damaged ledgers or missing profiles. Do not recreate balances from a menu icon.
+
+Addon schema migrations are separate from these scans. A probe and a migrator each receive a
+detached stack. The callback can change metadata only. Core checks the original material,
+quantity, Slimefun ID, exact metadata round trip and live slot before publishing the change.
+A container or backpack binding cannot be replaced by this callback. Child repairs count only
+after the outer item accepts them. A stale slot, rejected write or failed callback requires a
+fresh review. Legacy head restoration passes the saved profile properties and signatures to
+Paper without reducing the texture to a URL.
+
+### Deprecation audit
+
+Run `./gradlew clean spotlessCheck build -PslimefunDeprecationReport=true` and
+`python3 scripts/verify_deprecation_suppressions.py .`. The build checks production calls.
+The allowlist tracks deliberate compatibility boundaries separately.
+
+| Boundary | Why it remains |
+| --- | --- |
+| Legacy Config, BlockTicker, Bukkit color signatures and guide visibility | Existing compiled addons can link to or override these methods. The main color logic uses Adventure. |
+| Historical Bukkit object stream input | A native-only reader cannot decode all pre-upgrade items. New snapshots use native formats. |
+| Item stack type overrides | Removing them would allow callers to mutate protected stacks. Doctor no longer changes material to undo failed callbacks. |
+| Generic recipe choices, interaction classification and tooltip flags | Exact choices have a modern path. Other choices, material behavior and generic guide items still need their original semantics. |
+| Distance despawn | Changing entity persistence is not an equivalent replacement for the existing distance rule. |
+
+The implementation class no longer exposes the test constructor taking `JavaPluginLoader`.
+It supports subclassing by MockBukkit. External test harnesses should use the plugin manager
+and the no-argument constructor as shown in `InventoryReadTestPlugin`. A scan of the 45 r165
+addon JARs found no references to that removed constructor. This result covers that bundle only.
+
 ## Baseline inspected
 
 Initial source checkpoint: `068de2d0056e2f5ce199c6c179a980f1e666622c`.

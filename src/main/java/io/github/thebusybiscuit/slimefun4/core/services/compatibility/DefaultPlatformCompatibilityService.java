@@ -20,7 +20,7 @@ public final class DefaultPlatformCompatibilityService implements PlatformCompat
     private volatile PlatformProfile profile = PlatformProfile.unknown();
 
     public void initialize(@Nonnull Server server) {
-        initialize(server, RuntimePlatformDetector.isRegionOwnedExecution());
+        publishProfile(server, RuntimePlatformDetector.detectCapabilities(server));
     }
 
     /**
@@ -43,6 +43,11 @@ public final class DefaultPlatformCompatibilityService implements PlatformCompat
             capabilities.remove(PlatformCapability.REGION_OWNED_EXECUTION);
         }
 
+        publishProfile(server, capabilities);
+    }
+
+    private void publishProfile(Server server, Set<PlatformCapability> capabilities) {
+        boolean regionOwnedExecution = capabilities.contains(PlatformCapability.REGION_OWNED_EXECUTION);
         PlatformFamily family = RuntimePlatformDetector.detectFamily(server, capabilities, regionOwnedExecution);
         PlatformSupportLevel supportLevel = RuntimePlatformDetector.supportLevel(family);
         String rawMinecraftVersion = server.getMinecraftVersion();

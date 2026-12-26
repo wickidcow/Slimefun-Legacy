@@ -127,7 +127,8 @@ public class SqlUtils {
                 + String.join(
                         " AND ",
                         conditions.stream()
-                                .map(condition -> buildKvStr(condition.getFirstValue(), condition.getSecondValue()))
+                                .map(condition ->
+                                        buildStringCondition(condition.getFirstValue(), condition.getSecondValue()))
                                 .toList());
     }
 
@@ -141,7 +142,12 @@ public class SqlUtils {
      */
     @Deprecated
     public static String buildKvStr(FieldKey key, String val) {
-        return mapField(key) + (isWildcardsMatching(val) ? " LIKE " : "=") + toSqlValStr(key, val);
+        return buildStringCondition(key, val);
+    }
+
+    private static String buildStringCondition(FieldKey key, String val) {
+        // The original String API rejects null. The general Object overload also accepts SQL NULL.
+        return buildKvStr(key, (Object) java.util.Objects.requireNonNull(val));
     }
 
     public static String buildKvStr(FieldKey key, Object val) {
