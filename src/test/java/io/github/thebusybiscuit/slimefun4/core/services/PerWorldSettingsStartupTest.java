@@ -6,17 +6,20 @@ import static org.mockito.Mockito.*;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.MinecraftVersion;
+import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.List;
 import java.util.UUID;
 import org.bukkit.World;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 class PerWorldSettingsStartupTest {
@@ -85,5 +88,95 @@ class PerWorldSettingsStartupTest {
         Files.setLastModifiedTime(file, OLD_TIME);
         assertFalse(new PerWorldSettingsService(Slimefun.instance()).isEnabled(world, item));
         assertEquals(OLD_TIME, Files.getLastModifiedTime(file));
+    }
+
+    @Test
+    void identicalWorldFilesReuseOnlyTheReadOnlyPolicyAndKeepIndependentState() throws Exception {
+        var other = mock(World.class);
+        when(other.getUID()).thenReturn(UUID.randomUUID());
+        when(other.getName()).thenReturn(world.getName() + "-other");
+        var second = file.resolveSibling(other.getName() + ".yml");
+        String original = "enabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: false\n";
+        Files.writeString(file, original);
+        Files.writeString(second, original);
+        try {
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            clearInvocations(item);
+            service.load(List.of(world, other));
+            verify(item, times(1)).getAddon();
+            assertTrue(service.isAddonEnabled(other, Slimefun.instance()));
+            assertFalse(service.isEnabled(world, item));
+            assertFalse(service.isEnabled(other, item));
+            service.setEnabled(other, item, true);
+            assertFalse(service.isEnabled(world, item));
+            assertTrue(service.isEnabled(other, item));
+            assertEquals(original, Files.readString(second));
+            assertEquals(original, Files.readString(file));
+
+            // A changed rule in another world must never inherit the first world's policy.
+            Files.writeString(second, original.replace("TEST_ITEM: false", "TEST_ITEM: true"));
+            var reloaded = new PerWorldSettingsService(Slimefun.instance());
+            reloaded.load(List.of(world, other));
+            assertFalse(reloaded.isEnabled(world, item));
+            assertTrue(reloaded.isEnabled(other, item));
+        } finally {
+            Files.deleteIfExists(second);
+        }
+    }
+
+    @Test
+    void addonRulesAreTrackedUnderTheirActualOwner() throws Exception {
+        var addon = mock(SlimefunAddon.class);
+        when(addon.getName()).thenReturn("AnotherPlugin");
+        var other = mock(SlimefunItem.class);
+        when(other.getId()).thenReturn("OTHER");
+        when(other.getAddon()).thenReturn(addon);
+        Slimefun.getRegistry().getEnabledSlimefunItems().add(other);
+        Files.writeString(file, "enabled: true\nslimefun:\n  enabled: false\nanotherplugin:\n  enabled: true\n");
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.load(world);
+        assertFalse(service.isAddonEnabled(world, Slimefun.instance()));
+        assertTrue(service.isAddonEnabled(world, addon));
+        assertTrue(service.isEnabled(world, other));
+        assertFalse(service.isEnabled(world, item));
+    }
+
+    @Test
+    void malformedPolicyIsNeverOverwrittenByStartupOrAnExplicitSave() throws Exception {
+        String original = "# Owner rule\nenabled: true\nslimefun: [invalid\n";
+        Files.writeString(file, original);
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.load(List.of(world));
+        assertFalse(service.isWorldEnabled(world));
+        assertFalse(service.isEnabled(world, item));
+        service.save(world);
+        assertEquals(original, Files.readString(file));
+    }
+
+    @Test
+    void permissionUpdatesFlushPendingDefaultsOnceWithoutRewritingOwnerSettings(@TempDir Path directory)
+            throws Exception {
+        var service = new PermissionsService(Slimefun.instance());
+        var path = directory.resolve("permissions.yml");
+        Files.writeString(path, "# Keep this comment\nTEST_ITEM:\n  permission: server.custom\n  lore: [Message]\n");
+        var field = PermissionsService.class.getDeclaredField("config");
+        field.setAccessible(true);
+        field.set(service, new Config(path.toFile()));
+        Files.setLastModifiedTime(path, OLD_TIME);
+        service.update(List.of(item), true);
+        assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
+
+        var extra = mock(SlimefunItem.class);
+        when(extra.getId()).thenReturn("EXTRA");
+        service.update(extra, false);
+        assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
+        service.update(List.of(item), true);
+        var saved = YamlConfiguration.loadConfiguration(path.toFile());
+        assertEquals("server.custom", saved.getString("TEST_ITEM.permission"));
+        assertEquals("none", saved.getString("EXTRA.permission"));
+        assertEquals(2, saved.getStringList("EXTRA.lore").size());
+        Files.setLastModifiedTime(path, OLD_TIME);
+        service.update(extra, true);
+        assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
     }
 }

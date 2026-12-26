@@ -7,6 +7,8 @@ import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -16,10 +18,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Server;
 import org.bukkit.World;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 
 /**
  * This Service is responsible for disabling a {@link SlimefunItem} in a certain {@link World}.
@@ -32,7 +38,7 @@ public class PerWorldSettingsService {
     private final Slimefun plugin;
 
     private final OptionalMap<UUID, Set<String>> disabledItems = new OptionalMap<>(HashMap::new);
-    private final Map<SlimefunAddon, Set<String>> disabledAddons = new HashMap<>();
+    private final Map<SlimefunAddon, Set<String>> enabledAddons = new HashMap<>();
     private final Set<UUID> disabledWorlds = new HashSet<>();
 
     public PerWorldSettingsService(@Nonnull Slimefun plugin) {
@@ -46,8 +52,12 @@ public class PerWorldSettingsService {
      *            An {@link Iterable} of {@link World Worlds} to load
      */
     public void load(@Nonnull Iterable<World> worlds) {
+        // Many servers use identical policy files. Remember only the last complete
+        // policy during this load, never across calls or after an operator edit.
+        var batch = new WorldLoader();
         for (World world : worlds) {
-            load(world);
+            Validate.notNull(world, "Cannot load a world that is null");
+            disabledItems.computeIfAbsent(world.getUID(), id -> batch.load(world));
         }
     }
 
@@ -156,7 +166,7 @@ public class PerWorldSettingsService {
         Validate.notNull(world, "World cannot be null");
         Validate.notNull(addon, "Addon cannot be null");
         return isWorldEnabled(world)
-                && disabledAddons.getOrDefault(addon, Collections.emptySet()).contains(world.getName());
+                && enabledAddons.getOrDefault(addon, Collections.emptySet()).contains(world.getName());
     }
 
     /**
@@ -171,7 +181,14 @@ public class PerWorldSettingsService {
         Validate.notNull(world, "Cannot save a World that does not exist");
         Set<String> items = disabledItems.computeIfAbsent(world.getUID(), id -> loadWorldFromConfig(world));
 
-        Config config = getConfig(world);
+        Config config;
+        try {
+            File file = worldFile(world);
+            config = readConfig(file, readContents(file));
+        } catch (IOException | InvalidConfigurationException e) {
+            plugin.getLogger().log(Level.SEVERE, "Cannot safely update world settings for " + world.getName(), e);
+            return;
+        }
 
         for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
             if (item != null) {
@@ -187,36 +204,92 @@ public class PerWorldSettingsService {
     private Set<String> loadWorldFromConfig(@Nonnull World world) {
         Validate.notNull(world, "Cannot load a World that does not exist");
 
-        String name = world.getName();
+        return new WorldLoader().load(world);
+    }
 
-        Set<String> items = new LinkedHashSet<>();
-        Config config = getConfig(world);
+    // Use the same location as Dough's Config(plugin, relativeName), including on
+    // installations where the server's plugin directory has been customized.
+    private File worldFile(World world) {
+        return new File("plugins/" + plugin.getName().replace(' ', '_'), "world-settings/" + world.getName() + ".yml");
+    }
 
-        config.getConfiguration()
-                .options()
-                .setHeader(List.of(
-                        "This file is used to disable certain items in a particular world.",
-                        "You can set any item to 'false' to disable it in the world '" + name + "'.",
-                        "You can also disable an entire addon from Slimefun by setting the respective",
-                        "value of 'enabled' for that Addon.",
-                        "",
-                        "Items which are disabled in this world will not show up in the Slimefun Guide.",
-                        "You won't be able to use these items either. Using them will result in a warning message."))
-                .parseComments(true);
-        boolean changed = enableIfMissing(config, "enabled");
+    private static String readContents(File file) throws IOException {
+        return Files.notExists(file.toPath()) ? "" : Files.readString(file.toPath());
+    }
 
-        if (config.getBoolean("enabled")) {
-            changed |= loadItemsFromWorldConfig(name, config, items);
+    private static Config readConfig(File file, String yaml) throws InvalidConfigurationException {
+        var configuration = new YamlConfiguration();
+        configuration.loadFromString(yaml);
+        return new Config(file, (FileConfiguration) configuration);
+    }
 
-            // A complete world file needs no YAML serialization or rewrite on restart.
-            if (changed && Slimefun.getMinecraftVersion() != MinecraftVersion.UNIT_TEST) {
-                config.save();
+    private final class WorldLoader {
+        private String previous;
+        private Set<String> exclusions;
+        private Set<SlimefunAddon> owners;
+
+        private Set<String> load(World world) {
+            File file = worldFile(world);
+            String name = world.getName();
+            String yaml;
+            Config config;
+            try {
+                yaml = readContents(file);
+                if (yaml.equals(previous)) {
+                    rememberOwners(name, owners);
+                    return new LinkedHashSet<>(exclusions);
+                }
+                config = readConfig(file, yaml);
+            } catch (IOException | InvalidConfigurationException e) {
+                // A parse failure is not an empty policy. Never write defaults over it.
+                plugin.getLogger()
+                        .log(
+                                Level.SEVERE,
+                                "Cannot read " + file + ". Slimefun is disabled in " + name
+                                        + " until the file is repaired and reloaded.",
+                                e);
+                disabledWorlds.add(world.getUID());
+                return new LinkedHashSet<>();
             }
-        } else {
-            disabledWorlds.add(world.getUID());
+
+            Set<String> items = new LinkedHashSet<>();
+            config.getConfiguration()
+                    .options()
+                    .setHeader(
+                            List.of(
+                                    "This file is used to disable certain items in a particular world.",
+                                    "You can set any item to 'false' to disable it in the world '" + name + "'.",
+                                    "You can also disable an entire addon from Slimefun by setting the respective",
+                                    "value of 'enabled' for that Addon.",
+                                    "",
+                                    "Items which are disabled in this world will not show up in the Slimefun Guide.",
+                                    "You won't be able to use these items either. Using them will result in a warning message."))
+                    .parseComments(true);
+            boolean changed = enableIfMissing(config, "enabled");
+
+            if (config.getBoolean("enabled")) {
+                Set<SlimefunAddon> enabled = new HashSet<>();
+                changed |= loadItemsFromWorldConfig(config, items, enabled);
+                rememberOwners(name, enabled);
+                if (!changed) {
+                    previous = yaml;
+                    exclusions = Set.copyOf(items);
+                    owners = enabled;
+                } else if (Slimefun.getMinecraftVersion() != MinecraftVersion.UNIT_TEST) {
+                    config.save();
+                }
+            } else {
+                disabledWorlds.add(world.getUID());
+            }
+
+            return items;
         }
 
-        return items;
+        private void rememberOwners(String name, Set<SlimefunAddon> enabled) {
+            for (SlimefunAddon owner : enabled) {
+                enabledAddons.computeIfAbsent(owner, key -> new HashSet<>()).add(name);
+            }
+        }
     }
 
     private static boolean enableIfMissing(Config config, String path) {
@@ -227,43 +300,30 @@ public class PerWorldSettingsService {
         return true;
     }
 
-    private boolean loadItemsFromWorldConfig(
-            @Nonnull String worldName, @Nonnull Config config, @Nonnull Set<String> items) {
+    private boolean loadItemsFromWorldConfig(Config config, Set<String> items, Set<SlimefunAddon> enabled) {
         boolean changed = false;
+        Map<SlimefunAddon, String> prefixes = new HashMap<>();
         for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
-            if (item != null) {
-                String addon = item.getAddon().getName().toLowerCase(Locale.ROOT);
-                String addonKey = addon + ".enabled";
-                String itemKey = addon + '.' + item.getId();
-                changed |= enableIfMissing(config, addonKey);
-                changed |= enableIfMissing(config, itemKey);
-
-                boolean addonEnabled = config.getBoolean(addonKey);
-
-                if (addonEnabled) {
-                    Set<String> blacklist = disabledAddons.computeIfAbsent(plugin, key -> new HashSet<>());
-                    blacklist.add(worldName);
+            if (item == null) {
+                continue;
+            }
+            SlimefunAddon owner = item.getAddon();
+            String prefix = prefixes.get(owner);
+            if (prefix == null) {
+                prefix = owner.getName().toLowerCase(Locale.ROOT) + '.';
+                prefixes.put(owner, prefix);
+                changed |= enableIfMissing(config, prefix + "enabled");
+                if (config.getBoolean(prefix + "enabled")) {
+                    enabled.add(owner);
                 }
+            }
 
-                if (!addonEnabled || !config.getBoolean(itemKey)) {
-                    items.add(item.getId());
-                }
+            String itemKey = prefix + item.getId();
+            changed |= enableIfMissing(config, itemKey);
+            if (!enabled.contains(owner) || !config.getBoolean(itemKey)) {
+                items.add(item.getId());
             }
         }
         return changed;
-    }
-
-    /**
-     * This method returns the relevant {@link Config} for the given {@link World}
-     *
-     * @param world
-     *            Our {@link World}
-     *
-     * @return The corresponding {@link Config}
-     */
-    @Nonnull
-    private Config getConfig(@Nonnull World world) {
-        Validate.notNull(world, "World cannot be null");
-        return new Config(plugin, "world-settings/" + world.getName() + ".yml");
     }
 }

@@ -7,6 +7,7 @@ import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.researches.Research;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.ArrayList;
+import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
@@ -16,6 +17,7 @@ import lombok.Getter;
 import org.apache.commons.lang.Validate;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
+import org.bukkit.configuration.ConfigurationSection;
 
 public class SlimefunConfigManager {
     /**
@@ -95,6 +97,57 @@ public class SlimefunConfigManager {
                                     + plugin.getPluginMeta().getVersion());
             return null;
         }
+    }
+
+    /**
+     * Registration uses a separate writable Items.yml. The manager's own copy is read-only
+     * during registration, so a warm startup can skip serializing thousands of unchanged
+     * settings. Explicit saves (including ban/unban) never take this shortcut.
+     */
+    public void saveRegisteredItems(@Nonnull Config registered) {
+        if (itemsConfig == null || !sameItemSettings(registered, itemsConfig)) {
+            registered.save();
+        }
+    }
+
+    static boolean sameItemSettings(Config registered, Config loaded) {
+        if (registered == loaded
+                || !registered.getFile().isFile()
+                || !registered.getFile().equals(loaded.getFile())
+                || !Objects.equals(registered.getHeader(), loaded.getHeader())) {
+            return false;
+        }
+        var current = registered.getConfiguration();
+        var original = loaded.getConfiguration();
+        return current != original
+                && current.options().getHeader().equals(original.options().getHeader())
+                && current.options().getFooter().equals(original.options().getFooter())
+                && sameSection(current, original);
+    }
+
+    private static boolean sameSection(ConfigurationSection current, ConfigurationSection original) {
+        var before = original.getValues(false);
+        var after = current.getValues(false);
+        if (!before.keySet().equals(after.keySet())) {
+            return false;
+        }
+        for (var entry : after.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            Object previous = before.get(key);
+            if (value instanceof ConfigurationSection section) {
+                if (!(previous instanceof ConfigurationSection oldSection) || !sameSection(section, oldSection)) {
+                    return false;
+                }
+            } else if (!Objects.equals(value, previous)) {
+                return false;
+            }
+            if (!current.getComments(key).equals(original.getComments(key))
+                    || !current.getInlineComments(key).equals(original.getInlineComments(key))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public boolean load() {
