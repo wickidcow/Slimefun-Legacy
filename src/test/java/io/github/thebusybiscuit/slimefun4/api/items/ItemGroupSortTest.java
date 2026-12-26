@@ -1,0 +1,73 @@
+package io.github.thebusybiscuit.slimefun4.api.items;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
+import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.util.List;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+
+class ItemGroupSortTest {
+    private static final class Group extends ItemGroup {
+        String label;
+        int reads;
+
+        Group(String key, String label) {
+            super(new NamespacedKey("test", key), new ItemStack(Material.STONE));
+            this.label = label;
+        }
+
+        @Override
+        public String getUnlocalizedName() {
+            reads++;
+            return label;
+        }
+    }
+
+    @Test
+    void namesAreReadAtMostOncePerSortAndRefreshedNextTime() {
+        try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
+            var addon = new SlimefunAddon() {
+                @Override
+                public JavaPlugin getJavaPlugin() {
+                    return Slimefun.instance();
+                }
+
+                @Override
+                public String getBugTrackerURL() {
+                    return null;
+                }
+            };
+            var builtIn = new Group("z_builtin", "Z");
+            var second = new Group("a_builtin", "A");
+            var alpha = new Group("alpha", "Apple");
+            var beta = new Group("beta", "apple");
+            var other = new Group("other", "Orange");
+            var groups = Slimefun.getRegistry().getAllItemGroups();
+            builtIn.register(Slimefun.instance());
+            second.register(Slimefun.instance());
+            other.register(addon);
+            beta.register(addon);
+            alpha.reads = beta.reads = other.reads = 0;
+            alpha.register(addon);
+            assertEquals(List.of(builtIn, second, alpha, beta, other), groups);
+            assertEquals(0, builtIn.reads + second.reads);
+            assertEquals(1, alpha.reads);
+            assertEquals(1, beta.reads);
+            assertEquals(1, other.reads);
+            other.label = "Aardvark";
+            other.setTier(3);
+            assertEquals(List.of(builtIn, second, other, alpha, beta), groups);
+            beta.setTier(1);
+            assertEquals(List.of(beta, builtIn, second, other, alpha), groups);
+        } finally {
+            MockBukkit.unmock();
+        }
+    }
+}

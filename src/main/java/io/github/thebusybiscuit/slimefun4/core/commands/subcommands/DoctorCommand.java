@@ -249,7 +249,8 @@ final class DoctorCommand extends SubCommand {
     }
 
     private void sendRegistryHealth(CommandSender sender) {
-        RegistryRuntimeSnapshot registry = Slimefun.getRegistryRuntimeService().getSnapshot();
+        var report = Slimefun.getRegistryRuntimeService().getReport();
+        RegistryRuntimeSnapshot registry = report.summary();
         send(sender, "&6Slimefun Registry Runtime");
         send(
                 sender,
@@ -265,7 +266,7 @@ final class DoctorCommand extends SubCommand {
                 "&7Content: groups &e" + registry.getItemGroups() + " &8| &7researches &e" + registry.getResearches()
                         + " &8| &7ticker IDs &e" + registry.getTickerBlocks());
         send(sender, "&7Represented plugins: &e" + registry.getRepresentedPlugins());
-        for (AddonRegistrySnapshot addon : Slimefun.getRegistryRuntimeService().getAddonSnapshots()) {
+        for (AddonRegistrySnapshot addon : report.addons()) {
             send(
                     sender,
                     "&8- &f" + addon.getPluginName() + " &7v" + addon.getPluginVersion() + " &8| &7items &e"

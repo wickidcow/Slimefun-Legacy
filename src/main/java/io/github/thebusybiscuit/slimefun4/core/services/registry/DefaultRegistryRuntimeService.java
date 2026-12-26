@@ -11,6 +11,7 @@ import io.github.thebusybiscuit.slimefun4.core.SlimefunRegistry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -42,40 +43,48 @@ public final class DefaultRegistryRuntimeService implements RegistryRuntimeServi
 
     @Override
     public @Nonnull RegistryRuntimeSnapshot getSnapshot() {
-        int totalItems = registry.getAllSlimefunItems().size();
-        int enabledItems = registry.getEnabledSlimefunItems().size();
-        int disabledItems = registry.getDisabledSlimefunItems().size();
-        int runtimeItems = finalized.get() ? Math.max(0, totalItems - finalizedItemCount) : 0;
-        return new RegistryRuntimeSnapshot(
-                finalized.get(),
-                finalizedAtMillis,
-                finalizedItemCount,
-                runtimeItems,
-                totalItems,
-                enabledItems,
-                disabledItems,
-                registry.getAllItemGroups().size(),
-                registry.getResearches().size(),
-                registry.getTickerBlocks().size(),
-                getAddonSnapshots().size());
+        return collect(false).summary();
     }
 
     @Override
     public @Nonnull List<AddonRegistrySnapshot> getAddonSnapshots() {
-        Map<String, MutableAddonCounts> counts = new LinkedHashMap<>();
-        var enabledItems = new HashSet<>(registry.getEnabledSlimefunItems());
+        return getReport().addons();
+    }
 
-        for (SlimefunItem item : new ArrayList<>(registry.getAllSlimefunItems())) {
+    @Override
+    public @Nonnull Report getReport() {
+        return collect(true);
+    }
+
+    private Report collect(boolean includeAddons) {
+        // Keep the defensive copies local to this request. Addons can register more items after startup.
+        var items = new ArrayList<>(registry.getAllSlimefunItems());
+        var groups = new ArrayList<>(registry.getAllItemGroups());
+        var enabled = registry.getEnabledSlimefunItems();
+        int enabledCount = enabled.size();
+        var enabledItems = includeAddons ? new HashSet<>(enabled) : null;
+        var counts = new PluginCounts();
+        int disabledItems = 0;
+
+        for (SlimefunItem item : items) {
+            // Disabled items without an owner still contribute to the registry total.
+            boolean disabled = item.isDisabled();
+            if (disabled) {
+                disabledItems++;
+            }
             Plugin plugin = plugin(item);
             if (plugin == null) {
                 continue;
             }
-            MutableAddonCounts entry = counts.computeIfAbsent(key(plugin), ignored -> new MutableAddonCounts(plugin));
+            MutableAddonCounts entry = counts.forPlugin(plugin);
+            if (enabledItems == null) {
+                continue;
+            }
             entry.totalItems++;
             if (enabledItems.contains(item)) {
                 entry.enabledItems++;
             }
-            if (item.isDisabled()) {
+            if (disabled) {
                 entry.disabledItems++;
             }
             if (item.getBlockTicker() != null) {
@@ -83,18 +92,51 @@ public final class DefaultRegistryRuntimeService implements RegistryRuntimeServi
             }
         }
 
-        for (ItemGroup group : new ArrayList<>(registry.getAllItemGroups())) {
+        for (ItemGroup group : groups) {
             SlimefunAddon addon = group.getAddon();
             Plugin plugin = addon == null ? null : addon.getJavaPlugin();
             if (plugin != null) {
-                counts.computeIfAbsent(key(plugin), ignored -> new MutableAddonCounts(plugin)).itemGroups++;
+                counts.forPlugin(plugin).itemGroups++;
             }
         }
 
-        return counts.values().stream()
-                .map(MutableAddonCounts::snapshot)
-                .sorted(Comparator.comparing(AddonRegistrySnapshot::getPluginName, String.CASE_INSENSITIVE_ORDER))
-                .toList();
+        int totalItems = items.size();
+        boolean initialized = finalized.get();
+        int runtimeItems = initialized ? Math.max(0, totalItems - finalizedItemCount) : 0;
+        var summary = new RegistryRuntimeSnapshot(
+                initialized,
+                finalizedAtMillis,
+                finalizedItemCount,
+                runtimeItems,
+                totalItems,
+                enabledCount,
+                disabledItems,
+                groups.size(),
+                registry.getResearches().size(),
+                registry.getTickerBlocks().size(),
+                counts.byName.size());
+        return new Report(summary, includeAddons ? counts.snapshots() : List.of());
+    }
+
+    private static final class PluginCounts {
+        private final Map<Plugin, MutableAddonCounts> byPlugin = new IdentityHashMap<>();
+        private final Map<String, MutableAddonCounts> byName = new LinkedHashMap<>();
+
+        private MutableAddonCounts forPlugin(Plugin plugin) {
+            // Normalize names once per owner while retaining case-insensitive grouping.
+            return byPlugin.computeIfAbsent(plugin, this::resolve);
+        }
+
+        private MutableAddonCounts resolve(Plugin plugin) {
+            return byName.computeIfAbsent(key(plugin), ignored -> new MutableAddonCounts(plugin));
+        }
+
+        private List<AddonRegistrySnapshot> snapshots() {
+            return byName.values().stream()
+                    .map(MutableAddonCounts::snapshot)
+                    .sorted(Comparator.comparing(AddonRegistrySnapshot::getPluginName, String.CASE_INSENSITIVE_ORDER))
+                    .toList();
+        }
     }
 
     private static Plugin plugin(SlimefunItem item) {

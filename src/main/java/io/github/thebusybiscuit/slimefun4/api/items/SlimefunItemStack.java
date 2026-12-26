@@ -258,9 +258,14 @@ public class SlimefunItemStack extends ItemStack {
     @Override
     public boolean setItemMeta(ItemMeta meta) {
         validate();
-        itemMetaSnapshot = new ItemMetaSnapshot(meta);
-
-        return super.setItemMeta(meta);
+        // Bukkit can reject incompatible metadata. Keep comparisons in sync with
+        // the actual item and leave the previous snapshot intact on failure.
+        var next = new ItemMetaSnapshot(meta);
+        if (!super.setItemMeta(meta)) {
+            return false;
+        }
+        itemMetaSnapshot = next;
+        return true;
     }
 
     @Override
