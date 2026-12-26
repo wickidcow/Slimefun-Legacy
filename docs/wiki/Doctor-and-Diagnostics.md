@@ -394,6 +394,18 @@ If the server restarts, an addon is updated/reloaded, storage changes, or migrat
 | Persisted machine Item IDs | `/sf doctor migrations schemas storage ids scan` | Stored canonical/legacy Slimefun Item IDs in machine inventory payloads |
 | Persisted backpack Item IDs | `/sf doctor migrations schemas storage backpacks scan` | Stored canonical/legacy Slimefun Item IDs in backpack payloads, with cached profiles deferred |
 
+Back up the database offline before confirming a persisted machine inventory format or item-ID migration. Use the fingerprint from the latest scan in that lane. A new scan, restart or plugin reload invalidates the old confirmation. Two operators cannot consume the same plan. Leading spaces in world names and slot keys are significant. If Doctor finds duplicate or conflicting inventory keys, investigate the saved rows before retrying.
+
+For universal machine inventories, Doctor checks cached ownership using the runtime UUID. An alternate spelling cannot authorize a repair. If two saved keys refer to the same UUID and slot, Doctor leaves that slot alone. Owner-dependent repairs also skip conflicting parent records. Keep the original rows for review. Never rename or delete a key just to make a scan pass.
+
+If a machine inventory write throws, Doctor checks the attempted rows again under the storage gates. It skips missing, ambiguous, cached or independently changed rows and verifies restoration against the original stored values. If restoration is incomplete, stop other writers, preserve the backup and database, and compare the affected slots offline before scanning again. This check cannot recover from a process crash or protect against an external database writer.
+
+Back up the database offline before executing a persisted block-ID plan. Confirmation covers the exact stored world and item IDs, including any leading spaces. A new scan invalidates the earlier plan immediately. Only one confirmation can claim the plan, even if two operators confirm together. After a restart or plugin reload, run a new scan and use its new fingerprint.
+
+Persisted block-ID scans require one exact block location and its matching chunk key. For example, the loader can map both `world;-16.5:64:15` and `world;-17:64:15` to the same block. Doctor skips both rows and rechecks for conflicts before writing. It also skips malformed locations and mismatched chunks. This check does not load chunks, rename keys or move inventories.
+
+Persisted block-ID scans skip universal records unless a single row owns the exact lowercase UUID used by the runtime. A shortened, signed or uppercase spelling can map to the same cache entry as another row. Doctor leaves all such rows alone and rechecks ownership before writing. A conflict that appears after the scan counts as missing during confirmation. Back up the database before investigating skipped records. Do not rename keys independently of their inventories.
+
 The aggregate upgrade plan is deliberately not an authorization token. These lanes remain separate because they protect different storage/live-state invariants and have different revalidation requirements.
 
 ### Plan categories

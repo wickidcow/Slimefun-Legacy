@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
@@ -16,6 +17,8 @@ import javax.annotation.Nullable;
 public final class PersistedBlockIdMigrationPlan {
 
     private static final int SHORT_FINGERPRINT_LENGTH = 12;
+    // In-memory plans expire with the plugin, even when the clock and scan counter repeat.
+    private static final String SESSION = UUID.randomUUID().toString();
 
     private final long generation;
     private final long createdAtMillis;
@@ -110,6 +113,9 @@ public final class PersistedBlockIdMigrationPlan {
 
     private String calculateFingerprint() {
         MessageDigest digest = sha256();
+        update(digest, "session", SESSION);
+        update(digest, "created", Long.toString(createdAtMillis));
+        update(digest, "expires", Long.toString(expiresAtMillis));
         update(digest, "generation", Long.toString(generation));
         update(digest, "scanned", Long.toString(scannedRecords));
         for (Entry entry : entries) {
@@ -132,7 +138,13 @@ public final class PersistedBlockIdMigrationPlan {
     private static void update(MessageDigest digest, String key, String value) {
         digest.update(key.getBytes(StandardCharsets.UTF_8));
         digest.update((byte) '=');
-        digest.update(value.getBytes(StandardCharsets.UTF_8));
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        // Frame each field independently even when an imported value contains a delimiter.
+        digest.update((byte) (bytes.length >>> 24));
+        digest.update((byte) (bytes.length >>> 16));
+        digest.update((byte) (bytes.length >>> 8));
+        digest.update((byte) bytes.length);
+        digest.update(bytes);
         digest.update((byte) '\n');
     }
 
@@ -171,8 +183,9 @@ public final class PersistedBlockIdMigrationPlan {
     }
 
     private static String requireText(String value, String name) {
-        String text = Objects.requireNonNull(value, name).trim();
-        if (text.isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
+        // These values become exact storage comparisons. Trimming a world name can select another row.
+        String text = Objects.requireNonNull(value, name);
+        if (text.trim().isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
         return text;
     }
 }

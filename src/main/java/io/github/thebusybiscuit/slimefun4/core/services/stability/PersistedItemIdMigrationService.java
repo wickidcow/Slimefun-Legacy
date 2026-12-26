@@ -12,7 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.bukkit.Material;
@@ -30,8 +29,8 @@ public final class PersistedItemIdMigrationService {
 
     private static final long PLAN_TTL_MILLIS = 10L * 60L * 1000L;
 
-    private final AtomicLong generation = new AtomicLong();
-    private volatile PersistedItemIdMigrationPlan preparedPlan;
+    private final MachineInventoryPlans<PersistedItemIdMigrationPlan> plans =
+            new MachineInventoryPlans<>(PersistedItemIdMigrationPlan::getExpiresAtMillis);
 
     /** Read-only classification that does not create or consume an execution fingerprint. */
     public @Nonnull AuditResult audit() {
@@ -49,13 +48,13 @@ public final class PersistedItemIdMigrationService {
     }
 
     public @Nonnull ScanResult preparePlan() {
-        preparedPlan = null;
+        long generation = plans.beginScan();
         ScanComputation computation = scanStorage();
         if (computation.busy()) return new ScanResult(true, null);
 
         long now = System.currentTimeMillis();
         PersistedItemIdMigrationPlan plan = new PersistedItemIdMigrationPlan(
-                generation.incrementAndGet(),
+                generation,
                 now,
                 PLAN_TTL_MILLIS,
                 computation.entries(),
@@ -65,7 +64,7 @@ public final class PersistedItemIdMigrationService {
                 computation.unknownIdRecords(),
                 computation.missingTargetRecords(),
                 computation.unreadableRecords());
-        preparedPlan = plan;
+        if (!plans.publish(generation, plan)) return new ScanResult(true, null);
         return new ScanResult(false, plan);
     }
 
@@ -132,17 +131,11 @@ public final class PersistedItemIdMigrationService {
     }
 
     public @Nonnull Optional<PersistedItemIdMigrationPlan> getPreparedPlan() {
-        PersistedItemIdMigrationPlan plan = preparedPlan;
-        if (plan == null) return Optional.empty();
-        if (plan.isExpired(System.currentTimeMillis())) {
-            preparedPlan = null;
-            return Optional.empty();
-        }
-        return Optional.of(plan);
+        return plans.active();
     }
 
     public void invalidatePreparedPlan() {
-        preparedPlan = null;
+        plans.invalidate();
     }
 
     public long getPlanTtlMillis() {
@@ -156,7 +149,7 @@ public final class PersistedItemIdMigrationService {
         if (!plan.matchesFingerprint(suppliedFingerprint)) {
             return new ExecutionResult(ExecutionStatus.BAD_FINGERPRINT, null);
         }
-        preparedPlan = null;
+        if (!plans.consume(plan)) return new ExecutionResult(ExecutionStatus.NO_PLAN, null);
 
         if (plan.getRewriteCount() == 0) {
             return new ExecutionResult(ExecutionStatus.SUCCESS, new RewriteSummary(false, 0, 0, 0, 0, 0, true));
@@ -167,12 +160,18 @@ public final class PersistedItemIdMigrationService {
         if (!snapshot.available()) return new ExecutionResult(ExecutionStatus.STORAGE_BUSY, null);
 
         Map<String, PersistedItemRecord> live = new HashMap<>();
-        for (PersistedItemRecord record : snapshot.records()) live.put(record.identity(), record);
+        for (PersistedItemRecord record : snapshot.records()) {
+            if (live.put(record.identity(), record) != null) return new ExecutionResult(ExecutionStatus.STALE, null);
+        }
 
         List<RewriteRequest> requests = new ArrayList<>(plan.getRewriteCount());
         for (PersistedItemIdMigrationPlan.Entry entry : plan.entries()) {
-            PersistedItemRecord current = live.get(entry.identity());
-            if (current == null || !entry.expectedValueHash().equals(hash(current.storedValue()))) {
+            PersistedItemRecord current = live.remove(entry.identity());
+            if (current == null
+                    || current.scope() != entry.scope()
+                    || !current.ownerKey().equals(entry.ownerKey())
+                    || !current.slotKey().equals(entry.slotKey())
+                    || !entry.expectedValueHash().equals(hash(current.storedValue()))) {
                 return new ExecutionResult(ExecutionStatus.STALE, null);
             }
 

@@ -15,6 +15,7 @@ import javax.annotation.Nullable;
 /** Short-lived authorization for exact legacy persisted item payload conversion. */
 public final class PersistedItemFormatMigrationPlan {
 
+    private static final String SESSION = java.util.UUID.randomUUID().toString();
     private static final int SHORT_FINGERPRINT_LENGTH = 12;
 
     private final long generation;
@@ -107,6 +108,9 @@ public final class PersistedItemFormatMigrationPlan {
 
     private String calculateFingerprint() {
         MessageDigest digest = sha256();
+        update(digest, "session", SESSION);
+        update(digest, "created", Long.toString(createdAtMillis));
+        update(digest, "expires", Long.toString(expiresAtMillis));
         update(digest, "generation", Long.toString(generation));
         update(digest, "scanned", Long.toString(scannedRecords));
         update(digest, "current", Long.toString(currentRecords));
@@ -142,7 +146,13 @@ public final class PersistedItemFormatMigrationPlan {
     private static void update(MessageDigest digest, String key, String value) {
         digest.update(key.getBytes(StandardCharsets.UTF_8));
         digest.update((byte) '=');
-        digest.update(value.getBytes(StandardCharsets.UTF_8));
+        // A stored key can itself contain a newline followed by the next field name.
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        digest.update((byte) (bytes.length >>> 24));
+        digest.update((byte) (bytes.length >>> 16));
+        digest.update((byte) (bytes.length >>> 8));
+        digest.update((byte) bytes.length);
+        digest.update(bytes);
         digest.update((byte) '\n');
     }
 
@@ -164,7 +174,7 @@ public final class PersistedItemFormatMigrationPlan {
             ownerKey = requireText(ownerKey, "ownerKey");
             slotKey = requireText(slotKey, "slotKey");
             expectedValueHash =
-                    requireText(expectedValueHash, "expectedValueHash").toLowerCase(Locale.ROOT);
+                    requireText(expectedValueHash, "expectedValueHash").trim().toLowerCase(Locale.ROOT);
         }
 
         public String identity() {
@@ -173,8 +183,8 @@ public final class PersistedItemFormatMigrationPlan {
     }
 
     private static String requireText(String value, String name) {
-        String text = Objects.requireNonNull(value, name).trim();
-        if (text.isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
+        String text = Objects.requireNonNull(value, name);
+        if (text.trim().isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
         return text;
     }
 }

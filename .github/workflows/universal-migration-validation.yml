@@ -11,6 +11,8 @@ on:
       - 'build.gradle.kts'
       - 'gradle/**'
       - '.github/workflows/universal-migration-validation.yml'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
   push:
     branches: ['master']
     paths:
@@ -21,6 +23,8 @@ on:
       - 'build.gradle.kts'
       - 'gradle/**'
       - '.github/workflows/universal-migration-validation.yml'
+      - 'scripts/run_gradle_with_repository_retry.py'
+      - 'scripts/compile_addon_paper_26_3.py'
   workflow_dispatch:
 
 permissions:
@@ -94,11 +98,12 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           mkdir -p migration-db-evidence
-          ./gradlew -I "$RUNNER_TEMP/migration-databases.init.gradle" test \
+          python3 scripts/run_gradle_with_repository_retry.py --log migration-db-evidence/build.log -- \
+            ./gradlew -I "$RUNNER_TEMP/migration-databases.init.gradle" test \
             --tests '*SqlUniversalBlockMigrationTest.explicitlyConfiguredExternalDatabasesUseTheSameAtomicContract' \
             --tests '*SqlBackpackInventoryTransactionTest.explicitlyConfiguredExternalDatabasesCommitAndRollback' \
             --tests '*SqlOrdinaryRelocationExternalDatabaseTest.explicitlyConfiguredExternalDatabasesVerifyOrdinaryRelocation' \
-            --console=plain --no-daemon --no-configuration-cache 2>&1 | tee migration-db-evidence/build.log
+            --console=plain --no-daemon --no-configuration-cache
           python3 - <<'PYTHON'
           import xml.etree.ElementTree as ET
           from pathlib import Path
