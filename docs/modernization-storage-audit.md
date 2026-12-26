@@ -27,6 +27,20 @@ after the outer item accepts them. A stale slot, rejected write or failed callba
 fresh review. Legacy head restoration passes the saved profile properties and signatures to
 Paper without reducing the texture to a URL.
 
+Recipe registration frequently clones locked Slimefun definitions. When the stored string ID
+and configured model already match, a native copy retains Paper components and gets its own
+metadata snapshot. A zero model mapping leaves addon models alone. Missing or stale IDs and
+changed models still take the existing initialization path. This optimization applies to
+definition copies and does not run a migration on player inventories. The native identity
+probe checks ownership, amount, model floats, flags, strings, colors and isolation after edits.
+
+When resolving a native item during recipe or ticker registration, read its ID directly through
+Paper's persistent data view. Read it again after edits. Custom stacks can supply a separate
+metadata snapshot, so their lookup still goes through the wrapper's own metadata.
+
+World settings load once per world. Startup persists missing defaults for enabled worlds and
+leaves complete YAML files untouched. Explicit saves still write the selected item settings.
+
 ### Deprecation audit
 
 Run `./gradlew clean spotlessCheck build -PslimefunDeprecationReport=true` and
@@ -39,7 +53,11 @@ The allowlist tracks deliberate compatibility boundaries separately.
 | Historical Bukkit object stream input | A native-only reader cannot decode all pre-upgrade items. New snapshots use native formats. |
 | Item stack type overrides | Removing them would allow callers to mutate protected stacks. Doctor no longer changes material to undo failed callbacks. |
 | Generic recipe choices, interaction classification and tooltip flags | Exact choices have a modern path. Other choices, material behavior and generic guide items still need their original semantics. |
-| Distance despawn | Changing entity persistence is not an equivalent replacement for the existing distance rule. |
+
+Removed two deprecated distance-despawn calls on armor stands. In Paper 1.21.11 build 133,
+Paper 26.4.1 build 90, Purpur 26.4.1 build 2669, Folia 26.3 build 31 and Leaf 26.3 build 44,
+the setter only acts on mobs. Armor stands extend living entities directly and have no override.
+Existing persistence, marker and hologram settings remain unchanged.
 
 The implementation class no longer exposes the test constructor taking `JavaPluginLoader`.
 It supports subclassing by MockBukkit. External test harnesses should use the plugin manager
