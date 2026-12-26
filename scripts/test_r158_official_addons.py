@@ -209,7 +209,7 @@ class R158ProvenanceTest(unittest.TestCase):
         self.assertEqual("ne.fnfal113.fnamplifications.FNAmplifications", fn[0]["main_class"])
         self.assertEqual(f'SF_FNAmplifications{fn[0]["plugin_version"]}.jar', fn[0]["jar"])
 
-    def test_r166_only_replaces_finaltech_and_preserves_r165(self):
+    def test_r166_only_replaces_finaltech_and_just_enough_guide_and_preserves_r165(self):
         matrix = (official.ROOT / "scripts/fixtures/r165-addon-release-matrix.json").read_bytes()
         lock = official.lock_path(165).read_bytes()
         self.assertEqual("026c669c80b39267dff6884ba3ff1cf800f0a4d4f113b968ade2c2dd9627758e", hashlib.sha256(matrix).hexdigest())
@@ -217,17 +217,20 @@ class R158ProvenanceTest(unittest.TestCase):
         previous, previous_lock = json.loads(matrix), json.loads(lock)
         official.validate_local(previous, previous_lock, require_complete=True)
         rows = official.validate_local(self.matrix, self.lock, require_complete=True)
-        repo = "wickidcow/SF_FinalTECH"
-        old = next(row for row in previous_lock["releases"] if row["repository"] == repo)
-        new = next(row for row in rows if row["repository"] == repo)
-        self.assertEqual(("v3.0.20", "SF_FinalTECH3.0.20.jar"), (new["tag"], new["jar"]))
-        for field in ("source_commit", "source_tree", "release_id", "asset_id", "sha256"):
-            self.assertNotEqual(old[field], new[field])
-        for field in ("plugin_name", "main_class", "api_version", "folia_declared"):
-            self.assertEqual(old[field], new[field])
         previous["bundle_revision"] = previous_lock["bundle_revision"] = 166
-        next(row for row in previous["addons"] if row["repository"] == repo)["source_commit"] = new["source_commit"]
-        previous_lock["releases"][previous_lock["releases"].index(old)] = new
+        for repo, tag, jar in (
+            ("wickidcow/SF_FinalTECH", "v3.0.20", "SF_FinalTECH3.0.20.jar"),
+            ("wickidcow/SF_JustEnoughGuide", "v2.1.79", "SF_JustEnoughGuide2.1.79.jar"),
+        ):
+            old = next(row for row in previous_lock["releases"] if row["repository"] == repo)
+            new = next(row for row in rows if row["repository"] == repo)
+            self.assertEqual((tag, jar), (new["tag"], new["jar"]))
+            for field in ("source_commit", "source_tree", "release_id", "asset_id", "sha256"):
+                self.assertNotEqual(old[field], new[field])
+            for field in ("plugin_name", "main_class", "api_version", "folia_declared"):
+                self.assertEqual(old[field], new[field])
+            next(row for row in previous["addons"] if row["repository"] == repo)["source_commit"] = new["source_commit"]
+            previous_lock["releases"][previous_lock["releases"].index(old)] = new
         self.assertEqual(previous, self.matrix)
         self.assertEqual(previous_lock, self.lock)
 
