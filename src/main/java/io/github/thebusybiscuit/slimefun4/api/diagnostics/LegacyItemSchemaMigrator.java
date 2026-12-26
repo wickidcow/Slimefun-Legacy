@@ -24,9 +24,11 @@ public interface LegacyItemSchemaMigrator {
     Set<String> getSupportedCandidateTypes();
 
     /**
-     * Migrates one live item whose schema evidence was approved by a Doctor plan.
+     * Migrates a detached copy of one item whose schema evidence was approved by a Doctor plan.
+     * The migration may edit metadata only. Core checks the original before publishing the change.
+     * Container contents and backpack bindings are outside this authorization.
      *
-     * @param item live mutable ItemStack; never retain this reference after returning
+     * @param item isolated mutable copy of the stack. Never retain this reference after returning
      * @param slimefunItemId current Slimefun item ID observed during execution
      * @param candidateType addon-owned schema candidate type
      * @param validationClaim opaque evidence claim freshly reproduced by the addon probe

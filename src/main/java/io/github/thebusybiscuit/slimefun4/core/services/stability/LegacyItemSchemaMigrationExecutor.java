@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaCandidate;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaMigrator;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaProbe;
+import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.HashMap;
 import java.util.List;
@@ -12,7 +13,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import org.bukkit.Material;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Container;
 import org.bukkit.inventory.Inventory;
@@ -70,17 +70,20 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
 
     @Override
     boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report) {
-        return inspectInventory(inventory, report, 0);
+        return inspectInventory(inventory, report, 0) > 0;
     }
 
-    private boolean inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report, int depth) {
+    private int inspectInventory(@Nonnull Inventory inventory, @Nonnull ItemDoctorReport report, int depth) {
         report.inventoryScanned();
-        boolean changed = false;
+        int changed = 0;
         for (int slot = 0; slot < inventory.getSize(); slot++) {
             ItemStack item = inventory.getItem(slot);
-            if (inspectItem(item, report, depth)) {
+            if (item == null || item.getType().isAir()) continue;
+            int repairs = inspectItem(item, report, depth, new Slot(inventory, slot));
+            if (repairs > 0) {
                 inventory.setItem(slot, item);
-                changed = true;
+                if (depth == 0) recordRepairs(report, repairs);
+                changed += repairs;
             }
         }
         return changed;
@@ -88,66 +91,100 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
 
     @Override
     boolean inspectItem(@Nullable ItemStack item, @Nonnull ItemDoctorReport report) {
-        return inspectItem(item, report, 0);
+        if (item == null || item.getType().isAir()) return false;
+        int repairs = inspectItem(item, report, 0, null);
+        if (repairs > 0) recordRepairs(report, repairs);
+        return repairs > 0;
     }
 
-    private boolean inspectItem(@Nullable ItemStack item, @Nonnull ItemDoctorReport report, int depth) {
-        if (item == null || item.getType() == Material.AIR) return false;
+    // A successful write into a detached child does not count until its outermost parent accepts it.
+    private void recordRepairs(ItemDoctorReport report, int repairs) {
+        migrated.addAndGet(repairs);
+        for (int i = 0; i < repairs; i++) report.stackRepaired();
+    }
+
+    private record Slot(Inventory inventory, int index) {
+        boolean changed(ItemStack original) {
+            return !original.equals(inventory.getItem(index));
+        }
+    }
+
+    private int inspectItem(ItemStack item, ItemDoctorReport report, int depth, @Nullable Slot owner) {
         report.stackScanned();
-        boolean changed = false;
         try {
             Optional<String> storedId = Slimefun.getItemDataService().getItemData(item);
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
-                changed = migrateCandidate(item, storedId.get(), report);
+                if (migrateCandidate(item, storedId.get(), report, owner)) return 1;
             }
-            if (depth < MAX_CONTAINER_DEPTH) {
-                changed |= inspectNestedItems(item, report, depth + 1);
-            }
-            return changed;
+            return depth < MAX_CONTAINER_DEPTH ? inspectNestedItems(item, report, depth + 1, owner) : 0;
         } catch (RuntimeException | LinkageError exception) {
             failures.incrementAndGet();
             report.failure();
             Slimefun.logger().log(Level.WARNING, "Schema migration skipped a failing live ItemStack.", exception);
-            return changed;
+            return 0;
         }
     }
 
-    private boolean inspectNestedItems(ItemStack item, ItemDoctorReport report, int depth) {
-        boolean changed = false;
+    private int inspectNestedItems(ItemStack item, ItemDoctorReport report, int depth, @Nullable Slot owner) {
+        if (!item.hasItemMeta()) return 0;
         ItemMeta meta = item.getItemMeta();
         if (meta instanceof BundleMeta bundleMeta && bundleMeta.hasItems()) {
+            ItemStack original = item.clone();
             // Some servers expose live child mirrors even from cloned bundle metadata.
             List<ItemStack> contents =
                     bundleMeta.getItems().stream().map(ItemStack::clone).toList();
-            boolean nestedChanged = false;
+            int repairs = 0;
             for (ItemStack nested : contents) {
-                nestedChanged |= inspectItem(nested, report, depth);
+                repairs += inspectItem(nested, report, depth, null);
             }
-            if (nestedChanged) {
+            if (repairs > 0) {
                 bundleMeta.setItems(contents);
-                item.setItemMeta(bundleMeta);
-                changed = true;
+                if (!contents.equals(bundleMeta.getItems()))
+                    throw new IllegalStateException("Rejected bundle contents");
+                publishNested(item, original, bundleMeta, owner);
             }
+            return repairs;
         }
 
-        meta = item.getItemMeta();
         if (meta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
             BlockState blockState = blockStateMeta.getBlockState();
-            if (blockState instanceof Container container) {
-                if (inspectInventory(container.getInventory(), report, depth)) {
+            if (blockState instanceof Container container
+                    && !DoctorPhysicalInventoryAccess.hasAttachedLootTable(container)) {
+                ItemStack original = item.clone();
+                int repairs = inspectInventory(container.getSnapshotInventory(), report, depth);
+                if (repairs > 0) {
                     blockStateMeta.setBlockState(container);
-                    item.setItemMeta(blockStateMeta);
-                    changed = true;
+                    publishNested(item, original, blockStateMeta, owner);
                 }
+                return repairs;
             }
         }
-        return changed;
+        return 0;
     }
 
-    private boolean migrateCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
+    private static void publishNested(ItemStack item, ItemStack original, ItemMeta meta, @Nullable Slot owner) {
+        if (!item.equals(original) || (owner != null && owner.changed(original)) || !item.setItemMeta(meta)) {
+            throw new IllegalStateException("Rejected or stale nested schema metadata");
+        }
+    }
+
+    // A schema claim never authorizes replacing an inventory, its contents or the keys used to resolve a bag.
+    private static boolean protectedContents(ItemMeta meta) {
+        return meta instanceof BundleMeta
+                || meta instanceof BlockStateMeta
+                || BackpackLinkAudit.hasBindingKey(meta.getPersistentDataContainer())
+                || PlayerBackpack.getLegacyBackpackIdentity(meta).isPresent();
+    }
+
+    private boolean migrateCandidate(ItemStack item, String slimefunId, ItemDoctorReport report, @Nullable Slot owner) {
         LegacyItemSchemaProbe probe = probesByItemId.get(slimefunId);
         if (probe == null) return false;
+        if (protectedContents(item.getItemMeta())) {
+            skipped.incrementAndGet();
+            return false;
+        }
+        ItemStack original = item.clone();
         LegacyItemSchemaCandidate candidate = probe.probeItem(item.clone(), slimefunId);
         if (candidate == null || candidate.getValidationClaim() == null) return false;
 
@@ -166,47 +203,48 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
         }
 
         authorizedCandidates.incrementAndGet();
-        ItemStack original = item.clone();
+        ItemStack staged = original.clone();
         try {
             boolean changed = migrator.migrateItem(
-                    item,
+                    staged,
                     slimefunId,
                     candidate.getCandidateType(),
                     candidate.getValidationClaim(),
                     authorization.migrationPayload());
 
-            Optional<String> resultingId = Slimefun.getItemDataService().getItemData(item);
-            boolean invalidMutation = resultingId.isEmpty()
+            if (!changed && staged.equals(original)) {
+                skipped.incrementAndGet();
+                return false;
+            }
+            var resultingId = Slimefun.getItemDataService().getItemData(staged);
+            if (!changed
+                    || resultingId.isEmpty()
                     || !slimefunId.equals(resultingId.get())
-                    || item.getAmount() != original.getAmount()
-                    || (!changed && !item.equals(original));
-            if (invalidMutation) {
-                restore(item, original);
-                failures.incrementAndGet();
-                report.failure();
-                Slimefun.logger()
-                        .warning(
-                                "Addon schema migrator violated the same-ID ItemStack contract; the original item was restored.");
+                    || staged.getType() != original.getType()
+                    || staged.getAmount() != original.getAmount()) {
+                throw new IllegalStateException("Schema migration changed the material, count, ID or undeclared state");
+            }
+            if (staged.equals(original)) {
+                skipped.incrementAndGet();
                 return false;
             }
 
-            if (changed && !item.equals(original)) {
-                migrated.incrementAndGet();
-                report.stackRepaired();
-                return true;
+            // Verify that one metadata write can represent the entire change before touching the live reference.
+            ItemMeta replacement = staged.getItemMeta();
+            ItemStack trial = original.clone();
+            if (protectedContents(replacement)
+                    || !trial.setItemMeta(replacement)
+                    || !trial.equals(staged)
+                    || !item.equals(original)
+                    || (owner != null && owner.changed(original))
+                    || !item.setItemMeta(replacement)) {
+                throw new IllegalStateException("Schema metadata is unsafe, stale or cannot be applied exactly");
             }
-
-            skipped.incrementAndGet();
-            return false;
+            return true;
         } catch (RuntimeException | LinkageError exception) {
-            restore(item, original);
             failures.incrementAndGet();
             report.failure();
-            Slimefun.logger()
-                    .log(
-                            Level.WARNING,
-                            "Addon schema migrator failed; the original live ItemStack was restored.",
-                            exception);
+            Slimefun.logger().log(Level.WARNING, "Doctor could not apply the addon item schema.", exception);
             return false;
         }
     }
@@ -219,12 +257,5 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
             if (value <= 0L) return false;
             if (remaining.compareAndSet(value, value - 1L)) return true;
         }
-    }
-
-    @SuppressWarnings("deprecation") // Rollback must restore the same live ItemStack reference in place.
-    private static void restore(ItemStack target, ItemStack original) {
-        target.setType(original.getType());
-        target.setAmount(original.getAmount());
-        target.setItemMeta(original.getItemMeta());
     }
 }

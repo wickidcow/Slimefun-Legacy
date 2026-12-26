@@ -39,13 +39,7 @@ public final class ChatUtils {
      */
     @SuppressWarnings("deprecation") // Retained public compatibility overload for Bukkit ChatColor callers.
     public static @Nonnull String crop(@Nonnull org.bukkit.ChatColor color, @Nonnull String string) {
-        String stripped = removeColorCodes(string);
-        String legacyColor = color.toString();
-        if (stripped.length() > 19) {
-            return (legacyColor + stripped).substring(0, 18) + "...";
-        } else {
-            return legacyColor + stripped;
-        }
+        return crop(color.toString(), string);
     }
 
     public static @Nonnull String crop(@Nonnull String color, @Nonnull String string) {

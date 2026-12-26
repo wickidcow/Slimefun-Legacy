@@ -34,7 +34,6 @@ import org.bukkit.Location;
  *
  */
 @SlimefunAPI
-@SuppressWarnings("deprecation")
 public interface EnergyNetComponent extends ItemAttribute {
 
     /**

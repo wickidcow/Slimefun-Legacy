@@ -9,8 +9,10 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
+import io.github.bakedlibs.dough.collections.Pair;
 import java.lang.reflect.Modifier;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,13 @@ class PublicStorageApiCompatibilityTest {
         assertSame(String.class, toSqlValStr.getReturnType());
         assertTrue(buildKvStr.isAnnotationPresent(Deprecated.class));
         assertTrue(toSqlValStr.isAnnotationPresent(Deprecated.class));
+        String field = SqlUtils.mapField(FieldKey.PLAYER_NAME);
+        String wildcard = field + " LIKE 'O''B%'";
+        assertEquals(wildcard, buildKvStr.invoke(null, FieldKey.PLAYER_NAME, "O'B%"));
+        assertEquals(
+                " WHERE " + wildcard + " AND " + field + "='Alex'",
+                SqlUtils.buildConditionStr(
+                        List.of(new Pair<>(FieldKey.PLAYER_NAME, "O'B%"), new Pair<>(FieldKey.PLAYER_NAME, "Alex"))));
         assertEquals("'O''Brien'", SqlUtils.toSqlValStr(FieldKey.PLAYER_NAME, (Object) "O'Brien"));
         assertEquals("X'0102ff'", SqlUtils.toSqlValStr(FieldKey.INVENTORY_ITEM, new byte[] {1, 2, -1}));
         assertEquals(

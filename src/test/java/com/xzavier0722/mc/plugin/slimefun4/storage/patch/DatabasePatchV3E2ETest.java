@@ -41,8 +41,10 @@ class DatabasePatchV3E2ETest {
         var expected = new ItemStack(Material.DIAMOND_SWORD);
         expected.addUnsafeEnchantment(Enchantment.SHARPNESS, 7);
         var meta = expected.getItemMeta();
-        meta.setDisplayName("Migration Test Sword");
-        meta.setLore(List.of("Legacy object stream", "Metadata must be preserved"));
+        meta.displayName(net.kyori.adventure.text.Component.text("Migration Test Sword"));
+        meta.lore(List.of(
+                net.kyori.adventure.text.Component.text("Legacy object stream"),
+                net.kyori.adventure.text.Component.text("Metadata must be preserved")));
         expected.setItemMeta(meta);
         var legacyText = serializeLegacy(expected);
 

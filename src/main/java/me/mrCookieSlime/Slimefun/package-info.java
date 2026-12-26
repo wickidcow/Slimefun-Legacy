@@ -1,5 +1,2 @@
-/**
- * Old Slimefun 4.0 code.
- */
-@java.lang.Deprecated
+/** Compatibility namespace for existing addons. Prefer the current Slimefun API for new code. */
 package me.mrCookieSlime.Slimefun;

@@ -1,9 +1,6 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.util;
 
-import com.google.gson.JsonParser;
-import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
+import com.destroystokyo.paper.profile.ProfileProperty;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,49 +67,24 @@ public final class LegacyItemMetaDeserializer implements ConfigurationSerializab
         return ConfigurationSerialization.deserializeObject(normalizedMeta, delegate);
     }
 
-    @SuppressWarnings("deprecation")
-    private static void restoreLegacySkullProfile(
-            ItemMeta itemMeta, LegacySkullProfileDataFixer.LegacyProfile legacyProfile) {
-        if (!(itemMeta instanceof SkullMeta skullMeta) || legacyProfile == null) {
-            return;
-        }
-
-        var profile = Bukkit.createProfile(legacyProfile.uniqueId(), legacyProfile.name());
+    static void restoreLegacySkullProfile(ItemMeta itemMeta, LegacySkullProfileDataFixer.LegacyProfile legacyProfile) {
+        if (!(itemMeta instanceof SkullMeta skullMeta) || legacyProfile == null) return;
+        // Preserve the original signed texture blob, model and custom properties. A URL round-trip loses them.
+        var profile = Bukkit.createProfileExact(legacyProfile.uniqueId(), legacyProfile.name());
         for (var property : legacyProfile.properties()) {
-            if (property.name().equals("textures")) {
-                restoreTextures(profile, property.value());
-            }
+            profile.setProperty(new ProfileProperty(property.name(), property.value(), property.signature()));
         }
         skullMeta.setPlayerProfile(profile);
     }
 
-    @SuppressWarnings("deprecation") // PlayerProfile is required by the 1.21.11-compatible skull migration path.
-    private static void restoreTextures(org.bukkit.profile.PlayerProfile profile, String encodedTextures) {
-        try {
-            var json = new String(Base64.getDecoder().decode(encodedTextures), StandardCharsets.UTF_8);
-            var texturesJson = JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("textures");
-            var textures = profile.getTextures();
-            if (texturesJson.has("SKIN")) {
-                var skinUrl = texturesJson.getAsJsonObject("SKIN").get("url").getAsString();
-                textures.setSkin(URI.create(skinUrl).toURL());
-            }
-            if (texturesJson.has("CAPE")) {
-                var capeUrl = texturesJson.getAsJsonObject("CAPE").get("url").getAsString();
-                textures.setCape(URI.create(capeUrl).toURL());
-            }
-            profile.setTextures(textures);
-        } catch (IllegalArgumentException | IllegalStateException | java.io.IOException ignored) {
-            // Keep the UUID/name even if a malformed legacy texture property cannot be restored.
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private static void restoreLegacySkullOwner(ItemMeta itemMeta, Object serializedOwner) {
+    static void restoreLegacySkullOwner(ItemMeta itemMeta, Object serializedOwner) {
         if (itemMeta instanceof SkullMeta skullMeta
                 && serializedOwner instanceof String owner
                 && !owner.isBlank()
-                && !skullMeta.hasOwner()) {
-            skullMeta.setOwner(owner);
+                && owner.length() <= 16
+                && !skullMeta.hasOwner()
+                && skullMeta.getPlayerProfile() == null) {
+            skullMeta.setPlayerProfile(Bukkit.createProfileExact(null, owner));
         }
     }
 

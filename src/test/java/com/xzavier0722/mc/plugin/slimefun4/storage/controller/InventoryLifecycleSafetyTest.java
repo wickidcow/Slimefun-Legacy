@@ -2236,7 +2236,12 @@ class InventoryLifecycleSafetyTest {
         Slimefun.getRegistry().getSlimefunItemIds().put(data.getSfId(), item);
         var doctor = Slimefun.getItemDoctorService().getResourcePackDoctor();
         assertFalse(doctor.isNetworksMaintenanceDefinition(item));
+        // MockBukkit loads the plugin through a separate class loader. A spoofed cross-loader item must fail.
         field(doctor.getClass(), "networksMenuOwner").set(doctor, Slimefun.instance());
+        assertFalse(doctor.isNetworksMaintenanceDefinition(item));
+        var owner = org.mockito.Mockito.mock(Slimefun.class);
+        org.mockito.Mockito.when(item.getAddon()).thenReturn(owner);
+        field(doctor.getClass(), "networksMenuOwner").set(doctor, owner);
         assertTrue(doctor.isNetworksMaintenanceDefinition(item));
         return item;
     }
