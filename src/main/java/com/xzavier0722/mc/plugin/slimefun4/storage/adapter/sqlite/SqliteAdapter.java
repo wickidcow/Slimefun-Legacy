@@ -21,6 +21,7 @@ import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlC
 import static com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon.SqlConstants.METADATA_VERSION;
 
 import city.norain.slimefun4.timings.entry.SQLEntry;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.QuantumDisplayStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
@@ -450,6 +451,11 @@ public class SqliteAdapter extends SqlCommonAdapter<SqliteConfig> {
     @Override
     public synchronized void verifyAndSaveQuantumDisplay(QuantumDisplayStore.Change change) {
         super.verifyAndSaveQuantumDisplay(change);
+    }
+
+    @Override
+    public synchronized boolean repairBackpacks(List<BackpackRepairStore.Change> changes) {
+        return super.repairBackpacks(changes);
     }
 
     @Override

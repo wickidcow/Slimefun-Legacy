@@ -42,15 +42,20 @@ require("BackpackCache.hasActiveControllerCache()" in storage,
         "backpack storage maintenance must fail closed without an authoritative cache")
 require("runIfAllUncachedInActiveController" in storage,
         "backpack writes must hold the cache guard for the approved batch")
-require("stale != 0 || missing != 0" in storage,
-        "all stale/missing rows must be rejected before backpack mutation starts")
-require("rollbackComplete" in storage and "for (int i = applied.size() - 1; i >= 0; i--)" in storage,
-        "backpack batch write failures must retain reverse rollback")
-apply_batch = storage.find("private RewriteSummary applyBatch")
-applied_mark = storage.find("applied.add(current);", apply_batch)
-write_mark = storage.find("writeValue(current, request.replacement());", apply_batch)
-require(apply_batch >= 0 and 0 <= applied_mark < write_mark,
-        "backpack rollback must conservatively include the current row before a potentially commit-then-throw write")
+repair = read("src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlBackpackRepair.java")
+transaction = read("src/main/java/com/xzavier0722/mc/plugin/slimefun4/storage/adapter/sqlcommon/SqlBackpackInventoryTransaction.java")
+require("!slots.add(row.identity())" in storage and "controller.repairBackpacks(changes)" in storage
+        and "controller.setData(" not in storage, "only exact, unique slots may enter atomic backpack repair")
+require("SqlBackpackInventoryTransaction.atomic(" in repair and "connection.rollback()" in transaction
+        and "connection.commit()" in transaction and "abort(connection, cause)" in transaction,
+        "backpack repair must use the atomic transaction and quarantine an unresolved rollback")
+before = repair.find("!matches(read, change, change.before())")
+write = repair.find("update.executeUpdate() != 1")
+after = repair.find("!matches(read, change, change.after())")
+require(0 <= before < write < after and "change.owner().equals(owner(rows))" in repair
+        and "&& !rows.next()" in repair and "update.setBytes(4, change.before())" in repair
+        and "INSERT INTO" not in repair and "DELETE FROM" not in repair,
+        "check exact owner and bytes before updating existing slots and verify the whole batch before commit")
 require("activeCache = null" in cache,
         "the authoritative backpack cache guard must clear during cache cleanup")
 require("runIfAllUncached(Collection<String> uuids" in cache,
@@ -79,7 +84,8 @@ require("setItemData(replacement, canonicalId)" in service,
         "backpack migration must change the Slimefun Item ID through ItemDataService")
 require("setItemData(comparison, legacyId)" in service and "original.equals(comparison)" in service,
         "backpack migration must prove the Item ID is the only semantic ItemStack change")
-require("preparedPlan = null;" in service,
+require("plans.beginScan()" in service and "plans.publish(generation, plan)" in service
+        and 0 <= service.find("!plans.consume(plan)") < service.find("maintenance.rewrite(requests)"),
         "backpack execution plan must be consumed before storage mutation")
 require("snapshot.cachedRecords()" in service and "snapshot.unreadableRecords()" in service,
         "cached and malformed persisted backpack rows must remain visible to the audit")

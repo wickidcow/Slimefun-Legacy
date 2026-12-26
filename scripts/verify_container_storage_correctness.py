@@ -72,16 +72,18 @@ def verify_atomic_backpack_contract(sources: dict[str, str]) -> None:
     require(sources["sql"], "ds.evictConnection(connection)", "failed connection eviction")
     require(sources["sqlite"], "public synchronized void saveBackpackInventory(BackpackInventoryBatch batch)", "SQLite writer monitor")
     transaction = sources["transaction"]
-    require_before(transaction, "connection.setAutoCommit(false)", "writeSlots(connection, table, mysql, batch)", "begin before slot writes")
-    require_before(transaction, "writeSlots(connection, table, mysql, batch)", "connection.commit()", "all slots before commit")
+    require(transaction, "(table, mysql) -> writeSlots(connection, table, mysql, batch)", "ordinary save delegates its slot writer")
+    require(sources["sqlite"], "public synchronized boolean repairBackpacks", "SQLite Doctor writer monitor")
+    require_before(transaction, "connection.setAutoCommit(false)", "work.run(table, mysql)", "begin before slot writes")
+    require_before(transaction, "work.run(table, mysql)", "connection.commit()", "all slots before commit")
     require(transaction, "connection.rollback()", "rollback on transaction failure")
     require(transaction, "if (beginAttempted && resolved)", "no auto-commit reset after unresolved rollback")
     require(transaction, "abort(connection, cause)", "abort unresolved rollback")
     require(transaction, "requireInnoDb(connection, table)", "MySQL transactional engine check")
     require(transaction, "connection.getMetaData().supportsTransactions()", "transaction-capability check")
     require(transaction, "private static void writeSlots(", "slot writer boundary")
-    require(transaction, "private static void requireInnoDb(", "engine check boundary")
-    slot_writer = transaction.split("private static void writeSlots(", 1)[1].split("private static void requireInnoDb(", 1)[0]
+    require(transaction, "static void requireInnoDb(", "engine check boundary")
+    slot_writer = transaction.split("private static void writeSlots(", 1)[1].split("static void requireInnoDb(", 1)[0]
     require_absent(slot_writer, "connection.commit()", "per-slot commit")
     require_absent(slot_writer, "connection.setAutoCommit(", "per-slot transaction-state change")
     batch = sources["batch"]
@@ -103,6 +105,7 @@ def verify_atomic_guard_mutations(sources: dict[str, str]) -> None:
         ("sql", "SqlBackpackInventoryTransaction.execute(connection, prefix, batch)", "setEachSlotIndependently(batch)"),
         ("sql", "ds.evictConnection(connection)", "ignoreFailedConnection(connection)"),
         ("sqlite", "public synchronized void saveBackpackInventory", "public void saveBackpackInventory"),
+        ("transaction", "work.run(table, mysql)", "ignoreWork(table, mysql)"),
         ("transaction", "connection.commit(); resolved = true;", "resolved = true;"),
         ("transaction", "if (beginAttempted && resolved)", "if (beginAttempted)"),
         ("transaction", "connection.rollback()", "ignoreRollback()"),

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.BackpackInventoryBatch;
 import java.lang.reflect.InvocationHandler;
@@ -256,6 +257,7 @@ class SqlBackpackInventoryTransactionTest {
                                     assertMoved(connection, prefix);
                                     SqlBackpackInventoryTransaction.execute(connection, prefix, move());
                                     assertMoved(connection, prefix);
+                                    verifyDoctorRepair(connection, prefix, database);
                                     if (database.equals("MYSQL")) {
                                         try (var statement = connection.createStatement()) {
                                             statement.execute(
@@ -271,10 +273,42 @@ class SqlBackpackInventoryTransactionTest {
                                 } finally {
                                     try (var statement = connection.createStatement()) {
                                         statement.execute("DROP TABLE IF EXISTS " + prefix + "backpack_inventory");
+                                        statement.execute("DROP TABLE IF EXISTS " + prefix + "player_backpack");
+                                        statement.execute("DROP TABLE IF EXISTS " + prefix + "player_profile");
                                     }
                                 }
                             }
                         }));
+    }
+
+    private static void verifyDoctorRepair(Connection db, String prefix, String database) throws SQLException {
+        String engine = database.equals("MYSQL") ? " ENGINE=InnoDB" : "";
+        try (var statement = db.createStatement()) {
+            statement.execute("CREATE TABLE " + prefix + "player_profile (p_uuid VARCHAR(64) PRIMARY KEY)" + engine);
+            statement.execute("CREATE TABLE " + prefix
+                    + "player_backpack (b_id VARCHAR(64) PRIMARY KEY, p_uuid VARCHAR(64), b_num INT, b_size SMALLINT)"
+                    + engine);
+            statement.execute("INSERT INTO " + prefix + "player_profile VALUES ('" + OTHER + "')");
+            statement.execute(
+                    "INSERT INTO " + prefix + "player_backpack VALUES ('" + TARGET + "','" + OTHER + "',1,9)");
+        }
+        var owner = new BackpackRepairStore.Owner(OTHER, 1, 9);
+        assertEquals(Map.of(TARGET, owner), SqlBackpackRepair.owners(db, prefix));
+        var change = new BackpackRepairStore.Change(TARGET, owner, 1, ITEM, new byte[] {10, 42});
+        var original = rows(db, prefix);
+        var interrupted = new BackpackJdbcProbe();
+        interrupted.beforeCommit = () -> {
+            throw new SQLException("repair acknowledgement lost before commit");
+        };
+        assertThrows(
+                IllegalStateException.class,
+                () -> SqlBackpackRepair.apply(interrupted.wrap(db), prefix, List.of(change)));
+        assertEquals(original, rows(db, prefix));
+        assertTrue(SqlBackpackRepair.apply(db, prefix, List.of(change)));
+        assertFalse(SqlBackpackRepair.apply(db, prefix, List.of(change)));
+        assertTrue(SqlBackpackRepair.apply(
+                db, prefix, List.of(new BackpackRepairStore.Change(TARGET, owner, 1, change.after(), ITEM))));
+        assertEquals(original, rows(db, prefix));
     }
 
     private static BackpackInventoryBatch move() {

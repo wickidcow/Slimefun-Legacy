@@ -18,6 +18,16 @@ final class SqlBackpackInventoryTransaction {
         if (batch.slots().isEmpty()) {
             return;
         }
+        atomic(connection, prefix, batch.backpackId(), (table, mysql) -> writeSlots(connection, table, mysql, batch));
+    }
+
+    @FunctionalInterface
+    interface Work {
+        void run(String table, boolean mysql) throws SQLException;
+    }
+
+    static void atomic(Connection connection, String prefix, String identity, Work work) throws SQLException {
+        if (prefix == null || !prefix.matches("[A-Za-z0-9_]*")) throw new SQLException("Unsafe backpack table prefix");
         if (!connection.getAutoCommit()) {
             throw new SQLException("Backpack save requires its own transaction, not a caller-owned transaction");
         }
@@ -39,7 +49,7 @@ final class SqlBackpackInventoryTransaction {
         try {
             beginAttempted = true;
             connection.setAutoCommit(false);
-            writeSlots(connection, table, mysql, batch);
+            work.run(table, mysql);
             commitAttempted = true;
             connection.commit();
             resolved = true;
@@ -58,7 +68,7 @@ final class SqlBackpackInventoryTransaction {
                 throw error;
             }
             var rejected = new IllegalStateException(
-                    "Backpack save did not confirm commit for " + batch.backpackId()
+                    "Backpack save did not confirm commit for " + identity
                             + (commitAttempted ? "; commit outcome may be uncertain" : "; transaction failed"),
                     cause);
             failure = rejected;
@@ -112,7 +122,7 @@ final class SqlBackpackInventoryTransaction {
         }
     }
 
-    private static void requireInnoDb(Connection connection, String table) throws SQLException {
+    static void requireInnoDb(Connection connection, String table) throws SQLException {
         try (var statement = connection.prepareStatement(
                 "SELECT engine FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?")) {
             statement.setString(1, table);

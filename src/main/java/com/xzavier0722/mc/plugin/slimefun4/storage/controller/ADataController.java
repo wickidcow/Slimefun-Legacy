@@ -2,6 +2,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
 import city.norain.slimefun4.utils.SlimefunPoolExecutor;
 import city.norain.slimefun4.utils.TaskTimer;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BlockIdentityStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.IDataSourceAdapter;
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.Ie2StorageStore;
@@ -41,6 +42,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import java.util.logging.Level;
@@ -870,6 +872,17 @@ public abstract class ADataController {
             task.abortBeforeClaim(
                     new CancellationException("Generic write was aborted before execution during shutdown"));
         }
+    }
+
+    Map<String, BackpackRepairStore.Owner> backpackOwners() {
+        return dataAdapter instanceof BackpackRepairStore store ? store.backpackOwners() : Map.of();
+    }
+
+    boolean repairBackpacks(List<BackpackRepairStore.Change> changes) {
+        if (!(dataAdapter instanceof BackpackRepairStore store)) return false;
+        var repaired = new AtomicBoolean();
+        runTrackedDirectWrite(() -> repaired.set(store.repairBackpacks(changes)));
+        return repaired.get();
     }
 
     /**

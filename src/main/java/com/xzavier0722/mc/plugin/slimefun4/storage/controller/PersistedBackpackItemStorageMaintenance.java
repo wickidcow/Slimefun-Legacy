@@ -1,15 +1,16 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.controller;
 
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore.Change;
+import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.BackpackRepairStore.Owner;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataScope;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.FieldKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordKey;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.RecordSet;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.PersistedItemStorageMaintenance.StoredItemValue;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -61,8 +62,8 @@ public final class PersistedBackpackItemStorageMaintenance {
      * no backpack may become gameplay-owned between the first write and the last write or rollback.
      */
     public @Nonnull RewriteSummary rewrite(@Nonnull List<RewriteRequest> requests) {
-        Objects.requireNonNull(requests, "requests");
-        if (requests.isEmpty()) {
+        var approved = List.copyOf(requests);
+        if (approved.isEmpty()) {
             return new RewriteSummary(false, 0, 0, 0, 0, 0, true);
         }
         if (!BackpackCache.hasActiveControllerCache()) {
@@ -74,7 +75,7 @@ public final class PersistedBackpackItemStorageMaintenance {
         boolean writeGateAcquired =
                 controller.runIfAllWriteWorkIdle(() -> readGateAcquired.set(controller.runIfReadExecutorIdle(() -> {
                     if (BackpackCache.hasActiveControllerCache()) {
-                        result.set(rewriteWhileGated(requests));
+                        result.set(rewriteWhileGated(approved));
                     }
                 })));
         if (!writeGateAcquired || !readGateAcquired.get()) {
@@ -85,21 +86,8 @@ public final class PersistedBackpackItemStorageMaintenance {
     }
 
     private SnapshotResult readUncachedItems() {
-        ReadResult read = readAllItems();
-        List<BackpackItemRecord> records = new ArrayList<>();
+        var owners = controller.backpackOwners();
         int cached = 0;
-        for (BackpackItemRecord record : read.records()) {
-            if (BackpackCache.isCachedInActiveController(record.backpackId())) {
-                cached++;
-            } else {
-                records.add(record);
-            }
-        }
-        records.sort((left, right) -> left.identity().compareTo(right.identity()));
-        return new SnapshotResult(true, List.copyOf(records), cached, read.unreadableRecords());
-    }
-
-    private ReadResult readAllItems() {
         RecordKey key = new RecordKey(DataScope.BACKPACK_INVENTORY);
         key.addField(FieldKey.BACKPACK_ID);
         key.addField(FieldKey.INVENTORY_SLOT);
@@ -110,94 +98,77 @@ public final class PersistedBackpackItemStorageMaintenance {
         for (RecordSet record : controller.getData(key)) {
             String backpackId = stringValue(record, FieldKey.BACKPACK_ID);
             String slot = stringValue(record, FieldKey.INVENTORY_SLOT);
-            Object rawValue = record.getValue(FieldKey.INVENTORY_ITEM);
-            if (backpackId == null || backpackId.isBlank() || slot == null || slot.isBlank() || rawValue == null) {
+            Owner owner = backpackId == null ? null : owners.get(backpackId);
+            if (slotNumber(owner, slot) < 0) {
                 unreadable++;
                 continue;
             }
+            if (BackpackCache.isCachedInActiveController(backpackId)) {
+                cached++;
+                continue;
+            }
+            Object rawValue = record.getValue(FieldKey.INVENTORY_ITEM);
             StoredItemValue value = StoredItemValue.copyOf(rawValue);
             if (value == null) {
                 unreadable++;
                 continue;
             }
-            records.add(new BackpackItemRecord(backpackId, slot, value));
+            records.add(new BackpackItemRecord(backpackId, slot, value, owner));
         }
-        return new ReadResult(List.copyOf(records), unreadable);
+        records.sort((left, right) -> left.identity().compareTo(right.identity()));
+        return new SnapshotResult(true, records, cached, unreadable);
+    }
+
+    private static int slotNumber(Owner owner, String key) {
+        if (owner == null || key == null) return -1;
+        try {
+            int slot = Integer.parseInt(key);
+            return slot >= 0 && slot < owner.size() && Integer.toString(slot).equals(key) ? slot : -1;
+        } catch (NumberFormatException malformed) {
+            return -1;
+        }
     }
 
     private RewriteSummary rewriteWhileGated(List<RewriteRequest> requests) {
-        Map<String, BackpackItemRecord> live = new HashMap<>();
-        for (BackpackItemRecord record : readAllItems().records()) {
-            live.put(record.identity(), record);
-        }
-
-        int stale = 0;
-        int missing = 0;
         Set<String> backpackIds = new HashSet<>();
+        Set<String> slots = new HashSet<>();
+        var changes = new ArrayList<Change>(requests.size());
         for (RewriteRequest request : requests) {
-            BackpackItemRecord expected = request.expected();
-            BackpackItemRecord current = live.get(expected.identity());
-            if (current == null) {
-                missing++;
-                continue;
+            BackpackItemRecord row = request.expected();
+            int slot = slotNumber(row.owner(), row.slotKey());
+            if (slot < 0
+                    || !BackpackRepairStore.canonical(row.backpackId())
+                    || !slots.add(row.identity())
+                    || !row.storedValue().isBinary()
+                    || !request.replacement().isBinary()) {
+                return staleResult();
             }
-            if (!current.storedValue().sameValue(expected.storedValue())) {
-                stale++;
-                continue;
-            }
-            backpackIds.add(current.backpackId());
-        }
-
-        if (stale != 0 || missing != 0) {
-            return new RewriteSummary(false, 0, stale, 0, missing, 0, true);
+            backpackIds.add(row.backpackId());
+            changes.add(new Change(
+                    row.backpackId(),
+                    row.owner(),
+                    slot,
+                    row.storedValue().binaryCopy(),
+                    request.replacement().binaryCopy()));
         }
 
         AtomicReference<RewriteSummary> batch = new AtomicReference<>();
-        boolean ran = BackpackCache.runIfAllUncachedInActiveController(
-                backpackIds, () -> batch.set(applyBatch(requests, live)));
-        if (!ran) {
-            return new RewriteSummary(false, 0, 0, 1, 0, 0, true);
-        }
-        RewriteSummary summary = batch.get();
-        return summary == null ? new RewriteSummary(false, 0, 0, 0, 0, 1, false) : summary;
+        boolean ran = BackpackCache.runIfAllUncachedInActiveController(backpackIds, () -> {
+            try {
+                batch.set(
+                        controller.repairBackpacks(changes)
+                                ? new RewriteSummary(false, changes.size(), 0, 0, 0, 0, true)
+                                : staleResult());
+            } catch (RuntimeException | LinkageError failure) {
+                // A commit acknowledgement can be lost. Never overwrite an unconfirmed transaction.
+                batch.set(new RewriteSummary(false, 0, 0, 0, 0, 1, false));
+            }
+        });
+        return ran ? batch.get() : new RewriteSummary(false, 0, 0, 1, 0, 0, true);
     }
 
-    private RewriteSummary applyBatch(List<RewriteRequest> requests, Map<String, BackpackItemRecord> live) {
-        List<BackpackItemRecord> applied = new ArrayList<>();
-        try {
-            for (RewriteRequest request : requests) {
-                BackpackItemRecord current = live.get(request.expected().identity());
-                // Treat the current row as potentially applied before entering the adapter. A database driver may
-                // commit the mutation and still throw while returning, so rollback must conservatively include it.
-                applied.add(current);
-                writeValue(current, request.replacement());
-            }
-            return new RewriteSummary(false, applied.size(), 0, 0, 0, 0, true);
-        } catch (RuntimeException | LinkageError failure) {
-            boolean rollbackComplete = true;
-            for (int i = applied.size() - 1; i >= 0; i--) {
-                BackpackItemRecord original = applied.get(i);
-                try {
-                    writeValue(original, original.storedValue());
-                } catch (RuntimeException | LinkageError rollbackFailure) {
-                    rollbackComplete = false;
-                }
-            }
-            return new RewriteSummary(false, 0, 0, 0, 0, 1, rollbackComplete);
-        }
-    }
-
-    private void writeValue(BackpackItemRecord record, StoredItemValue value) {
-        RecordKey key = new RecordKey(DataScope.BACKPACK_INVENTORY);
-        key.addCondition(FieldKey.BACKPACK_ID, record.backpackId());
-        key.addCondition(FieldKey.INVENTORY_SLOT, record.slotKey());
-        key.addField(FieldKey.INVENTORY_ITEM);
-
-        RecordSet data = new RecordSet();
-        data.put(FieldKey.BACKPACK_ID, record.backpackId());
-        data.put(FieldKey.INVENTORY_SLOT, record.slotKey());
-        value.put(data, FieldKey.INVENTORY_ITEM);
-        controller.setData(key, data);
+    private static RewriteSummary staleResult() {
+        return new RewriteSummary(false, 0, 1, 0, 0, 0, true);
     }
 
     @Nullable private static String stringValue(RecordSet record, FieldKey key) {
@@ -205,9 +176,15 @@ public final class PersistedBackpackItemStorageMaintenance {
         return value == null ? null : String.valueOf(value);
     }
 
-    private record ReadResult(List<BackpackItemRecord> records, int unreadableRecords) {}
+    public record BackpackItemRecord(
+            String backpackId,
+            String slotKey,
+            StoredItemValue storedValue,
+            @Nullable Owner owner) {
+        public BackpackItemRecord(String backpackId, String slotKey, StoredItemValue storedValue) {
+            this(backpackId, slotKey, storedValue, null);
+        }
 
-    public record BackpackItemRecord(String backpackId, String slotKey, StoredItemValue storedValue) {
         public BackpackItemRecord {
             backpackId = requireText(backpackId, "backpackId");
             slotKey = requireText(slotKey, "slotKey");
@@ -249,8 +226,8 @@ public final class PersistedBackpackItemStorageMaintenance {
     }
 
     private static String requireText(String value, String name) {
-        String text = Objects.requireNonNull(value, name).trim();
-        if (text.isEmpty()) throw new IllegalArgumentException(name + " cannot be blank");
+        String text = Objects.requireNonNull(value, name);
+        if (text.isBlank()) throw new IllegalArgumentException(name + " cannot be blank");
         return text;
     }
 }

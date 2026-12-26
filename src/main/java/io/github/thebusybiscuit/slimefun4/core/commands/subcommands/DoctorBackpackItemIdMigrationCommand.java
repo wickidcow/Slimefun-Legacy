@@ -130,7 +130,7 @@ final class DoctorBackpackItemIdMigrationCommand {
                     sender,
                     summary != null && summary.rollbackComplete()
                             ? "&aAlready-applied rewrites were rolled back to their exact original payloads."
-                            : "&cRollback could not be proven complete; restore the offline backup before continuing.");
+                            : "&cCommit status is uncertain. Stop repairs and compare the saved slots with the offline backup before retrying.");
             return;
         }
 
