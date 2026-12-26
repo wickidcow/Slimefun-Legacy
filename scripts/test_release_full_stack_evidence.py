@@ -37,7 +37,7 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
             'Fetch exact addon bundle under test', 'Full stack Paper 1.21.11',
             'Full stack Paper 26.2', 'Full stack Paper 26.3',
             'Full stack experimental Purpur 26.3 build 2646', 'Full stack Paper 26.4.1',
-            'Full stack experimental Purpur 26.4 build 2667', 'Full stack experimental Purpur 26.4.1 build 2668',
+            'Full stack experimental Purpur 26.4 build 2667', 'Full stack experimental Purpur 26.4.1 build 2669',
         ]
         artifact_names = [
             'full-stack-core', 'full-stack-addon-bundle', 'full-stack-runtime-1.21.11',
@@ -98,7 +98,7 @@ class FullStackReleaseEvidenceTest(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[1] / WORKFLOW).read_text(encoding='utf-8')
         matrix = workflow.split("  purpur-full-stack:", 1)[1].split("    steps:", 1)[0]
         pairs = re.findall(r"- minecraft: '([0-9.]+)'\n +build: '([0-9]+)'", matrix)
-        self.assertEqual([('26.3', '2646'), ('26.4', '2667'), ('26.4.1', '2668')], pairs)
+        self.assertEqual([('26.3', '2646'), ('26.4', '2667'), ('26.4.1', '2669')], pairs)
         producers = {f'full-stack-runtime-purpur-{version}': f'Full stack experimental Purpur {version} build {build}'
                      for version, build in pairs}
         self.assertEqual(set(producers.values()), {job for job in EXPECTED_JOBS if 'Purpur' in job})

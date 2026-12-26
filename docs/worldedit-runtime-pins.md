@@ -87,7 +87,7 @@ build 2646 remains a baseline. The newer builds match the
 | --- | --- | --- |
 | 26.3 | [2646](https://api.purpurmc.org/v2/purpur/26.3/2646) | `full-stack-runtime-purpur-26.3` |
 | 26.4 | [2667](https://api.purpurmc.org/v2/purpur/26.4/2667) | `full-stack-runtime-purpur-26.4` |
-| 26.4.1 | [2668](https://api.purpurmc.org/v2/purpur/26.4.1/2668) | `full-stack-runtime-purpur-26.4.1` |
+| 26.4.1 | [2669](https://api.purpurmc.org/v2/purpur/26.4.1/2669) | `full-stack-runtime-purpur-26.4.1` |
 
 For the two newer versions, the [stack verifier](../scripts/verify_stack_26_4.py)
 checks the launcher size and SHA-256 before Java starts. It compares the installed
