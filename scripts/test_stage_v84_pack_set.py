@@ -47,6 +47,31 @@ class StagePackSetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "additional official pack asset"):
             gate.verify_remote(self.manifest, self.source, self.release, self.commit)
 
+    def test_separate_geyser_download_is_never_staged_or_used_as_a_replacement(self):
+        source = dict(self.source, release_id=483447474, source_commit="fbd36540992e7ea725c8c9c2b6f5b67793e0a419")
+        release = dict(self.release, id=source["release_id"])
+        commit = {"sha": source["source_commit"]}
+        expected = gate.verify_remote(self.manifest, source, release, commit)
+        extra = dict(gate.EXCLUDED_GEYSER)
+        assets = release["assets"]
+        def verify(rows):
+            return gate.verify_remote(self.manifest, source, dict(release, assets=rows), commit)
+        self.assertEqual(expected, verify([extra, *assets]))
+        self.assertEqual(set(gate.SOURCE_ASSETS), set(expected))
+        for key in extra:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify([*assets, dict(extra, **{key: "wrong"})])
+        for key in ("id", "size"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify([*assets, dict(extra, **{key: float(extra[key])})])
+        with self.assertRaises(ValueError):
+            verify([*assets, extra, extra])
+        with self.assertRaises(ValueError):
+            verify([extra, *(a for a in assets if a["name"] != packs.NAMES["geyser"])])
+        with self.assertRaises(ValueError):
+            gate.verify_remote(self.manifest, self.source,
+                               dict(self.release, assets=[*assets, extra]), self.commit)
+
     def test_refuse_malformed_official_asset_and_non_integer_metadata(self):
         for key in ("id", "size"):
             for index in range(len(self.release["assets"])):

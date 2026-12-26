@@ -31,6 +31,12 @@ REPOSITORY = packs.metadata.REPOSITORY
 # This compatibility name belongs to the official pack release only.
 HOSTED_ALIAS = packs.metadata.HOSTED_ALIAS
 SOURCE_ASSETS = {**packs.NAMES, "hosted_alias": HOSTED_ALIAS}
+# The owner added this separate Bedrock download after v4.0.4 shipped. It is NOT a qualified input.
+# Pin its identity so the original release remains reproducible without accepting arbitrary extra files.
+EXCLUDED_GEYSER = {
+    "id": 944215492, "name": "SlimefunLegacyRP_Geyser_v1.0.22.zip", "state": "uploaded",
+    "size": 2897625, "digest": "sha256:4abf07a57b347403e6dd6093ea89200af296ac9faa9330ed4d38afb3e0240524",
+}
 CORE = packs.core_name("4.1.84")
 BUNDLE = packs.bundle_name("4.1.84")
 PIN_PATH = "compatibility/v84-pack-set.json"
@@ -68,7 +74,15 @@ def verify_remote(manifest, source, release, tag_commit):
         require(sum(asset.get("id") == row["id"] for asset in assets) == 1,
                 "Duplicate official asset ID")
         selected[key] = {field: row[field] for field in ("id", "name", "state", "size", "digest")}
-    require(len(assets) == len(SOURCE_ASSETS), "Unexpected additional official pack asset")
+    extra = [asset for asset in assets if asset.get("name") not in SOURCE_ASSETS.values()]
+    if extra:
+        require(source.get("repository") == REPOSITORY and source["release_id"] == 483447474
+                and source["release_tag"] == "v4.0.4"
+                and source["source_commit"] == "fbd36540992e7ea725c8c9c2b6f5b67793e0a419"
+                and len(extra) == 1
+                and all(type(extra[0].get(field)) is type(value) and extra[0][field] == value
+                        for field, value in EXCLUDED_GEYSER.items()),
+                "Unexpected additional official pack asset")
     return selected
 
 
