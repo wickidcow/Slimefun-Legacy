@@ -200,6 +200,15 @@ class R158ProvenanceTest(unittest.TestCase):
         for field in ("release_id", "asset_id"):
             self.assertEqual(45, len({row[field] for row in rows}))
 
+    def test_current_bundle_includes_one_official_fn_amplifications_plugin(self):
+        # A matching total alone would allow another addon to displace FN in both manifests.
+        rows = official.validate_local(self.matrix, self.lock, require_complete=True)
+        fn = [row for row in rows if row["plugin_name"] == "FNAmplifications"]
+        self.assertEqual(1, len(fn))
+        self.assertEqual("wickidcow/SF_FNAmplifications", fn[0]["repository"])
+        self.assertEqual("ne.fnfal113.fnamplifications.FNAmplifications", fn[0]["main_class"])
+        self.assertEqual(f'SF_FNAmplifications{fn[0]["plugin_version"]}.jar', fn[0]["jar"])
+
     def test_r165_only_replaces_finaltech_and_preserves_the_v86_bundle(self):
         matrix = (official.ROOT / "scripts/fixtures/r164-addon-release-matrix.json").read_bytes()
         lock = official.lock_path(164).read_bytes()

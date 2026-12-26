@@ -45,10 +45,10 @@ def profile(software, minecraft):
         return "Paper", "64", "alpha", paper_pin()
     if software != "paper" or minecraft != "26.4.1":
         raise ValueError("No reviewed launcher for this runtime")
-    row = load_pin(PINS.with_name("paper-26.4.1-build73.json"))
-    if (row["minecraft"], row["build"], row["metadata_channel"]) != (minecraft, 73, "ALPHA"):
+    row = load_pin(PINS.with_name("paper-26.4.1-build90.json"))
+    if (row["minecraft"], row["build"], row["metadata_channel"]) != (minecraft, 90, "BETA"):
         raise ValueError("Unexpected Paper 26.4.1 build")
-    return "Paper", "73", "alpha", dict(row, size=row["launcher_bytes"])
+    return "Paper", "90", "beta", dict(row, size=row["launcher_bytes"])
 
 
 def digest(path):
