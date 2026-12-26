@@ -11,6 +11,7 @@ import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -206,6 +207,10 @@ public class ItemGroup implements Keyed {
     private void sortCategoriesByTier() {
         List<ItemGroup> categories = Slimefun.getRegistry().getAllItemGroups();
 
+        // Reading a name can copy the icon metadata and serialize Adventure text.
+        // Scope this to one sort so later registrations and tier changes see updated labels.
+        var names = new IdentityHashMap<ItemGroup, String>(categories.size());
+
         // Keep Slimefun's built-in categories in their established registration order,
         // then sort addon categories alphabetically inside the same tier.
         // Collections.sort is stable, so built-in categories with equal keys retain
@@ -215,7 +220,9 @@ public class ItemGroup implements Keyed {
                 Comparator.comparingInt(ItemGroup::getTier)
                         .thenComparing(ItemGroup::isAddonItemGroup)
                         .thenComparing(
-                                group -> group.isAddonItemGroup() ? group.getUnlocalizedName() : "",
+                                group -> group.isAddonItemGroup()
+                                        ? names.computeIfAbsent(group, ItemGroup::getUnlocalizedName)
+                                        : "",
                                 String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(
                                 group -> group.isAddonItemGroup()

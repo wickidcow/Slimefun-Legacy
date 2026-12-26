@@ -55,6 +55,28 @@ class SlimefunItemStackCloneTest {
     }
 
     @Test
+    void rejectedMetadataLeavesTheSnapshotAndOriginalStackUntouched() {
+        // Use two different specialized ItemMeta types. MockBukkit accepts any
+        // specialized meta for a generic item such as a diamond.
+        var source = new SlimefunItemStack(ID, Material.POTION, meta -> {
+            meta.displayName(Component.text("Original"));
+            meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, Long.MAX_VALUE);
+        });
+        source.setAmount(2);
+        var snapshot = source.getItemMetaSnapshot();
+        var before = source.getItemMeta();
+        var incompatible = new ItemStack(Material.PLAYER_HEAD).getItemMeta();
+        incompatible.displayName(Component.text("Rejected"));
+        assertFalse(source.setItemMeta(incompatible));
+        assertSame(snapshot, source.getItemMetaSnapshot());
+        assertEquals(before, source.getItemMeta());
+        assertEquals(2, source.getAmount());
+        assertEquals(
+                Long.MAX_VALUE,
+                source.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+    }
+
+    @Test
     void currentDefinitionHasAnIndependentUnlockedCopy() {
         var source = original();
         source.lock();
