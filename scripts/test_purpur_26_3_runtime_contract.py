@@ -277,6 +277,33 @@ done
         self.assertEqual(receipt["addon_count"], 1)
         self.assertEqual(receipt["core_jar_sha256"], hashlib.sha256(self.core.read_bytes()).hexdigest())
 
+    def colored_report(self, status: str, previous: str) -> None:
+        java = self.bin / "java"
+        fixture = java.read_text(encoding="utf-8")
+        java.write_text(
+            fixture.replace("Overall status: READY", f"Overall status: \x1b[1;93m{status}\x1b[0m")
+            .replace("previous shutdown Clean", f"previous shutdown \x1b[92m{previous}\x1b[0m"),
+            encoding="utf-8",
+        )
+
+    def test_colored_clean_shutdown_is_recognized_without_altering_evidence(self) -> None:
+        self.colored_report("ATTENTION", "Clean")
+        result = self.run_harness()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("\x1b[92mClean", (self.work / "second.console.log").read_text())
+
+    def test_color_cannot_hide_a_blocked_upgrade(self) -> None:
+        self.colored_report("BLOCKED", "Clean")
+        result = self.run_harness()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reported BLOCKED", result.stderr)
+
+    def test_colored_dirty_shutdown_is_rejected(self) -> None:
+        self.colored_report("READY", "Dirty")
+        result = self.run_harness()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not observe a clean prior", result.stderr)
+
     def test_rejects_quiet_self_disable_on_first_boot(self) -> None:
         result = self.run_harness("1")
         self.assertNotEqual(result.returncode, 0)

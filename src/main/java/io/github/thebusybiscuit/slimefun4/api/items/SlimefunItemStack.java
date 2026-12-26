@@ -252,6 +252,11 @@ public class SlimefunItemStack extends ItemStack {
     }
 
     public @Nonnull ItemMetaSnapshot getItemMetaSnapshot() {
+        // Most recipe copies are never compared. Read from the detached copy on first use,
+        // so no mutable snapshot or native metadata is shared with the registered template.
+        if (itemMetaSnapshot == null) {
+            itemMetaSnapshot = new ItemMetaSnapshot(super.getItemMeta());
+        }
         return itemMetaSnapshot;
     }
 
@@ -296,12 +301,8 @@ public class SlimefunItemStack extends ItemStack {
     }
 
     public @Nullable String getDisplayName() {
-        if (itemMetaSnapshot == null) {
-            // Just to be extra safe
-            return null;
-        }
-
-        Component displayName = super.getItemMeta().displayName();
+        ItemMeta meta = super.getItemMeta();
+        Component displayName = meta == null ? null : meta.displayName();
         return displayName == null
                 ? null
                 : LegacyComponentSerializer.legacySection().serialize(displayName);
@@ -361,11 +362,10 @@ public class SlimefunItemStack extends ItemStack {
         }
     }
 
-    private SlimefunItemStack(@Nonnull ItemStack detached, @Nonnull String id, @Nonnull ItemMeta meta) {
+    private SlimefunItemStack(@Nonnull ItemStack detached, @Nonnull String id) {
         // Paper's copy constructor keeps native components. Passing this instead would recurse into clone().
         super(detached);
         this.id = id;
-        this.itemMetaSnapshot = new ItemMetaSnapshot(meta);
     }
 
     @Override
@@ -374,9 +374,15 @@ public class SlimefunItemStack extends ItemStack {
         // Recipe registration clones many already-current definitions. Reapplying identical metadata
         // makes Paper rebuild skull profiles and can discard components outside Bukkit's ItemMeta view.
         if (!(detached instanceof SlimefunItemStack) && Slimefun.instance() != null) {
-            ItemMeta meta = detached.getItemMeta();
-            if (meta != null && hasCurrentIdentityAndModel(id, meta)) {
-                return new SlimefunItemStack(detached, id, meta);
+            // A zero mapping must leave an addon's own model untouched. In this common case
+            // Paper's typed data view avoids materializing lore, skulls and nested inventories.
+            var key = Slimefun.getItemDataService().getKey();
+            var data = detached.getPersistentDataContainer();
+            if (data.has(key, PersistentDataType.STRING) && id.equals(data.get(key, PersistentDataType.STRING))) {
+                if (Slimefun.getItemTextureService().getModelData(id) == 0
+                        || hasCurrentIdentityAndModel(id, detached.getItemMeta())) {
+                    return new SlimefunItemStack(detached, id);
+                }
             }
         }
 

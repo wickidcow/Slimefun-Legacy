@@ -345,19 +345,24 @@ run_cycle() {
         fi
     fi
 
-    if ! grep -Fq 'Slimefun Upgrade Readiness' "$console_log"; then
+    # Folia can emit color escapes between a Doctor label and its value even
+    # when redirected. Preserve the original console log for diagnostics.
+    local doctor_log="$WORK_DIR/${label}.doctor.log"
+    sed -E $'s/\x1b\\[[0-9;]*m//g' "$console_log" > "$doctor_log"
+
+    if ! grep -Fq 'Slimefun Upgrade Readiness' "$doctor_log"; then
         echo "${SOFTWARE_NAME} runtime smoke ${label}: /sf doctor upgrade did not produce its report." >&2
         cat "$console_log" >&2 || true
         return 1
     fi
 
-    if grep -Eq 'Overall status:[[:space:]]+BLOCKED' "$console_log"; then
+    if grep -Eq 'Overall status:[[:space:]]+BLOCKED' "$doctor_log"; then
         echo "${SOFTWARE_NAME} runtime smoke ${label}: /sf doctor upgrade reported BLOCKED." >&2
         cat "$console_log" >&2 || true
         return 1
     fi
 
-    if [[ "$require_previous_clean" == true ]] && ! grep -Eq 'previous shutdown[[:space:]]+Clean' "$console_log"; then
+    if [[ "$require_previous_clean" == true ]] && ! grep -Eq 'previous shutdown[[:space:]]+Clean' "$doctor_log"; then
         echo "${SOFTWARE_NAME} runtime smoke ${label}: the second boot did not observe a clean prior Slimefun shutdown." >&2
         cat "$console_log" >&2 || true
         return 1

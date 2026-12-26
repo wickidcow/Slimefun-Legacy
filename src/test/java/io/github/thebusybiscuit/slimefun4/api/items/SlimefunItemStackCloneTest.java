@@ -103,6 +103,42 @@ class SlimefunItemStackCloneTest {
     }
 
     @Test
+    void recipeCopyDefersSnapshotAndKeepsAcceptedWritesIndependent() throws Exception {
+        var source = original();
+        var copy = assertInstanceOf(SlimefunItemStack.class, source.clone());
+        var snapshot = SlimefunItemStack.class.getDeclaredField("itemMetaSnapshot");
+        snapshot.setAccessible(true);
+        assertNull(snapshot.get(copy));
+        assertEquals(source.getDisplayName(), copy.getDisplayName());
+        assertNull(snapshot.get(copy));
+
+        var first = copy.getItemMetaSnapshot();
+        assertSame(first, copy.getItemMetaSnapshot());
+        assertNotSame(first, source.getItemMetaSnapshot());
+        var changed = copy.getItemMeta();
+        changed.lore(List.of(Component.text("New lore")));
+        assertTrue(copy.setItemMeta(changed));
+        assertNotSame(first, copy.getItemMetaSnapshot());
+        assertEquals(List.of(Component.text("Original")), source.getItemMeta().lore());
+        assertEquals(
+                Long.MAX_VALUE, copy.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+    }
+
+    @Test
+    void wrongTypedIdentityIsRepairedOnlyOnTheCopy() {
+        var source = original();
+        var key = Slimefun.getItemDataService().getKey();
+        var changed = source.getItemMeta();
+        changed.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 41);
+        assertTrue(source.setItemMeta(changed));
+        var copy = source.clone();
+        assertEquals(41, source.getItemMeta().getPersistentDataContainer().get(key, PersistentDataType.INTEGER));
+        assertEquals(ID, copy.getItemMeta().getPersistentDataContainer().get(key, PersistentDataType.STRING));
+        assertEquals(
+                Long.MAX_VALUE, copy.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+    }
+
+    @Test
     void modelConfigurationIsRecheckedEveryTimeAndOnlyTheFirstFloatChanges() {
         // MockBukkit 4.110 drops modern model components on ItemMeta.clone(). Exercise the
         // decision on live metadata here. ItemIdentityProbe checks the actual copy on Paper.

@@ -28,6 +28,7 @@ public class PermissionsService {
 
     private final Map<String, String> permissions = new HashMap<>();
     private final Config config;
+    private boolean pendingDefaults;
 
     public PermissionsService(@Nonnull Slimefun plugin) {
         config = new Config(plugin, "permissions.yml");
@@ -56,7 +57,7 @@ public class PermissionsService {
         }
 
         if (save) {
-            config.save();
+            saveDefaults();
         }
     }
 
@@ -65,14 +66,29 @@ public class PermissionsService {
 
         String path = item.getId() + ".permission";
 
-        config.setDefaultValue(path, "none");
-        config.setDefaultValue(
-                item.getId() + ".lore", new String[] {"&rYou do not have the permission", "&rto access this item."});
+        if (!config.contains(path)) {
+            config.setValue(path, "none");
+            pendingDefaults = true;
+        }
+        String lore = item.getId() + ".lore";
+        if (!config.contains(lore)) {
+            config.setValue(lore, new String[] {"&rYou do not have the permission", "&rto access this item."});
+            pendingDefaults = true;
+        }
 
         permissions.put(item.getId(), config.getString(path));
 
         if (save) {
+            saveDefaults();
+        }
+    }
+
+    // A batch can follow single-item registrations made with save=false.
+    // Only serialize when defaults are pending. Explicit save() still writes edits.
+    private void saveDefaults() {
+        if (pendingDefaults) {
             config.save();
+            pendingDefaults = false;
         }
     }
 
