@@ -14,7 +14,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import javax.annotation.Nonnull;
@@ -60,7 +59,7 @@ public class PerWorldSettingsService {
      */
     public void load(@Nonnull World world) {
         Validate.notNull(world, "Cannot load a world that is null");
-        disabledItems.putIfAbsent(world.getUID(), loadWorldFromConfig(world));
+        disabledItems.computeIfAbsent(world.getUID(), id -> loadWorldFromConfig(world));
     }
 
     /**
@@ -189,64 +188,69 @@ public class PerWorldSettingsService {
         Validate.notNull(world, "Cannot load a World that does not exist");
 
         String name = world.getName();
-        Optional<Set<String>> optional = disabledItems.get(world.getUID());
 
-        if (optional.isPresent()) {
-            return optional.get();
-        } else {
-            Set<String> items = new LinkedHashSet<>();
-            Config config = getConfig(world);
+        Set<String> items = new LinkedHashSet<>();
+        Config config = getConfig(world);
 
-            config.getConfiguration()
-                    .options()
-                    .setHeader(
-                            List.of(
-                                    "This file is used to disable certain items in a particular world.",
-                                    "You can set any item to 'false' to disable it in the world '" + name + "'.",
-                                    "You can also disable an entire addon from Slimefun by setting the respective",
-                                    "value of 'enabled' for that Addon.",
-                                    "",
-                                    "Items which are disabled in this world will not show up in the Slimefun Guide.",
-                                    "You won't be able to use these items either. Using them will result in a warning message."))
-                    .parseComments(true);
-            config.setDefaultValue("enabled", true);
+        config.getConfiguration()
+                .options()
+                .setHeader(List.of(
+                        "This file is used to disable certain items in a particular world.",
+                        "You can set any item to 'false' to disable it in the world '" + name + "'.",
+                        "You can also disable an entire addon from Slimefun by setting the respective",
+                        "value of 'enabled' for that Addon.",
+                        "",
+                        "Items which are disabled in this world will not show up in the Slimefun Guide.",
+                        "You won't be able to use these items either. Using them will result in a warning message."))
+                .parseComments(true);
+        boolean changed = enableIfMissing(config, "enabled");
 
-            if (config.getBoolean("enabled")) {
-                loadItemsFromWorldConfig(name, config, items);
+        if (config.getBoolean("enabled")) {
+            changed |= loadItemsFromWorldConfig(name, config, items);
 
-                // We don't actually wanna write to disk during a Unit test
-                if (Slimefun.getMinecraftVersion() != MinecraftVersion.UNIT_TEST) {
-                    config.save();
-                }
-            } else {
-                disabledWorlds.add(world.getUID());
+            // A complete world file needs no YAML serialization or rewrite on restart.
+            if (changed && Slimefun.getMinecraftVersion() != MinecraftVersion.UNIT_TEST) {
+                config.save();
             }
-
-            return items;
+        } else {
+            disabledWorlds.add(world.getUID());
         }
+
+        return items;
     }
 
-    private void loadItemsFromWorldConfig(
+    private static boolean enableIfMissing(Config config, String path) {
+        if (config.contains(path)) {
+            return false;
+        }
+        config.setValue(path, true);
+        return true;
+    }
+
+    private boolean loadItemsFromWorldConfig(
             @Nonnull String worldName, @Nonnull Config config, @Nonnull Set<String> items) {
+        boolean changed = false;
         for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
             if (item != null) {
                 String addon = item.getAddon().getName().toLowerCase(Locale.ROOT);
-                config.setDefaultValue(addon + ".enabled", true);
-                config.setDefaultValue(addon + '.' + item.getId(), true);
+                String addonKey = addon + ".enabled";
+                String itemKey = addon + '.' + item.getId();
+                changed |= enableIfMissing(config, addonKey);
+                changed |= enableIfMissing(config, itemKey);
 
-                // Whether the entire addon has been disabled
-                boolean isAddonDisabled = config.getBoolean(addon + ".enabled");
+                boolean addonEnabled = config.getBoolean(addonKey);
 
-                if (isAddonDisabled) {
+                if (addonEnabled) {
                     Set<String> blacklist = disabledAddons.computeIfAbsent(plugin, key -> new HashSet<>());
                     blacklist.add(worldName);
                 }
 
-                if (!isAddonDisabled || !config.getBoolean(addon + '.' + item.getId())) {
+                if (!addonEnabled || !config.getBoolean(itemKey)) {
                     items.add(item.getId());
                 }
             }
         }
+        return changed;
     }
 
     /**
