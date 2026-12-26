@@ -24,7 +24,7 @@ public class ArmorStandUtils {
     /**
      * Spawns an {@link ArmorStand} at the given {@link Location} with the given custom name
      * <br>
-     * Set Properties: Invisible, Silent, Marker, No-Gravity, No Base Plate, Don't Remove When Far Away
+     * Set Properties: Invisible, Silent, Marker, No-Gravity, No Base Plate
      *
      * @param location The {@link Location} to spawn the {@link ArmorStand}
      * @param customName The {@link String} custom name the {@link ArmorStand} should display
@@ -41,7 +41,7 @@ public class ArmorStandUtils {
     /**
      * Spawns an {@link ArmorStand} at the given {@link Location}
      * <br>
-     * Set Properties: Invisible, Silent, Marker, No-Gravity, No Base Plate, Don't Remove When Far Away
+     * Set Properties: Invisible, Silent, Marker, No-Gravity, No Base Plate
      *
      * @param location The {@link Location} to spawn the {@link ArmorStand}
      *
@@ -51,19 +51,11 @@ public class ArmorStandUtils {
         return location.getWorld().spawn(location, ArmorStand.class, ArmorStandUtils::setupArmorStand);
     }
 
-    // Keep the legacy despawn policy. Entity#setPersistent controls saving,
-    // not distance despawning; it is not a substitute on newer Paper APIs.
-    @SuppressWarnings("deprecation")
-    private static void preventArmorStandDespawn(ArmorStand armorStand) {
-        armorStand.setRemoveWhenFarAway(false);
-    }
-
     private static void setupArmorStand(ArmorStand armorStand) {
         armorStand.setVisible(false);
         armorStand.setSilent(true);
         armorStand.setMarker(true);
         armorStand.setGravity(false);
         armorStand.setBasePlate(false);
-        preventArmorStandDespawn(armorStand);
     }
 }

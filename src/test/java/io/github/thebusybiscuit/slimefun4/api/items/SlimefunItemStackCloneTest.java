@@ -1,0 +1,148 @@
+package io.github.thebusybiscuit.slimefun4.api.items;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
+import io.github.bakedlibs.dough.config.Config;
+import io.github.thebusybiscuit.slimefun4.api.exceptions.WrongItemStackException;
+import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
+import java.nio.file.Path;
+import java.util.List;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.persistence.PersistentDataType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockbukkit.mockbukkit.MockBukkit;
+
+class SlimefunItemStackCloneTest {
+    private static final String ID = "CLONE_TEST";
+    private static final NamespacedKey OWNER = new NamespacedKey("otheraddon", "owner");
+    private InventoryReadTestPlugin fixture;
+    private Config models;
+
+    @BeforeEach
+    void setUp(@TempDir Path directory) throws ReflectiveOperationException {
+        fixture = new InventoryReadTestPlugin(MockBukkit.mock());
+        var field = CustomTextureService.class.getDeclaredField("config");
+        field.setAccessible(true);
+        models = new Config(directory.resolve("item-models.yml").toFile(), (FileConfiguration) new YamlConfiguration());
+        field.set(Slimefun.getItemTextureService(), models);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (fixture != null) fixture.close();
+        MockBukkit.unmock();
+    }
+
+    private SlimefunItemStack original() {
+        var item = new SlimefunItemStack(ID, Material.DIAMOND, meta -> {
+            meta.displayName(Component.translatable("addon.test"));
+            meta.lore(List.of(Component.text("Original")));
+            meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, Long.MAX_VALUE);
+        });
+        item.setAmount(37);
+        return item;
+    }
+
+    @Test
+    void currentDefinitionHasAnIndependentUnlockedCopy() {
+        var source = original();
+        source.lock();
+        var copy = assertInstanceOf(SlimefunItemStack.class, source.clone());
+        assertNotSame(source, copy);
+        assertEquals(source, copy);
+        assertEquals(ID, copy.getItemId());
+        assertEquals(37, copy.getAmount());
+        assertNotSame(source.getItemMetaSnapshot(), copy.getItemMetaSnapshot());
+        assertEquals(source.getDisplayName(), copy.getDisplayName());
+        assertEquals(source.getItemMeta(), copy.getItemMeta());
+
+        var meta = copy.getItemMeta();
+        meta.getPersistentDataContainer().remove(OWNER);
+        meta.lore(List.of(Component.text("Edited")));
+        assertTrue(copy.setItemMeta(meta));
+        copy.setAmount(1);
+        assertEquals(
+                Long.MAX_VALUE,
+                source.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+        assertEquals(List.of(Component.text("Original")), source.getItemMeta().lore());
+        assertEquals(37, source.getAmount());
+        assertThrows(WrongItemStackException.class, () -> source.setAmount(1));
+    }
+
+    @Test
+    void modelConfigurationIsRecheckedEveryTimeAndOnlyTheFirstFloatChanges() {
+        // MockBukkit 4.110 drops modern model components on ItemMeta.clone(). Exercise the
+        // decision on live metadata here. ItemIdentityProbe checks the actual copy on Paper.
+        var meta = original().getItemMeta();
+        var model = meta.getCustomModelDataComponent();
+        model.setFloats(List.of(32F, 4.5F));
+        model.setFlags(List.of(true, false));
+        model.setStrings(List.of("owned"));
+        meta.setCustomModelDataComponent(model);
+        assertTrue(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
+        models.setValue(ID, 32);
+        assertTrue(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
+        models.setValue(ID, 99);
+        assertFalse(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
+        Slimefun.getItemTextureService().setTexture(meta, ID);
+        assertTrue(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
+        var after = meta.getCustomModelDataComponent();
+        assertEquals(List.of(99F, 4.5F), after.getFloats());
+        assertEquals(List.of(true, false), after.getFlags());
+        assertEquals(List.of("owned"), after.getStrings());
+        assertEquals(Long.MAX_VALUE, meta.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+    }
+
+    @Test
+    void nativeDataReadsFollowLiveIdsAndWrappersKeepTheirOwnMetadata() {
+        var service = Slimefun.getItemDataService();
+        assertTrue(service.getItemData((ItemStack) null).isEmpty());
+        assertTrue(service.getItemData(new ItemStack(Material.AIR)).isEmpty());
+        for (var item : List.of(new ItemStack(Material.DIAMOND), ItemStack.of(Material.DIAMOND))) {
+            assertTrue(service.getItemData(item).isEmpty());
+            service.setItemData(item, ID);
+            var cached = ItemStackWrapper.forceWrap(item);
+            assertEquals(ID, service.getItemData(item).orElseThrow());
+            service.setItemData(item, "CHANGED_ID");
+            assertEquals("CHANGED_ID", service.getItemData(item).orElseThrow());
+            assertEquals(ID, service.getItemData(cached).orElseThrow());
+            var meta = item.getItemMeta();
+            meta.getPersistentDataContainer().remove(service.getKey());
+            assertTrue(item.setItemMeta(meta));
+            assertTrue(service.getItemData(item).isEmpty());
+            assertEquals(ID, service.getItemData(cached).orElseThrow());
+        }
+    }
+
+    @Test
+    void missingOrChangedDefinitionIdIsReappliedToTheCopyOnly() {
+        var data = Slimefun.getItemDataService();
+        for (String changed : List.of("", "OTHER_ITEM")) {
+            var source = original();
+            var meta = source.getItemMeta();
+            if (changed.isEmpty()) {
+                meta.getPersistentDataContainer().remove(data.getKey());
+            } else {
+                data.setItemData(meta, changed);
+            }
+            assertTrue(source.setItemMeta(meta));
+            var copy = source.clone();
+            assertEquals(ID, data.getItemData(copy).orElseThrow());
+            assertEquals(changed, data.getItemData(source).orElse(""));
+            assertEquals(
+                    Long.MAX_VALUE,
+                    copy.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+        }
+    }
+}

@@ -13,7 +13,7 @@ on:
     paths:
       - '.github/workflows/paper-26.3-full-stack.yml'
       - 'scripts/full_stack_runtime_smoke.sh'
-      - 'compatibility/paper-26.4.1-build73.json'
+      - 'compatibility/paper-26.4.1-build90.json'
       - 'scripts/prepare_worldedit_26_4.py'
       - 'scripts/verify_stack_26_4.py'
       - 'scripts/paper_26_4_runtime_smoke.py'

@@ -82,14 +82,14 @@ class ExperimentalStackTest(unittest.TestCase):
                 "Previous clean shutdown: Yes", "Stopping server", "[Addon] Disabling Addon v1"]
         log = "".join(stamp + line + "\n" for line in body)
         stack.verify_boot(log, "paper", ["Addon"], True)
-        patch = log.replace("26.4-64", "26.4.1-73").replace("Minecraft 26.4", "Minecraft 26.4.1")
+        patch = log.replace("26.4-64", "26.4.1-90").replace("Minecraft 26.4", "Minecraft 26.4.1")
         stack.verify_boot(patch, "paper", ["Addon"], True, "26.4.1")
-        for wrong in (log, patch.replace("26.4.1-73", "26.4.1-72"), patch.replace("Minecraft 26.4.1", "Minecraft 26.4")):
+        for wrong in (log, patch.replace("26.4.1-90", "26.4.1-73"), patch.replace("Minecraft 26.4.1", "Minecraft 26.4")):
             with self.assertRaises(ValueError):
                 stack.verify_boot(wrong, "paper", ["Addon"], True, "26.4.1")
         for version, original, previous, current in (
             ("26.4", log, "Paper 26.4-64", "Purpur 26.4-2667"),
-            ("26.4.1", patch, "Paper 26.4.1-73", "Purpur 26.4.1-2669"),
+            ("26.4.1", patch, "Paper 26.4.1-90", "Purpur 26.4.1-2669"),
         ):
             good = original.replace(previous, current)
             stack.verify_boot(good, "purpur", ["Addon"], True, version)

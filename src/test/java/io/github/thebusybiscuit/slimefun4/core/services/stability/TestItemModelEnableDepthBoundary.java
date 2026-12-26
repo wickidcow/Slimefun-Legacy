@@ -167,8 +167,10 @@ class TestItemModelEnableDepthBoundary {
         when(item.getAmount()).thenReturn(1);
         when(item.hasItemMeta()).thenReturn(true);
         when(item.getItemMeta()).thenReturn(meta);
-        when(meta.getPersistentDataContainer())
-                .thenReturn(new ItemStack(Material.STONE).getItemMeta().getPersistentDataContainer());
+        // Paper exposes the same persistent data through the stack view and its metadata.
+        var data = new ItemStack(Material.STONE).getItemMeta().getPersistentDataContainer();
+        when(item.getPersistentDataContainer()).thenReturn(data);
+        when(meta.getPersistentDataContainer()).thenReturn(data);
         when(meta.hasBlockState()).thenReturn(true);
         when(meta.getBlockState()).thenReturn(container);
         when(container.getSnapshotInventory()).thenReturn(snapshot);

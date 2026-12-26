@@ -6,6 +6,7 @@ import java.util.Optional;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.apache.commons.lang.Validate;
+import org.bukkit.Bukkit;
 import org.bukkit.Keyed;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -97,11 +98,23 @@ public class CustomItemDataService implements Keyed {
      * @return An {@link Optional} describing the result
      */
     public @Nonnull Optional<String> getItemData(@Nullable ItemStack item) {
-        if (item == null || item.getType() == Material.AIR || !item.hasItemMeta()) {
+        if (item == null || item.getType() == Material.AIR) {
             return Optional.empty();
         }
 
-        return getItemData(item.getItemMeta());
+        // Even hasItemMeta() can construct a full CraftMetaItem. Read just the ID on native stacks.
+        // Wrappers may supply their own cached ItemMeta unrelated to the inherited data view.
+        if (item.getClass() == ItemStack.class || (Bukkit.getServer() != null && item.getClass() == NativeStack.TYPE)) {
+            return Optional.ofNullable(item.getPersistentDataContainer().get(namespacedKey, PersistentDataType.STRING));
+        }
+
+        return item.hasItemMeta() ? getItemData(item.getItemMeta()) : Optional.empty();
+    }
+
+    private static final class NativeStack {
+        // Resolve the server implementation lazily through the public API, without a CraftBukkit dependency.
+        private static final Class<? extends ItemStack> TYPE =
+                ItemStack.of(Material.STONE).getClass();
     }
 
     /**

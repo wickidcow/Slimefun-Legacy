@@ -2,9 +2,11 @@ package io.github.wickidcow.validation;
 
 import com.google.gson.GsonBuilder;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemPresentationDoctor;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,6 +30,48 @@ final class ItemIdentityProbe {
     private static final NamespacedKey OWNER = new NamespacedKey("identity_probe", "owner");
 
     private ItemIdentityProbe() {}
+
+    // MockBukkit 4.110 loses modern model values on metadata clone. Check the actual Paper copy here.
+    private static void verifyDefinitionCopy() {
+        String id = "IDENTITY_PROBE_NATIVE_COPY";
+        var source = new SlimefunItemStack(id, Material.DIAMOND, meta -> {
+            meta.displayName(Component.translatable("identity_probe.diamond"));
+            meta.getPersistentDataContainer().set(OWNER, PersistentDataType.LONG, Long.MAX_VALUE);
+            var data = meta.getCustomModelDataComponent();
+            data.setFloats(List.of(32F, 4.5F));
+            data.setFlags(List.of(true, false));
+            data.setStrings(List.of("owned"));
+            data.setColors(List.of(Color.RED));
+            meta.setCustomModelDataComponent(data);
+        });
+        source.setAmount(37);
+        source.lock();
+        byte[] before = source.serializeAsBytes();
+        var copy = source.clone();
+        require(copy instanceof SlimefunItemStack definition && id.equals(definition.getItemId()),
+                "Native copy lost its Slimefun definition");
+        require(copy.equals(source) && copy.getAmount() == 37, "Native copy changed metadata or quantity");
+        var meta = copy.getItemMeta();
+        var model = meta.getCustomModelDataComponent();
+        require(model.getFloats().equals(List.of(32F, 4.5F))
+                && model.getFlags().equals(List.of(true, false))
+                && model.getStrings().equals(List.of("owned"))
+                && model.getColors().equals(List.of(Color.RED)), "Native copy lost model values");
+        require(Long.valueOf(Long.MAX_VALUE).equals(meta.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG)),
+                "Native copy lost typed ownership");
+        meta.getPersistentDataContainer().remove(OWNER);
+        require(copy.setItemMeta(meta), "Copy of a locked definition must remain mutable");
+        copy.setAmount(1);
+        require(Arrays.equals(before, source.serializeAsBytes()), "Editing a copy changed the registered template");
+
+        var data = Slimefun.getItemDataService();
+        var nativeItem = ItemStack.deserializeBytes(before);
+        var wrapper = ItemStackWrapper.forceWrap(nativeItem);
+        require(id.equals(data.getItemData(nativeItem).orElse(null)), "Native lookup lost the stored ID");
+        data.setItemData(nativeItem, "IDENTITY_PROBE_UPDATED");
+        require("IDENTITY_PROBE_UPDATED".equals(data.getItemData(nativeItem).orElse(null)), "Native ID lookup was stale");
+        require(id.equals(data.getItemData(wrapper).orElse(null)), "Wrapper lookup ignored its own metadata");
+    }
 
     static void verifyOutputRestart(Path folder) throws Exception {
         // Missing or unreadable captured outputs must fail, never fall back to registered templates.
@@ -247,6 +291,7 @@ final class ItemIdentityProbe {
         }
 
         private void initialize() throws Exception {
+            verifyDefinitionCopy();
             registry = new RegistryInventory();
             presentation = new PresentationAudit(folder, restart, registry.entries.size());
             for (var entry : registry.entries) {

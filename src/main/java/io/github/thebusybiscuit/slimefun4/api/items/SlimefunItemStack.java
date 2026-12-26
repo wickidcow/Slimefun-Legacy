@@ -30,6 +30,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 
@@ -355,9 +356,46 @@ public class SlimefunItemStack extends ItemStack {
         }
     }
 
+    private SlimefunItemStack(@Nonnull ItemStack detached, @Nonnull String id, @Nonnull ItemMeta meta) {
+        // Paper's copy constructor keeps native components. Passing this instead would recurse into clone().
+        super(detached);
+        this.id = id;
+        this.itemMetaSnapshot = new ItemMetaSnapshot(meta);
+    }
+
     @Override
     public ItemStack clone() {
-        return new SlimefunItemStack(id, super.clone());
+        ItemStack detached = super.clone();
+        // Recipe registration clones many already-current definitions. Reapplying identical metadata
+        // makes Paper rebuild skull profiles and can discard components outside Bukkit's ItemMeta view.
+        if (!(detached instanceof SlimefunItemStack) && Slimefun.instance() != null) {
+            ItemMeta meta = detached.getItemMeta();
+            if (meta != null && hasCurrentIdentityAndModel(id, meta)) {
+                return new SlimefunItemStack(detached, id, meta);
+            }
+        }
+
+        // Preserve the established ID repair and model refresh for stale or incomplete definitions.
+        return new SlimefunItemStack(id, detached);
+    }
+
+    static boolean hasCurrentIdentityAndModel(@Nonnull String id, @Nonnull ItemMeta meta) {
+        var data = Slimefun.getItemDataService();
+        var key = data.getKey();
+        var container = meta.getPersistentDataContainer();
+        if (!container.has(key, PersistentDataType.STRING)
+                || !id.equals(container.get(key, PersistentDataType.STRING))) {
+            return false;
+        }
+
+        // A zero mapping leaves any addon model untouched, just like CustomTextureService.setTexture.
+        int model = Slimefun.getItemTextureService().getModelData(id);
+        if (model == 0) {
+            return true;
+        }
+
+        List<Float> floats = meta.getCustomModelDataComponent().getFloats();
+        return !floats.isEmpty() && floats.getFirst() == (float) model;
     }
 
     /**
