@@ -38,12 +38,12 @@ class Experimental264Test(unittest.TestCase):
                 load_pin(path)
 
     def test_paper_2641_requires_exact_patch_and_build(self):
-        pin = load_pin(ROOT / "compatibility/paper-26.4.1-build90.json")
-        self.assertEqual(pin["api_coordinate"], "26.4.1.build.90-beta")
-        self.assertEqual(pin["sha256"], "4fe63c65668d856c61fb827bdeaaad4388b3ef42a5ee7be0b49bf7aebe0dc52d")
-        compact = "26.4.1-90-2f41c8a"
+        pin = load_pin(ROOT / "compatibility/paper-26.4.1-build91.json")
+        self.assertEqual(pin["api_coordinate"], "26.4.1.build.91-beta")
+        self.assertEqual(pin["sha256"], "c96f71504de828fc0faa5999668722d7b9c895959880eb29661a35916200ca8f")
+        compact = "26.4.1-91-3e9f980"
         self.assertEqual(check_launcher_version(compact, pin), compact)
-        for wrong in ("26.4-90-2f41c8a", "26.4.1-73-2f41c8a", "26.4.10-90-2f41c8a",
+        for wrong in ("26.4-91-3e9f980", "26.4.1-90-2f41c8a", "26.4.10-91-3e9f980",
                       compact + " (MC: 26.4)", "26.4-64-fa1a15d\n" + compact):
             with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
                 check_launcher_version(wrong, pin)
