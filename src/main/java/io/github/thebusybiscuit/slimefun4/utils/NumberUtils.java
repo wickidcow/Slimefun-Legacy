@@ -137,19 +137,8 @@ public final class NumberUtils {
      */
     @SuppressWarnings("deprecation") // Retained public API returns Bukkit ChatColor.
     public static @Nonnull ChatColor getColorFromPercentage(float percentage) {
-        if (percentage < 16.0F) {
-            return ChatColor.DARK_RED;
-        } else if (percentage < 32.0F) {
-            return ChatColor.RED;
-        } else if (percentage < 48.0F) {
-            return ChatColor.GOLD;
-        } else if (percentage < 64.0F) {
-            return ChatColor.YELLOW;
-        } else if (percentage < 80.0F) {
-            return ChatColor.DARK_GREEN;
-        } else {
-            return ChatColor.GREEN;
-        }
+        String key = NamedTextColor.NAMES.keyOrThrow(getTextColorFromPercentage(percentage));
+        return ChatColor.valueOf(key.toUpperCase(Locale.ROOT));
     }
 
     /**

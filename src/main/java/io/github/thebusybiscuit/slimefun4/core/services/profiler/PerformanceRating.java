@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services.profiler;
 
+import java.util.Locale;
 import java.util.function.Predicate;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -65,18 +66,7 @@ public enum PerformanceRating implements Predicate<Float> {
      */
     @SuppressWarnings("deprecation")
     public @Nonnull ChatColor getColor() {
-        if (color == NamedTextColor.DARK_GREEN) {
-            return ChatColor.DARK_GREEN;
-        } else if (color == NamedTextColor.GREEN) {
-            return ChatColor.GREEN;
-        } else if (color == NamedTextColor.YELLOW) {
-            return ChatColor.YELLOW;
-        } else if (color == NamedTextColor.RED) {
-            return ChatColor.RED;
-        } else if (color == NamedTextColor.DARK_RED) {
-            return ChatColor.DARK_RED;
-        } else {
-            return ChatColor.WHITE;
-        }
+        String key = NamedTextColor.NAMES.keyOrThrow(getTextColor());
+        return ChatColor.valueOf(key.toUpperCase(Locale.ROOT));
     }
 }

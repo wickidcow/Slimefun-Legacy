@@ -16,7 +16,7 @@ public final class InventoryReadTestPlugin implements AutoCloseable {
             instance = Slimefun.class.getDeclaredField("instance");
             instance.setAccessible(true);
             previous = instance.get(null);
-            var description = new PluginDescriptionFile("Slimefun", "test", Slimefun.class.getName());
+            var description = new PluginDescriptionFile("Slimefun", "4.1.62-test", Slimefun.class.getName());
             var plugin = (Slimefun) server.getPluginManager().loadPlugin(Slimefun.class, description, new Object[0]);
             Field version = Slimefun.class.getDeclaredField("minecraftVersion");
             version.setAccessible(true);
