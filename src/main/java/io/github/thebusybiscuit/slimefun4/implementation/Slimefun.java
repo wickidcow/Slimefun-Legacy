@@ -159,7 +159,6 @@ import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import javax.annotation.ParametersAreNonnullByDefault;
 import me.mrCookieSlime.CSCoreLibPlugin.general.Inventory.MenuListener;
 import net.guizhanss.slimefun4.updater.AutoUpdateTask;
 import org.apache.commons.lang.Validate;
@@ -173,9 +172,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.Listener;
 import org.bukkit.inventory.Recipe;
 import org.bukkit.plugin.Plugin;
-import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.plugin.java.JavaPluginLoader;
 import org.bukkit.scheduler.BukkitTask;
 
 /**
@@ -184,7 +181,7 @@ import org.bukkit.scheduler.BukkitTask;
  *
  * @author TheBusyBiscuit
  */
-public final class Slimefun extends JavaPlugin implements SlimefunAddon, ICompatibleSlimefun {
+public class Slimefun extends JavaPlugin implements SlimefunAddon, ICompatibleSlimefun {
 
     /**
      * This is the Java version we recommend server owners to use.
@@ -302,27 +299,6 @@ public final class Slimefun extends JavaPlugin implements SlimefunAddon, ICompat
      */
     public Slimefun() {
         super();
-    }
-
-    /**
-     * This constructor is invoked in Unit Test environments only.
-     *
-     * @param loader
-     *            Our {@link JavaPluginLoader}
-     * @param description
-     *            A {@link PluginDescriptionFile}
-     * @param dataFolder
-     *            The data folder
-     * @param file
-     *            A {@link File} for this {@link Plugin}
-     */
-    @SuppressWarnings({"deprecation", "removal"})
-    @ParametersAreNonnullByDefault
-    public Slimefun(JavaPluginLoader loader, PluginDescriptionFile description, File dataFolder, File file) {
-        super(loader, description, dataFolder, file);
-
-        // This is only invoked during a Unit Test
-        minecraftVersion = MinecraftVersion.UNIT_TEST;
     }
 
     /**

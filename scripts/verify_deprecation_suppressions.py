@@ -18,7 +18,6 @@ ALLOWED = {
     "src/main/java/io/github/thebusybiscuit/slimefun4/utils/itemstack/ItemStackWrapper.java": 1,
     "src/main/java/io/github/thebusybiscuit/slimefun4/utils/compatibility/LegacyBukkitCompatibility.java": 2,
     "src/main/java/io/github/thebusybiscuit/slimefun4/utils/compatibility/VersionedItemFlag.java": 1,
-    "src/main/java/io/github/thebusybiscuit/slimefun4/implementation/Slimefun.java": 1,
     # Preserve legacy distance despawn semantics through two exact one-call API shims.
     "src/main/java/io/github/thebusybiscuit/slimefun4/core/services/holograms/HologramsService.java": 1,
     "src/main/java/io/github/thebusybiscuit/slimefun4/utils/ArmorStandUtils.java": 1,
