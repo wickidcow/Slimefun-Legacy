@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.core.services.stability;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaCandidate;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaMigrator;
 import io.github.thebusybiscuit.slimefun4.api.diagnostics.LegacyItemSchemaProbe;
+import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.HashMap;
 import java.util.List;
@@ -114,7 +115,7 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
     }
 
     private boolean inspectNestedItems(ItemStack item, ItemDoctorReport report, int depth) {
-        boolean changed = false;
+        if (!item.hasItemMeta()) return false;
         ItemMeta meta = item.getItemMeta();
         if (meta instanceof BundleMeta bundleMeta && bundleMeta.hasItems()) {
             // Some servers expose live child mirrors even from cloned bundle metadata.
@@ -126,28 +127,42 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
             }
             if (nestedChanged) {
                 bundleMeta.setItems(contents);
-                item.setItemMeta(bundleMeta);
-                changed = true;
+                return publishNested(item, bundleMeta);
             }
         }
 
-        meta = item.getItemMeta();
         if (meta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
             BlockState blockState = blockStateMeta.getBlockState();
-            if (blockState instanceof Container container) {
-                if (inspectInventory(container.getInventory(), report, depth)) {
-                    blockStateMeta.setBlockState(container);
-                    item.setItemMeta(blockStateMeta);
-                    changed = true;
-                }
+            if (blockState instanceof Container container
+                    && !DoctorPhysicalInventoryAccess.hasAttachedLootTable(container)
+                    && inspectInventory(container.getSnapshotInventory(), report, depth)) {
+                blockStateMeta.setBlockState(container);
+                return publishNested(item, blockStateMeta);
             }
         }
-        return changed;
+        return false;
+    }
+
+    private static boolean publishNested(ItemStack item, ItemMeta meta) {
+        if (!item.setItemMeta(meta)) throw new IllegalStateException("Rejected nested schema metadata");
+        return true;
+    }
+
+    // A schema claim never authorizes replacing an inventory, its contents or the keys used to resolve a bag.
+    private static boolean protectedContents(ItemMeta meta) {
+        return meta instanceof BundleMeta
+                || meta instanceof BlockStateMeta
+                || BackpackLinkAudit.hasBindingKey(meta.getPersistentDataContainer())
+                || PlayerBackpack.getLegacyBackpackIdentity(meta).isPresent();
     }
 
     private boolean migrateCandidate(ItemStack item, String slimefunId, ItemDoctorReport report) {
         LegacyItemSchemaProbe probe = probesByItemId.get(slimefunId);
         if (probe == null) return false;
+        if (protectedContents(item.getItemMeta())) {
+            skipped.incrementAndGet();
+            return false;
+        }
         LegacyItemSchemaCandidate candidate = probe.probeItem(item.clone(), slimefunId);
         if (candidate == null || candidate.getValidationClaim() == null) return false;
 
@@ -167,46 +182,49 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
 
         authorizedCandidates.incrementAndGet();
         ItemStack original = item.clone();
+        ItemStack staged = original.clone();
         try {
             boolean changed = migrator.migrateItem(
-                    item,
+                    staged,
                     slimefunId,
                     candidate.getCandidateType(),
                     candidate.getValidationClaim(),
                     authorization.migrationPayload());
 
-            Optional<String> resultingId = Slimefun.getItemDataService().getItemData(item);
-            boolean invalidMutation = resultingId.isEmpty()
+            if (!changed && staged.equals(original)) {
+                skipped.incrementAndGet();
+                return false;
+            }
+            var resultingId = Slimefun.getItemDataService().getItemData(staged);
+            if (!changed
+                    || resultingId.isEmpty()
                     || !slimefunId.equals(resultingId.get())
-                    || item.getAmount() != original.getAmount()
-                    || (!changed && !item.equals(original));
-            if (invalidMutation) {
-                restore(item, original);
-                failures.incrementAndGet();
-                report.failure();
-                Slimefun.logger()
-                        .warning(
-                                "Addon schema migrator violated the same-ID ItemStack contract; the original item was restored.");
+                    || staged.getType() != original.getType()
+                    || staged.getAmount() != original.getAmount()) {
+                throw new IllegalStateException("Schema migration changed the material, count, ID or undeclared state");
+            }
+            if (staged.equals(original)) {
+                skipped.incrementAndGet();
                 return false;
             }
 
-            if (changed && !item.equals(original)) {
-                migrated.incrementAndGet();
-                report.stackRepaired();
-                return true;
+            // Verify that one metadata write can represent the entire change before touching the live reference.
+            ItemMeta replacement = staged.getItemMeta();
+            ItemStack trial = original.clone();
+            if (protectedContents(replacement)
+                    || !trial.setItemMeta(replacement)
+                    || !trial.equals(staged)
+                    || !item.equals(original)
+                    || !item.setItemMeta(replacement)) {
+                throw new IllegalStateException("Schema metadata is unsafe, stale or cannot be applied exactly");
             }
-
-            skipped.incrementAndGet();
-            return false;
+            migrated.incrementAndGet();
+            report.stackRepaired();
+            return true;
         } catch (RuntimeException | LinkageError exception) {
-            restore(item, original);
             failures.incrementAndGet();
             report.failure();
-            Slimefun.logger()
-                    .log(
-                            Level.WARNING,
-                            "Addon schema migrator failed; the original live ItemStack was restored.",
-                            exception);
+            Slimefun.logger().log(Level.WARNING, "Doctor could not apply the addon item schema.", exception);
             return false;
         }
     }
@@ -219,12 +237,5 @@ public final class LegacyItemSchemaMigrationExecutor extends ItemDoctorTraversal
             if (value <= 0L) return false;
             if (remaining.compareAndSet(value, value - 1L)) return true;
         }
-    }
-
-    @SuppressWarnings("deprecation") // Rollback must restore the same live ItemStack reference in place.
-    private static void restore(ItemStack target, ItemStack original) {
-        target.setType(original.getType());
-        target.setAmount(original.getAmount());
-        target.setItemMeta(original.getItemMeta());
     }
 }

@@ -113,11 +113,16 @@ require("plan.findAuthorization(" in executor,
         "execution must require exact fingerprint-plan claim authorization")
 require("migrator.migrateItem(" in executor,
         "core must delegate schema mutation to the owning addon migrator")
-require("ItemStack original = item.clone()" in executor and "restore(item, original)" in executor,
-        "failed addon schema mutation must roll back the live ItemStack")
+require("ItemStack original = item.clone()" in executor and "ItemStack staged = original.clone()" in executor
+        and "migrator.migrateItem( staged," in " ".join(executor.split())
+        and ".setType(" not in executor,
+        "addon schema callbacks must only receive detached copies and never require material rollback")
+require("staged.getType() != original.getType()" in executor and "protectedContents(replacement)" in executor
+        and 0 <= executor.find("!trial.equals(staged)") < executor.find("!item.equals(original)") < executor.find("!item.setItemMeta(replacement)"),
+        "schema publication requires unchanged owners and a complete metadata round-trip")
 require("!slimefunId.equals(resultingId.get())" in executor,
         "same-ID execution must reject addon attempts to rewrite the Slimefun item ID")
-require("item.getAmount() != original.getAmount()" in executor,
+require("staged.getAmount() != original.getAmount()" in executor,
         "schema execution must reject addon attempts to change stack amount")
 require("remainingAuthorizations" in executor and "consumeAuthorization(authorization)" in executor,
         "schema execution must enforce the exact scanned count for every private authorization")

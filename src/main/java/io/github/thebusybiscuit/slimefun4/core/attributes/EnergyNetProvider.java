@@ -26,7 +26,6 @@ import org.bukkit.Location;
  * @see Reactor
  */
 @SlimefunAPI
-@SuppressWarnings("deprecation")
 public interface EnergyNetProvider extends EnergyNetComponent {
 
     @Override

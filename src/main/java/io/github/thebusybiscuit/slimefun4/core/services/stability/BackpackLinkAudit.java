@@ -158,6 +158,10 @@ public final class BackpackLinkAudit implements LinkVisitor {
         return identityProblem(data);
     }
 
+    static boolean hasBindingKey(PersistentDataContainer data) {
+        return data.has(ID) || data.has(OWNER);
+    }
+
     private static String identityProblem(PersistentDataContainer data) {
         if (!data.has(ID)) return null;
         if (!data.has(ID, PersistentDataType.STRING) || !data.has(OWNER, PersistentDataType.STRING)) {

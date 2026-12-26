@@ -108,7 +108,8 @@ class BackpackLinkAuditTest {
     void legacyOwnerAndNumberMustResolveUniquely() {
         var item = new ItemStack(Material.CHEST);
         var meta = item.getItemMeta();
-        meta.setLore(List.of("§7ID: " + OWNER + "#1"));
+        meta.lore(List.of(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection()
+                .deserialize("§7ID: " + OWNER + "#1")));
         item.setItemMeta(meta);
         var before = item.clone();
         audit.inspect(item, id(2), "old", 1);
