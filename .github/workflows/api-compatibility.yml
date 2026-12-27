@@ -24,6 +24,7 @@ on:
       - 'compatibility/r168-official-addon-releases.json'
       - 'compatibility/r169-official-addon-releases.json'
       - 'compatibility/r170-official-addon-releases.json'
+      - 'compatibility/r171-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'
