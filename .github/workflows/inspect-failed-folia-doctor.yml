@@ -1,0 +1,31 @@
+name: Inspect failed Folia Doctor boot 52171588807
+on:
+  push:
+    branches: [ci/check-folia-doctor-52171588807]
+permissions:
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Fetch the exact failed Folia Doctor evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18000528702/zip" > failure.zip
+          echo '0e5bdb3306242e27d47bcbce7baf0a4a07a2ef0ddc873da6f5fd1e00864aa11e  failure.zip' | sha256sum --check -
+      - name: Locate the completed log error without executing the archive
+        run: |
+          python3 - <<'PY'
+          import re, zipfile
+          with zipfile.ZipFile("failure.zip") as z:
+              target, = [m for m in z.infolist() if m.filename.endswith("numeric-refresh/console-2.log")]
+              if target.file_size > 4_000_000:
+                  raise ValueError("Unexpected boot log size")
+              lines = z.read(target).decode().splitlines()
+          for i, line in enumerate(lines):
+              if re.search(r"\[.*(?:ERROR|FATAL)\]:|Watchdog|Accessing poi chunk off-main", line):
+                  for n in range(max(0, i-2), min(len(lines), i+15)):
+                      print(f"Boot 2 line {n+1} | {lines[n][:260]!r}")
+          PY
