@@ -11,6 +11,8 @@ import io.github.thebusybiscuit.slimefun4.api.exceptions.WrongItemStackException
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.HeadTexture;
 import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.CustomModelData;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -371,42 +373,43 @@ public class SlimefunItemStack extends ItemStack {
     @Override
     public ItemStack clone() {
         ItemStack detached = super.clone();
-        // Recipe registration clones many already-current definitions. Reapplying identical metadata
-        // makes Paper rebuild skull profiles and can discard components outside Bukkit's ItemMeta view.
-        if (!(detached instanceof SlimefunItemStack) && Slimefun.instance() != null) {
-            // A zero mapping must leave an addon's own model untouched. In this common case
-            // Paper's typed data view avoids materializing lore, skulls and nested inventories.
-            var key = Slimefun.getItemDataService().getKey();
-            var data = detached.getPersistentDataContainer();
-            if (data.has(key, PersistentDataType.STRING) && id.equals(data.get(key, PersistentDataType.STRING))) {
-                if (Slimefun.getItemTextureService().getModelData(id) == 0
-                        || hasCurrentIdentityAndModel(id, detached.getItemMeta())) {
-                    return new SlimefunItemStack(detached, id);
-                }
+        if (detached instanceof SlimefunItemStack || Slimefun.instance() == null) {
+            return new SlimefunItemStack(id, detached);
+        }
+
+        // Read and repair only the two fields owned by the definition. Rebuilding an entire ItemMeta
+        // here also decodes skulls, lore and nested inventories on every recipe copy.
+        var key = Slimefun.getItemDataService().getKey();
+        var data = detached.getPersistentDataContainer();
+        if (!data.has(key, PersistentDataType.STRING) || !id.equals(data.get(key, PersistentDataType.STRING))) {
+            if (!detached.editPersistentDataContainer(pdc -> pdc.set(key, PersistentDataType.STRING, id))) {
+                return new SlimefunItemStack(id, detached);
             }
         }
 
-        // Preserve the established ID repair and model refresh for stale or incomplete definitions.
-        return new SlimefunItemStack(id, detached);
+        int model = Slimefun.getItemTextureService().getModelData(id);
+        if (model != 0) {
+            refreshModel(detached, model);
+        }
+        return new SlimefunItemStack(detached, id);
     }
 
-    static boolean hasCurrentIdentityAndModel(@Nonnull String id, @Nonnull ItemMeta meta) {
-        var data = Slimefun.getItemDataService();
-        var key = data.getKey();
-        var container = meta.getPersistentDataContainer();
-        if (!container.has(key, PersistentDataType.STRING)
-                || !id.equals(container.get(key, PersistentDataType.STRING))) {
-            return false;
+    private static void refreshModel(ItemStack detached, int model) {
+        var current = detached.getData(DataComponentTypes.CUSTOM_MODEL_DATA);
+        List<Float> floats = current == null ? List.of() : current.floats();
+        if (!floats.isEmpty() && floats.getFirst() == (float) model) {
+            return;
         }
 
-        // A zero mapping leaves any addon model untouched, just like CustomTextureService.setTexture.
-        int model = Slimefun.getItemTextureService().getModelData(id);
-        if (model == 0) {
-            return true;
+        // Preserve all addon channels. Only the first float belongs to the configured model.
+        var updated = CustomModelData.customModelData().addFloat(model);
+        if (current != null) {
+            if (floats.size() > 1) {
+                updated.addFloats(floats.subList(1, floats.size()));
+            }
+            updated.addFlags(current.flags()).addStrings(current.strings()).addColors(current.colors());
         }
-
-        List<Float> floats = meta.getCustomModelDataComponent().getFloats();
-        return !floats.isEmpty() && floats.getFirst() == (float) model;
+        detached.setData(DataComponentTypes.CUSTOM_MODEL_DATA, updated);
     }
 
     /**

@@ -13,15 +13,15 @@ import io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks.Makes
 import io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks.OreCrusher;
 import io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks.Smeltery;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Level;
 import java.util.stream.Stream;
 import javax.annotation.Nonnull;
 import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.AContainer;
-import me.mrCookieSlime.Slimefun.Objects.SlimefunItem.abstractItems.MachineRecipe;
 import net.guizhanss.slimefun4.utils.WikiUtils;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -40,6 +40,7 @@ public final class PostSetup {
     }
 
     public static void loadItems() {
+        long start = System.nanoTime();
         AdventurersCuriosSetup.setup(Slimefun.instance());
         StarterCuriosSetup.setup(Slimefun.instance());
         ArachnidWardTorchSetup.setup(Slimefun.instance());
@@ -73,10 +74,17 @@ public final class PostSetup {
             registryRuntime.markInitialRegistrationFinalized();
         }
 
+        long itemsLoaded = System.nanoTime();
         Bukkit.getPluginManager().callEvent(new SlimefunItemRegistryFinalizedEvent());
+        long listenersReturned = System.nanoTime();
 
-        loadOreGrinderRecipes();
-        loadSmelteryRecipes();
+        // Registry listeners can contribute more machines. Keep the targets local to this setup pass.
+        var targets = new MachineRecipeTargets(Slimefun.getRegistry().getEnabledSlimefunItems());
+        loadOreGrinderRecipes(targets);
+        loadSmelteryRecipes(targets);
+        if (Slimefun.getRegistryRuntimeService() instanceof DefaultRegistryRuntimeService registryRuntime) {
+            registryRuntime.recordStartup(start, itemsLoaded, listenersReturned, System.nanoTime());
+        }
 
         CommandSender sender = Bukkit.getConsoleSender();
 
@@ -149,7 +157,7 @@ public final class PostSetup {
         // @formatter:on
     }
 
-    private static void loadOreGrinderRecipes() {
+    private static void loadOreGrinderRecipes(MachineRecipeTargets targets) {
         List<ItemStack[]> grinderRecipes = new ArrayList<>();
 
         GrindStone grinder = (GrindStone) SlimefunItems.GRIND_STONE.getItem();
@@ -193,11 +201,11 @@ public final class PostSetup {
             stream = stream.sorted((a, b) -> Integer.compare(b[0].getAmount(), a[0].getAmount()));
         }
 
-        stream.forEach(recipe -> registerMachineRecipe(
-                "ELECTRIC_ORE_GRINDER", 4, new ItemStack[] {recipe[0]}, new ItemStack[] {recipe[1]}));
+        stream.forEach(recipe ->
+                targets.register("ELECTRIC_ORE_GRINDER", 4, new ItemStack[] {recipe[0]}, new ItemStack[] {recipe[1]}));
     }
 
-    private static void loadSmelteryRecipes() {
+    private static void loadSmelteryRecipes(MachineRecipeTargets targets) {
         Smeltery smeltery = (Smeltery) SlimefunItems.SMELTERY.getItem();
 
         if (smeltery != null && !smeltery.isDisabled()) {
@@ -209,27 +217,19 @@ public final class PostSetup {
                     input = output;
                 } else {
                     if (input[0] != null && output[0] != null) {
-                        addSmelteryRecipe(input, output, makeshiftSmeltery);
+                        addSmelteryRecipe(targets, input, output, makeshiftSmeltery);
                     }
 
                     input = null;
                 }
             }
 
-            for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
-                if (item instanceof AContainer machine) {
-                    if (machine.getMachineIdentifier().equals("ELECTRIC_SMELTERY")) {
-                        List<MachineRecipe> recipes = machine.getMachineRecipes();
-                        Collections.sort(
-                                recipes,
-                                Comparator.comparingInt(recipe -> recipe == null ? 0 : -recipe.getInput().length));
-                    }
-                }
-            }
+            targets.sortSmelteryRecipes();
         }
     }
 
-    private static void addSmelteryRecipe(ItemStack[] input, ItemStack[] output, MakeshiftSmeltery makeshiftSmeltery) {
+    private static void addSmelteryRecipe(
+            MachineRecipeTargets targets, ItemStack[] input, ItemStack[] output, MakeshiftSmeltery makeshiftSmeltery) {
         List<ItemStack> ingredients = new ArrayList<>();
 
         // Filter out 'null' items
@@ -243,12 +243,12 @@ public final class PostSetup {
         if (ingredients.size() == 1 && isDust(ingredients.get(0))) {
             makeshiftSmeltery.addRecipe(new ItemStack[] {ingredients.get(0)}, output[0]);
 
-            registerMachineRecipe(
+            targets.register(
                     "ELECTRIC_INGOT_FACTORY", 8, new ItemStack[] {ingredients.get(0)}, new ItemStack[] {output[0]});
-            registerMachineRecipe(
+            targets.register(
                     "ELECTRIC_INGOT_PULVERIZER", 3, new ItemStack[] {output[0]}, new ItemStack[] {ingredients.get(0)});
         } else {
-            registerMachineRecipe(
+            targets.register(
                     "ELECTRIC_SMELTERY", 12, ingredients.toArray(new ItemStack[0]), new ItemStack[] {output[0]});
         }
     }
@@ -258,11 +258,30 @@ public final class PostSetup {
         return sfItem != null && sfItem.getId().endsWith("_DUST");
     }
 
-    private static void registerMachineRecipe(String machine, int seconds, ItemStack[] input, ItemStack[] output) {
-        for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
-            if (item instanceof AContainer container
-                    && container.getMachineIdentifier().equals(machine)) {
-                container.registerRecipe(seconds, input, output);
+    static final class MachineRecipeTargets {
+        private final Map<String, List<AContainer>> byIdentifier = new HashMap<>();
+
+        MachineRecipeTargets(Iterable<? extends SlimefunItem> enabled) {
+            for (SlimefunItem item : enabled) {
+                if (item instanceof AContainer machine) {
+                    // Each tier registers separately, in registry order, and applies its own processing speed.
+                    byIdentifier
+                            .computeIfAbsent(machine.getMachineIdentifier(), ignored -> new ArrayList<>())
+                            .add(machine);
+                }
+            }
+        }
+
+        void register(String identifier, int seconds, ItemStack[] input, ItemStack[] output) {
+            for (AContainer machine : byIdentifier.getOrDefault(identifier, List.of())) {
+                machine.registerRecipe(seconds, input, output);
+            }
+        }
+
+        void sortSmelteryRecipes() {
+            for (AContainer machine : byIdentifier.getOrDefault("ELECTRIC_SMELTERY", List.of())) {
+                machine.getMachineRecipes()
+                        .sort(Comparator.comparingInt(recipe -> recipe == null ? 0 : -recipe.getInput().length));
             }
         }
     }

@@ -17,7 +17,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nonnull;
 import org.bukkit.plugin.Plugin;
 
@@ -29,6 +32,23 @@ public final class DefaultRegistryRuntimeService implements RegistryRuntimeServi
     private final AtomicBoolean finalized = new AtomicBoolean();
     private volatile long finalizedAtMillis;
     private volatile int finalizedItemCount;
+    private final AtomicReference<StartupTimings> startup = new AtomicReference<>();
+
+    /** Wall times for one completed registry pass, including synchronous addon callbacks. */
+    public record StartupTimings(long itemsMillis, long listenersMillis, long machineRecipesMillis) {}
+
+    public void recordStartup(long start, long itemsLoaded, long listenersReturned, long recipesLoaded) {
+        startup.compareAndSet(
+                null,
+                new StartupTimings(
+                        TimeUnit.NANOSECONDS.toMillis(itemsLoaded - start),
+                        TimeUnit.NANOSECONDS.toMillis(listenersReturned - itemsLoaded),
+                        TimeUnit.NANOSECONDS.toMillis(recipesLoaded - listenersReturned)));
+    }
+
+    public Optional<StartupTimings> getStartupTimings() {
+        return Optional.ofNullable(startup.get());
+    }
 
     public DefaultRegistryRuntimeService(@Nonnull SlimefunRegistry registry) {
         this.registry = Objects.requireNonNull(registry, "registry");

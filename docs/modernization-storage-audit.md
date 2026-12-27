@@ -27,16 +27,33 @@ after the outer item accepts them. A stale slot, rejected write or failed callba
 fresh review. Legacy head restoration passes the saved profile properties and signatures to
 Paper without reducing the texture to a URL.
 
-Recipe registration frequently clones locked Slimefun definitions. When the stored string ID
-and configured model already match, a native copy retains Paper components and gets its own
-metadata snapshot. A zero model mapping leaves addon models alone. Missing or stale IDs and
-changed models still take the existing initialization path. This optimization applies to
-definition copies and does not run a migration on player inventories. The native identity
-probe checks ownership, amount, model floats, flags, strings, colors and isolation after edits.
+### Registry startup and item copies
 
-When resolving a native item during recipe or ticker registration, read its ID directly through
-Paper's persistent data view. Read it again after edits. Custom stacks can supply a separate
-metadata snapshot, so their lookup still goes through the wrapper's own metadata.
+After a cold start and a restart, run `/sf doctor registry`. Its startup line shows elapsed
+milliseconds for loading items, running the synchronous registry-finalization listeners and
+importing grinder and smeltery recipes. The first completed pass stays available for the life
+of the server. These measurements cover only the registry phase. They do not measure all
+plugin startup work or identify a specific addon.
+
+If Spark reports a world-statistics timeout, compare the timestamps for background profiler
+startup, delayed initialization and server readiness. Spark can wait for a server tick while
+startup code still runs. Keep the profiler and watchdog enabled. Check the relevant startup
+phase with a recording on a disposable copy before changing registration order or scheduling.
+
+The machine lookup is built after registry listeners return and discarded after recipe import.
+Machines sharing an identifier still receive recipes in registry order and apply their own
+processing speeds. The normal grinder priority and stable smeltery ordering still apply.
+
+Recipe registration frequently clones locked Slimefun definitions. Each copy has its own
+metadata snapshot. Repair a missing or stale typed ID on the detached copy. For a nonzero
+configured model, update only the first float. Preserve extra floats, flags, strings, colors
+and unrelated components. A zero mapping leaves the entire model alone. Cloning a definition
+does not migrate any player inventory. The native identity probe checks the original bytes
+and repeats the copy after repair.
+
+For native stacks and exact Slimefun definitions, read the current ID through Paper's
+persistent data view. Subclasses and other wrappers can have separate metadata, so use
+their own metadata when resolving IDs.
 
 World settings load once per world. Startup persists missing defaults for enabled worlds and
 leaves complete YAML files untouched. Explicit saves still write the selected item settings.

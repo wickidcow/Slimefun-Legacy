@@ -139,7 +139,7 @@ class SlimefunItemStackCloneTest {
     }
 
     @Test
-    void modelConfigurationIsRecheckedEveryTimeAndOnlyTheFirstFloatChanges() {
+    void changedModelPreservesTheOtherChannels() {
         // MockBukkit 4.110 drops modern model components on ItemMeta.clone(). Exercise the
         // decision on live metadata here. ItemIdentityProbe checks the actual copy on Paper.
         var meta = original().getItemMeta();
@@ -148,13 +148,13 @@ class SlimefunItemStackCloneTest {
         model.setFlags(List.of(true, false));
         model.setStrings(List.of("owned"));
         meta.setCustomModelDataComponent(model);
-        assertTrue(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
-        models.setValue(ID, 32);
-        assertTrue(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
-        models.setValue(ID, 99);
-        assertFalse(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
         Slimefun.getItemTextureService().setTexture(meta, ID);
-        assertTrue(SlimefunItemStack.hasCurrentIdentityAndModel(ID, meta));
+        assertEquals(List.of(32F, 4.5F), meta.getCustomModelDataComponent().getFloats());
+        models.setValue(ID, 32);
+        Slimefun.getItemTextureService().setTexture(meta, ID);
+        assertEquals(List.of(32F, 4.5F), meta.getCustomModelDataComponent().getFloats());
+        models.setValue(ID, 99);
+        Slimefun.getItemTextureService().setTexture(meta, ID);
         var after = meta.getCustomModelDataComponent();
         assertEquals(List.of(99F, 4.5F), after.getFloats());
         assertEquals(List.of(true, false), after.getFlags());
@@ -181,6 +181,21 @@ class SlimefunItemStackCloneTest {
             assertTrue(service.getItemData(item).isEmpty());
             assertEquals(ID, service.getItemData(cached).orElseThrow());
         }
+    }
+
+    @Test
+    void derivedDefinitionsMayPresentTheirOwnMetadata() {
+        var data = Slimefun.getItemDataService();
+        var custom = new SlimefunItemStack(ID, new ItemStack(Material.DIAMOND)) {
+            @Override
+            public org.bukkit.inventory.meta.ItemMeta getItemMeta() {
+                var meta = super.getItemMeta();
+                data.setItemData(meta, "CUSTOM_VIEW");
+                return meta;
+            }
+        };
+        assertEquals(ID, custom.getPersistentDataContainer().get(data.getKey(), PersistentDataType.STRING));
+        assertEquals("CUSTOM_VIEW", data.getItemData(custom).orElseThrow());
     }
 
     @Test
