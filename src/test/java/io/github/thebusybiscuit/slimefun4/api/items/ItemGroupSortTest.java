@@ -31,6 +31,28 @@ class ItemGroupSortTest {
     }
 
     @Test
+    void plainNameTracksLiveIconChangesWithoutUsingTheMaterialName() {
+        try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
+            var icon = new ItemStack(Material.CHEST);
+            var group = new ItemGroup(new NamespacedKey("test", "live"), icon);
+            assertEquals("", group.getUnlocalizedName());
+            var meta = icon.getItemMeta();
+            meta.displayName(
+                    net.kyori.adventure.text.Component.text("Ore", net.kyori.adventure.text.format.NamedTextColor.RED)
+                            .append(net.kyori.adventure.text.Component.text(" storage")));
+            assertTrue(icon.setItemMeta(meta));
+            var before = icon.clone();
+            assertEquals("Ore storage", group.getUnlocalizedName());
+            assertEquals(before, icon);
+            meta.displayName(null);
+            assertTrue(icon.setItemMeta(meta));
+            assertEquals("", group.getUnlocalizedName());
+        } finally {
+            MockBukkit.unmock();
+        }
+    }
+
+    @Test
     void namesAreReadAtMostOncePerSortAndRefreshedNextTime() {
         try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
             var addon = new SlimefunAddon() {
