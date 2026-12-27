@@ -74,8 +74,9 @@ public class ArmorForge extends AbstractCraftingTable {
     }
 
     private boolean isCraftable(Inventory inv, ItemStack[] recipe) {
-        for (int j = 0; j < inv.getContents().length; j++) {
-            if (!SlimefunUtils.isItemSimilar(inv.getContents()[j], recipe[j], true)) {
+        ItemStack[] contents = inv.getContents();
+        for (int j = 0; j < contents.length; j++) {
+            if (!SlimefunUtils.isCraftingIngredient(contents[j], recipe[j], true, true, true)) {
                 return false;
             }
         }

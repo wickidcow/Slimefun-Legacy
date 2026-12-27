@@ -292,6 +292,23 @@ public final class SlimefunUtils {
         return false;
     }
 
+    /** Shaped Slimefun crafting and its guide preview only. Never use this for stacking or storage. */
+    public static boolean isCraftingIngredient(
+            @Nullable ItemStack actual,
+            @Nullable ItemStack expected,
+            boolean checkAmount,
+            boolean checkDistinctiveItem,
+            boolean checkCustomModelData) {
+        if (!ValhallaCrafting.applies(actual, expected)) {
+            return isItemSimilar(actual, expected, true, checkAmount, checkDistinctiveItem, checkCustomModelData);
+        }
+        return switch (Slimefun.getItemStackService().matches(actual, expected, MatchContext.GENERIC)) {
+            case MATCH -> true;
+            case NO_MATCH -> false;
+            case NOT_HANDLED -> ValhallaCrafting.matches(actual, expected, checkAmount);
+        };
+    }
+
     public static boolean isItemSimilar(@Nullable ItemStack item, @Nullable ItemStack sfitem, boolean checkLore) {
         return isItemSimilar(item, sfitem, checkLore, true, true, true);
     }

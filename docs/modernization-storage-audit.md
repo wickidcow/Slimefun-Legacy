@@ -27,6 +27,24 @@ after the outer item accepts them. A stale slot, rejected write or failed callba
 fresh review. Legacy head restoration passes the saved profile properties and signatures to
 Paper without reducing the texture to a URL.
 
+### ValhallaMMO crafting ingredients
+
+No Doctor scan or item conversion is needed. With the stock ValhallaMMO 1.10.5
+recipes, try a fresh diamond pickaxe in the Electric Ore Grinder and Soulbound
+Pickaxe recipes. Check that guide filling moves the original tool with its quality
+data intact. Worn, enchanted, renamed and treated tools must stay ineligible.
+
+Try the drinkable Weakness I brew in Magical Zombie Pills. The Magic Workbench
+should leave one plain glass bottle. Valhalla records this brew as a custom
+effect. Its default effect, skill-scaled duration and live effect must agree.
+Strength, mixed, extended, stronger, splash and lingering variants cannot
+substitute for it. A custom server recipe with a different effect signature may
+still require a vanilla potion.
+
+This matching rule is limited to Slimefun crafting tables, their guide filling
+and Slimefun Auto Crafter ingredients. Stacking, storage, brewing and drinking
+keep their existing rules.
+
 ### Registry startup and item copies
 
 After a cold start and a restart, run `/sf doctor registry`. Its startup line shows elapsed

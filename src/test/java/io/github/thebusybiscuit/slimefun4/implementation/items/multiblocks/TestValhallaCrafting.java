@@ -1,0 +1,237 @@
+package io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
+
+import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ComparisonResult;
+import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ConsumeContext;
+import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ItemResult;
+import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.MatchContext;
+import io.github.thebusybiscuit.slimefun4.core.services.CustomItemDataService;
+import io.github.thebusybiscuit.slimefun4.core.services.ItemStackService;
+import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
+import java.util.List;
+import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.potion.PotionType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
+import org.mockito.MockedStatic;
+
+class TestValhallaCrafting {
+    private MockedStatic<Slimefun> slimefun;
+    private ItemStackService stacks;
+
+    @BeforeEach
+    void setUp() {
+        MockBukkit.mock();
+        slimefun = mockStatic(Slimefun.class);
+        stacks = mock(ItemStackService.class);
+        slimefun.when(Slimefun::getItemStackService).thenReturn(stacks);
+        var itemData = mock(CustomItemDataService.class);
+        slimefun.when(Slimefun::getItemDataService).thenReturn(itemData);
+        when(stacks.matches(any(), any(), eq(MatchContext.GENERIC))).thenReturn(ComparisonResult.NOT_HANDLED);
+    }
+
+    @AfterEach
+    void tearDown() {
+        slimefun.close();
+        MockBukkit.unmock();
+    }
+
+    @Test
+    void onlyAcceptsFreshEquipmentAndRespectsQuantities() {
+        ItemStack pick = pickaxe();
+        ItemStack before = pick.clone();
+        ItemStack target = new ItemStack(Material.DIAMOND_PICKAXE);
+        assertTrue(matches(pick, target));
+        assertEquals(before, pick);
+        assertFalse(matches(pick, new ItemStack(Material.IRON_PICKAXE)));
+        assertFalse(matches(target, pick));
+        assertFalse(matches(pick, new ItemStack(Material.DIAMOND_PICKAXE, 2)));
+        assertFalse(pick.isSimilar(target));
+        pick.editMeta(Damageable.class, meta -> meta.setDamage(1));
+        assertFalse(matches(pick, target));
+    }
+
+    @Test
+    void preservesIdentityAndRejectsDamageTreatmentsAndMalformedTags() {
+        ItemStack target = new ItemStack(Material.DIAMOND_PICKAXE);
+        ItemStack pick = pickaxe();
+        pick.editMeta(
+                meta -> meta.getPersistentDataContainer().set(key("durability"), PersistentDataType.INTEGER, 311));
+        assertFalse(matches(pick, target));
+        pick = pickaxe();
+        pick.editMeta(meta -> meta.getPersistentDataContainer().remove(key("max_durability")));
+        assertFalse(matches(pick, target));
+        pick = pickaxe();
+        pick.editMeta(meta -> text(meta, "quality_smithing", "0"));
+        assertFalse(matches(pick, target));
+        pick = pickaxe();
+        pick.editMeta(meta -> text(meta, "smithing_treatments", "upgrade"));
+        assertFalse(matches(pick, target));
+        pick = pickaxe();
+        pick.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, "PICK"));
+        assertFalse(matches(pick, target));
+        pick = pickaxe();
+        pick.editMeta(meta -> meta.displayName(Component.text("Personal pickaxe")));
+        assertFalse(matches(pick, target));
+        pick = pickaxe();
+        pick.addUnsafeEnchantment(Enchantment.EFFICIENCY, 1);
+        assertFalse(matches(pick, target));
+    }
+
+    @Test
+    void matchesOnlyTheBasicDrinkableWeaknessRecipeWithoutChangingEitherStack() {
+        ItemStack bottle = weakness(1200);
+        ItemStack before = bottle.clone();
+        ItemStack target = potion(PotionType.WEAKNESS);
+        assertTrue(matches(bottle, target));
+        assertTrue(matches(weakness(1440), target));
+        assertEquals(before, bottle);
+        assertEquals(potion(PotionType.WEAKNESS), target);
+        assertFalse(bottle.isSimilar(target));
+        assertFalse(matches(bottle, potion(PotionType.LONG_WEAKNESS)));
+        assertFalse(matches(bottle, potion(PotionType.WATER)));
+        assertFalse(matches(bottle, potion(PotionType.STRENGTH)));
+        assertFalse(matches(bottle, new ItemStack(Material.SPLASH_POTION)));
+        assertFalse(matches(bottle, new ItemStack(Material.LINGERING_POTION)));
+        target.editMeta(meta -> meta.displayName(Component.text("Special ingredient")));
+        assertFalse(matches(bottle, target));
+    }
+
+    @Test
+    void rejectsDifferentMixedExtendedAndContradictoryEffects() {
+        ItemStack target = potion(PotionType.WEAKNESS);
+        assertFalse(matches(weakness(4800), target));
+        ItemStack bottle = weakness(1200);
+        bottle.editMeta(meta -> text(meta, "stored_effects", "WEAKNESS:0.0:1600"));
+        assertFalse(matches(bottle, target));
+        bottle = weakness(1200);
+        bottle.editMeta(meta -> text(meta, "default_stored_effects", "INCREASE_DAMAGE:0.01:900"));
+        assertFalse(matches(bottle, target));
+        bottle = weakness(1200);
+        bottle.editMeta(PotionMeta.class, meta -> {
+            meta.clearCustomEffects();
+            meta.addCustomEffect(new PotionEffect(PotionEffectType.WEAKNESS, 1200, 1), true);
+        });
+        assertFalse(matches(bottle, target));
+        bottle = weakness(1200);
+        bottle.editMeta(
+                PotionMeta.class,
+                meta -> meta.addCustomEffect(new PotionEffect(PotionEffectType.POISON, 1200, 0), true));
+        assertFalse(matches(bottle, target));
+        bottle = weakness(1200);
+        bottle.editMeta(meta -> text(meta, "alchemy_treatments", "extended"));
+        assertFalse(matches(bottle, target));
+    }
+
+    @Test
+    void decoratedVanillaBaseMustStillMatchExactly() {
+        ItemStack decorated = potion(PotionType.LONG_WEAKNESS);
+        decorated.editMeta(meta -> {
+            meta.getPersistentDataContainer().set(key("quality_alchemy"), PersistentDataType.INTEGER, 25);
+            meta.lore(List.of(Component.text("Quality")));
+        });
+        assertTrue(matches(decorated, potion(PotionType.LONG_WEAKNESS)));
+        assertFalse(matches(decorated, potion(PotionType.WEAKNESS)));
+        decorated.editMeta(meta -> text(meta, "stored_effects", "invalid"));
+        assertFalse(matches(decorated, potion(PotionType.LONG_WEAKNESS)));
+    }
+
+    @Test
+    void keepsStackingSeparateAndRespectsVirtualItemDecisions() {
+        ItemStack pick = pickaxe();
+        ItemStack target = new ItemStack(Material.DIAMOND_PICKAXE);
+        assertTrue(matches(pick, target));
+        assertFalse(SlimefunUtils.isItemSimilar(pick, target, true));
+        when(stacks.matches(pick, target, MatchContext.GENERIC)).thenReturn(ComparisonResult.NO_MATCH);
+        assertFalse(matches(pick, target));
+    }
+
+    @Test
+    void workbenchReturnsOneCleanBottleAndPreviewDoesNotConsumeTheInput() {
+        ItemStack bottle = weakness(1200);
+        ItemStack[] recipe = new ItemStack[9];
+        recipe[4] = potion(PotionType.WEAKNESS);
+        var grid = Bukkit.createInventory(null, 9);
+        grid.setItem(4, bottle.clone());
+        var bench = mock(MagicWorkbench.class, CALLS_REAL_METHODS);
+        when(stacks.consume(any(), eq(1), eq(true), eq(ConsumeContext.VIRTUAL_CRAFTING)))
+                .thenReturn(ItemResult.notHandled());
+        var preview = bench.createVirtualInventory(grid, recipe);
+        assertEquals(bottle, grid.getItem(4));
+        assertEquals(new ItemStack(Material.GLASS_BOTTLE), preview.getItem(4));
+        bench.consumeInputs(grid, recipe);
+        assertEquals(preview.getItem(4), grid.getItem(4));
+        bottle.setAmount(2);
+        assertFalse(matches(bottle, recipe[4]));
+    }
+
+    private static boolean matches(ItemStack actual, ItemStack expected) {
+        return SlimefunUtils.isCraftingIngredient(actual, expected, true, true, true);
+    }
+
+    private static ItemStack pickaxe() {
+        ItemStack pick = new ItemStack(Material.DIAMOND_PICKAXE);
+        pick.editMeta(meta -> {
+            var data = meta.getPersistentDataContainer();
+            data.set(key("quality_smithing"), PersistentDataType.INTEGER, 0);
+            data.set(key("neutral_quality"), PersistentDataType.INTEGER, 140);
+            data.set(key("max_durability"), PersistentDataType.INTEGER, 312);
+            data.set(key("durability"), PersistentDataType.INTEGER, 312);
+            text(meta, "item_flags", "DISPLAY_ATTRIBUTES");
+            text(meta, "default_stats", "MINING_SPEED:8.0:ADD_NUMBER:true");
+            text(meta, "actual_stats", "MINING_SPEED:8.0:ADD_NUMBER:true");
+            meta.lore(List.of(Component.text("Terrible")));
+        });
+        return pick;
+    }
+
+    private static ItemStack weakness(int duration) {
+        ItemStack stack = new ItemStack(Material.POTION);
+        stack.editMeta(PotionMeta.class, meta -> {
+            meta.getPersistentDataContainer().set(key("quality_alchemy"), PersistentDataType.INTEGER, 0);
+            text(meta, "default_stored_effects", "WEAKNESS:0.01:1200");
+            text(meta, "stored_effects", "WEAKNESS:0.0:" + duration);
+            meta.addCustomEffect(new PotionEffect(PotionEffectType.WEAKNESS, duration, 0), true);
+            meta.displayName(Component.text("Potion of Weakness"));
+        });
+        return stack;
+    }
+
+    private static ItemStack potion(PotionType type) {
+        ItemStack stack = new ItemStack(Material.POTION);
+        stack.editMeta(PotionMeta.class, meta -> meta.setBasePotionType(type));
+        return stack;
+    }
+
+    private static NamespacedKey key(String key) {
+        return new NamespacedKey("valhallammo", key);
+    }
+
+    private static void text(ItemMeta meta, String key, String value) {
+        meta.getPersistentDataContainer().set(key(key), PersistentDataType.STRING, value);
+    }
+}
