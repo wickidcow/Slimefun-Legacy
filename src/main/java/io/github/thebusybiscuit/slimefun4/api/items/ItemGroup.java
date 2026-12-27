@@ -8,6 +8,7 @@ import io.github.thebusybiscuit.slimefun4.api.items.groups.SeasonalItemGroup;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuide;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
+import io.papermc.paper.datacomponent.DataComponentTypes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -207,7 +208,7 @@ public class ItemGroup implements Keyed {
     private void sortCategoriesByTier() {
         List<ItemGroup> categories = Slimefun.getRegistry().getAllItemGroups();
 
-        // Reading a name can copy the icon metadata and serialize Adventure text.
+        // A group may override its name or change its icon between registrations.
         // Scope this to one sort so later registrations and tier changes see updated labels.
         var names = new IdentityHashMap<ItemGroup, String>(categories.size());
 
@@ -320,7 +321,11 @@ public class ItemGroup implements Keyed {
      * @return The unlocalized name of this {@link ItemGroup}
      */
     public @Nonnull String getUnlocalizedName() {
-        Component displayName = item.getItemMeta().displayName();
+        // Sorting visits each addon group repeatedly during startup. Read just the live custom
+        // name without copying the entire icon or converting it through legacy display text.
+        Component displayName = item.getData(DataComponentTypes.CUSTOM_NAME);
+        // Some ItemStack implementations expose a display name only through their ItemMeta.
+        if (displayName == null) displayName = item.getItemMeta().displayName();
         return displayName == null
                 ? ""
                 : PlainTextComponentSerializer.plainText().serialize(displayName);

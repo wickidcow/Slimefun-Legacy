@@ -177,4 +177,49 @@ class BackpackLinkAuditTest {
         assertEquals(4, summary.report().flagged(), summary.toString());
         assertTrue(summary.report().examples().stream().anyMatch(message -> message.contains("orphaned")));
     }
+
+    @Test
+    void unverifiedDisplaysPreserveFourLevelsAndRevealMissingProfilesWithoutInventingStock() {
+        for (int i = 1; i < 4; i++) {
+            audit.inspectSlot(bag(i + 1), id(i), i, SlotKind.BACKPACK, 0, "layer " + i);
+        }
+        var root = bag(1);
+        var original = root.clone();
+        audit.inspectSlot(root, "net", 4, SlotKind.DISPLAY, -1, "ambiguous quantum");
+        audit.inspectSlot(root, "ie", 13, SlotKind.DISPLAY, -1, "ambiguous IE2");
+        audit.inspectSlot(root, "net", 7, SlotKind.BUFFER, 0, "physical output");
+        audit.inspectSlot(bag(9), "ie", 13, SlotKind.DISPLAY, -1, "missing bag");
+        var summary = audit.finish();
+        assertEquals(4, summary.layers());
+        assertEquals(7, summary.references());
+        assertEquals(4, summary.report().flagged());
+        assertTrue(summary.report().examples().stream().anyMatch(x -> x.contains("missing profile")));
+        assertTrue(summary.report().examples().stream().noneMatch(x -> x.contains("repeated link")));
+        assertEquals(original, root);
+    }
+
+    @Test
+    void partialProfileConflictsAndMismatchedOwnerNeverCreateEdges() {
+        var item = new ItemStack(Material.CHEST);
+        var meta = item.getItemMeta();
+        meta.lore(List.of(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection()
+                .deserialize("§7ID: " + OWNER + "#1")));
+        var key = new NamespacedKey("slimefun", "owner_uuid");
+        meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, id(9));
+        assertTrue(item.setItemMeta(meta));
+        audit.inspect(item, id(2), "wrong owner", 1);
+        meta.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 1);
+        assertTrue(item.setItemMeta(meta));
+        audit.inspect(item, id(2), "wrong type", 1);
+        meta.getPersistentDataContainer().remove(key);
+        assertTrue(item.setItemMeta(meta));
+        audit.profile(null, OWNER, 1);
+        audit.inspect(item, id(2), "conflicting number", 1);
+        audit.profile(id(3), OWNER, -1);
+        audit.inspect(bag(3), id(2), "conflicting id", 1);
+        var result = audit.finish();
+        assertEquals(1, result.layers());
+        assertEquals(4, result.references());
+        assertEquals(6, result.report().flagged(), result.toString());
+    }
 }
