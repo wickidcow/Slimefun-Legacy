@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,6 +20,9 @@ from verify_runtime_configuration import full_stack_failures
 ROOT = Path(__file__).resolve().parents[1]
 AGENT = "Slimefun-Legacy-Startup/1.0 (https://github.com/wickidcow/Slimefun-Legacy)"
 VALHALLA = "1.10.5"
+VALHALLA_VERSION = "ZIyh3jza"
+VALHALLA_SHA512 = ("f29e2bb9e4e4ed7086126a384b9c0846d046d14d0c58f83e93b637793eeaaeb3"
+                   "6a89f6694a6d8f124693ad0fbc8949d373979e53e8a855fa544dce86603ab6ac")
 SPARK_TIMEOUT = "Timed out waiting for world statistics"
 FAMILIES = ("paper", "purpur", "leaf", "folia")
 
@@ -103,10 +107,12 @@ def stage_valhalla(plugins):
                 and v["version_number"].lstrip("v") == VALHALLA and v["status"] == "listed"]
     binary, = [f for f in version["files"] if f["primary"] and f["filename"].endswith(".jar")]
     prefix = f"https://cdn.modrinth.com/data/{project['id']}/versions/{version['id']}/"
+    if version["id"] != VALHALLA_VERSION or binary["hashes"]["sha512"] != VALHALLA_SHA512:
+        raise ValueError("ValhallaMMO version or checksum changed")
     if not binary["url"].startswith(prefix):
         raise ValueError("Unexpected ValhallaMMO download")
     target = plugins / "ValhallaMMO.jar"
-    digest = install(target, binary["url"], binary["hashes"]["sha512"], "sha512")
+    digest = install(target, binary["url"], VALHALLA_SHA512, "sha512")
     with zipfile.ZipFile(target) as jar:
         if b"me.athlaeos.valhallammo.ValhallaMMO" not in jar.read("plugin.yml"):
             raise ValueError("Unknown ValhallaMMO main class")
@@ -171,13 +177,31 @@ def sample_counts(recording):
         ("grid", "DynamicGridRecipe.registerRecipe"), ("slimefun_task", "SlimefunStartupTask.run"),
         ("recipe_manager", "RecipeManager."), ("yaml", "YamlConfiguration."))}
     print(f"Main thread samples {len(samples)} (inclusive, can overlap) {counts}", flush=True)
+    # A sample range is elapsed wall time, never an estimate of exclusive CPU time.
+    for name in ("DynamicGridRecipe.registerRecipe", "SlimefunStartupTask.run"):
+        stamps = [m[1] for event in samples if name in event
+                  if (m := re.search(r"startTime = ([\d:.]+)", event))]
+        if stamps:
+            print(f"{name} first sample {stamps[0]} last sample {stamps[-1]}")
 
 
-def cycle(folder, label, expected, bootstrap=False):
+def java_command(profile, cpus):
+    command = ["java", "-Xms768M", "-Xmx3G", profile, "-jar", "server.jar", "--nogui"]
+    if cpus is None:
+        return command
+    available = sorted(os.sched_getaffinity(0))
+    if len(available) < cpus or cpus < 1:
+        raise ValueError("Insufficient CPU affinity for comparison")
+    # Limit only the disposable server. This preserves Spark, the watchdog and actual tick processing.
+    mask = ",".join(map(str, available[:cpus]))
+    return ["taskset", "--cpu-list", mask, *command]
+
+
+def cycle(folder, label, expected, bootstrap=False, cpus=None):
     log = folder / (label + ".log")
     profile = f"-XX:StartFlightRecording=settings=profile,filename={label}.jfr,dumponexit=true"
     with log.open("w") as out:
-        proc = subprocess.Popen(["java", "-Xms768M", "-Xmx3G", profile, "-jar", "server.jar", "--nogui"],
+        proc = subprocess.Popen(java_command(profile, cpus),
                                 cwd=folder, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, text=True)
         try:
             deadline = time.monotonic() + 420
@@ -258,10 +282,17 @@ def main():
     if args.software == "folia":
         print("Folia runs declared addons only. No ValhallaMMO support is inferred.")
         return
+    if args.software == "paper":
+        limited_control = cycle(folder, "limited-control", names, cpus=2)
+        if before != model_snapshot(folder):
+            raise ValueError("Limited CPU restart changed item-models.yml")
     stage_valhalla(plugins)
     names.add("ValhallaMMO")
     cycle(folder, "install", names)
     warm = cycle(folder, "valhalla", names)
+    if args.software == "paper":
+        limited = cycle(folder, "limited-valhalla", names, cpus=2)
+        print(f"Paper two-CPU comparison: control={limited_control} ValhallaMMO={limited}")
     if before != model_snapshot(folder):
         raise ValueError("Adding ValhallaMMO replaced or modified item-models.yml")
     print(f"Warm comparison {args.software} {version}: control={control} ValhallaMMO={warm}")

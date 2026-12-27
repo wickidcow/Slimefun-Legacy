@@ -41,3 +41,11 @@ Disabling Networks v1
             with self.assertRaises(ValueError):
                 startup.install(dest, "https://example.invalid/plugin.jar", "0" * 64)
             self.assertFalse(dest.exists())
+
+    def test_limit_applies_only_to_the_server_and_uses_allowed_cpu_ids(self):
+        with patch.object(startup.os, "sched_getaffinity", return_value={7, 3, 8}, create=True):
+            plain = startup.java_command("record", None)
+            self.assertEqual("java", plain[0])
+            self.assertEqual(["taskset", "--cpu-list", "3,7", *plain], startup.java_command("record", 2))
+            with self.assertRaises(ValueError):
+                startup.java_command("record", 4)
