@@ -9,6 +9,7 @@ import io.github.bakedlibs.dough.blocks.ChunkPosition;
 import io.github.thebusybiscuit.slimefun4.api.ErrorReport;
 import io.github.thebusybiscuit.slimefun4.api.annotations.SlimefunInternal;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.services.profiler.SlimefunProfiler;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.MachineCircuitBreaker;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.MachineFailureSnapshot;
@@ -36,6 +37,7 @@ import me.mrCookieSlime.Slimefun.Objects.handlers.BlockTicker;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
+import org.bukkit.plugin.IllegalPluginAccessException;
 
 /**
  * The {@link TickerTask} is responsible for ticking every {@link BlockTicker}, synchronous or not.
@@ -103,6 +105,7 @@ public class TickerTask implements Runnable {
     private int profilerTelemetryCycles = 1;
     private int cyclesUntilProfilerTelemetry = 1;
     private TaskHandle scheduledTask;
+    private volatile Slimefun owner;
     private volatile boolean halted;
 
     @Setter
@@ -125,12 +128,19 @@ public class TickerTask implements Runnable {
             scheduledTask.cancel();
         }
 
+        owner = plugin;
         scheduledTask = Slimefun.getSchedulerService().runAsyncAtFixedRate(this, 100L, tickRate);
+    }
+
+    // The server marks the plugin disabled before onDisable can halt the coordinator.
+    private boolean ownerDisabled() {
+        Slimefun plugin = owner;
+        return plugin != null && !plugin.isEnabled();
     }
 
     @Override
     public void run() {
-        if (paused || halted || !running.compareAndSet(false, true)) {
+        if (paused || halted || ownerDisabled() || !running.compareAndSet(false, true)) {
             return;
         }
 
@@ -184,7 +194,7 @@ public class TickerTask implements Runnable {
             tickChunk(entry.getKey(), tickers, entry.getValue(), false);
         }
 
-        finishCycle(tickers);
+        finishCycle(tickers, Slimefun.getProfiler());
     }
 
     private void runFoliaCycle(Set<Map.Entry<ChunkPosition, Set<TickLocation>>> snapshot) {
@@ -196,7 +206,7 @@ public class TickerTask implements Runnable {
 
         for (Map.Entry<ChunkPosition, Set<TickLocation>> entry : snapshot) {
             Set<TickLocation> locations = entry.getValue();
-            if (locations.isEmpty()) {
+            if (locations.isEmpty() || halted || ownerDisabled()) {
                 cycle.completeChunk();
                 continue;
             }
@@ -212,7 +222,9 @@ public class TickerTask implements Runnable {
                     }
 
                     try {
-                        tickChunk(entry.getKey(), cycle.tickers, locations, true);
+                        if (!halted && !ownerDisabled()) {
+                            tickChunk(entry.getKey(), cycle.tickers, locations, true);
+                        }
                     } finally {
                         cycle.completeChunk();
                     }
@@ -222,7 +234,12 @@ public class TickerTask implements Runnable {
                     cycle.completeChunk();
                 }
             } catch (RuntimeException | LinkageError throwable) {
-                Slimefun.logger().log(Level.SEVERE, "Failed to schedule a Folia-owned machine chunk tick.", throwable);
+                // Disable can race the native submission after the preflight check. A rejected
+                // chunk still owns a reservation, but must never fall back to an async tick.
+                if (!(throwable instanceof IllegalPluginAccessException) || !ownerDisabled()) {
+                    String message = "Failed to schedule a Folia-owned machine chunk tick.";
+                    Slimefun.logger().log(Level.SEVERE, message, throwable);
+                }
                 if (claimed.compareAndSet(false, true)) {
                     cycle.completeChunk();
                 }
@@ -538,10 +555,10 @@ public class TickerTask implements Runnable {
                         throwable,
                         () -> "An Exception was caught while ticking the Block Tickers Task for Slimefun v"
                                 + Slimefun.getVersion());
-        finishCycle(Collections.emptySet());
+        finishCycle(Collections.emptySet(), Slimefun.getProfiler());
     }
 
-    private void finishCycle(Set<BlockTicker> tickers) {
+    private void finishCycle(Set<BlockTicker> tickers, SlimefunProfiler profiler) {
         for (BlockTicker ticker : tickers) {
             try {
                 ticker.startNewTick();
@@ -562,13 +579,15 @@ public class TickerTask implements Runnable {
         }
 
         running.set(false);
-        if (Slimefun.getProfiler().isProfiling()) {
-            Slimefun.getProfiler().stop();
+        if (profiler.isProfiling()) {
+            profiler.stop();
         }
     }
 
     private final class TickCycle {
 
+        // Region callbacks may finish after the plugin singleton is cleared.
+        private final SlimefunProfiler profiler = Slimefun.getProfiler();
         private final Set<BlockTicker> tickers = ConcurrentHashMap.newKeySet();
         private final AtomicInteger remainingChunks;
         private final AtomicBoolean finished = new AtomicBoolean();
@@ -585,7 +604,7 @@ public class TickerTask implements Runnable {
 
         private void finish() {
             if (finished.compareAndSet(false, true)) {
-                finishCycle(tickers);
+                finishCycle(halted || ownerDisabled() ? Collections.emptySet() : tickers, profiler);
             }
         }
     }
