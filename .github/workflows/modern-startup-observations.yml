@@ -1,0 +1,72 @@
+name: Modern server startup observations
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/modern-startup-observations.yml'
+      - 'scripts/modern_startup.py'
+      - 'scripts/test_modern_startup.py'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Check startup evidence parsing
+        run: python3 -m unittest discover -s scripts -p test_modern_startup.py -v
+      - name: Build the exact checkout
+        run: |
+          set -euo pipefail
+          export SOURCE_COMMIT="$(git rev-parse HEAD)"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/build.log" -- bash gradlew clean shadowJar --no-daemon --no-configuration-cache
+          JAR="$(find build/libs -maxdepth 1 -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
+          python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
+          cp "$JAR" candidate.jar
+          sha256sum candidate.jar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: startup-core
+          retention-days: 2
+          path: candidate.jar
+          if-no-files-found: error
+
+  observe:
+    name: Measure ${{ matrix.software }} startup
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        software: [paper, purpur, leaf, folia]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/download-artifact@v8
+        with:
+          name: startup-core
+      - name: Compare disposable boots without changing release pins
+        run: python3 -u scripts/modern_startup.py "${{ matrix.software }}" candidate.jar build/startup
+      - name: Show relevant diagnostics on failure
+        if: failure()
+        run: |
+          for log in build/startup/*.log; do
+            test -f "$log" || continue
+            grep -E 'ERROR|Exception|Watchdog|Slimefun startup task|world statistics|Done \(' "$log" | tail -45 || true
+          done
