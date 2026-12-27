@@ -1,6 +1,5 @@
 package io.github.thebusybiscuit.slimefun4.utils;
 
-import io.github.bakedlibs.dough.items.ItemStackSnapshot;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.Map;
@@ -52,7 +51,7 @@ final class ValhallaCrafting {
             return false;
         }
         // The Ancient Altar caches a detached ItemMeta rather than the native stack's components.
-        boolean snapshot = actual instanceof ItemStackWrapper || actual instanceof ItemStackSnapshot;
+        boolean snapshot = actual instanceof ItemStackWrapper;
         if (snapshot && !actual.hasItemMeta()) {
             return false;
         }
@@ -73,7 +72,7 @@ final class ValhallaCrafting {
             return false;
         }
         ItemMeta meta = actual.getItemMeta();
-        if (actual instanceof ItemStackWrapper || actual instanceof ItemStackSnapshot) {
+        if (actual instanceof ItemStackWrapper) {
             meta = meta.clone();
         }
         PersistentDataContainer data = meta.getPersistentDataContainer();
