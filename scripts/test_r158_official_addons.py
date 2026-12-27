@@ -1,4 +1,4 @@
-"""Reject source/byte drift and mismatched historical r158/r159/r160/r161/r162/r163/r164/r165/r166/r167/r168/r169/r170/r171/current r172 locks."""
+"""Reject source/byte drift and mismatched historical r158/r159/r160/r161/r162/r163/r164/r165/r166/r167/r168/r169/r170/r171/r172/current r173 locks."""
 from copy import deepcopy
 import hashlib
 import io
@@ -163,7 +163,7 @@ class R158ProvenanceTest(unittest.TestCase):
             storage["addons"]["networks"] = r161.storage_pin(previous[r161.NETWORKS])
             original = (json.dumps(storage, indent=2, ensure_ascii=False) + "\n").encode()
             self.assertEqual(r161.BASELINE[name], hashlib.sha256(original).hexdigest())
-        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r172-official-addon-releases.json"))',
+        self.assertIn('officialReleaseLock.set(layout.projectDirectory.file("compatibility/r173-official-addon-releases.json"))',
                       (official.ROOT / "build.gradle.kts").read_text())
 
     def test_r162_updates_only_the_three_released_storage_addons(self):
@@ -209,7 +209,32 @@ class R158ProvenanceTest(unittest.TestCase):
         self.assertEqual("ne.fnfal113.fnamplifications.FNAmplifications", fn[0]["main_class"])
         self.assertEqual(f'SF_FNAmplifications{fn[0]["plugin_version"]}.jar', fn[0]["jar"])
 
+    def test_r173_only_replaces_smg_and_preserves_r172(self):
+        matrix = (official.ROOT / "scripts/fixtures/r172-addon-release-matrix.json").read_bytes()
+        lock = official.lock_path(172).read_bytes()
+        self.assertEqual("bd22d074a3f2c992eb3927c3e9ed93b989a647e2d1b0ba36b56270ef9b98c5c5", hashlib.sha256(matrix).hexdigest())
+        self.assertEqual("4a03f2ffd720c7fd5ebc46e03eee83e8f37a0cf9843481130f2a27f0a1bdb3b9", hashlib.sha256(lock).hexdigest())
+        previous, previous_lock = json.loads(matrix), json.loads(lock)
+        official.validate_local(previous, previous_lock, require_complete=True)
+        rows = official.validate_local(self.matrix, self.lock, require_complete=True)
+        previous["bundle_revision"] = previous_lock["bundle_revision"] = 173
+        repo = "wickidcow/SF_SMG"
+        tag, jar = "v1.0.8", "SF_SMG1.0.8.jar"
+        old = next(row for row in previous_lock["releases"] if row["repository"] == repo)
+        new = next(row for row in rows if row["repository"] == repo)
+        self.assertEqual((tag, jar), (new["tag"], new["jar"]))
+        for field in ("source_commit", "source_tree", "release_id", "asset_id", "sha256"):
+            self.assertNotEqual(old[field], new[field])
+        for field in ("plugin_name", "main_class", "api_version", "folia_declared"):
+            self.assertEqual(old[field], new[field])
+        next(row for row in previous["addons"] if row["repository"] == repo)["source_commit"] = new["source_commit"]
+        previous_lock["releases"][previous_lock["releases"].index(old)] = new
+        self.assertEqual(previous, self.matrix)
+        self.assertEqual(previous_lock, self.lock)
+
     def test_r172_only_replaces_fastmachines_and_preserves_r171(self):
+        self.matrix = json.loads((official.ROOT / "scripts/fixtures/r172-addon-release-matrix.json").read_bytes())
+        self.lock = json.loads(official.lock_path(172).read_bytes())
         matrix = (official.ROOT / "scripts/fixtures/r171-addon-release-matrix.json").read_bytes()
         lock = official.lock_path(171).read_bytes()
         self.assertEqual("6a15a9ea8b6717c47cc495412245a914b43747b0da428b7450db0e608446b5a2", hashlib.sha256(matrix).hexdigest())
@@ -479,8 +504,8 @@ class R158ProvenanceTest(unittest.TestCase):
 
     def test_historical_and_current_lock_selection_rejects_cross_revision_and_unknown_inputs(self):
         matrices = {revision: json.loads((official.ROOT / f"scripts/fixtures/r{revision}-addon-release-matrix.json")
-                                         .read_text()) for revision in (158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171)}
-        matrices[172] = self.matrix
+                                         .read_text()) for revision in (158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172)}
+        matrices[173] = self.matrix
         for revision, matrix in matrices.items():
             self.assertEqual(f"r{revision}-official-addon-releases.json", official.lock_path(revision).name)
             for lock_revision in matrices:
@@ -491,7 +516,7 @@ class R158ProvenanceTest(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "matching"):
                             official.validate_local(matrix, lock)
-        for revision in (157, 173, 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 159.0, "159", 160.0, "160", True, None):
+        for revision in (157, 174, 173.0, "173", 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 159.0, "159", 160.0, "160", True, None):
             with self.subTest(revision=revision):
                 with self.assertRaisesRegex(ValueError, "reviewed"):
                     official.lock_path(revision)
@@ -745,7 +770,7 @@ class R158StagingTest(unittest.TestCase):
         manifest = self.manifest()
         manifest["compatibility"] = self.matrix["compatibility"]
         bundle = self.root / "invalid-revision.zip"
-        for revision in (173, 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
+        for revision in (174, 173.0, "173", 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 164.0, "164", 163.0, "163", 162.0, "162", 161.0, "161", 158.5, 158.0, 159.0, "159", 160.0, "160", True, None):
             with self.subTest(revision=revision):
                 manifest["bundle_revision"] = revision
                 with zipfile.ZipFile(bundle, "w") as archive:
