@@ -41,28 +41,45 @@ final class SqlStorageRecovery {
             .sorted()
             .map(id -> "'" + id + "'")
             .collect(Collectors.joining(","));
+
+    // Query each key independently so duplicate settings cannot multiply storage or inventory rows.
+    // NULL means absent (allowed for a custom limit). An ambiguous, oversized or SQL NULL value is invalid.
+    private static String ledger(String prefix, boolean displaysOnly) {
+        return Stream.of("stored_amount", "void_excess", "custom_max_amount")
+                .map(key -> """
+                    (SELECT CASE WHEN COUNT(*)=0 THEN NULL
+                                 WHEN COUNT(*)=1 AND MAX(LENGTH(d.data_val))<=64 THEN MIN(d.data_val)
+                                 ELSE '' END
+                       FROM %sblock_data d WHERE d.loc=r.loc AND d.data_key='%s')
+                    """.formatted(prefix, key))
+                .map(query -> displaysOnly ? "CASE WHEN i.i_slot IN (4,13) THEN " + query + " END" : query)
+                .collect(Collectors.joining(","));
+    }
+
+    // Aggregate only counts and lengths. PostgreSQL has no MAX(bytea), and ambiguous templates
+    // should never be decoded. The slot lookup below runs only for a single bounded IE2 display.
     private static final String UNITS = """
-        SELECT r.loc,r.sf_id,a.data_val,v.data_val,c.data_val,LENGTH(i.i_item),
-               CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND LENGTH(i.i_item) BETWEEN 1 AND 1048576
-                    THEN i.i_item END
+        SELECT r.loc,r.sf_id,%3$s,MAX(LENGTH(i.i_item)),
+               CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND COUNT(i.loc)=1
+                         AND MAX(LENGTH(i.i_item)) BETWEEN 1 AND 1048576
+                    THEN (SELECT j.i_item FROM %1$sblock_inventory j WHERE j.loc=r.loc AND j.i_slot=13)
+               END,COUNT(i.loc)
           FROM %1$sblock_record r
-          LEFT JOIN %1$sblock_data a ON a.loc=r.loc AND a.data_key='stored_amount'
-          LEFT JOIN %1$sblock_data v ON v.loc=r.loc AND v.data_key='void_excess'
-          LEFT JOIN %1$sblock_data c ON c.loc=r.loc AND c.data_key='custom_max_amount'
           LEFT JOIN %1$sblock_inventory i ON i.loc=r.loc AND i.i_slot=
               CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' THEN 13 ELSE 4 END
           WHERE r.sf_id IN (%2$s)
+          GROUP BY r.loc,r.sf_id
           ORDER BY r.loc
         """;
     // Start a second arm from the inventory. An inner join from profiles alone hides orphaned slots.
     private static final String PACKS = """
-        SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.i_slot)
+        SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot)
           FROM %1$splayer_backpack b
           LEFT JOIN %1$splayer_profile p ON p.p_uuid=b.p_uuid
           LEFT JOIN %1$sbackpack_inventory i ON i.b_id=b.b_id
           GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size
         UNION ALL
-        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.i_slot)
+        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot)
           FROM %1$sbackpack_inventory i
           LEFT JOIN %1$splayer_backpack b ON b.b_id=i.b_id
           WHERE b.b_id IS NULL GROUP BY i.b_id
@@ -71,14 +88,10 @@ final class SqlStorageRecovery {
 
     // This more expensive projection runs only for the explicit links command. Exclude decorative menu slots.
     private static final String STORAGE_ITEMS = """
-        SELECT r.loc,i.i_slot,r.sf_id,
-               CASE WHEN i.i_slot IN (4,13) THEN (
-                   SELECT CASE WHEN COUNT(*)=1 THEN MIN(a.data_val) END FROM %1$sblock_data a
-                    WHERE a.loc=r.loc AND a.data_key='stored_amount') END,
-               CASE WHEN i.i_slot=4 THEN (
-                   SELECT CASE WHEN COUNT(*)>1 THEN '' ELSE MIN(c.data_val) END FROM %1$sblock_data c
-                    WHERE c.loc=r.loc AND c.data_key='custom_max_amount') END,
-               CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END
+        SELECT r.loc,i.i_slot,r.sf_id,%3$s,
+               CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END,
+               CASE WHEN i.i_slot IN (4,13) THEN
+                   (SELECT COUNT(*) FROM %1$sblock_inventory j WHERE j.loc=i.loc AND j.i_slot=i.i_slot) END
           FROM %1$sblock_record r
           JOIN %1$sblock_inventory i ON r.loc=i.loc
           WHERE r.sf_id IN (%2$s)
@@ -100,42 +113,40 @@ final class SqlStorageRecovery {
             if (packs) {
                 try (var rows = statement.executeQuery("SELECT b_id,p_uuid,b_num FROM " + prefix + "player_backpack")) {
                     while (rows.next()) {
-                        int number = rows.getInt(3);
-                        boolean missing = rows.wasNull();
-                        visitor.profile(rows.getString(1), rows.getString(2), missing ? -1 : number);
+                        visitor.profile(rows.getString(1), rows.getString(2), number(rows.getString(3)));
                     }
                 }
                 try (var rows = statement.executeQuery(
                         "SELECT b_id,i_slot,CASE WHEN LENGTH(i_item) BETWEEN 1 AND 1048576 THEN i_item END FROM "
                                 + prefix + "backpack_inventory")) {
                     while (rows.next()) {
-                        visitor.slot(rows.getString(1), rows.getInt(2), SlotKind.BACKPACK, 0, rows.getBytes(3));
+                        visitor.slot(
+                                rows.getString(1), number(rows.getString(2)), SlotKind.BACKPACK, 0, rows.getBytes(3));
                     }
                 }
                 return;
             }
-            try (var rows = statement.executeQuery(STORAGE_ITEMS.formatted(prefix, IDS))) {
+            try (var rows = statement.executeQuery(STORAGE_ITEMS.formatted(prefix, IDS, ledger(prefix, true)))) {
                 while (rows.next()) {
-                    int slot = rows.getInt(2);
+                    int slot = number(rows.getString(2));
                     String id = rows.getString(3);
                     if (!StorageUnitStore.QUANTUM.contains(id) && !StorageUnitStore.UNITS.contains(id)) continue;
                     boolean display = slot == 4 || slot == 13;
+                    byte[] bytes = rows.getBytes(7);
                     long reserve = 0;
                     if (display) {
                         try {
                             reserve = count(rows.getString(4), encoded);
-                            if (reserve > capacity(id, rows.getString(5), encoded)) reserve = -1;
+                            if (bytes == null
+                                    || rows.getLong(8) != 1
+                                    || !validVoid(rows.getString(5), encoded)
+                                    || reserve > capacity(id, rows.getString(6), encoded)) reserve = -1;
                         } catch (IllegalArgumentException invalid) {
                             // Never infer stock from a display. Structural scan reports the invalid ledger.
                             reserve = -1;
                         }
                     }
-                    visitor.slot(
-                            rows.getString(1),
-                            slot,
-                            display ? SlotKind.DISPLAY : SlotKind.BUFFER,
-                            reserve,
-                            rows.getBytes(6));
+                    visitor.slot(rows.getString(1), slot, display ? SlotKind.DISPLAY : SlotKind.BUFFER, reserve, bytes);
                 }
             }
         }
@@ -147,7 +158,7 @@ final class SqlStorageRecovery {
         if (!units && scope != DataType.PLAYER_PROFILE) throw new SQLException("Unknown recovery scope");
         long checked = 0, flagged = 0;
         List<String> samples = new ArrayList<>();
-        String query = units ? UNITS.formatted(prefix, IDS) : PACKS.formatted(prefix);
+        String query = units ? UNITS.formatted(prefix, IDS, ledger(prefix, false)) : PACKS.formatted(prefix);
         try (var statement = db.prepareStatement(query)) {
             statement.setFetchSize(256);
             try (var rows = statement.executeQuery()) {
@@ -163,17 +174,23 @@ final class SqlStorageRecovery {
                                 rows.getString(4),
                                 rows.getString(5),
                                 rows.getLong(6),
+                                rows.getLong(8),
                                 encoded,
                                 rows.getBytes(7));
                         owner = id + " " + owner;
                     } else {
-                        int size = rows.getInt(4);
-                        if (rows.wasNull()) problem = "missing backpack profile (" + rows.getLong(7) + " slots)";
+                        String rawSize = rows.getString(4);
+                        int size = number(rawSize);
+                        long slots = rows.getLong(7);
+                        int first = slots == 0 ? 0 : number(rows.getString(5));
+                        int last = slots == 0 ? 0 : number(rows.getString(6));
+                        if (rawSize == null) problem = "missing backpack profile (" + slots + " slots)";
                         else if (!uuid(owner) || !uuid(rows.getString(2))) problem = "invalid backpack or owner UUID";
                         else if (!rows.getString(2).equals(rows.getString(3)))
                             problem = "missing or mismatched player profile";
                         else if (size < 9 || size > 54 || size % 9 != 0) problem = "invalid backpack size";
-                        else if (rows.getInt(5) < 0 || rows.getInt(6) >= size || rows.getLong(7) > size)
+                        else if (slots != rows.getLong(8)) problem = "duplicate or missing slot number";
+                        else if (first < 0 || last < 0 || last >= size || slots > size)
                             problem = "slot outside backpack";
                         else problem = null;
                     }
@@ -185,6 +202,21 @@ final class SqlStorageRecovery {
             }
         }
         return new Report(checked, flagged, samples);
+    }
+
+    // JDBC getInt can silently narrow a legacy backpack number to a different, valid identity.
+    private static int number(String raw) {
+        try {
+            int value = Integer.parseInt(raw);
+            return value >= 0 && Integer.toString(value).equals(raw) ? value : -1;
+        } catch (NumberFormatException invalid) {
+            return -1;
+        }
+    }
+
+    private static boolean validVoid(String flag, boolean encoded) {
+        String voiding = decode(flag, encoded);
+        return "true".equals(voiding) || "false".equals(voiding);
     }
 
     private static boolean uuid(String raw) {
@@ -222,18 +254,21 @@ final class SqlStorageRecovery {
             String flag,
             String limit,
             long displayBytes,
+            long displayRows,
             boolean encoded,
             byte[] ie2Display) {
         boolean quantum = StorageUnitStore.QUANTUM.contains(id);
         if (!quantum && !StorageUnitStore.UNITS.contains(id)) return "ambiguous storage ID";
-        if (balance == null && flag == null && limit == null && displayBytes == 0) return null;
+        if (balance == null && flag == null && limit == null && displayRows == 0) return null;
+        if (displayRows > 1) return "ambiguous storage display";
+        if (displayRows == 1 && (displayBytes == 0 || displayBytes > 1048576))
+            return "empty or oversized storage display";
         try {
             long capacity = capacity(id, limit, encoded);
             if (capacity < 0) return "invalid custom limit";
             long reserve = count(balance, encoded);
             if (reserve > capacity) return "reserve exceeds capacity";
-            String voiding = decode(flag, encoded);
-            if (!"true".equals(voiding) && !"false".equals(voiding)) return "invalid void setting";
+            if (!validVoid(flag, encoded)) return "invalid void setting";
             if (reserve > 0 && displayBytes == 0) return "positive reserve without display";
             if (!quantum && reserve > 0) return Ie2DisplayCheck.problem(ie2Display);
             return null;

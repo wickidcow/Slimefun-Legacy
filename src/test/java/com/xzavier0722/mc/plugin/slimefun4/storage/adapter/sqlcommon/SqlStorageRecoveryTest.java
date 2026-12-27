@@ -29,7 +29,7 @@ class SqlStorageRecoveryTest {
             sql.execute(
                     "INSERT INTO t_block_record VALUES ('q','NTW_QUANTUM_STORAGE_14'), ('ie','IE_STORAGE_UNIT_1'), ('other','STONE')");
             sql.execute(
-                    "INSERT INTO t_block_data VALUES ('q','stored_amount','NTAwMDAwMDAwMA=='),('ie','stored_amount','!')");
+                    "INSERT INTO t_block_data VALUES ('q','stored_amount','NTAwMDAwMDAwMA=='),('q','void_excess','ZmFsc2U='),('ie','stored_amount','!')");
             sql.execute(
                     "INSERT INTO t_block_inventory VALUES ('q',4,x'02'),('q',7,x'03'),('q',13,x'04'),('ie',10,x'05'),('ie',13,x'06'),('ie',4,x'07'),('other',4,x'08')");
             sql.execute("PRAGMA query_only=ON");
@@ -154,6 +154,7 @@ class SqlStorageRecoveryTest {
                     "INSERT INTO block_data VALUES ('q','stored_amount','65'),('ie','stored_amount','1025'),('dup','stored_amount','1'),('dup','stored_amount','1'),('cap','stored_amount','9'),('cap','custom_max_amount','8')");
             sql.execute(
                     "INSERT INTO block_inventory VALUES ('q',4,x'01'),('ie',13,x'01'),('dup',4,x'01'),('dup',1,x'01'),('cap',4,x'01')");
+            sql.execute("INSERT INTO block_data SELECT loc,'void_excess','false' FROM block_record");
             sql.execute("PRAGMA query_only=ON");
             var rows = new java.util.HashSet<String>();
             SqlStorageRecovery.readLinks(
@@ -168,6 +169,114 @@ class SqlStorageRecoveryTest {
                         }
                     });
             assertEquals(5, rows.size());
+        }
+    }
+
+    @Test
+    void damagedLedgerOrDuplicateTemplateCannotManufactureBackpackCopies() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE block_record(loc TEXT,sf_id TEXT)");
+            sql.execute("CREATE TABLE block_data(loc TEXT,data_key TEXT,data_val TEXT)");
+            sql.execute("CREATE TABLE block_inventory(loc TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("""
+                    INSERT INTO block_record VALUES
+                    ('ok','NTW_QUANTUM_STORAGE_0'),('okie','IE_STORAGE_UNIT_1'),
+                    ('badvoid','IE_STORAGE_UNIT_2'),('missing','NTW_QUANTUM_STORAGE_2'),
+                    ('multiple','NTW_QUANTUM_STORAGE_2'),('duplimit','NTW_QUANTUM_STORAGE_1'),
+                    ('dupamount','IE_STORAGE_UNIT_2'),('nullcap','NTW_QUANTUM_STORAGE_3'),
+                    ('dupdisplay','NTW_QUANTUM_STORAGE_2'),('empty','NTW_QUANTUM_STORAGE_3'),
+                    ('oversize','NTW_QUANTUM_STORAGE_4')
+                    """);
+            sql.execute("INSERT INTO block_data SELECT loc,'stored_amount','2' FROM block_record");
+            sql.execute("INSERT INTO block_data SELECT loc,'void_excess','false' FROM block_record "
+                    + "WHERE loc NOT IN ('missing','badvoid')");
+            sql.execute("""
+                    INSERT INTO block_data VALUES ('badvoid','void_excess','TRUE'),
+                    ('multiple','void_excess','false'),('duplimit','custom_max_amount','12'),
+                    ('duplimit','custom_max_amount','12'),('dupamount','stored_amount','2'),
+                    ('nullcap','custom_max_amount',NULL)
+                    """);
+            sql.execute("""
+                    INSERT INTO block_inventory SELECT loc,
+                      CASE WHEN sf_id LIKE 'IE%' THEN 13 ELSE 4 END,
+                      CASE WHEN loc='oversize' THEN zeroblob(1048577) WHEN loc='empty' THEN x'' ELSE x'01' END
+                      FROM block_record
+                    """);
+            sql.execute("INSERT INTO block_inventory VALUES ('dupdisplay',4,x'02'),('multiple',7,x'03')");
+            sql.execute("PRAGMA query_only=ON");
+            var rows = new java.util.ArrayList<String>();
+            SqlStorageRecovery.readLinks(
+                    db, "", DataType.BLOCK_STORAGE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {
+                            fail();
+                        }
+
+                        public void slot(String loc, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            rows.add(loc + ":" + reserve);
+                        }
+                    });
+            assertEquals(13, rows.size());
+            assertTrue(rows.remove("ok:2"));
+            assertTrue(rows.remove("okie:2"));
+            assertTrue(rows.remove("multiple:0"));
+            assertEquals(10, rows.size());
+            assertTrue(rows.stream().allMatch(r -> r.endsWith(":-1")), rows.toString());
+            var report = SqlStorageRecovery.inspect(db, "", DataType.BLOCK_STORAGE, false);
+            assertEquals(11, report.checked());
+            // The IE2 control has an intentionally opaque legacy payload. Only Quantum "ok" is clean.
+            assertEquals(10, report.flagged(), report.toString());
+        }
+    }
+
+    @Test
+    void malformedProfileNumbersNeverAliasAnExistingLegacyBag() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT,p_uuid TEXT,b_num TEXT)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("""
+                    INSERT INTO player_backpack VALUES ('ok','owner','7'),('wide','owner','4294967303'),
+                     ('broken','owner','not-a-number'),('padded','owner','07'),('missing','owner',NULL)
+                    """);
+            sql.execute("PRAGMA query_only=ON");
+            var numbers = new java.util.HashMap<String, Integer>();
+            SqlStorageRecovery.readLinks(
+                    db, "", DataType.PLAYER_PROFILE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {
+                            numbers.put(id, number);
+                        }
+
+                        public void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            fail();
+                        }
+                    });
+            assertEquals(java.util.Map.of("ok", 7, "wide", -1, "broken", -1, "padded", -1, "missing", -1), numbers);
+        }
+    }
+
+    @Test
+    void duplicateNullAndOverflowingSlotsAreNotHealthyBackpacks() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE player_profile(p_uuid TEXT PRIMARY KEY)");
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT PRIMARY KEY,p_uuid TEXT,b_size INTEGER)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER)");
+            String owner = UUID.randomUUID().toString();
+            sql.execute("INSERT INTO player_profile VALUES ('" + owner + "')");
+            for (String row : java.util.List.of("1,1", "NULL", "4294967296", "0", "empty", "size")) {
+                String id = UUID.randomUUID().toString();
+                long size = row.equals("size") ? 4294967305L : 9;
+                sql.execute("INSERT INTO player_backpack VALUES ('" + id + "','" + owner + "'," + size + ")");
+                if (size == 9 && !row.equals("empty")) {
+                    for (String slot : row.split(","))
+                        sql.execute("INSERT INTO backpack_inventory VALUES ('" + id + "'," + slot + ")");
+                }
+            }
+            sql.execute("PRAGMA query_only=ON");
+            var report = SqlStorageRecovery.inspect(db, "", DataType.PLAYER_PROFILE, false);
+            assertEquals(6, report.checked());
+            assertEquals(4, report.flagged(), report.toString());
         }
     }
 }

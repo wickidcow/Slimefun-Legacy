@@ -44,7 +44,12 @@ public final class BackpackLinkAudit implements LinkVisitor {
 
     @Override
     public void profile(String id, String owner, int number) {
-        if (!canonical(id) || !canonical(owner) || number < 0) {
+        boolean validId = canonical(id);
+        boolean validNumber = canonical(owner) && number >= 0;
+        if (!validId || !validNumber) {
+            // A damaged row can still conflict with one side of an otherwise valid binding.
+            if (validId) owners.put(id, "");
+            if (validNumber) legacy.put(owner + ":" + number, "");
             flag("invalid backpack profile " + id);
             return;
         }
@@ -205,6 +210,12 @@ public final class BackpackLinkAudit implements LinkVisitor {
             target = legacy.get(old.get());
             if (target == null || !validProfile(target)) {
                 flag("unresolved legacy backpack " + old.get() + " at " + source);
+                return;
+            }
+            if (data.has(OWNER)
+                    && (!data.has(OWNER, PersistentDataType.STRING)
+                            || !owners.get(target).equals(data.get(OWNER, PersistentDataType.STRING)))) {
+                flag("conflicting legacy owner at " + source);
                 return;
             }
         }
