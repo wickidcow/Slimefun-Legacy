@@ -104,7 +104,9 @@ public class CustomItemDataService implements Keyed {
 
         // Even hasItemMeta() can construct a full CraftMetaItem. Read just the ID on native stacks.
         // Wrappers may supply their own cached ItemMeta unrelated to the inherited data view.
-        if (item.getClass() == ItemStack.class || (Bukkit.getServer() != null && item.getClass() == NativeStack.TYPE)) {
+        if (item.getClass() == ItemStack.class
+                || item.getClass() == SlimefunItemStack.class
+                || (Bukkit.getServer() != null && item.getClass() == NativeStack.TYPE)) {
             return Optional.ofNullable(item.getPersistentDataContainer().get(namespacedKey, PersistentDataType.STRING));
         }
 

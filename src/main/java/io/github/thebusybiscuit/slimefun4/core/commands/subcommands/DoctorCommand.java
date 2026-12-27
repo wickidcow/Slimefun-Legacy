@@ -31,6 +31,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.compatibility.KnownAddon
 import io.github.thebusybiscuit.slimefun4.core.services.compatibility.PluginDependencyDiagnosticsService;
 import io.github.thebusybiscuit.slimefun4.core.services.compatibility.PluginDependencyResolution;
 import io.github.thebusybiscuit.slimefun4.core.services.compatibility.PluginDependencySnapshot;
+import io.github.thebusybiscuit.slimefun4.core.services.registry.DefaultRegistryRuntimeService;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SchedulerSnapshot;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.AddonDoctorService;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.ItemDoctorReport;
@@ -249,9 +250,18 @@ final class DoctorCommand extends SubCommand {
     }
 
     private void sendRegistryHealth(CommandSender sender) {
-        var report = Slimefun.getRegistryRuntimeService().getReport();
+        var service = Slimefun.getRegistryRuntimeService();
+        var report = service.getReport();
         RegistryRuntimeSnapshot registry = report.summary();
         send(sender, "&6Slimefun Registry Runtime");
+        if (service instanceof DefaultRegistryRuntimeService runtime) {
+            runtime.getStartupTimings()
+                    .ifPresent(timing -> send(
+                            sender,
+                            "&7Registry startup: items &e" + timing.itemsMillis() + " ms &8| &7event listeners &e"
+                                    + timing.listenersMillis() + " ms &8| &7machine recipes &e"
+                                    + timing.machineRecipesMillis() + " ms"));
+        }
         send(
                 sender,
                 "&7Initial registration: "

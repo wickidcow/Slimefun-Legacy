@@ -14,6 +14,21 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.Test;
 
 class DefaultRegistryRuntimeServiceTest {
+    @Test
+    void startupReportsOnlyTheFirstCompletedPassWithoutReadingItems() {
+        var registry = mock(SlimefunRegistry.class);
+        var service = new DefaultRegistryRuntimeService(registry);
+        assertTrue(service.getStartupTimings().isEmpty());
+        service.recordStartup(100L, 2_000_100L, 5_000_000_100L, 5_001_700_100L);
+        service.recordStartup(1L, 2L, 3L, 4L);
+        assertEquals(
+                new DefaultRegistryRuntimeService.StartupTimings(2, 4998, 1),
+                service.getStartupTimings().orElseThrow());
+        assertTrue(
+                new DefaultRegistryRuntimeService(registry).getStartupTimings().isEmpty());
+        verifyNoInteractions(registry);
+    }
+
     private static SlimefunAddon owner(String name) {
         var plugin = mock(JavaPlugin.class, RETURNS_DEEP_STUBS);
         when(plugin.getName()).thenReturn(name);

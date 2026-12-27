@@ -73,6 +73,38 @@ final class ItemIdentityProbe {
         require(id.equals(data.getItemData(wrapper).orElse(null)), "Wrapper lookup ignored its own metadata");
     }
 
+    // Doctor retires STEEL_INGOT's configured model across this fixture's restart.
+    private static void verifyMappedDefinitionCopy() {
+        String id = "STEEL_INGOT";
+        int configured = Slimefun.getItemTextureService().getModelData(id);
+        var service = Slimefun.getItemDataService();
+        var source = new SlimefunItemStack(id, Material.DIAMOND, meta -> {
+            var pdc = meta.getPersistentDataContainer();
+            pdc.set(service.getKey(), PersistentDataType.INTEGER, 91);
+            pdc.set(OWNER, PersistentDataType.LONG, Long.MAX_VALUE);
+            var data = meta.getCustomModelDataComponent();
+            data.setFloats(List.of(32F, 4.5F));
+            data.setFlags(List.of(true, false));
+            data.setStrings(List.of("owned"));
+            data.setColors(List.of(Color.RED));
+            meta.setCustomModelDataComponent(data);
+        });
+        source.setAmount(37);
+        source.lock();
+        byte[] original = source.serializeAsBytes();
+        var copy = source.clone();
+        var model = copy.getItemMeta().getCustomModelDataComponent();
+        require(model.getFloats().equals(List.of(configured == 0 ? 32F : (float) configured, 4.5F))
+                && model.getFlags().equals(List.of(true, false))
+                && model.getStrings().equals(List.of("owned"))
+                && model.getColors().equals(List.of(Color.RED)), "Definition repair changed unrelated model values");
+        require(id.equals(service.getItemData(copy).orElse(null)) && copy.getAmount() == 37
+                && Long.valueOf(Long.MAX_VALUE).equals(copy.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG)),
+                "Definition repair lost typed ownership, ID or quantity");
+        require(copy.clone().equals(copy), "Copying a repaired definition changed it again");
+        require(java.util.Arrays.equals(original, source.serializeAsBytes()), "Repair changed the locked definition");
+    }
+
     static void verifyOutputRestart(Path folder) throws Exception {
         // Missing or unreadable captured outputs must fail, never fall back to registered templates.
         byte[] craftedBytes = Files.readAllBytes(folder.resolve("identity-crafted-wire.bin"));
@@ -292,6 +324,7 @@ final class ItemIdentityProbe {
 
         private void initialize() throws Exception {
             verifyDefinitionCopy();
+            verifyMappedDefinitionCopy();
             registry = new RegistryInventory();
             presentation = new PresentationAudit(folder, restart, registry.entries.size());
             for (var entry : registry.entries) {
