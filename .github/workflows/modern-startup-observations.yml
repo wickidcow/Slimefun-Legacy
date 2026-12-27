@@ -29,7 +29,8 @@ jobs:
           set -euo pipefail
           export SOURCE_COMMIT="$(git rev-parse HEAD)"
           export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
-          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/build.log" -- bash gradlew clean shadowJar --no-daemon --no-configuration-cache
+          chmod +x gradlew
+          python3 scripts/run_gradle_with_repository_retry.py --log "$RUNNER_TEMP/build.log" -- ./gradlew clean shadowJar --no-daemon --no-configuration-cache
           JAR="$(find build/libs -maxdepth 1 -name 'Slimefun-*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' -print -quit)"
           python3 scripts/check_bytecode_target.py "$JAR" --expected-java 21
           cp "$JAR" candidate.jar
