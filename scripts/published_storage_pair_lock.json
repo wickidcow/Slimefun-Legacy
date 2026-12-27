@@ -6,28 +6,28 @@
   "addons": {
     "networks": {
       "repository": "wickidcow/SF_NetworksExp",
-      "source": "4095d505a0b94b14e7efb797c57c72a1129cd521",
-      "tree": "f29adb13a2c2d85897544cac445697ba24c5832c",
+      "source": "0a6cc6b5296ae0a9c17309069d8797fb42d46ce4",
+      "tree": "3d90671b0abfc84242dc02b3a3792d1ebf745ea9",
       "plugin": "Networks",
-      "version": "1.0.73",
-      "jar": "build/libs/SF_Networks1.0.73.jar",
+      "version": "1.0.74",
+      "jar": "build/libs/SF_Networks1.0.74.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.73/SF_Networks1.0.73.jar",
-        "bytes": 1986817,
-        "sha256": "807c87e90884cfd1875ac2a485042c7cb5836e0290ba94b4fd4dbccf909316a9"
+        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.74/SF_Networks1.0.74.jar",
+        "bytes": 1987054,
+        "sha256": "0c369a72d1608ed1e87a1d2b150a7007272c1841639cdc4ac07f308107504376"
       }
     },
     "ie2": {
       "repository": "wickidcow/SF_InfinityExpansion2",
-      "source": "86d4ef8466c4d2d19a6d4b788472fb53474301ce",
-      "tree": "7162975e252bdd272c9ad6269b3090563e6c0625",
+      "source": "9aed0dc98af62ddcddad2d49894a94fe110d9ed0",
+      "tree": "1ded3678f1cd94bd5f03f4f43ecb9eb802c8d36f",
       "plugin": "InfinityExpansion2",
-      "version": "2.0.25",
-      "jar": "build/libs/SF_InfinityExpansion2.0.25.jar",
+      "version": "2.0.26",
+      "jar": "build/libs/SF_InfinityExpansion2.0.26.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.25/SF_InfinityExpansion2.0.25.jar",
-        "bytes": 1804731,
-        "sha256": "0187388db281dadb8cadb3c3be456c38767bcf6a551b2972a8f0079d94c3d776"
+        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.26/SF_InfinityExpansion2.0.26.jar",
+        "bytes": 1814813,
+        "sha256": "9a2928670a0b23d8e22ed5014a20598eea5f6794a22d18fd7e26a3c3cdfee072"
       }
     }
   }
