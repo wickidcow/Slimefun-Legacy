@@ -350,7 +350,7 @@ public class AncientAltarListener implements Listener {
     private @Nonnull Optional<ItemStack> checkRecipe(
             @Nonnull ItemStack catalyst, @Nonnull List<ItemStackWrapper> items) {
         for (AltarRecipe recipe : altarItem.getRecipes()) {
-            if (SlimefunUtils.isItemSimilar(catalyst, recipe.getCatalyst(), true)) {
+            if (SlimefunUtils.isCraftingIngredient(catalyst, recipe.getCatalyst(), true, true, true)) {
                 Optional<ItemStack> optional = checkPedestals(items, recipe);
 
                 if (optional.isPresent()) {
@@ -365,10 +365,11 @@ public class AncientAltarListener implements Listener {
     private @Nonnull Optional<ItemStack> checkPedestals(
             @Nonnull List<ItemStackWrapper> items, @Nonnull AltarRecipe recipe) {
         for (int i = 0; i < 8; i++) {
-            if (SlimefunUtils.isItemSimilar(items.get(i), recipe.getInput().get(0), true)) {
+            if (SlimefunUtils.isCraftingIngredient(
+                    items.get(i), recipe.getInput().get(0), true, true, true)) {
                 for (int j = 1; j < 8; j++) {
-                    if (!SlimefunUtils.isItemSimilar(
-                            items.get((i + j) % items.size()), recipe.getInput().get(j), true)) {
+                    if (!SlimefunUtils.isCraftingIngredient(
+                            items.get((i + j) % items.size()), recipe.getInput().get(j), true, true, true)) {
                         break;
                     } else if (j == 7) {
                         return Optional.of(recipe.getOutput());

@@ -41,9 +41,28 @@ Strength, mixed, extended, stronger, splash and lingering variants cannot
 substitute for it. A custom server recipe with a different effect signature may
 still require a vanilla potion.
 
-This matching rule is limited to Slimefun crafting tables, their guide filling
-and Slimefun Auto Crafter ingredients. Stacking, storage, brewing and drinking
-keep their existing rules.
+Also test the Simple Material Generators cobblestone generator with a fresh iron
+pickaxe. One craft should produce one generator and leave two clean buckets.
+Repeat with the guide, the Auto Crafter and an addon workbench. Verify that a
+renamed, worn or foreign-tagged pickaxe remains in its original slot.
+
+The Ancient Altar checks both the catalyst and rotated pedestal ingredients.
+The comparison reads cached metadata without changing the snapshot. Stock
+flint and steel, shears, shields and elytra have separate durability checks
+because their Valhalla metadata differs from that of a pickaxe.
+
+Supported stock drinkable brews include Awkward, Weakness, Strength, Swiftness,
+Leaping, Night Vision, Slow Falling, Healing, Poison and Slowness. Only the
+recognized empowered Strength II and Healing II signatures match the strong
+recipes. Slowness II cannot satisfy a Slowness IV recipe. Special equipment
+such as a spear with an additional identity stays ineligible.
+
+Addon workbenches can call `SlimefunUtils.getCraftingIngredientOverride` with
+the supplied stack first. A null result delegates to the original comparator.
+A false result must reject the input. Keep the same quantity and ownership
+checks during matching and consumption. Never use this hook for stacking,
+storage, transport or revalidating the live inventory against a snapshot.
+Brewing, drinking and saved item data are unchanged.
 
 ### Registry startup and item copies
 

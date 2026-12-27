@@ -18,6 +18,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.CustomItemDataService;
 import io.github.thebusybiscuit.slimefun4.core.services.ItemStackService;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
+import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
@@ -157,6 +158,9 @@ class TestValhallaCrafting {
         assertTrue(matches(decorated, potion(PotionType.LONG_WEAKNESS)));
         assertFalse(matches(decorated, potion(PotionType.WEAKNESS)));
         decorated.editMeta(meta -> text(meta, "stored_effects", "invalid"));
+        ItemStack treated = potion(PotionType.WEAKNESS);
+        treated.editMeta(meta -> text(meta, "alchemy_treatments", "4"));
+        assertFalse(matches(treated, potion(PotionType.WEAKNESS)));
         assertFalse(matches(decorated, potion(PotionType.LONG_WEAKNESS)));
     }
 
@@ -187,6 +191,81 @@ class TestValhallaCrafting {
         assertEquals(preview.getItem(4), grid.getItem(4));
         bottle.setAmount(2);
         assertFalse(matches(bottle, recipe[4]));
+    }
+
+    @Test
+    void acceptsAnAwkwardBrewOnlyForAnAwkwardInput() {
+        ItemStack bottle = potion(PotionType.AWKWARD);
+        bottle.editMeta(meta -> text(meta, "item_flags", "DISPLAY_ATTRIBUTES"));
+        assertTrue(matches(bottle, potion(PotionType.AWKWARD)));
+        assertFalse(matches(bottle, potion(PotionType.WATER)));
+        bottle.editMeta(meta -> text(meta, "alchemy_treatments", "4"));
+        assertFalse(matches(bottle, potion(PotionType.AWKWARD)));
+    }
+
+    @Test
+    void acceptsDurabilityOnlyToolsWithoutDiscardingTheirIdentity() {
+        for (Material type : List.of(Material.ELYTRA, Material.FLINT_AND_STEEL, Material.SHEARS, Material.SHIELD)) {
+            ItemStack fresh = new ItemStack(type);
+            fresh.editMeta(meta -> {
+                var data = meta.getPersistentDataContainer();
+                data.set(key("quality_smithing"), PersistentDataType.INTEGER, 0);
+                data.set(key("neutral_quality"), PersistentDataType.INTEGER, 140);
+                data.set(key("max_durability"), PersistentDataType.INTEGER, 13);
+                data.set(key("durability"), PersistentDataType.INTEGER, 13);
+                if (type != Material.ELYTRA) {
+                    text(meta, "item_flags", "DISPLAY_ATTRIBUTES");
+                }
+                meta.lore(List.of(Component.text("Terrible")));
+            });
+            ItemStack plain = new ItemStack(type);
+            ItemStack snapshot = ItemStackWrapper.wrap(fresh);
+            assertTrue(matches(fresh, plain), type.name());
+            assertTrue(matches(snapshot, plain), type.name());
+            assertEquals(fresh.getItemMeta(), snapshot.getItemMeta());
+            fresh.editMeta(
+                    meta -> meta.getPersistentDataContainer().set(key("durability"), PersistentDataType.INTEGER, 12));
+            assertFalse(matches(fresh, plain));
+            fresh.editMeta(meta -> meta.getPersistentDataContainer().remove(key("max_durability")));
+            assertFalse(matches(fresh, plain));
+        }
+    }
+
+    @Test
+    void acceptsSingleRegisteredEffectsInAltarSnapshotsWithoutChangingThem() {
+        ItemStack base = weakness(1200);
+        base.editMeta(PotionMeta.class, meta -> {
+            text(meta, "default_stored_effects", "SPEED:0.01:1200");
+            text(meta, "stored_effects", "SPEED:0.0:2400");
+            meta.clearCustomEffects();
+            meta.addCustomEffect(new PotionEffect(PotionEffectType.SPEED, 2400, 0), true);
+        });
+        ItemStack cached = ItemStackWrapper.wrap(base);
+        assertTrue(matches(cached, potion(PotionType.SWIFTNESS)));
+        assertFalse(matches(cached, potion(PotionType.LONG_SWIFTNESS)));
+        assertFalse(matches(cached, potion(PotionType.STRONG_SWIFTNESS)));
+        assertFalse(matches(cached, potion(PotionType.WEAKNESS)));
+        assertEquals(base.getItemMeta(), cached.getItemMeta());
+        base.editMeta(meta -> text(meta, "alchemy_treatments", "2"));
+        assertFalse(matches(base, potion(PotionType.SWIFTNESS)));
+    }
+
+    @Test
+    void requiresAnEmpoweredBrewForStrongHealing() {
+        ItemStack base = weakness(1200);
+        base.editMeta(PotionMeta.class, meta -> {
+            text(meta, "default_stored_effects", "HEAL:0.01:0");
+            text(meta, "stored_effects", "HEAL:1.0:0");
+            meta.clearCustomEffects();
+            meta.addCustomEffect(new PotionEffect(PotionEffectType.INSTANT_HEALTH, 0, 1), true);
+        });
+        assertFalse(matches(base, potion(PotionType.STRONG_HEALING)));
+        base.editMeta(meta -> text(meta, "alchemy_treatments", "4"));
+        assertTrue(matches(base, potion(PotionType.STRONG_HEALING)));
+        assertFalse(matches(base, potion(PotionType.HEALING)));
+        assertFalse(matches(base, potion(PotionType.STRONG_STRENGTH)));
+        base.editMeta(meta -> text(meta, "alchemy_treatments", "4;2"));
+        assertFalse(matches(base, potion(PotionType.STRONG_HEALING)));
     }
 
     private static boolean matches(ItemStack actual, ItemStack expected) {
