@@ -822,6 +822,16 @@ class CompletedProbeLogTest(unittest.TestCase):
             with self.subTest(output=combined), self.assertRaisesRegex(RuntimeError, "completed-log"):
                 require_completed_probe_log(combined, "ordinary")
 
+    def test_late_shutdown_error_reports_the_failing_line_without_dumping_the_log(self):
+        output = ("RESOURCE_PACK_DOCTOR_PROBE_PASS numeric-idempotent\n"
+                  "[21:10:44 INFO]: [Slimefun] Disabling Slimefun\n"
+                  "[21:10:44 ERROR]: [Slimefun] Failed to schedule a Folia-owned machine chunk tick.\n"
+                  "unrelated line\n")
+        with self.assertRaisesRegex(RuntimeError, "completed-log error at line 3") as caught:
+            require_completed_probe_log(output, "second boot", strict=True)
+        self.assertIn("Folia-owned machine chunk tick", str(caught.exception))
+        self.assertNotIn("unrelated line", str(caught.exception))
+
     def test_numeric_and_fresh_still_reject_other_errors_anywhere_in_completed_log(self):
         error = "[14:28:28 ERROR]: Unrelated fixture startup or shutdown failure\n"
         for mode in ("numeric", "fresh"):

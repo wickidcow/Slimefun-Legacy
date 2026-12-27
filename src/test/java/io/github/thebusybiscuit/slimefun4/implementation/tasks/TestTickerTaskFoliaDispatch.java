@@ -3,6 +3,8 @@ package io.github.thebusybiscuit.slimefun4.implementation.tasks;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.SlimefunScheduler;
@@ -22,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.bukkit.Location;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +62,7 @@ class TestTickerTaskFoliaDispatch {
                 new Class<?>[] {SlimefunScheduler.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "isFolia" -> true;
+                    case "runAsyncAtFixedRate" -> new Handle(false);
                     case "runAt" -> {
                         Runnable callback = (Runnable) args[1];
                         callbacks.add(callback);
@@ -229,6 +233,56 @@ class TestTickerTaskFoliaDispatch {
             worker.shutdownNow();
             assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
         }
+    }
+
+    @Test
+    void disabledOwnerRejectsNewCyclesBeforeTheShutdownHookRuns() {
+        var owner = mock(Slimefun.class);
+        when(owner.isEnabled()).thenReturn(false);
+        task.start(owner);
+        task.run();
+        assertTrue(callbacks.isEmpty());
+        assertCycleFinished();
+    }
+
+    @Test
+    void disableBetweenPreflightAndNativeSubmissionReleasesEveryReservation() {
+        var owner = mock(Slimefun.class);
+        var enabled = new AtomicBoolean(true);
+        when(owner.isEnabled()).thenAnswer(invocation -> enabled.get());
+        task.start(owner);
+        dispatch = callback -> {
+            enabled.set(false);
+            throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
+        };
+
+        task.run();
+        assertEquals(1, callbacks.size(), "The remaining chunk should never be submitted");
+        assertCycleFinished();
+        callbacks.getFirst().run();
+        task.run();
+        assertEquals(1, callbacks.size());
+        assertEquals(0, ownershipChecks.get());
+        assertCycleFinished();
+    }
+
+    @Test
+    void callbackQueuedBeforeDisableCannotEnterMachineStorage() {
+        var owner = mock(Slimefun.class);
+        var enabled = new AtomicBoolean(true);
+        when(owner.isEnabled()).thenAnswer(invocation -> enabled.get());
+        task.start(owner);
+        task.run();
+        assertCycleActive();
+
+        enabled.set(false);
+        callbacks.getFirst().run();
+        callbacks.getFirst().run();
+        assertCycleActive();
+        task.halt();
+        callbacks.getLast().run();
+        assertEquals(0, ownershipChecks.get());
+        assertCycleFinished();
     }
 
     @Test

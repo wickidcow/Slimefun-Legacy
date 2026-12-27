@@ -73,8 +73,11 @@ def write_disposable_server_properties(path: Path, port: int) -> None:
 
 def require_clean_completed_log(output: str, label: str) -> None:
     """A phase marker cannot excuse an error anywhere in the completed boot."""
-    if re.search(r"Accessing poi chunk off-main|\[.*(?:ERROR|FATAL)\]:|Watchdog", output):
-        raise RuntimeError(label + " has a completed-log error")
+    match = re.search(r"Accessing poi chunk off-main|\[.*(?:ERROR|FATAL)\]:|Watchdog", output)
+    if match:
+        number = output.count("\n", 0, match.start()) + 1
+        line = output[match.start():match.start() + 320].splitlines()[0]
+        raise RuntimeError(f"{label} has a completed-log error at line {number}: {line!r}")
 
 
 def require_completed_probe_log(output: str, label: str, *, strict: bool = False) -> None:
