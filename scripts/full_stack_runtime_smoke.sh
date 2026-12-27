@@ -344,6 +344,9 @@ run_cycle() {
     stop_process "$pid" 3 "$label" || clean_stop=false
     local status=0; wait "$pid" || status=$?; exec 3>&-
     normalize_log "$console" "$normalized"
+    echo "Startup observations for $SOFTWARE_NAME $MC_VERSION/$label"
+    grep -F -e 'Slimefun startup task (ms)' -e 'Done (' \
+        -e 'Timed out waiting for world statistics' "$normalized" || true
     if [[ "$clean_stop" != true ]] || (( status != 0 )); then cat "$normalized" >&2; return 1; fi
 
     if ! grep -Fq "Enabling Slimefun v${EXPECTED_SLIMEFUN_VERSION}" "$normalized"; then

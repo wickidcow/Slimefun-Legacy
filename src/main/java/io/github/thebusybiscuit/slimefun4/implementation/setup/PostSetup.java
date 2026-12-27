@@ -113,7 +113,7 @@ public final class PostSetup {
         sender.sendMessage("");
 
         Slimefun.getConfigManager().saveRegisteredItems(Slimefun.getItemCfg());
-        Slimefun.getResearchCfg().save();
+        Slimefun.getConfigManager().saveRegisteredResearches(Slimefun.getResearchCfg());
         Slimefun.getConfigManager().setAutoLoadingMode(true);
     }
 

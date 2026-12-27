@@ -41,10 +41,13 @@ public class SlimefunStartupTask implements Runnable {
 
     @Override
     public void run() {
+        long start = System.nanoTime();
         runnable.run();
+        long prepared = System.nanoTime();
 
         // Load all items
         PostSetup.loadItems();
+        long registered = System.nanoTime();
         supportReporter.report(
                 Arrays.asList(plugin.getServer().getPluginManager().getPlugins()));
 
@@ -60,6 +63,13 @@ public class SlimefunStartupTask implements Runnable {
         if (isEnabled("ELEVATOR_PLATE", "GPS_ACTIVATION_DEVICE_SHARED", "GPS_ACTIVATION_DEVICE_PERSONAL")) {
             new TeleporterListener(plugin);
         }
+
+        // Measure only our scheduled startup task. Do not attribute the whole first tick to Slimefun.
+        long finished = System.nanoTime();
+        plugin.getLogger()
+                .info("Slimefun startup task (ms): prepare=" + (prepared - start) / 1_000_000
+                        + ", registry=" + (registered - prepared) / 1_000_000
+                        + ", worlds and listeners=" + (finished - registered) / 1_000_000);
     }
 
     private boolean isEnabled(String... itemIds) {

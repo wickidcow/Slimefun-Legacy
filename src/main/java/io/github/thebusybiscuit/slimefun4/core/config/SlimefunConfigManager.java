@@ -34,12 +34,12 @@ public class SlimefunConfigManager {
     /**
      * Hold item config named "Items.yml"
      */
-    private final Config itemsConfig;
+    private Config itemsConfig;
 
     /**
      * Hold research config named "Researches.yml"
      */
-    private final Config researchesConfig;
+    private Config researchesConfig;
 
     private boolean automaticallyLoadItems;
     private boolean enableResearches;
@@ -78,8 +78,6 @@ public class SlimefunConfigManager {
 
         this.plugin = plugin;
         pluginConfig = getConfig(plugin, "config", () -> new Config(plugin));
-        itemsConfig = getConfig(plugin, "Items", () -> new Config(plugin, "Items.yml"));
-        researchesConfig = getConfig(plugin, "Researches", () -> new Config(plugin, "Researches.yml"));
     }
 
     @Nullable @ParametersAreNonnullByDefault
@@ -105,7 +103,16 @@ public class SlimefunConfigManager {
      * settings. Explicit saves (including ban/unban) never take this shortcut.
      */
     public void saveRegisteredItems(@Nonnull Config registered) {
-        if (itemsConfig == null || !sameItemSettings(registered, itemsConfig)) {
+        saveIfChanged(registered, itemsConfig);
+    }
+
+    /** Keep an independent on-disk baseline for research costs, enabled flags and addon settings. */
+    public void saveRegisteredResearches(@Nonnull Config registered) {
+        saveIfChanged(registered, researchesConfig);
+    }
+
+    static void saveIfChanged(Config registered, @Nullable Config loaded) {
+        if (loaded == null || !sameItemSettings(registered, loaded)) {
             registered.save();
         }
     }
@@ -164,11 +171,14 @@ public class SlimefunConfigManager {
 
         try {
             pluginConfig.reload();
-            itemsConfig.reload();
-            researchesConfig.reload();
+            // Config reads YAML in its constructor. Take one independent snapshot at load time,
+            // including explicit reloads, instead of parsing both files again immediately.
+            itemsConfig = new Config(plugin, "Items.yml");
+            researchesConfig = new Config(plugin, "Researches.yml");
 
-            researchesConfig.setDefaultValue("enable-researching", true);
-            enableResearches = researchesConfig.getBoolean("enable-researching");
+            // Only the registration copy should gain missing defaults. Keep this baseline untouched.
+            String key = "enable-researching";
+            enableResearches = !researchesConfig.contains(key) || researchesConfig.getBoolean(key);
             freeCreativeResearches = pluginConfig.getBoolean("researches.free-in-creative-mode");
             researchFireworks = pluginConfig.getBoolean("researches.enable-fireworks");
             disableLearningAnimation = pluginConfig.getBoolean("researches.disable-learning-animation");

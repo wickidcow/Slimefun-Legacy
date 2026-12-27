@@ -482,7 +482,7 @@ public class Slimefun extends JavaPlugin implements SlimefunAddon, ICompatibleSl
         runSync(
                 new SlimefunStartupTask(this, () -> {
                     sqlProfiler.initSlowSqlCheck(this);
-                    textureService.register(registry.getAllSlimefunItems(), true);
+                    textureService.registerForStartup(registry.getAllSlimefunItems());
                     permissionsService.update(registry.getAllSlimefunItems(), true);
                     soundService.reload(true);
 
