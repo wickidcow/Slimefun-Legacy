@@ -1165,7 +1165,7 @@ public final class LegacyRecipeFillManager implements Listener {
         if (SlimefunUtils.isItemSimilar(expected, SlimefunItems.BROKEN_SPAWNER, false, false, false, false)) {
             return SlimefunUtils.isItemSimilar(actual, expected, false, false, false, false);
         }
-        return SlimefunUtils.isItemSimilar(actual, expected, true);
+        return SlimefunUtils.isCraftingIngredient(actual, expected, true, true, true);
     }
 
     private static boolean canStackTogether(@Nullable ItemStack first, @Nullable ItemStack second) {

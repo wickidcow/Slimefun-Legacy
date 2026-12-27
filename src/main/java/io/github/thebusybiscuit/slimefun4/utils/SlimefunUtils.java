@@ -299,8 +299,21 @@ public final class SlimefunUtils {
             boolean checkAmount,
             boolean checkDistinctiveItem,
             boolean checkCustomModelData) {
+        Boolean decision = getCraftingIngredientOverride(actual, expected, checkAmount);
+        return decision != null
+                ? decision
+                : isItemSimilar(actual, expected, true, checkAmount, checkDistinctiveItem, checkCustomModelData);
+    }
+
+    /**
+     * Optional crafting-only decision for addon workbenches with their own comparison rules.
+     * A null result delegates to the original matcher. A false result is a firm rejection.
+     * Never use this to compare stored items, reserve a withdrawal or revalidate a live slot.
+     */
+    public static @Nullable Boolean getCraftingIngredientOverride(
+            @Nullable ItemStack actual, @Nullable ItemStack expected, boolean checkAmount) {
         if (!ValhallaCrafting.applies(actual, expected)) {
-            return isItemSimilar(actual, expected, true, checkAmount, checkDistinctiveItem, checkCustomModelData);
+            return null;
         }
         return switch (Slimefun.getItemStackService().matches(actual, expected, MatchContext.GENERIC)) {
             case MATCH -> true;
