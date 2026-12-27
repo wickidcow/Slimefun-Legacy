@@ -18,6 +18,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.CustomItemDataService;
 import io.github.thebusybiscuit.slimefun4.core.services.ItemStackService;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
+import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
 import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.List;
 import net.kyori.adventure.text.Component;
@@ -198,7 +199,7 @@ class TestValhallaCrafting {
         ItemStack bottle = potion(PotionType.AWKWARD);
         bottle.editMeta(meta -> {
             text(meta, "item_flags", "DISPLAY_ATTRIBUTES");
-            meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+            meta.addItemFlags(VersionedItemFlag.HIDE_ADDITIONAL_TOOLTIP);
         });
         assertTrue(matches(bottle, potion(PotionType.AWKWARD)));
         assertFalse(matches(bottle, potion(PotionType.WATER)));

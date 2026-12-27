@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.utils;
 
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
 import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.util.Map;
 import javax.annotation.Nullable;
@@ -110,7 +111,7 @@ final class ValhallaCrafting {
             potion.setColor(null);
             // Removing the flag on Paper can leave an empty tooltip component.
             // Compare against the stock displayed form instead.
-            plain.addItemFlags(ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+            plain.addItemFlags(VersionedItemFlag.HIDE_ADDITIONAL_TOOLTIP);
             return data.isEmpty() && Bukkit.getItemFactory().equals(plain, potion);
         }
         if (!data.has(ALCHEMY, PersistentDataType.INTEGER)) {
