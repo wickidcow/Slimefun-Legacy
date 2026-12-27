@@ -77,6 +77,21 @@ startup, delayed initialization and server readiness. Spark can wait for a serve
 startup code still runs. Keep the profiler and watchdog enabled. Check the relevant startup
 phase with a recording on a disposable copy before changing registration order or scheduling.
 
+The `Slimefun startup task (ms)` log separates preparation (including model defaults,
+permissions, sounds and the Minecraft recipe snapshot), the full item registry pass
+(including listeners and settings persistence), and the remaining world and listener work.
+Compare both boots on the same server build, world copy and addon set. For ValhallaMMO,
+record a second pair with only that plugin removed from the disposable copy. If the
+server thread is in `DynamicGridRecipe.registerRecipe`, record the ValhallaMMO version
+and the number of server recipe registrations separately. Slimefun cannot batch another
+plugin's calls to the server recipe manager. Do not skip recipes, change the timing of
+item registration, or move Bukkit calls off the owning thread to hide a timeout.
+
+Warm startup leaves a complete `item-models.yml` untouched. Missing mappings on existing
+servers still default to zero, including newly added addon IDs. Explicit saves still
+write settings. Item and research registration compare against independent snapshots
+read at configuration load, so new defaults persist and unchanged settings retain comments.
+
 The machine lookup is built after registry listeners return and discarded after recipe import.
 Machines sharing an identifier still receive recipes in registry order and apply their own
 processing speeds. The normal grinder priority and stable smeltery ordering still apply.

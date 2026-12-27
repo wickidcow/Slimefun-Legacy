@@ -1,12 +1,15 @@
 package io.github.thebusybiscuit.slimefun4.core.services;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import io.github.bakedlibs.dough.config.Config;
+import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -37,6 +40,52 @@ class TestCustomTextureDefaults {
 
     private Config configuration() {
         return new Config(directory.resolve("item-models.yml").toFile(), new YamlConfiguration());
+    }
+
+    @Test
+    void warmStartupKeepsTheOperatorFileAndExplicitRegistrationStillSaves() throws Exception {
+        Config config = configuration();
+        var item = mock(SlimefunItem.class);
+        when(item.getId()).thenReturn("STEEL_INGOT");
+        var service = new CustomTextureService(config);
+        config.setValue("OWNER_MODEL", 90123);
+        service.registerForStartup(List.of(item));
+
+        Path file = config.getFile().toPath();
+        String original = "# Keep the owner's comments\n" + Files.readString(file);
+        Files.writeString(file, original);
+        var old = FileTime.fromMillis(1000000000000L);
+        Files.setLastModifiedTime(file, old);
+        Config reloaded = new Config(file.toFile());
+        var restarted = new CustomTextureService(reloaded);
+        restarted.registerForStartup(List.of(item));
+        assertEquals(0, restarted.getModelData("STEEL_INGOT"));
+        assertEquals(90123, restarted.getModelData("OWNER_MODEL"));
+        assertEquals(old, Files.getLastModifiedTime(file));
+        assertEquals(original, Files.readString(file));
+
+        reloaded.setValue("OWNER_MODEL", 90124);
+        restarted.register(List.of(item), true);
+        assertEquals(90124, new Config(file.toFile()).getInt("OWNER_MODEL"));
+    }
+
+    @Test
+    void startupFlushesPendingBatchDefaultsAndRecreatesMissingMaps() throws Exception {
+        Config config = configuration();
+        var service = new CustomTextureService(config, true);
+        var custom = mock(SlimefunItem.class);
+        when(custom.getId()).thenReturn("NEW_ADDON_TOOL");
+        service.register(List.of(custom), false);
+        assertFalse(new Config(config.getFile()).contains("NEW_ADDON_TOOL"));
+        service.registerForStartup(List.of(custom));
+        var loaded = new Config(config.getFile());
+        assertTrue(loaded.contains("NEW_ADDON_TOOL"));
+        assertEquals(0, loaded.getInt("NEW_ADDON_TOOL"));
+        assertEquals(2200080, loaded.getInt("STEEL_INGOT"));
+
+        Files.delete(config.getFile().toPath());
+        service.registerForStartup(List.of(custom));
+        assertTrue(new Config(config.getFile()).contains("NEW_ADDON_TOOL"));
     }
 
     @Test

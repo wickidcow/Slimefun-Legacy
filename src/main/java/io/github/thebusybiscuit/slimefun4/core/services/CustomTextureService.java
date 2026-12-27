@@ -80,6 +80,7 @@ public class CustomTextureService {
     private boolean modified = false;
 
     private boolean defaultsLoaded = false;
+    private boolean pendingDefaults;
     private final boolean seedBundledModels;
 
     /**
@@ -112,7 +113,7 @@ public class CustomTextureService {
         // Templates read these mappings during construction. Seed before registration, never during an upgrade.
         loadDefaultValues();
         if (seedBundledModels && defaultsLoaded) {
-            config.save();
+            saveModels();
         }
     }
 
@@ -155,9 +156,11 @@ public class CustomTextureService {
 
         for (SlimefunItem item : items) {
             if (item != null) {
-                config.setDefaultValue(item.getId(), 0);
-
-                if (config.getInt(item.getId()) != 0) {
+                String id = item.getId();
+                if (!config.contains(id)) {
+                    config.setValue(id, 0);
+                    pendingDefaults = true;
+                } else if (config.getInt(id) != 0) {
                     modified = true;
                 }
             }
@@ -166,8 +169,21 @@ public class CustomTextureService {
         version = config.getString("version");
 
         if (save) {
-            config.save();
+            saveModels();
         }
+    }
+
+    /** Populate the startup registry without serializing a complete operator map on every restart. */
+    public void registerForStartup(@Nonnull Collection<SlimefunItem> items) {
+        register(items, false);
+        if (pendingDefaults || !config.getFile().isFile()) {
+            saveModels();
+        }
+    }
+
+    private void saveModels() {
+        config.save();
+        pendingDefaults = false;
     }
 
     private void loadDefaultValues() {
@@ -188,6 +204,7 @@ public class CustomTextureService {
                 if (!config.contains(key)) {
                     int model = seedBundledModels ? cfg.getInt(key) : 0;
                     config.setValue(key, model);
+                    pendingDefaults = true;
                     if (model != 0) {
                         modified = true;
                     }
