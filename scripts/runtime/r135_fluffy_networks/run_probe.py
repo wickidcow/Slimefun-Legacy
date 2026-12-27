@@ -52,6 +52,7 @@ FLUFFY_R156 = ("SF_FluffyMachines26.2.23.jar", "6ab739439c083bcaf8e7514d51c9b9b4
 FLUFFY_R157 = ("SF_FluffyMachines26.2.24.jar", "7d6f363d55b96e5a043ea20627f68b208a48e448")
 FLUFFY_R158 = ("SF_FluffyMachines26.2.25.jar", "8a285969beca91be916a6693eecca0c3a0958c7d")
 # r159 adopts the separately published Foundry conservation release; preserve r158/v83.
+FLUFFY_R174 = ("SF_FluffyMachines26.2.27.jar", "ba8a886ba3df6405b7728a681ecee0f3fc762ff5")
 FLUFFY_R159 = ("SF_FluffyMachines26.2.26.jar", "a9f4ccbafc450018d2193f90f3ae1a9dc975d9c1")
 NETWORK_VERSIONS = {
     135: ("SF_Networks1.0.54.jar", "c24064cbeafe4f112c7d46bf3de5617fa151d88d"),
@@ -102,6 +103,8 @@ NETWORK_VERSIONS = {
 
 
 def network_release(revision: int) -> tuple[str, str]:
+    if revision == 174:
+        return ("SF_Networks1.0.74.jar", "0a6cc6b5296ae0a9c17309069d8797fb42d46ce4")
     if revision in (164, 165, 166, 167, 168, 169, 170, 171, 172, 173):
         return "SF_Networks1.0.73.jar", "4095d505a0b94b14e7efb797c57c72a1129cd521"
     if revision in (162, 163):
@@ -139,12 +142,13 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
     with zipfile.ZipFile(bundle) as archive:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
-    if type(revision) is not int or (revision not in (161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173) and revision not in NETWORK_VERSIONS):
-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173; found bundle revision {revision!r}")
+    if type(revision) is not int or (revision not in (161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174) and revision not in NETWORK_VERSIONS):
+        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174; found bundle revision {revision!r}")
     expected_versions = dict(EXPECTED_VERSIONS)
-    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173):
+    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174):
         expected_versions["wickidcow/SF_FluffyMachines"] = (
-            FLUFFY_R159 if revision in (159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173)
+            FLUFFY_R174 if revision == 174
+            else FLUFFY_R159 if revision in (159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173)
             else FLUFFY_R158 if revision == 158
             else FLUFFY_R157 if revision == 157
             else FLUFFY_R156 if revision == 156

@@ -122,6 +122,7 @@ def release_fixture_sources(historical: dict, networks: dict) -> list[dict]:
     if networks["source"] not in {
         "9b1a0b4251af6d4cda981b454999ee6714ea78eb",  # 1.0.72
         "4095d505a0b94b14e7efb797c57c72a1129cd521",  # 1.0.73
+        "0a6cc6b5296ae0a9c17309069d8797fb42d46ce4",  # 1.0.74
     }:
         return sources
     # Only the storage probe changed. The topology and original test lane stay intact.
