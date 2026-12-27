@@ -196,7 +196,10 @@ class TestValhallaCrafting {
     @Test
     void acceptsAnAwkwardBrewOnlyForAnAwkwardInput() {
         ItemStack bottle = potion(PotionType.AWKWARD);
-        bottle.editMeta(meta -> text(meta, "item_flags", "DISPLAY_ATTRIBUTES"));
+        bottle.editMeta(meta -> {
+            text(meta, "item_flags", "DISPLAY_ATTRIBUTES");
+            meta.addItemFlags(org.bukkit.inventory.ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+        });
         assertTrue(matches(bottle, potion(PotionType.AWKWARD)));
         assertFalse(matches(bottle, potion(PotionType.WATER)));
         bottle.editMeta(meta -> text(meta, "alchemy_treatments", "4"));

@@ -76,21 +76,23 @@ final class ValhallaCrafting {
             meta = meta.clone();
         }
         PersistentDataContainer data = meta.getPersistentDataContainer();
+        // Some immutable addon snapshots reject getItemMeta() for a plain stack.
+        ItemMeta targetMeta = expected.hasItemMeta() ? expected.getItemMeta() : null;
         if (meta instanceof PotionMeta potion) {
             if (actual.getAmount() != 1
-                    || !(expected.getItemMeta() instanceof PotionMeta target)
+                    || !(targetMeta instanceof PotionMeta target)
                     || target.getBasePotionType() == null) {
                 return false;
             }
             PotionMeta plain = (PotionMeta) Bukkit.getItemFactory().getItemMeta(Material.POTION);
             plain.setBasePotionType(target.getBasePotionType());
             if (!Bukkit.getItemFactory().equals(plain, target)) {
-                return Bukkit.getItemFactory().equals(meta, expected.getItemMeta());
+                return Bukkit.getItemFactory().equals(meta, targetMeta);
             }
             return matchesPotion(potion, plain, data);
         }
-        if (!isPlainEquipment(expected.getItemMeta(), expected.getType())) {
-            return Bukkit.getItemFactory().equals(meta, expected.getItemMeta());
+        if (!isPlainEquipment(targetMeta, expected.getType())) {
+            return Bukkit.getItemFactory().equals(meta, targetMeta);
         }
         return matchesEquipment(meta, data, expected.getType());
     }
@@ -106,7 +108,9 @@ final class ValhallaCrafting {
             }
             data.remove(FLAGS);
             potion.setColor(null);
-            potion.removeItemFlags(ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
+            // Removing the flag on Paper can leave an empty tooltip component.
+            // Compare against the stock displayed form instead.
+            plain.addItemFlags(ItemFlag.HIDE_ADDITIONAL_TOOLTIP);
             return data.isEmpty() && Bukkit.getItemFactory().equals(plain, potion);
         }
         if (!data.has(ALCHEMY, PersistentDataType.INTEGER)) {
@@ -132,7 +136,7 @@ final class ValhallaCrafting {
         return data.isEmpty() && Bukkit.getItemFactory().equals(plain, potion);
     }
 
-    private static boolean isPlainEquipment(ItemMeta meta, Material type) {
+    private static boolean isPlainEquipment(@Nullable ItemMeta meta, Material type) {
         var factory = Bukkit.getItemFactory();
         return factory.equals(meta, null) || factory.equals(meta, factory.getItemMeta(type));
     }
