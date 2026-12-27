@@ -141,10 +141,11 @@ public class MagicWorkbench extends AbstractCraftingTable {
     }
 
     private boolean isCraftable(Inventory inv, ItemStack[] recipe) {
-        for (int j = 0; j < inv.getContents().length; j++) {
-            if (!SlimefunUtils.isItemSimilar(inv.getContents()[j], recipe[j], true, true, false)) {
+        ItemStack[] contents = inv.getContents();
+        for (int j = 0; j < contents.length; j++) {
+            if (!SlimefunUtils.isCraftingIngredient(contents[j], recipe[j], true, false, true)) {
                 if (SlimefunItem.getByItem(recipe[j]) instanceof SlimefunBackpack) {
-                    if (!SlimefunUtils.isItemSimilar(inv.getContents()[j], recipe[j], false, true, false)) {
+                    if (!SlimefunUtils.isItemSimilar(contents[j], recipe[j], false, true, false)) {
                         return false;
                     }
                 } else {

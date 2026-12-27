@@ -1135,19 +1135,22 @@ public final class LegacyRecipeFillManager implements Listener {
     private static boolean matchesRecipeIngredient(
             @Nonnull RecipeType recipeType, @Nullable ItemStack actual, @Nullable ItemStack expected) {
         if (RecipeType.ENHANCED_CRAFTING_TABLE.equals(recipeType)) {
-            if (SlimefunUtils.isItemSimilar(actual, expected, true, false, false, false)) {
+            if (SlimefunUtils.isCraftingIngredient(actual, expected, false, false, false)) {
                 return true;
             }
             return isBackpack(expected) && SlimefunUtils.isItemSimilar(actual, expected, false, false, false, false);
         }
 
         if (RecipeType.MAGIC_WORKBENCH.equals(recipeType)) {
-            if (SlimefunUtils.isItemSimilar(actual, expected, true, false, false, true)) {
+            if (SlimefunUtils.isCraftingIngredient(actual, expected, false, false, true)) {
                 return true;
             }
             return isBackpack(expected) && SlimefunUtils.isItemSimilar(actual, expected, false, false, false, false);
         }
 
+        if (RecipeType.ARMOR_FORGE.equals(recipeType)) {
+            return SlimefunUtils.isCraftingIngredient(actual, expected, false, true, true);
+        }
         return SlimefunUtils.isItemSimilar(actual, expected, true, false, true, true);
     }
 

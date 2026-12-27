@@ -93,6 +93,12 @@ abstract class AbstractCraftingTable extends MultiBlockMachine {
             return consumed.item();
         }
 
+        // Changing the type in place carries the potion's name, lore and persistent data
+        // onto the bottle. Use the same clean remainder as the Slimefun Auto Crafter.
+        if (item.getType() == Material.POTION && item.getAmount() == 1 && amount == 1) {
+            return new ItemStack(Material.GLASS_BOTTLE);
+        }
+
         ItemUtils.consumeItem(item, amount, true);
         return item.getAmount() > 0 && item.getType() != Material.AIR ? item : null;
     }
