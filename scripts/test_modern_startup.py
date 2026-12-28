@@ -65,6 +65,57 @@ jdk.ExecutionSample {
         self.assertIn("'finaltech_recipes': 1", report)
         self.assertIn("'finaltech_cards': 1", report)
 
+    def test_world_wait_includes_earlier_work_and_excludes_other_threads_and_boundaries(self):
+        events = """
+jdk.ThreadPark {
+  startTime = 23:59:57.000
+  duration = 5.00 s
+  eventThread = "spark-monitoring-1-thread-3"
+  me.lucko.spark.paper.common.platform.world.AsyncWorldInfoProvider.getCounts()
+}
+jdk.ExecutionSample {
+  startTime = 23:59:56.999
+  sampledThread = "Server thread"
+  DynamicGridRecipe.registerRecipe()
+}
+jdk.ExecutionSample {
+  startTime = 23:59:57.000
+  sampledThread = "Server thread"
+  SlimefunStartupTask.run()
+  ItemSettingsSnapshot$Section.matches()
+}
+jdk.ExecutionSample {
+  startTime = 00:00:01.999
+  sampledThread = "Server thread"
+  DynamicGridRecipe.registerRecipe()
+}
+jdk.ExecutionSample {
+  startTime = 00:00:01.800
+  sampledThread = "Worker"
+  DynamicGridRecipe.registerRecipe()
+}
+jdk.ExecutionSample {
+  startTime = 00:00:02.000
+  sampledThread = "Server thread"
+  DynamicGridRecipe.registerRecipe()
+}
+"""
+        with patch.object(startup.subprocess, "check_output", return_value=events), patch("builtins.print") as out:
+            startup.sample_counts(Path("example.jfr"), "")
+        report, = [c.args[0] for c in out.call_args_list if c.args[0].startswith("Spark world statistics wait")]
+        self.assertIn("~5000 ms | server-thread samples 2", report)
+        self.assertIn("'legacy': 1, 'valhalla_grid': 1", report)
+        self.assertIn("'item_snapshot': 1", report)
+        self.assertNotIn("timeout", report)
+
+    def test_successful_wait_ignores_other_parks_and_unreadable_durations(self):
+        event = ('startTime = 02:03:04.000 duration = 239 ms eventThread = "spark-monitoring-1-thread-3" '
+                 'me.lucko.spark.paper.common.platform.world.AsyncWorldInfoProvider.getCounts()')
+        parks = [event.replace("239 ms", t) for t in ("unknown", "5 us", "10 ms")]
+        parks.extend([event.replace("spark-monitoring", "Worker"), event.replace("getCounts", "other"), event])
+        report, = startup.spark_waits(parks, [])
+        self.assertIn("~239 ms | server-thread samples 0", report)
+
     def leaf_boots(self, snapshots):
         calls = []
 
