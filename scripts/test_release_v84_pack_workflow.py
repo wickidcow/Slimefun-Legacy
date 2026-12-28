@@ -138,20 +138,20 @@ class BedrockReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85'", workflow_step(CARRY))
         for step in (PREFLIGHT, STAGE):
             self.assertIn("if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85'", workflow_step(step))
-        for version in ("4.1.83", "4.1.84", "4.1.85", "4.1.86", "4.1.87", "4.1.88", "4.1.085"):
+        for version in ("4.1.83", "4.1.84", "4.1.85", "4.1.86", "4.1.87", "4.1.88", "4.1.89", "4.1.085"):
             with self.subTest(version=version):
                 (self.root / "gradle.properties").write_text("projectVersion=" + version + "\n")
                 output = self.root / "env"
                 output.unlink(missing_ok=True)
                 result = self.run_step("Resolve Slimefun Legacy version")
-                if version in ("4.1.88", "4.1.085"):
+                if version in ("4.1.89", "4.1.085"):
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("requires a reviewed resource-pack contract", result.stderr)
                     self.assertFalse(output.exists())
                 else:
                     self.assertEqual(0, result.returncode, result.stderr)
                     self.assertIn("LEGACY_ARTIFACT_VERSION=" + version, output.read_text())
-                    if version in ("4.1.86", "4.1.87"):
+                    if version in ("4.1.86", "4.1.87", "4.1.88"):
                         self.assertIn("TRANSLATION_REVISION=" + "b" * 40, output.read_text())
                 self.assertEqual([], self.calls())
 
