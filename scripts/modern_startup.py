@@ -169,20 +169,26 @@ def startup_report(text, expected, previous):
     return {"seconds": float(done), "timeouts": text.count(SPARK_TIMEOUT)}
 
 
-def timeout_observations(text, samples):
-    """Correlate second-resolution console warnings with server-thread samples, without inferring causality."""
+def sample_markers(samples):
     markers = {
         "legacy": "SlimefunStartupTask.run(",
         "valhalla_grid": "DynamicGridRecipe.registerRecipe(",
         "recipe_rebuild": "RecipeManager.finalizeRecipeLoading(",
         "valhalla_registry": "me.athlaeos.valhallammo.crafting.CustomRecipeRegistry.register(",
         "valhalla_smithing": "me.athlaeos.valhallammo.crafting.recipetypes.DynamicSmithingRecipe.registerRecipe(",
+        "item_snapshot": "ItemSettingsSnapshot$Section.matches(",
+        "world_settings": "PerWorldSettingsService.load(",
         "item_settings": "SlimefunConfigManager.sameSection(",
         "fastmachines": "net.guizhanss.fastmachines.core.recipes.loaders.RecipeLoader.load(",
         "finaltech_recipes": "io.taraxacum.finaltech.util.RecipeUtil.registerRecipeByRecipeType(",
         "finaltech_cards": "io.taraxacum.finaltech.core.interfaces.RecipeItem.registerRecipeInCard(",
         "guide_sort": "ItemGroup.sortCategoriesByTier(",
     }
+    return {name: sum(method in entry for entry in samples) for name, method in markers.items()}
+
+
+def timeout_observations(text, samples):
+    """Correlate second-resolution console warnings with server-thread samples, without inferring causality."""
     for line in text.splitlines():
         if SPARK_TIMEOUT not in line:
             continue
@@ -192,14 +198,48 @@ def timeout_observations(text, samples):
             continue
         second = clock[1]
         matching = [entry for entry in samples if f"startTime = {second}." in entry]
-        counts = {name: sum(method in entry for entry in matching) for name, method in markers.items()}
+        counts = sample_markers(matching)
         yield f"Spark warning at {second} | server-thread samples in that second {len(matching)} (inclusive) {counts}"
 
 
+def jfr_clock(event):
+    match = re.search(r"startTime = (\d{2}):(\d{2}):(\d{2})\.(\d{3})", event)
+    if match:
+        hour, minute, second, millis = map(int, match.groups())
+        return ((hour * 60 + minute) * 60 + second) * 1000 + millis
+    return None
+
+
+def spark_waits(parks, samples):
+    """Correlate the recorded world-statistics parks, even when Spark completes before its deadline."""
+    times = [(stamp, entry) for entry in samples if (stamp := jfr_clock(entry)) is not None]
+    for park in parks:
+        if ('eventThread = "spark-' not in park
+                or 'me.lucko.spark.' not in park or 'AsyncWorldInfoProvider.getCounts(' not in park):
+            continue
+        start = jfr_clock(park)
+        duration = re.search(r"duration = ([0-9]+(?:\.[0-9]+)?) (ms|s)\b", park)
+        if start is None or not duration:
+            continue
+        millis = round(float(duration[1]) * (1000 if duration[2] == 's' else 1))
+        if millis < 100:
+            continue
+        # A startup recording can cross midnight. JFR prints rounded durations, so
+        # the console remains authoritative for whether a timeout actually occurred.
+        within = [entry for stamp, entry in times if (stamp - start) % 86400000 < millis]
+        yield (f"Spark world statistics wait ~{millis} ms | server-thread samples {len(within)} "
+               f"(inclusive) {sample_markers(within)}")
+
+
 def sample_counts(recording, text):
-    output = subprocess.check_output(["jfr", "print", "--events", "jdk.ExecutionSample",
+    output = subprocess.check_output(["jfr", "print", "--events", "jdk.ExecutionSample,jdk.ThreadPark",
                                       "--stack-depth", "96", str(recording)], text=True)
-    samples = [event for event in output.split("jdk.ExecutionSample {") if 'sampledThread = "Server thread"' in event]
+    events = re.split(r"(?m)(?=^jdk\.(?:ExecutionSample|ThreadPark) \{)", output)
+    samples = [event for event in events if event.startswith("jdk.ExecutionSample {")
+               and 'sampledThread = "Server thread"' in event]
+    parks = (event for event in events if event.startswith("jdk.ThreadPark {"))
+    for observation in spark_waits(parks, samples):
+        print(observation)
     counts = {key: sum(method in entry for entry in samples) for key, method in (
         ("grid", "DynamicGridRecipe.registerRecipe"), ("slimefun_task", "SlimefunStartupTask.run"),
         ("recipe_manager", "RecipeManager."), ("yaml", "YamlConfiguration."),

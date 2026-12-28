@@ -14,6 +14,76 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 class RegisteredItemSettingsTest {
+    @Test
+    void compareWarmStartupWithBothSettingsReaders(@TempDir Path directory) throws Exception {
+        var path = directory.resolve("Items.yml");
+        String contents = """
+                # Server settings
+
+                TOOL:
+                  enabled: false
+                  mode:
+                    # Keep custom costs
+                    cost: 42 # player price
+                    choices: [one, two]
+                """;
+        Files.writeString(path, contents);
+        var original = new Config(path.toFile());
+        var baseline = SlimefunConfigManager.captureSettings(original);
+        assertNotNull(baseline);
+        var active = new Config(path.toFile());
+        active.setDefaultValue("TOOL.enabled", true);
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
+        assertFalse(active.getBoolean("TOOL.enabled"));
+        for (String setting : List.of("TOOL.mode.cost", "TOOL.mode.choices", "TOOL.enabled", "NEW.enabled")) {
+            var edited = new Config(path.toFile());
+            edited.setValue(setting, "changed");
+            assertFalse(SlimefunConfigManager.matchesSettings(edited, baseline), setting);
+            assertFalse(SlimefunConfigManager.sameItemSettings(edited, original), setting);
+        }
+        // Equal key counts cannot hide an added default and a removed setting.
+        active.setValue("TOOL.enabled", null);
+        active.setValue("TOOL.other", false);
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
+        var yaml = original.getConfiguration();
+        var choices = yaml.getList("TOOL.mode.choices");
+        assertNotNull(choices);
+        choices.clear();
+        assertFalse(SlimefunConfigManager.matchesSettings(original, baseline));
+        assertEquals(contents, Files.readString(path));
+        Files.delete(path);
+        assertFalse(SlimefunConfigManager.matchesSettings(new Config(path.toFile()), baseline));
+    }
+
+    @Test
+    void startupSnapshotTracksCommentsHeadersAndUnsupportedValues(@TempDir Path directory) throws Exception {
+        var path = directory.resolve("Items.yml");
+        Files.writeString(path, "TOOL:\n  enabled: true\n");
+        var active = new Config(path.toFile());
+        var yaml = active.getConfiguration();
+        yaml.setComments("TOOL.enabled", java.util.Arrays.asList("before", null, "after"));
+        var baseline = SlimefunConfigManager.captureSettings(active);
+        assertNotNull(baseline);
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.setInlineComments("TOOL.enabled", List.of("owner"));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.setInlineComments("TOOL.enabled", List.of());
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.options().setFooter(List.of("footer"));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.options().setFooter(List.of());
+        yaml.options().setHeader(List.of("header"));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.options().setHeader(List.of());
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.setComments("TOOL.enabled", List.of("revised"));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
+        yaml.set("TOOL.custom", List.of(new java.util.ArrayList<>()));
+        assertNull(SlimefunConfigManager.captureSettings(active));
+        yaml.set("TOOL.custom", new StringBuilder("custom value"));
+        assertNull(SlimefunConfigManager.captureSettings(active));
+    }
+
     @BeforeEach
     void setUp() {
         MockBukkit.mock();

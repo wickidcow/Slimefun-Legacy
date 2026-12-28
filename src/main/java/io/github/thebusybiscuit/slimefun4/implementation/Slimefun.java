@@ -286,7 +286,7 @@ public class Slimefun extends JavaPlugin implements SlimefunAddon, ICompatibleSl
     private LocalizationService local;
 
     // Important config files for Slimefun
-    private final Config items = new Config(this, "Items.yml");
+    private final Config items = cfgManager.getRegistrationItemConfig();
     private final Config researches = new Config(this, "Researches.yml");
 
     // Listeners that need to be accessed elsewhere

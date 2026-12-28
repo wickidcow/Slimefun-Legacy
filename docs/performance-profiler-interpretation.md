@@ -30,3 +30,22 @@ as spark separately when investigating server-wide MSPT/TPS.
 
 These clarifications do not change the sampling frequency, aggregation,
 ticker scheduling, rating thresholds, or any machine behavior.
+
+## Spark warnings during startup
+
+If Spark reports `Timed out waiting for world statistics`, check for the server's
+`Done` line, plugin errors and the `Slimefun startup task (ms)` breakdown. The
+warning records a missed statistics deadline. The server may have completed
+startup and enabled all plugins. Check for watchdog reports separately.
+
+The [startup workflow](../.github/workflows/modern-startup-observations.yml)
+uses Java Flight Recorder on disposable servers. For each recorded Spark world
+statistics wait of at least 100 ms, the report counts samples from the server
+thread during that wait. It also reports samples from the second each warning
+appeared. A wait can span several seconds, so check both lines. One sample can
+include both ValhallaMMO recipe registration and a Minecraft recipe rebuild.
+
+Compare repeat starts with the same server build, CPU allocation, plugin set
+and settings. Keep Spark and the watchdog enabled. A single fast start cannot
+establish that the warning is resolved. The reported durations are rounded
+and a sample count cannot establish exclusive CPU time or item loss.

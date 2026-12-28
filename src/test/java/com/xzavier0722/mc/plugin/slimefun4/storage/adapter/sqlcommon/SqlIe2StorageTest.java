@@ -3,6 +3,7 @@ package com.xzavier0722.mc.plugin.slimefun4.storage.adapter.sqlcommon;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore.Save;
+import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -18,6 +19,30 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class SqlIe2StorageTest {
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"4294967312", "16.5", "'16bad'", "NULL"})
+    void damagedSlotNumbersCannotAuthorizeAReserveUpdate(String rawSlot) throws Exception {
+        seed("WAL");
+        var change = Ie2CrashProbe.transfer();
+        var withdrawal = new Save(change.location(), change.chunk(), change.id(), change.fields(), Map.of());
+        try (var db = open();
+                var s = db.createStatement()) {
+            s.execute("UPDATE x_block_inventory SET i_slot=" + rawSlot + " WHERE i_slot=16");
+            var report = SqlStorageRecovery.inspect(db, "x_", DataType.BLOCK_STORAGE, false);
+            assertEquals(1, report.flagged());
+            assertTrue(report.examples().getFirst().contains("invalid storage slot number"));
+            assertThrows(SQLException.class, () -> SqlStorageUnit.execute(db, "x_", withdrawal));
+            try (var rows = s.executeQuery("SELECT data_val FROM x_block_data WHERE data_key='stored_amount'")) {
+                assertTrue(rows.next());
+                assertEquals("731", rows.getString(1));
+            }
+            try (var rows = s.executeQuery("SELECT i_item FROM x_block_inventory WHERE i_slot IS " + rawSlot)) {
+                assertTrue(rows.next());
+                assertArrayEquals(new byte[] {0x25}, rows.getBytes(1));
+            }
+        }
+    }
+
     @TempDir
     Path directory;
 
@@ -171,7 +196,8 @@ class SqlIe2StorageTest {
             strings = {
                 "DELETE FROM x_block_inventory WHERE i_slot=13",
                 "UPDATE x_block_inventory SET i_item=x'01' WHERE i_slot=16",
-                "UPDATE x_block_record SET sf_id='IE_STORAGE_UNIT_2'"
+                "UPDATE x_block_record SET sf_id='IE_STORAGE_UNIT_2'",
+                "UPDATE x_block_inventory SET i_slot=4294967312 WHERE i_slot=16"
             })
     void reserveOnlyWriteMustPreserveTheTemplateBuffersAndOwner(String corruption) throws Exception {
         seed("WAL");

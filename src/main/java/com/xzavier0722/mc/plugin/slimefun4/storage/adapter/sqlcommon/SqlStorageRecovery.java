@@ -15,6 +15,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /** Read structural fields and bounded IE2 private displays only. No world, menu or cache access. */
@@ -23,6 +24,10 @@ final class SqlStorageRecovery {
             .sorted()
             .map(id -> "'" + id + "'")
             .collect(Collectors.joining(","));
+
+    // Same menu bounds as StorageUnitStore.Save. IN also rejects fractional SQLite values.
+    private static final String MENU_SLOTS =
+            IntStream.range(0, 54).mapToObj(Integer::toString).collect(Collectors.joining(","));
 
     // Query each key independently so duplicate settings cannot multiply storage or inventory rows.
     // NULL means absent (allowed for a custom limit). An ambiguous, oversized or SQL NULL value is invalid.
@@ -38,11 +43,27 @@ final class SqlStorageRecovery {
                 .collect(Collectors.joining(","));
     }
 
+    // A damaged block_record table may have lost its primary key. Count all claimants at
+    // each storage location, including unrelated blocks. Keep both slot layouts as evidence
+    // when the rows disagree. Only a unique owner can establish a tier or a reserve.
+    private static String storageOwners(String prefix) {
+        return """
+                (SELECT a.loc,MIN(a.sf_id) AS sf_id,
+                        MAX(CASE WHEN a.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' THEN 1 ELSE 0 END) AS ie,
+                        MAX(CASE WHEN a.sf_id LIKE 'NTW!_QUANTUM!_STORAGE!_%%' ESCAPE '!' THEN 1 ELSE 0 END) AS quantum,
+                        (SELECT COUNT(*) FROM %1$sblock_record b WHERE b.loc=a.loc) AS claimants,
+                        (SELECT COUNT(*) FROM %1$sblock_inventory i WHERE i.loc=a.loc
+                            AND (i.i_slot IS NULL OR i.i_slot NOT IN (%3$s))) AS invalid_slots
+                   FROM %1$sblock_record a WHERE a.sf_id IN (%2$s)
+                  GROUP BY a.loc)
+                """.formatted(prefix, IDS, MENU_SLOTS);
+    }
+
     // Aggregate only counts and lengths. PostgreSQL has no MAX(bytea), and ambiguous templates
     // should never be decoded. The slot lookup below runs only for a single bounded IE2 display.
     private static final String UNITS = """
         SELECT r.loc,r.sf_id,%3$s,MAX(LENGTH(i.i_item)),
-               CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND COUNT(i.loc)=1
+               CASE WHEN r.claimants=1 AND r.invalid_slots=0 AND r.ie=1 AND COUNT(i.loc)=1
                          AND MAX(LENGTH(i.i_item)) BETWEEN 1 AND 1048576
                     THEN (SELECT j.i_item FROM %1$sblock_inventory j WHERE j.loc=r.loc AND j.i_slot=13)
                END,COUNT(i.loc),
@@ -50,27 +71,30 @@ final class SqlStorageRecovery {
                             WHEN COUNT(*)<>COUNT(CASE WHEN LENGTH(b.i_item) BETWEEN 1 AND 1048576 THEN 1 END)
                             THEN 2 ELSE 0 END
                   FROM %1$sblock_inventory b WHERE b.loc=r.loc AND
-                    ((r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND b.i_slot IN (10,16))
-                     OR (r.sf_id LIKE 'NTW!_QUANTUM!_STORAGE!_%%' ESCAPE '!' AND b.i_slot IN (1,7))))
-          FROM %1$sblock_record r
+                    ((r.ie=1 AND b.i_slot IN (10,16))
+                     OR (r.quantum=1 AND b.i_slot IN (1,7)))),r.claimants,r.invalid_slots
+          FROM %2$s r
           LEFT JOIN %1$sblock_inventory i ON i.loc=r.loc AND i.i_slot=
-              CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' THEN 13 ELSE 4 END
-          WHERE r.sf_id IN (%2$s)
-          GROUP BY r.loc,r.sf_id
+              CASE WHEN r.ie=1 THEN 13 ELSE 4 END
+          GROUP BY r.loc,r.sf_id,r.ie,r.quantum,r.claimants,r.invalid_slots
           ORDER BY r.loc
         """;
     // Start a second arm from the inventory. An inner join from profiles alone hides orphaned slots.
     // An unused backpack has no slot rows. Count only bounded payloads without transferring or decoding blobs.
     // The orphan arm always reports the missing profile, regardless of its contents.
+    // Group the owners before joining slots. Even an empty bag must have one profile and one player.
+    // Range endpoints alone cannot reveal an interior fractional slot in a damaged SQLite table.
     private static final String PACKS = """
         SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),
-               COUNT(CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN 1 END)
-          FROM %1$splayer_backpack b
-          LEFT JOIN %1$splayer_profile p ON p.p_uuid=b.p_uuid
+               COUNT(CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN 1 END),b.claimants,
+               COUNT(CASE WHEN i.i_slot IN (%2$s) THEN 1 END)
+          FROM (SELECT b_id,MIN(p_uuid) AS p_uuid,MIN(b_size) AS b_size,COUNT(*) AS claimants
+                  FROM %1$splayer_backpack GROUP BY b_id) b
+          LEFT JOIN (SELECT p_uuid FROM %1$splayer_profile GROUP BY p_uuid HAVING COUNT(*)=1) p ON p.p_uuid=b.p_uuid
           LEFT JOIN %1$sbackpack_inventory i ON i.b_id=b.b_id
-          GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size
+          GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size,b.claimants
         UNION ALL
-        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),0
+        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),0,0,0
           FROM %1$sbackpack_inventory i
           LEFT JOIN %1$splayer_backpack b ON b.b_id=i.b_id
           WHERE b.b_id IS NULL GROUP BY i.b_id
@@ -105,12 +129,11 @@ final class SqlStorageRecovery {
     private static final String STORAGE_ITEMS = """
         SELECT r.loc,i.i_slot,r.sf_id,%3$s,
                CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END,
-               (SELECT COUNT(*) FROM %1$sblock_inventory j WHERE j.loc=i.loc AND j.i_slot=i.i_slot)
-          FROM %1$sblock_record r
+               (SELECT COUNT(*) FROM %1$sblock_inventory j WHERE j.loc=i.loc AND j.i_slot=i.i_slot),r.claimants,r.invalid_slots
+          FROM %2$s r
           JOIN %1$sblock_inventory i ON r.loc=i.loc
-          WHERE r.sf_id IN (%2$s)
-            AND ((r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND i.i_slot IN (10,13,16))
-              OR (r.sf_id LIKE 'NTW!_QUANTUM!_STORAGE!_%%' ESCAPE '!' AND i.i_slot IN (1,4,7)))
+          WHERE ((r.ie=1 AND i.i_slot IN (10,13,16))
+              OR (r.quantum=1 AND i.i_slot IN (1,4,7)))
         """;
 
     private SqlStorageRecovery() {}
@@ -148,7 +171,8 @@ final class SqlStorageRecovery {
                 }
                 return;
             }
-            try (var rows = statement.executeQuery(STORAGE_ITEMS.formatted(prefix, IDS, ledger(prefix, true)))) {
+            try (var rows = statement.executeQuery(
+                    STORAGE_ITEMS.formatted(prefix, storageOwners(prefix), ledger(prefix, true)))) {
                 while (rows.next()) {
                     int slot = number(rows.getString(2));
                     String id = rows.getString(3);
@@ -156,7 +180,7 @@ final class SqlStorageRecovery {
                     boolean display = slot == 4 || slot == 13;
                     byte[] bytes = rows.getBytes(7);
                     // An ambiguous physical slot is still identity evidence but proves no quantity.
-                    long reserve = rows.getLong(8) == 1 ? 0 : -1;
+                    long reserve = rows.getLong(8) == 1 && rows.getLong(9) == 1 && rows.getLong(10) == 0 ? 0 : -1;
                     if (display && reserve == 0) {
                         try {
                             reserve = count(rows.getString(4), encoded);
@@ -180,7 +204,9 @@ final class SqlStorageRecovery {
         if (!units && scope != DataType.PLAYER_PROFILE) throw new SQLException("Unknown recovery scope");
         long checked = 0, flagged = 0;
         List<String> samples = new ArrayList<>();
-        String query = units ? UNITS.formatted(prefix, IDS, ledger(prefix, false)) : PACKS.formatted(prefix);
+        String query = units
+                ? UNITS.formatted(prefix, storageOwners(prefix), ledger(prefix, false))
+                : PACKS.formatted(prefix, MENU_SLOTS);
         try (var statement = db.prepareStatement(query)) {
             statement.setFetchSize(256);
             try (var rows = statement.executeQuery()) {
@@ -188,7 +214,11 @@ final class SqlStorageRecovery {
                     checked++;
                     String owner = rows.getString(1);
                     String problem;
-                    if (units) {
+                    if (units && rows.getLong(10) != 1) {
+                        problem = "ambiguous storage owner";
+                    } else if (units && rows.getLong(11) != 0) {
+                        problem = "invalid storage slot number";
+                    } else if (units) {
                         String id = rows.getString(2);
                         problem = unit(
                                 id,
@@ -213,7 +243,8 @@ final class SqlStorageRecovery {
                         long slots = rows.getLong(7);
                         int first = slots == 0 ? 0 : number(rows.getString(5));
                         int last = slots == 0 ? 0 : number(rows.getString(6));
-                        if (rawSize == null) problem = "missing backpack profile (" + slots + " slots)";
+                        if (rows.getLong(10) == 0) problem = "missing backpack profile (" + slots + " slots)";
+                        else if (rows.getLong(10) != 1) problem = "ambiguous backpack profile";
                         else if (!uuid(owner) || !uuid(rows.getString(2))) problem = "invalid backpack or owner UUID";
                         else if (!rows.getString(2).equals(rows.getString(3)))
                             problem = "missing or mismatched player profile";
@@ -221,6 +252,7 @@ final class SqlStorageRecovery {
                         else if (slots != rows.getLong(8)) problem = "duplicate or missing slot number";
                         else if (first < 0 || last < 0 || last >= size || slots > size)
                             problem = "slot outside backpack";
+                        else if (slots != rows.getLong(11)) problem = "invalid backpack slot number";
                         else if (slots != rows.getLong(9)) problem = "empty or oversized backpack item";
                         else problem = null;
                     }

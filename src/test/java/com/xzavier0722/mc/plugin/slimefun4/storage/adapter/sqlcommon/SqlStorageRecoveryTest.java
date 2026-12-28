@@ -16,6 +16,85 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class SqlStorageRecoveryTest {
     @Test
+    void structuralScanCatchesDamagedEmptyProfilesAndInteriorFractionalSlots() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE player_profile(p_uuid TEXT)");
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT,p_uuid TEXT,b_size INTEGER)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
+            String owner = UUID.randomUUID().toString();
+            String twin = UUID.randomUUID().toString();
+            String conflict = UUID.randomUUID().toString();
+            String lost = UUID.randomUUID().toString();
+            String grid = UUID.randomUUID().toString();
+            sql.execute("INSERT INTO player_profile VALUES ('" + owner + "'),('" + twin + "'),('" + twin + "')");
+            sql.execute("INSERT INTO player_backpack VALUES ('" + conflict + "','" + owner + "',9),('" + conflict
+                    + "','" + owner + "',9),('" + lost + "','" + twin + "',9),('" + grid + "','" + owner + "',9),('"
+                    + UUID.randomUUID() + "','" + owner + "',54)");
+            for (String slot : java.util.List.of("0", "3.5", "8")) {
+                sql.execute("INSERT INTO backpack_inventory VALUES ('" + grid + "'," + slot + ",x'01')");
+            }
+            sql.execute("PRAGMA query_only=ON");
+            var report = SqlStorageRecovery.inspect(db, "", DataType.PLAYER_PROFILE, false);
+            assertEquals(4, report.checked());
+            assertEquals(3, report.flagged(), report.toString());
+            assertTrue(report.examples().contains("ambiguous backpack profile — " + conflict));
+            assertTrue(report.examples().contains("missing or mismatched player profile — " + lost));
+            assertTrue(report.examples().contains("invalid backpack slot number — " + grid));
+        }
+    }
+
+    @Test
+    void conflictingOwnersPreserveEachPhysicalSlotButProveNoStock() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE t_block_record(loc TEXT,sf_id TEXT)");
+            sql.execute("CREATE TABLE t_block_data(loc TEXT,data_key TEXT,data_val TEXT)");
+            sql.execute("CREATE TABLE t_block_inventory(loc TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("""
+                    INSERT INTO t_block_record VALUES
+                     ('same','NTW_QUANTUM_STORAGE_1'),('same','NTW_QUANTUM_STORAGE_1'),
+                     ('tiers','IE_STORAGE_UNIT_1'),('tiers','IE_STORAGE_UNIT_2'),
+                     ('mixed','IE_STORAGE_UNIT_1'),('mixed','NTW_QUANTUM_STORAGE_1'),
+                     ('other','NTW_QUANTUM_STORAGE_0'),('other','UNRELATED'),
+                     ('blank','IE_STORAGE_UNIT_1'),('blank',NULL),
+                     ('valid','NTW_QUANTUM_STORAGE_1'),('ignored','UNRELATED')
+                    """);
+            sql.execute("INSERT INTO t_block_data SELECT DISTINCT loc,'stored_amount','3' FROM t_block_record");
+            sql.execute("INSERT INTO t_block_data SELECT DISTINCT loc,'void_excess','false' FROM t_block_record");
+            sql.execute("""
+                    INSERT INTO t_block_inventory VALUES
+                     ('same',4,x'01'),('same',7,x'02'),('tiers',10,x'03'),('tiers',13,x'04'),
+                     ('mixed',1,x'05'),('mixed',4,x'06'),('mixed',13,x'07'),('mixed',16,x'08'),
+                     ('other',4,x'09'),('blank',16,x'0A'),('valid',4,x'0B'),
+                     ('same',16,x'0C'),('mixed',3,x'0D'),('ignored',4,x'0E')
+                    """);
+            sql.execute("PRAGMA query_only=ON");
+            var slots = new java.util.ArrayList<Integer>();
+            SqlStorageRecovery.readLinks(
+                    db, "t_", DataType.BLOCK_STORAGE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {
+                            fail();
+                        }
+
+                        public void slot(String loc, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            assertEquals(loc.equals("valid") ? 3 : -1, reserve, loc);
+                            assertEquals(slot == 4 || slot == 13 ? SlotKind.DISPLAY : SlotKind.BUFFER, kind);
+                            slots.add((int) bytes[0]);
+                        }
+                    });
+            assertEquals(
+                    java.util.stream.IntStream.rangeClosed(1, 11).boxed().toList(),
+                    slots.stream().sorted().toList());
+            var report = SqlStorageRecovery.inspect(db, "t_", DataType.BLOCK_STORAGE, false);
+            assertEquals(6, report.checked());
+            assertEquals(5, report.flagged());
+            assertTrue(
+                    report.examples().stream().allMatch(s -> s.contains("ambiguous storage owner")), report.toString());
+        }
+    }
+
+    @Test
     void streamsOnlyBackpacksAndRealStorageSlotsWithIndependentDisplayBalances() throws Exception {
         try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
                 var sql = db.createStatement()) {
