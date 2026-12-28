@@ -19,12 +19,14 @@ class SqlStorageRecoveryTest {
     void streamsOnlyBackpacksAndRealStorageSlotsWithIndependentDisplayBalances() throws Exception {
         try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
                 var sql = db.createStatement()) {
-            sql.execute("CREATE TABLE t_player_backpack(b_id TEXT, p_uuid TEXT, b_num INTEGER)");
+            sql.execute("CREATE TABLE t_player_profile(p_uuid TEXT)");
+            sql.execute("INSERT INTO t_player_profile VALUES ('owner')");
+            sql.execute("CREATE TABLE t_player_backpack(b_id TEXT, p_uuid TEXT, b_num INTEGER, b_size INTEGER)");
             sql.execute("CREATE TABLE t_backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
             sql.execute("CREATE TABLE t_block_record(loc TEXT, sf_id TEXT)");
             sql.execute("CREATE TABLE t_block_inventory(loc TEXT,i_slot INTEGER,i_item BLOB)");
             sql.execute("CREATE TABLE t_block_data(loc TEXT,data_key TEXT,data_val TEXT)");
-            sql.execute("INSERT INTO t_player_backpack VALUES ('bag','owner',9)");
+            sql.execute("INSERT INTO t_player_backpack VALUES ('bag','owner',9,9)");
             sql.execute("INSERT INTO t_backpack_inventory VALUES ('bag',1,x'01'), ('orphan',2,zeroblob(1048577))");
             sql.execute(
                     "INSERT INTO t_block_record VALUES ('q','NTW_QUANTUM_STORAGE_14'), ('ie','IE_STORAGE_UNIT_1'), ('other','STONE')");
@@ -50,7 +52,7 @@ class SqlStorageRecoveryTest {
             assertTrue(
                     rows.containsAll(java.util.List.of(
                             "bag1BACKPACK0-1",
-                            "orphan2BACKPACK0-none",
+                            "orphan2BACKPACK-1-none",
                             "q4DISPLAY5000000000-2",
                             "q7BUFFER0-3",
                             "ie10BUFFER0-5",
@@ -278,10 +280,11 @@ class SqlStorageRecoveryTest {
     void malformedProfileNumbersNeverAliasAnExistingLegacyBag() throws Exception {
         try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
                 var sql = db.createStatement()) {
-            sql.execute("CREATE TABLE player_backpack(b_id TEXT,p_uuid TEXT,b_num TEXT)");
+            sql.execute("CREATE TABLE player_profile(p_uuid TEXT)");
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT,p_uuid TEXT,b_num TEXT,b_size INTEGER)");
             sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
             sql.execute("""
-                    INSERT INTO player_backpack VALUES ('ok','owner','7'),('wide','owner','4294967303'),
+                    INSERT INTO player_backpack(b_id,p_uuid,b_num) VALUES ('ok','owner','7'),('wide','owner','4294967303'),
                      ('broken','owner','not-a-number'),('padded','owner','07'),('missing','owner',NULL)
                     """);
             sql.execute("PRAGMA query_only=ON");
@@ -297,6 +300,41 @@ class SqlStorageRecoveryTest {
                         }
                     });
             assertEquals(java.util.Map.of("ok", 7, "wide", -1, "broken", -1, "padded", -1, "missing", -1), numbers);
+        }
+    }
+
+    @Test
+    void untrustedBackpackSlotsStillStreamOnceEachButCannotEstablishStock() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE player_profile(p_uuid TEXT)");
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT,p_uuid TEXT,b_num INTEGER,b_size INTEGER)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot TEXT,i_item BLOB)");
+            sql.execute("INSERT INTO player_profile VALUES ('owner')");
+            sql.execute("""
+                    INSERT INTO player_backpack VALUES ('bag','owner',1,9),('bad','owner',2,10),
+                       ('twin','owner',3,9),('twin','owner',4,9),('lost','absent',5,9)
+                    """);
+            sql.execute("""
+                    INSERT INTO backpack_inventory VALUES
+                       ('bag','0',x'01'), ('bag','8',x'02'), ('bag','1',x'03'), ('bag','1',x'04'),
+                       ('bag','9',x'05'), ('bag',NULL,x'06'), ('bag','4294967296',x'07'),
+                       ('bag','02',x'08'), ('bad','0',x'09'), ('twin','1',x'0a'),
+                       ('lost','0',x'0b'), ('orphan','0',x'0c')
+                    """);
+            sql.execute("PRAGMA query_only=ON");
+            var rows = new java.util.HashMap<Integer, Long>();
+            SqlStorageRecovery.readLinks(
+                    db, "", DataType.PLAYER_PROFILE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {}
+
+                        public void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            assertEquals(SlotKind.BACKPACK, kind);
+                            assertNull(rows.put((int) bytes[0], reserve), "row multiplied by profile join");
+                        }
+                    });
+            assertEquals(12, rows.size());
+            for (int i = 1; i <= 12; i++) assertEquals(i <= 2 ? 0L : -1L, rows.get(i), "item " + i);
         }
     }
 

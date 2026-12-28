@@ -37,6 +37,31 @@ class BackpackLinkAuditTest {
         assertFalse(examples.stream().anyMatch(row -> row.contains("repeated link")));
     }
 
+    @Test
+    void ambiguousBackpackRowsCheckIdentityButCannotCreateStockOrNesting() {
+        var stack = bag(2);
+        stack.setAmount(2);
+        var original = stack.clone();
+        audit.inspectSlot(stack, id(1), 3, SlotKind.BACKPACK, -1, "duplicate");
+        audit.inspectSlot(bag(9), id(1), 9, SlotKind.BACKPACK, -1, "out of range");
+        audit.inspectSlot(bag(2), id(7), 0, SlotKind.BACKPACK, 0, "orphan");
+        audit.inspectSlot(bag(2), "unit", 7, SlotKind.BUFFER, 0, "verified");
+        var result = audit.finish();
+        assertEquals(4, result.references());
+        assertEquals(1, result.layers());
+        var examples = result.report().examples();
+        assertEquals(
+                2,
+                examples.stream()
+                        .filter(row -> row.contains("unverified backpack slot"))
+                        .count());
+        assertTrue(examples.stream().anyMatch(row -> row.contains("missing profile")));
+        assertTrue(examples.stream().anyMatch(row -> row.contains("orphaned backpack slot")));
+        assertFalse(
+                examples.stream().anyMatch(row -> row.contains("repeated link") || row.contains("multiple copies")));
+        assertEquals(original, stack);
+    }
+
     @BeforeEach
     void start() {
         MockBukkit.mock();
