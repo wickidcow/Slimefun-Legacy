@@ -150,6 +150,7 @@ public final class ItemPresentationDoctor {
 
         report.slimefunStackFound();
         String itemId = storedId.get();
+        report.storage.observeModel(item, itemId);
         if (!repair) {
             itemModelInspector.inspectCandidate(item, itemId, report);
         }

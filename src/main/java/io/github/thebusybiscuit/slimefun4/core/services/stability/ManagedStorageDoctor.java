@@ -75,6 +75,10 @@ final class ManagedStorageDoctor {
                 for (Class<?> type = item.getClass(); type != null; type = type.getSuperclass()) {
                     if (NumericRefreshInventoryOwners.isManagedClassName(type.getName())) {
                         report.itemModelOwnerDeferred(true);
+                        if (type.getName()
+                                .equals("io.github.sefiraat.networks.slimefun.network.NetworkQuantumStorage")) {
+                            report.storage.observeQuantum(inventory, data.getKey());
+                        }
                         return true;
                     }
                 }

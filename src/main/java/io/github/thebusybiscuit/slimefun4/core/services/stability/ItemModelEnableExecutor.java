@@ -57,12 +57,14 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     };
 
     private final boolean repair;
+    private final boolean explicitSync;
     private final ServerItemUpdate update;
     private final Map<String, Integer> bundledModels;
     private final NumericPackRefreshPlan refresh;
 
     ItemModelEnableExecutor(boolean repair) {
         this.repair = repair;
+        this.explicitSync = false;
         this.bundledModels = loadBundledModels();
         this.refresh = null;
         this.update = null;
@@ -73,6 +75,17 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
     }
 
     ItemModelEnableExecutor(boolean repair, NumericPackRefreshPlan refresh, ServerItemUpdate update) {
+        this(repair, refresh, update, false);
+    }
+
+    // An existing checkpoint or live-upgrade window did not approve additional source icons.
+    static ItemModelEnableExecutor explicitPass(boolean repair, NumericPackRefreshPlan plan) {
+        return new ItemModelEnableExecutor(repair, plan, null, plan.configuredOnly());
+    }
+
+    private ItemModelEnableExecutor(
+            boolean repair, NumericPackRefreshPlan refresh, ServerItemUpdate update, boolean explicitSync) {
+        this.explicitSync = explicitSync;
         this.update = update;
         this.repair = repair;
         this.refresh = refresh;
@@ -277,6 +290,18 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                         && genericModel > 0
                         && (Float.compare(first, (float) genericModel) == 0
                                 || refresh.replaceable(MobCardModels.GENERIC, first));
+                if (!knownGeneric && explicitSync && MobCardModels.isCard(modelId)) {
+                    // resolve() already checked the stored variant, exact mob PDC, carrier and current template.
+                    // Only the official, still enabled generic icon is evidence on a per-mob ID.
+                    var generic = SlimefunItem.getById(MobCardModels.GENERIC);
+                    knownGeneric = genericModel > 0
+                            && first == genericModel
+                            && refresh.bundledSources().getOrDefault(MobCardModels.GENERIC, 0) == genericModel
+                            && allowsMapping(MobCardModels.GENERIC)
+                            && generic != null
+                            && generic.getState() == ItemState.ENABLED
+                            && MobCardModels.GENERIC.equals(generic.getId());
+                }
                 if (refresh == null || (!refresh.replaceable(modelId, first) && !knownGeneric)) {
                     report.itemModelConflictFound(slimefunId);
                     if (refresh != null) report.numericConflictPreserved();
