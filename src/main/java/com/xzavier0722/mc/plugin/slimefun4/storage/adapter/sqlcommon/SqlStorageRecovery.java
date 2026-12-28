@@ -6,6 +6,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageRecoveryReader
 import com.xzavier0722.mc.plugin.slimefun4.storage.adapter.StorageUnitStore;
 import com.xzavier0722.mc.plugin.slimefun4.storage.common.DataType;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.Ie2DisplayCheck;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageUnitCapacity;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -18,25 +19,6 @@ import java.util.stream.Stream;
 
 /** Read structural fields and bounded IE2 private displays only. No world, menu or cache access. */
 final class SqlStorageRecovery {
-    private static final long[] IE2_LIMITS = {1024, 6400, 25600, 102400, 409600, 1_600_000_000};
-    // Index by the persisted ID. Networks registers IDs 9 and 10 between IDs 0 and 1.
-    private static final long[] QUANTUM_LIMITS = {
-        64,
-        4096,
-        32768,
-        262144,
-        2097152,
-        16777216,
-        134217728,
-        1073741824,
-        Integer.MAX_VALUE,
-        256,
-        1024,
-        Integer.MAX_VALUE * 16L,
-        Integer.MAX_VALUE * 256L,
-        Integer.MAX_VALUE * 4096L,
-        Integer.MAX_VALUE * 65536L
-    };
     private static final String IDS = Stream.concat(StorageUnitStore.UNITS.stream(), StorageUnitStore.QUANTUM.stream())
             .sorted()
             .map(id -> "'" + id + "'")
@@ -63,7 +45,13 @@ final class SqlStorageRecovery {
                CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND COUNT(i.loc)=1
                          AND MAX(LENGTH(i.i_item)) BETWEEN 1 AND 1048576
                     THEN (SELECT j.i_item FROM %1$sblock_inventory j WHERE j.loc=r.loc AND j.i_slot=13)
-               END,COUNT(i.loc)
+               END,COUNT(i.loc),
+               (SELECT CASE WHEN COUNT(*)<>COUNT(DISTINCT b.i_slot) THEN 1
+                            WHEN COUNT(*)<>COUNT(CASE WHEN LENGTH(b.i_item) BETWEEN 1 AND 1048576 THEN 1 END)
+                            THEN 2 ELSE 0 END
+                  FROM %1$sblock_inventory b WHERE b.loc=r.loc AND
+                    ((r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' AND b.i_slot IN (10,16))
+                     OR (r.sf_id LIKE 'NTW!_QUANTUM!_STORAGE!_%%' ESCAPE '!' AND b.i_slot IN (1,7))))
           FROM %1$sblock_record r
           LEFT JOIN %1$sblock_inventory i ON i.loc=r.loc AND i.i_slot=
               CASE WHEN r.sf_id LIKE 'IE!_STORAGE!_UNIT!_%%' ESCAPE '!' THEN 13 ELSE 4 END
@@ -90,8 +78,7 @@ final class SqlStorageRecovery {
     private static final String STORAGE_ITEMS = """
         SELECT r.loc,i.i_slot,r.sf_id,%3$s,
                CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END,
-               CASE WHEN i.i_slot IN (4,13) THEN
-                   (SELECT COUNT(*) FROM %1$sblock_inventory j WHERE j.loc=i.loc AND j.i_slot=i.i_slot) END
+               (SELECT COUNT(*) FROM %1$sblock_inventory j WHERE j.loc=i.loc AND j.i_slot=i.i_slot)
           FROM %1$sblock_record r
           JOIN %1$sblock_inventory i ON r.loc=i.loc
           WHERE r.sf_id IN (%2$s)
@@ -133,12 +120,12 @@ final class SqlStorageRecovery {
                     if (!StorageUnitStore.QUANTUM.contains(id) && !StorageUnitStore.UNITS.contains(id)) continue;
                     boolean display = slot == 4 || slot == 13;
                     byte[] bytes = rows.getBytes(7);
-                    long reserve = 0;
-                    if (display) {
+                    // An ambiguous physical slot is still identity evidence but proves no quantity.
+                    long reserve = rows.getLong(8) == 1 ? 0 : -1;
+                    if (display && reserve == 0) {
                         try {
                             reserve = count(rows.getString(4), encoded);
                             if (bytes == null
-                                    || rows.getLong(8) != 1
                                     || !validVoid(rows.getString(5), encoded)
                                     || reserve > capacity(id, rows.getString(6), encoded)) reserve = -1;
                         } catch (IllegalArgumentException invalid) {
@@ -177,6 +164,13 @@ final class SqlStorageRecovery {
                                 rows.getLong(8),
                                 encoded,
                                 rows.getBytes(7));
+                        if (problem == null) {
+                            problem = switch (rows.getInt(9)) {
+                                case 1 -> "duplicate storage buffer slot";
+                                case 2 -> "empty or oversized storage buffer";
+                                default -> null;
+                            };
+                        }
                         owner = id + " " + owner;
                     } else {
                         String rawSize = rows.getString(4);
@@ -240,12 +234,7 @@ final class SqlStorageRecovery {
     }
 
     private static long capacity(String id, String limit, boolean encoded) {
-        int tier = Integer.parseInt(id.substring(id.lastIndexOf('_') + 1));
-        if (!StorageUnitStore.QUANTUM.contains(id)) return IE2_LIMITS[tier - 1];
-        long maximum = QUANTUM_LIMITS[tier];
-        if (limit == null) return maximum;
-        long custom = count(limit, encoded);
-        return custom < 1 || custom > maximum ? -1 : custom;
+        return StorageUnitCapacity.maximum(id, limit == null ? null : decode(limit, encoded));
     }
 
     private static String unit(

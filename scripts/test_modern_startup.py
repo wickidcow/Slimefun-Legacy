@@ -16,6 +16,37 @@ Stopping server
 Disabling Networks v1
 """
 
+    def test_warning_samples_do_not_attribute_other_seconds_or_other_threads(self):
+        log = "\n".join(f"[{stamp} WARN]: [spark] {startup.SPARK_TIMEOUT}"
+                        for stamp in ("23:59:59", "00:00:00", "00:00:01"))
+        events = """
+jdk.ExecutionSample {
+  startTime = 23:59:59.999
+  sampledThread = "Server thread"
+  SlimefunStartupTask.run()
+}
+jdk.ExecutionSample {
+  startTime = 00:00:00.002
+  sampledThread = "Server thread"
+  RecipeManager.finalizeRecipeLoading()
+  DynamicGridRecipe.registerRecipe()
+}
+jdk.ExecutionSample {
+  startTime = 00:00:00.003
+  sampledThread = "Worker"
+  SlimefunStartupTask.run()
+}
+"""
+        with patch.object(startup.subprocess, "check_output", return_value=events), patch("builtins.print") as out:
+            startup.sample_counts(Path("example.jfr"), log)
+        warnings = [call.args[0] for call in out.call_args_list if call.args[0].startswith("Spark warning")]
+        self.assertEqual(3, len(warnings))
+        self.assertIn("'legacy': 1, 'valhalla_grid': 0", warnings[0])
+        self.assertIn("'legacy': 0, 'valhalla_grid': 1, 'recipe_rebuild': 1", warnings[1])
+        self.assertIn("in that second 0", warnings[2])
+        self.assertIn("without a console timestamp",
+                      next(startup.timeout_observations(startup.SPARK_TIMEOUT, [])))
+
     def test_warnings_remain_visible(self):
         log = self.log.replace("Done", startup.SPARK_TIMEOUT + "\nDone") + startup.SPARK_TIMEOUT
         self.assertEqual({"seconds": 12.125, "timeouts": 2}, startup.startup_report(log, {"Networks"}, True))

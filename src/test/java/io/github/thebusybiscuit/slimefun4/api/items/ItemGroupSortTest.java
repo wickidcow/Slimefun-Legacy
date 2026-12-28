@@ -31,6 +31,54 @@ class ItemGroupSortTest {
     }
 
     @Test
+    void largeGroupsKeepIdEqualityAndOrderAfterAddonEdits() {
+        try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
+            var group = new Group("large", "Large");
+            var items = group.getItems();
+            for (int i = 0; i < 128; i++) group.add(item(group, i));
+            var first = items.getFirst();
+            group.add(item(group, 0));
+            assertSame(first, items.getFirst());
+            assertEquals(128, items.size());
+
+            // Addons can insert duplicate IDs directly and mutate the returned list through views.
+            items.add(1, item(group, 0));
+            items.subList(0, 1).clear();
+            group.add(first);
+            assertEquals(128, items.size());
+            items.subList(0, 5).set(0, item(group, 200));
+            assertFalse(group.contains(first));
+            group.add(first);
+            assertSame(first, items.getLast());
+            var cursor = items.listIterator();
+            cursor.next();
+            cursor.remove();
+            assertFalse(group.contains(item(group, 200)));
+            group.add(item(group, 200));
+            items.removeIf(it -> it.getId().equals("GROUP_1"));
+            assertFalse(group.contains(item(group, 1)));
+            items.replaceAll(it -> it.equals(first) ? item(group, 301) : it);
+            assertFalse(group.contains(first));
+            assertTrue(group.contains(item(group, 301)));
+            items.clear();
+            assertTrue(items.isEmpty());
+            group.add(first);
+            assertEquals(List.of(first), items);
+        } finally {
+            MockBukkit.unmock();
+        }
+    }
+
+    private static SlimefunItem item(ItemGroup group, int number) {
+        return new SlimefunItem(
+                group,
+                new ItemStack(Material.STONE),
+                "GROUP_" + number,
+                io.github.thebusybiscuit.slimefun4.api.recipes.RecipeType.ENHANCED_CRAFTING_TABLE,
+                new ItemStack[9]);
+    }
+
+    @Test
     void plainNameTracksLiveIconChangesWithoutUsingTheMaterialName() {
         try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
             var icon = new ItemStack(Material.CHEST);

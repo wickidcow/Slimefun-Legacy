@@ -169,7 +169,24 @@ def startup_report(text, expected, previous):
     return {"seconds": float(done), "timeouts": text.count(SPARK_TIMEOUT)}
 
 
-def sample_counts(recording):
+def timeout_observations(text, samples):
+    """Correlate second-resolution console warnings with server-thread samples, without inferring causality."""
+    markers = {"legacy": "SlimefunStartupTask.run(", "valhalla_grid": "DynamicGridRecipe.registerRecipe(",
+               "recipe_rebuild": "RecipeManager.finalizeRecipeLoading("}
+    for line in text.splitlines():
+        if SPARK_TIMEOUT not in line:
+            continue
+        clock = re.search(r"\[(\d{2}:\d{2}:\d{2}) WARN\]", line)
+        if not clock:
+            yield "Spark timeout without a console timestamp, no sample correlation"
+            continue
+        second = clock[1]
+        matching = [entry for entry in samples if f"startTime = {second}." in entry]
+        counts = {name: sum(method in entry for entry in matching) for name, method in markers.items()}
+        yield f"Spark warning at {second} | server-thread samples in that second {len(matching)} (inclusive) {counts}"
+
+
+def sample_counts(recording, text):
     output = subprocess.check_output(["jfr", "print", "--events", "jdk.ExecutionSample",
                                       "--stack-depth", "96", str(recording)], text=True)
     samples = [event for event in output.split("jdk.ExecutionSample {") if 'sampledThread = "Server thread"' in event]
@@ -177,6 +194,8 @@ def sample_counts(recording):
         ("grid", "DynamicGridRecipe.registerRecipe"), ("slimefun_task", "SlimefunStartupTask.run"),
         ("recipe_manager", "RecipeManager."), ("yaml", "YamlConfiguration."))}
     print(f"Main thread samples {len(samples)} (inclusive, can overlap) {counts}", flush=True)
+    for observation in timeout_observations(text, samples):
+        print(observation)
     # A sample range is elapsed wall time, never an estimate of exclusive CPU time.
     for name in ("DynamicGridRecipe.registerRecipe", "SlimefunStartupTask.run"):
         stamps = [m[1] for event in samples if name in event
@@ -245,7 +264,7 @@ def cycle(folder, label, expected, bootstrap=False, cpus=None):
     print(label, result, flush=True)
     if result["timeouts"]:
         print(f"::warning::{label} recorded {result['timeouts']} Spark world-statistics timeout(s)")
-    sample_counts(folder / f"{label}.jfr")
+    sample_counts(folder / f"{label}.jfr", text)
     return result
 
 

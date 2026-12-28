@@ -76,6 +76,13 @@ If Spark reports a world-statistics timeout, compare the timestamps for backgrou
 startup, delayed initialization and server readiness. Spark can wait for a server tick while
 startup code still runs. Keep the profiler and watchdog enabled. Check the relevant startup
 phase with a recording on a disposable copy before changing registration order or scheduling.
+The modern startup check reports server-thread samples from each warning's console second.
+The counts can overlap. A sample inside a recipe rebuild can also be inside ValhallaMMO's
+registration call. An empty second gives no evidence about what was blocking the thread.
+
+Large guide groups use an ID membership index while items register. The ordered list remains
+mutable for addons. Replacements and removals invalidate the index, including changes through
+list iterators and sublists. This index never participates in comparing physical item stacks.
 
 The `Slimefun startup task (ms)` log separates preparation (including model defaults,
 permissions, sounds and the Minecraft recipe snapshot), the full item registry pass

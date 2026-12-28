@@ -9,7 +9,6 @@ import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuide;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
 import io.papermc.paper.datacomponent.DataComponentTypes;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -45,7 +44,7 @@ public class ItemGroup implements Keyed {
 
     private SlimefunAddon addon;
 
-    protected final List<SlimefunItem> items = new ArrayList<>();
+    protected final List<SlimefunItem> items = new GroupItemList();
     protected final NamespacedKey key;
     protected final ItemStack item;
     protected int tier;
