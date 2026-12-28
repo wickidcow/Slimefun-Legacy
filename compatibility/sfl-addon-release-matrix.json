@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 174,
+  "bundle_revision": 175,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -220,7 +220,7 @@
       "repository": "wickidcow/SF_NetworksExp",
       "slug": "networksexp",
       "artifact_base": "Networks",
-      "source_commit": "0a6cc6b5296ae0a9c17309069d8797fb42d46ce4"
+      "source_commit": "9c532a70c8c99b93b26f109887dcf545f759ed13"
     },
     {
       "repository": "wickidcow/SF_RelicsOfCthonia",

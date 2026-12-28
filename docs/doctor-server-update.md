@@ -36,6 +36,10 @@ Private storage checks require supported addon builds on the primary server thre
 
 ### Updating Networks Quantum Storage
 
+With Networks 1.0.75, both `networks doctor scan` and `sf doctor scan` report loaded Quantum caches. The general repair commands `networks doctor repair confirm` and `sf doctor repair confirm` also request a storage report. Wait for the separate Networks summary. A presentation difference identifies a candidate for review. Private storage changes still require an explicit preview and confirmation.
+
+On this core, `sf doctor repair quantum` accepts the same arguments as `sf doctor update quantum`. Networks also accepts `networks doctor repair quantum` and `networks doctor quantum`. Use one command path at a time because a new preview invalidates the previous token.
+
 Use a Networks build that supports `networks doctor items` and the quantum commands in normal gameplay mode. The scan requires `networks.commands.doctor` or `networks.admin` in addition to Slimefun Doctor access. From the local console after the other scans finish, run `sf doctor update quantum bulk [world]` or `sf doctor update quantum <world> <x> <y> <z>`. Back up first and verify the listed items. Confirm the exact batch with `sf doctor update quantum confirm <token>` within 60 seconds. Networks owns the single-use token, limits a batch to 16 loaded caches and rechecks each owner. Only eligible numeric model corrections apply. Repeat the preview for additional batches. The server update code cannot approve quantum changes.
 
 **Keep transfers paused through a normal restart.** Back up the world, all databases and plugin data together. Record each location, template, count and output buffer before confirming. For a newly placed or recently changed store, let it save and restart normally before previewing.
@@ -51,7 +55,7 @@ After restart, check the same loaded stores individually with the coordinate pre
 This is a separate console operation for a **placed, already loaded** store. It requires the matching Legacy and Networks builds with lore repair support. Translation only changes what players see. Leave it out of storage recovery. An upgrade alone cannot reconstruct formatting already lost from a saved template.
 
 1. Pause automation and player access. Take a matched backup of the stopped world, databases and plugins. Record the reserve, buffered output, settings and item identity. Rehearse on a copy first.
-2. Start with no players online. Wait for the store to load normally, with no viewer or input. Keep the original output in place. Run `sf doctor update quantum lore <world> <x> <y> <z>`. This previews one location. Ordinary scans, bulk updates and gameplay never apply the repair.
+2. Start with no players online. Wait for the store to load normally, with no viewer or input. Keep the original output in place. Run `sf doctor update quantum lore <world> <x> <y> <z>`. This previews one location. With Networks 1.0.75, use `sf doctor repair quantum bulk-lore [world]` to preview up to 16 loaded stores. Review every entry. Each gets its own database read and verified save. The original `bulk` command remains model-only.
 3. Compare the ID, location, reserve and output count. If everything agrees, run `sf doctor update quantum confirm <token>` within 60 seconds. Wait for successful save and readback. Keep access paused through a clean restart and check the count and stacking again. For the historical diamond example the total is 16 in reserve plus 64 in the output, with the display counting as zero.
 4. If refused, preserve the store. Never replace or top up its output to make a preview pass. If a save is uncertain, follow the failed-verification procedure above before any further changes.
 

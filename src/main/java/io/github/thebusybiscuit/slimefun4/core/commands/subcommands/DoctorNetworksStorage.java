@@ -28,7 +28,7 @@ final class DoctorNetworksStorage {
     }
 
     static String[] quantumArguments(String[] args) {
-        // Drop the 'update' subcommand. Never dispatch a command line or accept another action.
+        // Drop the 'update' or 'repair' subcommand. Never dispatch a command line or accept another action.
         var forwarded = Arrays.copyOfRange(args, 1, args.length);
         forwarded[0] = "doctor";
         forwarded[1] = "quantum";
