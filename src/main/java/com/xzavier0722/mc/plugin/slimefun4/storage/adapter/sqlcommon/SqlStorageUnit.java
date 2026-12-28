@@ -106,8 +106,11 @@ final class SqlStorageUnit {
             read.setString(1, location);
             try (var rows = read.executeQuery()) {
                 while (rows.next()) {
+                    // SQLite can narrow a damaged value such as 4294967312 or 16.5 to slot 16.
+                    // Compare the original value before trusting either snapshot of the inventory.
+                    String rawSlot = rows.getString(2);
                     int slot = rows.getInt(2);
-                    if (rows.wasNull()
+                    if (!Integer.toString(slot).equals(rawSlot)
                             || slot < 0
                             || slot >= 54
                             || slots.containsKey(slot)
