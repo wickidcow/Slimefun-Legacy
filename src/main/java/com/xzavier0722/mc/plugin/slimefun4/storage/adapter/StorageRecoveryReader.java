@@ -15,6 +15,11 @@ public interface StorageRecoveryReader {
     interface LinkVisitor {
         void profile(String id, String owner, int number);
 
+        /** Keep both possible identifiers for conflict checks. A negative number cannot establish a link. */
+        default void unverifiedProfile(String id, String owner, int number) {
+            profile(id, owner, -1);
+        }
+
         /** Negative reserve denotes unverified stock, including ambiguous backpack slots and physical buffer rows. */
         void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes);
     }

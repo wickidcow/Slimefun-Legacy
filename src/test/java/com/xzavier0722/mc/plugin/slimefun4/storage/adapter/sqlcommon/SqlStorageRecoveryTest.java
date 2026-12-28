@@ -287,6 +287,8 @@ class SqlStorageRecoveryTest {
                     INSERT INTO player_backpack(b_id,p_uuid,b_num) VALUES ('ok','owner','7'),('wide','owner','4294967303'),
                      ('broken','owner','not-a-number'),('padded','owner','07'),('missing','owner',NULL)
                     """);
+            sql.execute("INSERT INTO player_profile VALUES ('owner')");
+            sql.execute("UPDATE player_backpack SET b_size=9");
             sql.execute("PRAGMA query_only=ON");
             var numbers = new java.util.HashMap<String, Integer>();
             SqlStorageRecovery.readLinks(
@@ -300,6 +302,53 @@ class SqlStorageRecoveryTest {
                         }
                     });
             assertEquals(java.util.Map.of("ok", 7, "wide", -1, "broken", -1, "padded", -1, "missing", -1), numbers);
+        }
+    }
+
+    @Test
+    void onlyUniqueOwnersAndValidSizesCanEstablishBackpackTargetsEvenWithoutSlots() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE sf_player_profile(p_uuid TEXT COLLATE NOCASE)");
+            sql.execute("CREATE TABLE sf_player_backpack(b_id TEXT,p_uuid TEXT,b_num INTEGER,b_size TEXT)");
+            sql.execute("CREATE TABLE sf_backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("INSERT INTO sf_player_profile VALUES ('owner'),('duplicate'),('duplicate'),('UPPER')");
+            sql.execute("""
+                    INSERT INTO sf_player_backpack VALUES ('small','owner',1,'9'),('large','owner',2,'54'),
+                       ('lost','absent',3,'9'),('ambiguous','duplicate',4,'9'),('case','upper',5,'9'),
+                       ('odd','owner',6,'10'),('wide','owner',7,'4294967305'),('empty','owner',8,NULL)
+                    """);
+            sql.execute("PRAGMA query_only=ON");
+            var numbers = new java.util.HashMap<String, Integer>();
+            SqlStorageRecovery.readLinks(
+                    db, "sf_", DataType.PLAYER_PROFILE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {
+                            assertNull(numbers.put(id, number), "owner join duplicated a profile");
+                        }
+
+                        public void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            fail();
+                        }
+                    });
+            assertEquals(
+                    java.util.Map.of(
+                            "small",
+                            1,
+                            "large",
+                            2,
+                            "lost",
+                            -1,
+                            "ambiguous",
+                            -1,
+                            "case",
+                            -1,
+                            "odd",
+                            -1,
+                            "wide",
+                            -1,
+                            "empty",
+                            -1),
+                    numbers);
         }
     }
 

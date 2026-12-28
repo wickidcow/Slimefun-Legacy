@@ -103,6 +103,39 @@ class BackpackLinkAuditTest {
     }
 
     @Test
+    void damagedTargetDoesNotEstablishCopiesOrDepthAndStillConflictsWithLegacyNumbers() {
+        var damaged = bag(6);
+        var original = damaged.clone();
+        var old = new ItemStack(Material.CHEST);
+        var meta = old.getItemMeta();
+        meta.lore(List.of(net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer.legacySection()
+                .deserialize("§7ID: " + OWNER + "#2")));
+        assertTrue(old.setItemMeta(meta));
+
+        audit.unverifiedProfile(id(6), OWNER, 2);
+        audit.inspectSlot(damaged, id(1), 0, SlotKind.BACKPACK, 0, "nested");
+        audit.inspectSlot(damaged, "quantum", 4, SlotKind.DISPLAY, 9, "reserve");
+        audit.inspectSlot(old, "ie", 16, SlotKind.BUFFER, 0, "legacy");
+        var result = audit.finish();
+        assertEquals(3, result.references());
+        assertEquals(1, result.layers());
+        assertEquals(4, result.report().flagged());
+        var examples = result.report().examples();
+        assertTrue(examples.stream().anyMatch(x -> x.contains("unresolved legacy")));
+        assertEquals(
+                2, examples.stream().filter(x -> x.contains("missing profile")).count());
+        assertEquals(original, damaged);
+    }
+
+    @Test
+    void onlyUnverifiedProfilesCannotEstablishEvenTheFirstLayer() {
+        var damaged = new BackpackLinkAudit();
+        damaged.unverifiedProfile(id(1), OWNER, 1);
+        damaged.profile(id(1), OWNER, 1);
+        assertEquals(0, damaged.finish().layers());
+    }
+
+    @Test
     void secondParentCannotConcealCycle() {
         audit.inspect(bag(2), id(1), "first", 1);
         audit.inspect(bag(3), id(2), "second", 1);
