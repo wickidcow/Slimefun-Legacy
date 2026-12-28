@@ -16,6 +16,35 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class SqlStorageRecoveryTest {
     @Test
+    void structuralScanCatchesDamagedEmptyProfilesAndInteriorFractionalSlots() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE player_profile(p_uuid TEXT)");
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT,p_uuid TEXT,b_size INTEGER)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
+            String owner = UUID.randomUUID().toString();
+            String twin = UUID.randomUUID().toString();
+            String conflict = UUID.randomUUID().toString();
+            String lost = UUID.randomUUID().toString();
+            String grid = UUID.randomUUID().toString();
+            sql.execute("INSERT INTO player_profile VALUES ('" + owner + "'),('" + twin + "'),('" + twin + "')");
+            sql.execute("INSERT INTO player_backpack VALUES ('" + conflict + "','" + owner + "',9),('" + conflict
+                    + "','" + owner + "',9),('" + lost + "','" + twin + "',9),('" + grid + "','" + owner + "',9),('"
+                    + UUID.randomUUID() + "','" + owner + "',54)");
+            for (String slot : java.util.List.of("0", "3.5", "8")) {
+                sql.execute("INSERT INTO backpack_inventory VALUES ('" + grid + "'," + slot + ",x'01')");
+            }
+            sql.execute("PRAGMA query_only=ON");
+            var report = SqlStorageRecovery.inspect(db, "", DataType.PLAYER_PROFILE, false);
+            assertEquals(4, report.checked());
+            assertEquals(3, report.flagged(), report.toString());
+            assertTrue(report.examples().contains("ambiguous backpack profile — " + conflict));
+            assertTrue(report.examples().contains("missing or mismatched player profile — " + lost));
+            assertTrue(report.examples().contains("invalid backpack slot number — " + grid));
+        }
+    }
+
+    @Test
     void conflictingOwnersPreserveEachPhysicalSlotButProveNoStock() throws Exception {
         try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
                 var sql = db.createStatement()) {

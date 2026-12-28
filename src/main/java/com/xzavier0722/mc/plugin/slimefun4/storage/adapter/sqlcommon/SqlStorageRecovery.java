@@ -82,15 +82,19 @@ final class SqlStorageRecovery {
     // Start a second arm from the inventory. An inner join from profiles alone hides orphaned slots.
     // An unused backpack has no slot rows. Count only bounded payloads without transferring or decoding blobs.
     // The orphan arm always reports the missing profile, regardless of its contents.
+    // Group the owners before joining slots. Even an empty bag must have one profile and one player.
+    // Range endpoints alone cannot reveal an interior fractional slot in a damaged SQLite table.
     private static final String PACKS = """
         SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),
-               COUNT(CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN 1 END)
-          FROM %1$splayer_backpack b
-          LEFT JOIN %1$splayer_profile p ON p.p_uuid=b.p_uuid
+               COUNT(CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN 1 END),b.claimants,
+               COUNT(CASE WHEN i.i_slot IN (%2$s) THEN 1 END)
+          FROM (SELECT b_id,MIN(p_uuid) AS p_uuid,MIN(b_size) AS b_size,COUNT(*) AS claimants
+                  FROM %1$splayer_backpack GROUP BY b_id) b
+          LEFT JOIN (SELECT p_uuid FROM %1$splayer_profile GROUP BY p_uuid HAVING COUNT(*)=1) p ON p.p_uuid=b.p_uuid
           LEFT JOIN %1$sbackpack_inventory i ON i.b_id=b.b_id
-          GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size
+          GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size,b.claimants
         UNION ALL
-        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),0
+        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),0,0,0
           FROM %1$sbackpack_inventory i
           LEFT JOIN %1$splayer_backpack b ON b.b_id=i.b_id
           WHERE b.b_id IS NULL GROUP BY i.b_id
@@ -200,8 +204,9 @@ final class SqlStorageRecovery {
         if (!units && scope != DataType.PLAYER_PROFILE) throw new SQLException("Unknown recovery scope");
         long checked = 0, flagged = 0;
         List<String> samples = new ArrayList<>();
-        String query =
-                units ? UNITS.formatted(prefix, storageOwners(prefix), ledger(prefix, false)) : PACKS.formatted(prefix);
+        String query = units
+                ? UNITS.formatted(prefix, storageOwners(prefix), ledger(prefix, false))
+                : PACKS.formatted(prefix, MENU_SLOTS);
         try (var statement = db.prepareStatement(query)) {
             statement.setFetchSize(256);
             try (var rows = statement.executeQuery()) {
@@ -238,7 +243,8 @@ final class SqlStorageRecovery {
                         long slots = rows.getLong(7);
                         int first = slots == 0 ? 0 : number(rows.getString(5));
                         int last = slots == 0 ? 0 : number(rows.getString(6));
-                        if (rawSize == null) problem = "missing backpack profile (" + slots + " slots)";
+                        if (rows.getLong(10) == 0) problem = "missing backpack profile (" + slots + " slots)";
+                        else if (rows.getLong(10) != 1) problem = "ambiguous backpack profile";
                         else if (!uuid(owner) || !uuid(rows.getString(2))) problem = "invalid backpack or owner UUID";
                         else if (!rows.getString(2).equals(rows.getString(3)))
                             problem = "missing or mismatched player profile";
@@ -246,6 +252,7 @@ final class SqlStorageRecovery {
                         else if (slots != rows.getLong(8)) problem = "duplicate or missing slot number";
                         else if (first < 0 || last < 0 || last >= size || slots > size)
                             problem = "slot outside backpack";
+                        else if (slots != rows.getLong(11)) problem = "invalid backpack slot number";
                         else if (slots != rows.getLong(9)) problem = "empty or oversized backpack item";
                         else problem = null;
                     }
