@@ -183,6 +183,7 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
         self.assertNotIn("v4.1.83 is a separate, unpublished candidate", self.readme)
         self.assertIn("Slimefun Legacy 4.1.83 was published", self.readme)
         baseline = next(line for line in self.readme.splitlines() if line.startswith("**Release status:**"))
+        self.assertIn("Slimefun Legacy 4.1.88 is undergoing exact-source validation primarily against Paper 26.3", self.readme)
         self.assertIn("Slimefun Legacy 4.1.88", baseline)
         self.assertIn("docs/releases/4.1.88.md", baseline)
         self.assertIn(PUBLISHED_V4187_SOURCE, baseline)
