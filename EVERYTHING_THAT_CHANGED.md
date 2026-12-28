@@ -1,3 +1,15 @@
+# Slimefun Legacy 4.1.87
+
+[Published December 28, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.87) · [Upgrade guide and release notes](docs/releases/4.1.87.md) · [Checksums and verification results](docs/releases/4.1.87-verification.md)
+
+- Doctor can follow backpack links through four levels and report damaged Networks and InfinityExpansion2 buffers even when the reserve is empty. Targeted changes recheck the storage state before writing.
+- Crafting accepts eligible fresh ValhallaMMO tools and supported potions. Storage identity and stack matching stay strict.
+- Guide and recipe setup repeat less work. The 45-addon archive is revision 176. Translation 1.0.0 remains an optional, separate download.
+
+## Previous release notes
+
+[4.1.86](docs/releases/4.1.86.md) · [4.1.85](docs/releases/4.1.85.md) · [4.1.84.2](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.84-RC2) · [4.1.84](docs/releases/4.1.84.md)
+
 # Slimefun Legacy 4.1.83 — Folia work continued
 
 **Published December 2, 2026 (Eastern).** [Slimefun Legacy v4.1.83 — Folia work continued](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.83) was published from immutable source `07999236e2a66a55fb4fb510c869afc3f19194b4`. Published v4.1.82 remains its exact release-blocking regression baseline. Historical tags, assets, saved-item identities and storage readers remain preserved.
