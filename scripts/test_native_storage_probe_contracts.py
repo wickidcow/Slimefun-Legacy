@@ -119,9 +119,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
     def populate(self, revision):
         self.manifest["bundle_revision"] = revision
         expected = dict(probe.EXPECTED_VERSIONS)
-        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174):
+        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175):
             expected["wickidcow/SF_FluffyMachines"] = (
-                probe.FLUFFY_R174 if revision == 174
+                probe.FLUFFY_R174 if revision in (174, 175)
                 else probe.FLUFFY_R159 if revision in (159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173)
                 else probe.FLUFFY_R158 if revision == 158
                 else probe.FLUFFY_R157 if revision == 157
@@ -143,7 +143,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
             if revision in (158, 159) else
             ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
             if revision == 160 else
-            probe.network_release(revision) if revision in (162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174) else
+            probe.network_release(revision) if revision in (162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175) else
             ("SF_Networks1.0.71.jar", probe.network_release(161)[1])
             if revision == 161 else
             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
@@ -339,14 +339,14 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.reject("addon source mismatch")
 
     def test_unknown_revision_is_rejected_instead_of_skipped(self):
-        self.manifest["bundle_revision"] = 175
-        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174")
+        self.manifest["bundle_revision"] = 176
+        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175")
 
     def test_non_integer_revisions_are_rejected(self):
-        for value in (174.0, "174", 173.0, "173", 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", 162.0, "162", 163.0, "163", 164.0, "164", True, None):
+        for value in (175.0, "175", 174.0, "174", 173.0, "173", 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", 162.0, "162", 163.0, "163", 164.0, "164", True, None):
             with self.subTest(value=value):
                 self.manifest["bundle_revision"] = value
-                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174")
+                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175")
 
     def test_r141_requires_networks_1_0_59_and_its_exact_source(self):
         self.populate(141)
@@ -1117,12 +1117,34 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.manifest["addons"][1]["commit"] = networks["commit"]
         self.reject("addon source mismatch")
 
-    def test_r174_accepts_the_new_crafting_pair_and_rejects_the_previous_sources(self):
-        self.populate(174)
+    def test_r175_accepts_quantum_doctor_and_rejects_the_previous_sources(self):
+        self.populate(175)
         evidence = self.prepare()
         tested = evidence["tested_addons"]
         distribution = json.loads((SOURCE.parents[3] / "scripts/published_storage_pair_lock.json").read_bytes())
         self.assertEqual(distribution["addons"]["networks"]["source"], tested["wickidcow/SF_NetworksExp"]["commit"])
+        with self.assertRaisesRegex(AssertionError, "No server may run"):
+            probe.run(self.work, self.java, evidence, 1)
+        command = self.launch.call_args.args[0]
+        self.assertIn("-Dalbion.probe.fluffy.version=26.2.27", command)
+        self.assertIn("-Dalbion.probe.networks.version=1.0.76", command)
+        for repo, release in (("wickidcow/SF_NetworksExp", probe.network_release(175)),
+                              ("wickidcow/SF_FluffyMachines", probe.FLUFFY_R174)):
+            self.assertEqual(release, (tested[repo]["jar"], tested[repo]["commit"]))
+        self.compile.reset_mock()
+        self.launch.reset_mock()
+        for repo, release in (("wickidcow/SF_NetworksExp", probe.network_release(174)),
+                              ("wickidcow/SF_FluffyMachines", probe.FLUFFY_R159)):
+            for key, old in zip(("jar", "commit"), release):
+                self.populate(175)
+                row = next(row for row in self.manifest["addons"] if row["repository"] == repo)
+                row[key] = old
+                self.reject("addon source mismatch")
+
+    def test_r174_accepts_the_new_crafting_pair_and_rejects_the_previous_sources(self):
+        self.populate(174)
+        evidence = self.prepare()
+        tested = evidence["tested_addons"]
         with self.assertRaisesRegex(AssertionError, "No server may run"):
             probe.run(self.work, self.java, evidence, 1)
         command = self.launch.call_args.args[0]

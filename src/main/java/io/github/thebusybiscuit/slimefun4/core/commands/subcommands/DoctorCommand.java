@@ -103,6 +103,10 @@ final class DoctorCommand extends SubCommand {
             case "integrations", "integration" -> sendExternalIntegrations(sender, args);
             case "dependencies", "dependency", "deps" -> sendPluginDependencies(sender, args);
             case "repair", "fix" -> {
+                if (args.length >= 3 && args[2].equalsIgnoreCase("quantum")) {
+                    DoctorNetworksStorage.quantum(sender, args);
+                    return;
+                }
                 if (args.length >= 3
                         && (args[2].equalsIgnoreCase("item-models")
                                 || args[2].equalsIgnoreCase("models")
@@ -712,6 +716,7 @@ final class DoctorCommand extends SubCommand {
             }
             DoctorNextSteps.send(sender, report);
             if (report.isRepairMode()) {
+                DoctorNetworksStorage.preview(sender);
                 send(sender, "&eBackpack database changes are queued. Keep the server running until");
                 send(sender, "&e/slimefun doctor status shows 0 pending database writes, then stop normally.");
             }
