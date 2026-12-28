@@ -52,7 +52,7 @@ public class SlimefunStartupTask implements Runnable {
                 Arrays.asList(plugin.getServer().getPluginManager().getPlugins()));
 
         // Load all worlds
-        Slimefun.getWorldSettingsService().load(Bukkit.getWorlds());
+        Slimefun.getWorldSettingsService().finishRegistration(Bukkit.getWorlds());
 
         // Observe world/chunk lifecycle and route block-data loads through the ownership-aware runtime foundation.
         // These services are read-only to addons; their Listener implementations are internal to Slimefun core.

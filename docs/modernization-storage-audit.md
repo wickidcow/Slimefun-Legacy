@@ -114,8 +114,22 @@ For native stacks and exact Slimefun definitions, read the current ID through Pa
 persistent data view. Subclasses and other wrappers can have separate metadata, so use
 their own metadata when resolving IDs.
 
-World settings load once per world. Startup persists missing defaults for enabled worlds and
-leaves complete YAML files untouched. Explicit saves still write the selected item settings.
+During registration, addons such as DynaTech and Galactifun can create worlds before
+all items exist. Early permission checks read the world's policy without saving partial
+defaults. Once registry listeners finish, startup reads the current files again and
+fills missing defaults for enabled worlds. Explicit loads, edits and saves retain their
+existing behavior. Malformed policies block use in that world and stay untouched.
+
+Within a single load, worlds with identical YAML can share the work of checking
+registered items. Each world keeps its own exclusions and save destination. Complete
+files stay untouched. For new worlds, reuse Bukkit's serialized defaults only when
+the output omits the world-specific header.
+
+To check a fresh installation, compare the world settings after a clean shutdown and
+the first restart with the same plugins. Check the item model map and item and research
+settings too. A later runtime query can see additional entries such as JustEnoughGuide
+vanilla items registered after the startup task. Record the registry phase when
+comparing the two loaders.
 
 ### Deprecation audit
 
