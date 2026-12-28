@@ -66,7 +66,31 @@ class TranslationReleaseTest(unittest.TestCase):
     def test_exact_match(self):
         verify_release(self.lock, self.approval, self.release, self.root)
 
+    def test_v87_requires_its_own_tag_descriptor_and_downloads(self):
+        version = "4.1.87"
+        name = "Slimefun-Legacy4.1.87.jar"
+        with self.assertRaisesRegex(SystemExit, "exact core"):
+            preflight(self.lock, self.approval, self.root, version)
+        with self.assertRaisesRegex(SystemExit, "stable Legacy"):
+            verify_release(self.lock, self.approval, self.release, self.root, version)
+        (self.root / CORE).rename(self.root / name)
+        with self.assertRaisesRegex(SystemExit, "Unexpected Legacy version"):
+            preflight(self.lock, self.approval, self.root, version)
+        data = core_jar(version)
+        (self.root / name).write_bytes(data)
+        self.approval["approved_core_sha256"] = digest(data)
+        self.release.update(tag_name="v4.1.87", html_url=RELEASE.replace(TAG, "v4.1.87"))
+        self.release["assets"][0].update(name=name, size=len(data), digest="sha256:" + digest(data))
+        preflight(self.lock, self.approval, self.root, version)
+        verify_release(self.lock, self.approval, self.release, self.root, version)
+        self.check_commands("--core-version", version)
+        with self.assertRaisesRegex(SystemExit, "Unreviewed"):
+            preflight(self.lock, self.approval, self.root, "4.1.88")
+
     def test_offline_commands(self):
+        self.check_commands()
+
+    def check_commands(self, *options):
         # Run both CLI paths with an isolated synthetic lock, never changing the repository lock.
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp)
@@ -79,7 +103,7 @@ class TranslationReleaseTest(unittest.TestCase):
             response.write_text(json.dumps(self.release))
             for mode in ("--preflight", str(response)):
                 command = [sys.executable, fixture / "verify_v86_translation_release.py",
-                           "--approval-file", approval, "--source-commit", self.source, mode, self.root]
+                           *options, "--approval-file", approval, "--source-commit", self.source, mode, self.root]
                 result = subprocess.run(command, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(TRANSLATION, result.stdout)

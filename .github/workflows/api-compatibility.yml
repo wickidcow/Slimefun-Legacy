@@ -29,6 +29,7 @@ on:
       - 'compatibility/r173-official-addon-releases.json'
       - 'compatibility/r174-official-addon-releases.json'
       - 'compatibility/r175-official-addon-releases.json'
+      - 'compatibility/r176-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'

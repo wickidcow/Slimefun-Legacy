@@ -49,6 +49,7 @@ SOURCE_PATHS = (
     "compatibility/r173-official-addon-releases.json",
     "compatibility/r174-official-addon-releases.json",
     "compatibility/r175-official-addon-releases.json",
+    "compatibility/r176-official-addon-releases.json",
     "scripts/prepare_v84_r161.py",
     "scripts/r158_official_addons.py",
     "scripts/verify_addon_bytecode.py",

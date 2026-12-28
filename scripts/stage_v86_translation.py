@@ -1,4 +1,4 @@
-"""Build the separately installable Translation asset for Slimefun Legacy 4.1.86."""
+"""Build the separately installable Translation asset for Slimefun Legacy 4.1.86 and 4.1.87."""
 import argparse
 import hashlib
 import io
@@ -93,7 +93,11 @@ def verify_pair(approval, core_bytes, bundle):
             "Addon archive differs from the tested release candidate")
 
 
-def verify_core(core_bytes, preview=False):
+CORE_VERSIONS = ("4.1.86", "4.1.87")
+
+
+def verify_core(core_bytes, preview=False, core_version=CORE_VERSIONS[0]):
+    require(core_version in CORE_VERSIONS, "Unreviewed Legacy version")
     with ZipFile(io.BytesIO(core_bytes)) as core:
         require(core.namelist().count("plugin.yml") == 1, "Expected one Legacy descriptor")
         lines = core.read("plugin.yml").decode().splitlines()
@@ -102,7 +106,8 @@ def verify_core(core_bytes, preview=False):
                 "io/github/thebusybiscuit/slimefun4/core/services/stability/ItemPresentationDoctor.class" in core.namelist(),
                 "Expected Slimefun Legacy")
         versions = [line for line in lines if line.startswith("version:")]
-        require(versions == ["version: 4.1.86"] or (preview and versions == ["version: 4.1.85"]),
+        require(versions == [f"version: {core_version}"]
+                or (preview and core_version == "4.1.86" and versions == ["version: 4.1.85"]),
                 "Unexpected Legacy version")
 
 
@@ -133,6 +138,8 @@ def main():
     parser.add_argument("--preview", action="store_true", help="Allow development builds for isolated tests")
     parser.add_argument("--addon-bundle", type=Path, help="Exact tested addon archive for final staging")
     parser.add_argument("--approval-file", type=Path, help="External exact-commit qualification receipt")
+    parser.add_argument("--core-version", choices=CORE_VERSIONS, default=CORE_VERSIONS[0],
+                        help="Exact reviewed Legacy release version")
     args = parser.parse_args()
     lock = json.loads(Path(__file__).with_name("v86-translation.json").read_text())
     version = lock["version"]
@@ -143,7 +150,7 @@ def main():
         verify_pair(approval, core_bytes, args.addon_bundle)
     if args.addon_bundle is not None:
         verify_separation(core_bytes, args.addon_bundle)
-    verify_core(core_bytes, args.preview)
+    verify_core(core_bytes, args.preview, args.core_version)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name, expected in lock["files"].items():

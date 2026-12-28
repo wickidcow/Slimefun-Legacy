@@ -1,4 +1,4 @@
-"""Static fail-closed checks for the optional v4.1.86 Translation release route."""
+"""Static fail-closed checks for the optional v4.1.86 and v4.1.87 Translation release route."""
 from pathlib import Path
 import unittest
 
@@ -40,7 +40,17 @@ class TranslationWorkflowTest(unittest.TestCase):
         self.assertIn("--source-commit \"$GITHUB_SHA\" --preflight dist", gated)
         self.assertIn('cp "build/translation-final/${TRANSLATION_OUTPUT_NAME}" "dist/${TRANSLATION_OUTPUT_NAME}"', gated)
 
-    def test_v86_has_exactly_six_separate_assets_and_post_download_check(self):
+    def test_both_versions_require_exact_version_checks_and_manual_publication(self):
+        calls = [line for line in WORKFLOW.splitlines() if "python3 scripts/" in line
+                 and ("stage_v86_translation.py" in line or "verify_v86_translation_release.py" in line)]
+        self.assertEqual(5, len(calls))
+        for line in calls:
+            self.assertIn('--core-version "$LEGACY_ARTIFACT_VERSION"', line)
+        condition = ("(env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87')"
+                     " && github.event_name == 'workflow_dispatch' && inputs.publish == true")
+        self.assertIn("if: " + condition, WORKFLOW)
+
+    def test_translated_release_has_exactly_six_separate_assets_and_post_download_check(self):
         self.assertIn("PACK_RELEASE_DIR=build/v86-pack-recheck", WORKFLOW)
         self.assertIn('--release-dir "$PACK_RELEASE_DIR"', WORKFLOW)
         self.assertIn('--dist "$PACK_RELEASE_DIR"', WORKFLOW)

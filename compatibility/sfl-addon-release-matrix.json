@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 175,
+  "bundle_revision": 176,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -199,7 +199,7 @@
     {
       "repository": "wickidcow/SF_MagicExpansion",
       "slug": "magicexpansion",
-      "source_commit": "9ce15aa334de195ef2f26bda3f762cb4faf682d8"
+      "source_commit": "e640afc94a5cd724fdb52ef6b4fbf6ccbeccebf0"
     },
     {
       "repository": "wickidcow/SF_MilitaryArsenal",
