@@ -1971,7 +1971,23 @@ public class BlockDataController extends ADataController {
     @ApiStatus.Internal
     public boolean canRepairQuantumLore(
             @Nonnull SlimefunBlockData owner, @Nonnull ItemStack proposed, @Nullable byte[][] saved) {
-        if (!loreMaintenanceAllowed(owner)) return false;
+        return loreMaintenanceAllowed(owner) && canRepairQuantumDisplay(owner, proposed, true, saved);
+    }
+
+    /** Compare the proposed model to a detached copy of the saved display before Networks publishes it.
+     * This never saves, acknowledges a dirty menu, or substitutes for the later SQL transaction.
+     */
+    @ApiStatus.Internal
+    public boolean canRepairQuantumModel(@Nonnull SlimefunBlockData owner, @Nonnull ItemStack proposed) {
+        return Bukkit.isPrimaryThread()
+                && StorageUnitStore.QUANTUM.contains(owner.getSfId())
+                && owner.isDataLoaded()
+                && !owner.isInventoryPersistenceRetired()
+                && canRepairQuantumDisplay(owner, proposed, false, null);
+    }
+
+    private boolean canRepairQuantumDisplay(
+            SlimefunBlockData owner, ItemStack proposed, boolean lore, @Nullable byte[][] saved) {
         String key = owner.getKey();
         requireCompleteInventoryLoad(key);
         requireNoPendingUniversalMigration(key);
@@ -1987,9 +2003,16 @@ public class BlockDataController extends ADataController {
                 || contents[1] != null
                 || !baseline.getChangedSlots(contents).isEmpty()) return false;
         var prior = baseline.getSnapshot();
-        return prior.size() == 54
-                && QuantumLoreRepair.matches(prior.get(4).getFirstValue(), proposed, contents[7])
-                && (saved == null || matchesQuantumSlots(saved, prior.get(4).getFirstValue(), contents[7]));
+        if (prior.size() != 54 || prior.get(4).getFirstValue() == null || contents[4] == null) return false;
+        ItemStack original = prior.get(4).getFirstValue();
+        if (lore) {
+            return QuantumLoreRepair.matches(original, proposed, contents[7])
+                    && (saved == null || matchesQuantumSlots(saved, original, contents[7]));
+        }
+        if (!java.util.Arrays.equals(
+                DataUtils.serializeItemStackBytesForStorage(original),
+                DataUtils.serializeItemStackBytesForStorage(contents[4]))) return false;
+        return quantumModelOnly(original, proposed, DataUtils.serializeItemStackBytesForStorage(proposed));
     }
 
     /** Separate from the model-only API so an older core cannot silently save a different change. */
@@ -2006,7 +2029,7 @@ public class BlockDataController extends ADataController {
         }
     }
 
-    private static void verifyQuantumModel(ItemStack original, ItemStack target, byte[] after) {
+    private static boolean quantumModelOnly(ItemStack original, ItemStack target, byte[] after) {
         var model = target.getItemMeta().getCustomModelDataComponent();
         var numbers = model.getFloats();
         if (numbers.size() != 1
@@ -2018,13 +2041,11 @@ public class BlockDataController extends ADataController {
                 || target.getAmount() != 1
                 || original.getAmount() != 1
                 || original.getType() != target.getType()) {
-            throw new IllegalStateException("Expected one numeric Quantum display correction");
+            return false;
         }
         // This detached copy must become the exact candidate by changing the model alone.
-        if (!original.editMeta(meta -> meta.setCustomModelDataComponent(model))
-                || !java.util.Arrays.equals(DataUtils.serializeItemStackBytesForStorage(original), after)) {
-            throw new IllegalStateException("Quantum display differs beyond the model");
-        }
+        return original.editMeta(meta -> meta.setCustomModelDataComponent(model))
+                && java.util.Arrays.equals(DataUtils.serializeItemStackBytesForStorage(original), after);
     }
 
     // Ordinary gameplay saves keep their existing path. Never flush a buffer as part of Doctor.
@@ -2065,8 +2086,8 @@ public class BlockDataController extends ADataController {
                     || !QuantumLoreRepair.sameSavedItem(saved[1], output)) {
                 throw new IllegalStateException("Unverified Quantum lore change");
             }
-        } else {
-            verifyQuantumModel(original, target, after);
+        } else if (!quantumModelOnly(original, target, after)) {
+            throw new IllegalStateException("Quantum display differs beyond the model");
         }
         String amount = owner.getData("stored_amount");
         String voiding = owner.getData("void_excess");

@@ -622,6 +622,7 @@ public final class ItemDoctorService implements Listener {
             this.report = report;
             this.completion = completion;
             this.traversalExecutor = traversalExecutor;
+            if (traversalExecutor == null) report.storage.startPresentationReview();
             this.schemaExecutor =
                     traversalExecutor instanceof LegacyItemSchemaMigrationExecutor executor ? executor : null;
         }

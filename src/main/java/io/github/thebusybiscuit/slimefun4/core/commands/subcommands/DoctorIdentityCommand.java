@@ -1,6 +1,7 @@
 package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.MobCardModels;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Objects;
 import java.util.Set;
@@ -45,7 +46,7 @@ final class DoctorIdentityCommand {
             return;
         }
         if (args.length < 3 || !args[2].equalsIgnoreCase("compare")) {
-            send(sender, "&eHold a reference item in your main hand and an actual output in your offhand.");
+            send(sender, "&eHold the item to check in your main hand and a fresh reference in your offhand.");
             send(sender, "&eUsage: /sf doctor identity compare");
             return;
         }
@@ -121,9 +122,25 @@ final class DoctorIdentityCommand {
             send(sender, "&7" + label + " vs registered template: &eUNAVAILABLE (unregistered item)");
             return;
         }
-        ItemStack template = item.getItem();
+        ItemStack template;
+        if ("IE_MOB_DATA_CARD".equals(item.getId())) {
+            template = MobCardModels.craftedReference(actual, item.getId());
+            if (template == null) {
+                send(sender, "&e" + label + " IE2 card recipe unavailable. Check the stored mob variant and carrier.");
+                return;
+            }
+            send(sender, "&6" + label + " vs matching IE2 mob recipe output (generic card ID):");
+        } else {
+            template = item.getItem();
+            send(sender, "&6" + label + " vs registered template:");
+        }
         Comparison comparison = inspect(actual, template);
-        send(sender, "&6" + label + " vs registered template:");
+        if ("IE_MOB_DATA_CARD".equals(item.getId()) || !comparison.customModelDataSame()) {
+            send(
+                    sender,
+                    "&7First numeric model (held/reference): &e" + numericModel(actual.getItemMeta()) + " / "
+                            + numericModel(template.getItemMeta()));
+        }
         send(sender, "&7Stack compatibility: " + flag(comparison.isSimilar()));
         send(sender, "&7Display name: " + flag(comparison.displayNameSame()));
         send(sender, "&7Adventure lore: " + flag(comparison.loreSame()));
@@ -297,6 +314,16 @@ final class DoctorIdentityCommand {
         return meta == null
                 ? Set.of()
                 : Set.copyOf(meta.getPersistentDataContainer().getKeys());
+    }
+
+    static String numericModel(ItemMeta meta) {
+        if (meta == null || !meta.hasCustomModelDataComponent()) return "missing";
+        var values = meta.getCustomModelDataComponent().getFloats();
+        if (values.isEmpty()) return "missing";
+        float first = values.getFirst();
+        return Math.abs(first) <= 16777216F && first == Math.rint(first)
+                ? Integer.toString((int) first)
+                : Float.toString(first);
     }
 
     static Object modelData(ItemMeta meta) {

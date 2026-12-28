@@ -2413,6 +2413,93 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void explicitSyncRepairsVerifiedVariantWithBundledGenericIconOnly() throws Exception {
+        String generic = MobCardModels.GENERIC;
+        String camel = generic + "_CAMEL_HUSK";
+        var targets = Map.of(generic, 2303000, camel, 2303060);
+        mappings.setValue(generic, 2303000);
+        mappings.setValue(camel, 2303060);
+        registerCardTemplate(generic, null, 2303000F);
+        registerCardTemplate(camel, "camel_husk", 2303060F);
+        var bundled = new NumericPackRefreshPlan(targets, Map.of(), "test");
+        var sync = bundled.forConfiguredModels(targets);
+        var old = card(camel, "camel_husk", 2303000F);
+        var original = old.clone();
+        var preview = new ItemDoctorReport(false);
+        Assertions.assertFalse(ItemModelEnableExecutor.explicitPass(false, sync).inspectItem(old, preview));
+        Assertions.assertEquals(1, preview.getItemModelCandidates());
+        Assertions.assertEquals(original, old);
+        // Existing checkpoints, live repair and refresh cannot widen their scope.
+        Assertions.assertFalse(new ItemModelEnableExecutor(true, sync).inspectItem(old, new ItemDoctorReport(true)));
+        Assertions.assertFalse(
+                ItemModelEnableExecutor.explicitPass(true, bundled).inspectItem(old, new ItemDoctorReport(true)));
+        Assertions.assertEquals(original, old);
+        var backups = new java.util.ArrayList<ItemStack>();
+        var pass = new ResourcePackModelExecutor(
+                true,
+                (identity, before) -> backups.add(before.clone()),
+                ItemModelEnableExecutor.explicitPass(true, sync));
+        Assertions.assertTrue(pass.inspectItem(old, new ItemDoctorReport(true)));
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(card(camel, "camel_husk", 2303060F), old));
+        Assertions.assertFalse(pass.inspectItem(old, new ItemDoctorReport(true)));
+        Assertions.assertEquals(List.of(original), backups);
+        for (var protectedCard : List.of(
+                card(camel, "cow", 2303000F), card(camel, null, 2303000F), card(camel, "camel_husk", 123456F))) {
+            var before = protectedCard.clone();
+            Assertions.assertFalse(pass.inspectItem(protectedCard, new ItemDoctorReport(true)));
+            Assertions.assertEquals(before, protectedCard);
+        }
+        for (int configured : List.of(0, 123456)) {
+            mappings.setValue(generic, configured);
+            var custom = bundled.forConfiguredModels(Map.of(generic, configured, camel, 2303060));
+            Assertions.assertFalse(ItemModelEnableExecutor.explicitPass(true, custom)
+                    .inspectItem(original, new ItemDoctorReport(true)));
+        }
+        Assertions.assertEquals(List.of(original), backups);
+    }
+
+    @Test
+    void ordinaryDoctorSeparatesLoadedQuantumDisplaysFromCardAndSingularityAdvice() throws Exception {
+        String camel = "IE_MOB_DATA_CARD_CAMEL_HUSK";
+        String iron = "IE_IRON_SINGULARITY";
+        mappings.setValue(camel, 2303060);
+        mappings.setValue(iron, 2302076);
+        registerCardTemplate(camel, "camel_husk", 2303060F);
+        registerCardTemplate(iron, null, 2302076F);
+        var stale = card(camel, "camel_husk", 2303000F);
+        var singularity = card(iron, null, 2305085F);
+        var inv = org.bukkit.Bukkit.createInventory(null, 9);
+        inv.setItem(1, new ItemStack(Material.EMERALD, 7));
+        inv.setItem(4, singularity.clone());
+        inv.setItem(7, singularity.clone());
+        var before = stale.clone();
+        var report = new ItemDoctorReport(true);
+        report.storage.startPresentationReview();
+        report.storage.observeModel(stale, camel);
+        report.storage.observeModel(card(camel, "camel_husk", 2303060F), camel);
+        report.storage.observeModel(singularity, iron);
+        report.storage.observeQuantum(inv, "survival;100:70:45");
+        var text = String.join(" ", report.storageSummary());
+        Assertions.assertTrue(text.contains(camel) && text.contains(iron), text);
+        Assertions.assertTrue(text.contains("rp sync scan") && text.contains("update quantum bulk"), text);
+        Assertions.assertTrue(text.contains("survival;100:70:45") && text.contains("output"), text);
+        Assertions.assertEquals(before, stale);
+        Assertions.assertEquals(singularity, inv.getItem(4));
+        Assertions.assertEquals(singularity, inv.getItem(7));
+        inv.setItem(4, null);
+        var outputOnly = new ItemDoctorReport(false);
+        outputOnly.storage.startPresentationReview();
+        outputOnly.storage.observeQuantum(inv, "survival;101:70:45");
+        var outputSummary = String.join(" ", outputOnly.storageSummary());
+        Assertions.assertTrue(outputSummary.contains("survival;101:70:45 output x16 metadata " + iron), outputSummary);
+        Assertions.assertFalse(outputSummary.contains("display model"));
+        Assertions.assertEquals(singularity, inv.getItem(7));
+        Assertions.assertEquals(new ItemStack(Material.EMERALD, 7), inv.getItem(1));
+        Assertions.assertEquals(0, report.getRepairedStacks());
+        Assertions.assertEquals(0, report.getItemModelCandidates());
+    }
+
+    @Test
     void numericRefreshUsesMobPdcNotGenericCardTexture() throws Exception {
         String generic = "IE_MOB_DATA_CARD";
         String cow = "IE_MOB_DATA_CARD_COW";
@@ -3289,7 +3376,30 @@ class TestResourcePackModelExecutor {
         return modeled(stack, model);
     }
 
+    @Test
+    void smartSpawnerCardUsesItsMatchingRecipeInsteadOfGuideOrPlaceholder() throws Exception {
+        String generic = MobCardModels.GENERIC;
+        String camel = generic + "_CAMEL_HUSK";
+        registerCardTemplate(generic, null, 2303000F);
+        var held = card(generic, "camel_husk", 2303000F);
+        var before = held.clone();
+        var output = card(generic, "camel_husk", 2303060F);
+        registerCardTemplate(camel, "camel_husk", 2303060F, output);
+        Assertions.assertSame(output, MobCardModels.craftedReference(held, generic));
+        Assertions.assertNull(MobCardModels.craftedReference(held, camel));
+        Assertions.assertNull(MobCardModels.craftedReference(card(generic, null, 2303000F), generic));
+        registerCardTemplate(camel, "camel_husk", 2303060F, card(generic, "cow", 2303060F));
+        Assertions.assertNull(MobCardModels.craftedReference(held, generic));
+        registerCardTemplate(camel, "camel_husk", 2303060F, card(camel, "camel_husk", 2303060F));
+        Assertions.assertNull(MobCardModels.craftedReference(held, generic));
+        Assertions.assertEquals(before, held);
+    }
+
     private void registerCardTemplate(String id, String mob, float model) throws Exception {
+        registerCardTemplate(id, mob, model, null);
+    }
+
+    private void registerCardTemplate(String id, String mob, float model, ItemStack recipe) throws Exception {
         ItemStack template = card(id, mob, model);
         SlimefunItem definition =
                 new SlimefunItem(
@@ -3299,6 +3409,11 @@ class TestResourcePackModelExecutor {
                         new SlimefunItemStack(id, template),
                         RecipeType.NULL,
                         new ItemStack[9]) {
+                    @Override
+                    public ItemStack getRecipeOutput() {
+                        return recipe == null ? super.getRecipeOutput() : recipe;
+                    }
+
                     @Override
                     public ItemStack getItem() {
                         return template;

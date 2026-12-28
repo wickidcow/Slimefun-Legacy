@@ -9,7 +9,19 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
 /** Resolve a stored IE2 card's visual variant without changing its persistent identity. */
-final class MobCardModels {
+@org.jetbrains.annotations.ApiStatus.Internal
+public final class MobCardModels {
+    /** Read-only identity comparison. An infuser or SmartSpawner output carries the generic ID.
+     * Never treat the generic registration, a guide card or the player's other hand as its recipe.
+     */
+    public static @Nullable ItemStack craftedReference(ItemStack item, String storedId) {
+        if (!GENERIC.equals(storedId)) return null;
+        var variant = resolve(item, storedId);
+        if (variant == null) return null;
+        var output = variant.getRecipeOutput();
+        return output != null && resolve(output, GENERIC) == variant ? output : null;
+    }
+
     static final String GENERIC = "IE_MOB_DATA_CARD";
 
     private MobCardModels() {}

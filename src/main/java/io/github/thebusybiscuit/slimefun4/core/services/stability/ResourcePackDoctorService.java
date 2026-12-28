@@ -292,7 +292,7 @@ public final class ResourcePackDoctorService {
             this.job = new Job(operation, target, "prepared", backup);
             this.saveState();
             authorizationSaved = true;
-            return this.finishSetup(completion);
+            return this.finishSetup(completion, true);
         } catch (IOException | LinkageError | RuntimeException failure) {
             if (!authorizationSaved) {
                 this.job = previousJob;
@@ -356,7 +356,7 @@ public final class ResourcePackDoctorService {
                 new NetworksDrawerSession(registration, numericPlan(operation), backupPath(), drawerMarker(), operation)
                         .requireRecovery();
             }
-            return this.finishSetup(completion);
+            return this.finishSetup(completion, false);
         } catch (IOException | LinkageError | RuntimeException failure) {
             this.deferredExecutor = null;
             this.plugin.getLogger().log(Level.SEVERE, "Resource-pack Doctor resume stopped safely.", failure);
@@ -365,9 +365,9 @@ public final class ResourcePackDoctorService {
         }
     }
 
-    private BeginResult finishSetup(Consumer<SweepResult> completion) throws IOException {
+    private BeginResult finishSetup(Consumer<SweepResult> completion, boolean fresh) throws IOException {
         if (isNumeric(this.job.operation())) {
-            return finishRefreshSetup(completion);
+            return finishRefreshSetup(completion, fresh);
         }
         int mismatches;
         ExternalResourcePackService sender = new ExternalResourcePackService(this.plugin);
@@ -422,7 +422,7 @@ public final class ResourcePackDoctorService {
                 this.backupPath());
     }
 
-    private BeginResult finishRefreshSetup(Consumer<SweepResult> completion) throws IOException {
+    private BeginResult finishRefreshSetup(Consumer<SweepResult> completion, boolean fresh) throws IOException {
         // Must precede mapping refresh, restart authorization and the first inventory write.
         // Neither a previously saved checkpoint nor a read-only preview is a drawer grant.
         if (networksDrawerCoverageUnavailable()) {
@@ -455,8 +455,9 @@ public final class ResourcePackDoctorService {
         }
         // Use a private executor for this pass. A sweep must not implicitly authorize
         // join, pickup, chunk, frame, or addon ticker work, even while it runs.
-        ResourcePackModelExecutor pass =
-                new ResourcePackModelExecutor(this.job.backup(), new ItemModelEnableExecutor(true, plan));
+        ResourcePackModelExecutor pass = new ResourcePackModelExecutor(
+                this.job.backup(),
+                fresh ? ItemModelEnableExecutor.explicitPass(true, plan) : new ItemModelEnableExecutor(true, plan));
         if (!this.startSweep(this.job.operation(), true, pass, completion, plan)) {
             return new BeginResult(false, "Refresh checkpoint saved. Use /sf doctor rp resume when idle.", directory);
         }
@@ -1139,7 +1140,8 @@ public final class ResourcePackDoctorService {
             return this.startSweep(
                     operation,
                     false,
-                    new ResourcePackModelExecutor(false, (id, item) -> {}, new ItemModelEnableExecutor(false, plan)),
+                    new ResourcePackModelExecutor(
+                            false, (id, item) -> {}, ItemModelEnableExecutor.explicitPass(false, plan)),
                     completion);
         } catch (IOException | RuntimeException failure) {
             this.plugin.getLogger().log(Level.WARNING, "Numeric pack scan unavailable", failure);

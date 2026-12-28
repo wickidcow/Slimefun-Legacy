@@ -193,6 +193,9 @@ class TestDoctorIdentityCommand {
         producedModel.setFloats(java.util.List.of(2200095.0F));
         produced.setCustomModelDataComponent(producedModel);
 
+        assertEquals("2200094", DoctorIdentityCommand.numericModel(reference));
+        assertEquals("2200095", DoctorIdentityCommand.numericModel(produced));
+        assertEquals("missing", DoctorIdentityCommand.numericModel(null));
         assertNotEquals(DoctorIdentityCommand.modelData(reference), DoctorIdentityCommand.modelData(produced));
         assertEquals(
                 java.util.List.of(2200094.0F),
