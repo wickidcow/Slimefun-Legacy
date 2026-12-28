@@ -100,6 +100,9 @@ public final class BackpackLinkAudit implements LinkVisitor {
             }
             // Only the ledger owns stock. A GUI stack may show an arbitrary amount.
             inspect(stack, null, source, reserve);
+        } else if (kind == SlotKind.BUFFER && reserve < 0) {
+            flag("ambiguous storage buffer at " + source);
+            inspect(stack, null, source, -1);
         } else {
             if (kind == SlotKind.BACKPACK && !validProfile(parent)) flag("orphaned backpack slot at " + source);
             inspect(stack, kind == SlotKind.BACKPACK ? parent : null, source, stack.getAmount());

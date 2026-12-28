@@ -19,6 +19,24 @@ class BackpackLinkAuditTest {
     private static final String OWNER = UUID.randomUUID().toString();
     private final BackpackLinkAudit audit = new BackpackLinkAudit();
 
+    @Test
+    void ambiguousPhysicalRowsStillCheckIdentityWithoutInventingCopies() {
+        audit.inspectSlot(bag(2), "unit", 7, SlotKind.BUFFER, -1, "first");
+        audit.inspectSlot(bag(2), "unit", 7, SlotKind.BUFFER, -1, "second");
+        audit.inspectSlot(bag(9), "unit", 10, SlotKind.BUFFER, -1, "missing");
+        audit.inspectSlot(bag(2), "unit", 16, SlotKind.BUFFER, 0, "uncontested");
+        var result = audit.finish();
+        assertEquals(4, result.references());
+        var examples = result.report().examples();
+        assertEquals(
+                3,
+                examples.stream()
+                        .filter(row -> row.contains("ambiguous storage buffer"))
+                        .count());
+        assertTrue(examples.stream().anyMatch(row -> row.contains("missing profile")));
+        assertFalse(examples.stream().anyMatch(row -> row.contains("repeated link")));
+    }
+
     @BeforeEach
     void start() {
         MockBukkit.mock();

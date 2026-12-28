@@ -62,6 +62,51 @@ class SqlStorageRecoveryTest {
         }
     }
 
+    @Test
+    void checksPhysicalBuffersEvenWithoutAReserveAndDoesNotCountAmbiguousStock() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE block_record(loc TEXT PRIMARY KEY,sf_id TEXT)");
+            sql.execute("CREATE TABLE block_data(loc TEXT,data_key TEXT,data_val TEXT)");
+            sql.execute("CREATE TABLE block_inventory(loc TEXT,i_slot INTEGER,i_item BLOB)");
+            sql.execute("""
+                    INSERT INTO block_record VALUES
+                     ('q','NTW_QUANTUM_STORAGE_0'),('ie','IE_STORAGE_UNIT_1'),
+                     ('dupe','NTW_QUANTUM_STORAGE_1'),('duplicate','IE_STORAGE_UNIT_2'),
+                     ('empty','IE_STORAGE_UNIT_3'),('oversized','NTW_QUANTUM_STORAGE_2'),
+                     ('null','NTW_QUANTUM_STORAGE_3')
+                    """);
+            sql.execute("""
+                    INSERT INTO block_inventory VALUES
+                     ('q',7,x'01'),('ie',10,x'01'),('ie',16,x'02'),
+                     ('q',16,x''),('ie',7,NULL),
+                     ('dupe',7,x'01'),('dupe',7,x'02'),
+                     ('duplicate',10,x'03'),('duplicate',10,x'03'),
+                     ('empty',16,x''),('oversized',1,zeroblob(1048577)),('null',7,NULL)
+                    """);
+            sql.execute("PRAGMA query_only=ON");
+            var report = SqlStorageRecovery.inspect(db, "", DataType.BLOCK_STORAGE, false);
+            assertEquals(7, report.checked());
+            assertEquals(5, report.flagged(), report.toString());
+            assertTrue(report.examples().stream().allMatch(row -> row.contains("buffer")));
+            var checked = new java.util.ArrayList<String>();
+            SqlStorageRecovery.readLinks(
+                    db, "", DataType.BLOCK_STORAGE, false, new StorageRecoveryReader.LinkVisitor() {
+                        public void profile(String id, String owner, int number) {
+                            fail();
+                        }
+
+                        public void slot(String loc, int slot, SlotKind kind, long reserve, byte[] bytes) {
+                            assertEquals(SlotKind.BUFFER, kind);
+                            if (bytes == null) return;
+                            assertEquals(loc.startsWith("dup") ? -1 : 0, reserve, loc);
+                            checked.add(loc);
+                        }
+                    });
+            assertEquals(7, checked.size());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void flagsMalformedUnitsWithoutChangingOneByte(boolean encoded) throws Exception {

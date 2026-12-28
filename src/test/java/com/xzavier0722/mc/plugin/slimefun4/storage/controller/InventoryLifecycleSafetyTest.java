@@ -1014,6 +1014,7 @@ class InventoryLifecycleSafetyTest {
     // expose deterministic bytes for this queue test. Native bytes are tested by StorageProbe.
     private static final class QuantumDisplay extends ItemStack {
         private List<Float> model = List.of();
+        private boolean nativeDifference;
 
         QuantumDisplay() {
             super(Material.DIAMOND);
@@ -1037,18 +1038,21 @@ class InventoryLifecycleSafetyTest {
         @Override
         public QuantumDisplay clone() {
             QuantumDisplay copy = new QuantumDisplay();
+            copy.nativeDifference = nativeDifference;
             copy.setItemMeta(getItemMeta());
             return copy;
         }
 
         @Override
         public byte[] serializeAsBytes() {
-            return (model.toString() + getItemMeta().isUnbreakable()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return (model.toString() + getItemMeta().isUnbreakable() + nativeDifference)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"verified", "withdraw", "retire", "buffer", "refill", "different", "unrelated"})
+    @ValueSource(
+            strings = {"verified", "withdraw", "retire", "buffer", "refill", "different", "unrelated", "nativeOutput"})
     void quantumDoctorUsesTheScopedWorkerAndRejectsStaleOwners(String mode) throws Exception {
         var quantum = new SlimefunBlockData(location, "NTW_QUANTUM_STORAGE_1");
         quantum.setIsDataLoaded(true);
@@ -1058,6 +1062,7 @@ class InventoryLifecycleSafetyTest {
         var menu = new BlockMenu(BlockMenuPreset.getPreset("LIFECYCLE_BLOCK"), location);
         quantum.setBlockMenu(menu);
         menu.replaceExistingItem(4, new QuantumDisplay());
+        if (mode.equals("nativeOutput")) menu.replaceExistingItem(7, new QuantumDisplay());
         int submissions = controller.inventorySubmissions.size();
         byte[] before = ItemStackDataCodec.serialize(menu.getItemInSlot(4));
         var path = directory.resolve("quantum.db");
@@ -1097,6 +1102,16 @@ class InventoryLifecycleSafetyTest {
             // A reload can rebuild status lore from the reserve while the saved display
             // still shows the pre-withdrawal amount. Refuse before live publication.
             if (eligible) {
+                for (String limit : List.of("42", "043", "+43", "4097", "bad")) {
+                    quantum.setCacheInternal("custom_max_amount", limit, true);
+                    assertFalse(controller.canRepairQuantumModel(quantum, display), limit);
+                }
+                quantum.setCacheInternal("custom_max_amount", "43", true);
+                assertTrue(controller.canRepairQuantumModel(quantum, display));
+                quantum.removeCacheInternal("custom_max_amount");
+                quantum.setCacheInternal("stored_amount", "4097", true);
+                assertFalse(controller.canRepairQuantumModel(quantum, display));
+                quantum.setCacheInternal("stored_amount", "43", true);
                 var changed = menu.getItemInSlot(4).clone();
                 changed.editMeta(meta -> meta.setUnbreakable(true));
                 menu.replaceExistingItem(4, changed, false);
@@ -1104,11 +1119,20 @@ class InventoryLifecycleSafetyTest {
                 menu.replaceExistingItem(4, new QuantumDisplay(), false);
                 assertTrue(controller.canRepairQuantumModel(quantum, display));
             }
+            if (mode.equals("nativeOutput")) {
+                // A change outside Bukkit equality must block both preflight and the queued save.
+                var changed = new QuantumDisplay();
+                changed.nativeDifference = true;
+                assertEquals(changed, menu.getItemInSlot(7));
+                assertFalse(Arrays.equals(ItemStackDataCodec.serialize(changed), before));
+                menu.replaceExistingItem(7, changed, false);
+                assertFalse(controller.canRepairQuantumModel(quantum, display));
+            }
             menu.replaceExistingItem(4, display, false);
             if (mode.equals("buffer")) menu.replaceExistingItem(7, new ItemStack(Material.IRON_INGOT, 2));
             var future = controller.saveCurrentBlockInventoryAsync(quantum);
             if (mode.equals("verified")) assertFalse(Arrays.equals(before, ItemStackDataCodec.serialize(display)));
-            if (Set.of("buffer", "different", "unrelated").contains(mode))
+            if (Set.of("buffer", "different", "unrelated", "nativeOutput").contains(mode))
                 assertTrue(future.isCompletedExceptionally());
             else assertFalse(future.isDone());
             if (mode.equals("withdraw")) quantum.setCacheInternal("stored_amount", "42", true);
@@ -1123,9 +1147,13 @@ class InventoryLifecycleSafetyTest {
             else assertThrows(ExecutionException.class, () -> future.get(10, TimeUnit.SECONDS));
             assertEquals(!success, menu.isDirty());
             assertEquals(submissions, controller.inventorySubmissions.size());
-            try (var rows = sql.executeQuery("SELECT i_item FROM block_inventory")) {
+            try (var rows = sql.executeQuery("SELECT i_item FROM block_inventory ORDER BY i_slot")) {
                 assertTrue(rows.next());
                 assertArrayEquals(success ? ItemStackDataCodec.serialize(display) : before, rows.getBytes(1));
+                if (mode.equals("nativeOutput")) {
+                    assertTrue(rows.next());
+                    assertArrayEquals(before, rows.getBytes(1));
+                }
                 assertFalse(rows.next());
             }
         } finally {

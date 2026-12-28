@@ -24,6 +24,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.util.DataUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.InvSnapshot;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.InvStorageUtils;
 import com.xzavier0722.mc.plugin.slimefun4.storage.util.LocationUtils;
+import com.xzavier0722.mc.plugin.slimefun4.storage.util.StorageUnitCapacity;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.services.scheduling.TaskHandle;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
@@ -1943,13 +1944,21 @@ public class BlockDataController extends ADataController {
         return CompletableFuture.supplyAsync(() -> readQuantumLore(expected), readExecutor);
     }
 
+    private static boolean validQuantumLedger(String id, String amount, String voiding, @Nullable String limit) {
+        try {
+            long balance = Long.parseLong(amount);
+            return balance > 0
+                    && Long.toString(balance).equals(amount)
+                    && ("true".equals(voiding) || "false".equals(voiding))
+                    && balance <= StorageUnitCapacity.maximum(id, limit);
+        } catch (NumberFormatException malformed) {
+            return false;
+        }
+    }
+
     private static QuantumDisplayStore.Owner quantumOwner(
             SlimefunBlockData owner, String amount, String voiding, @Nullable String limit) {
-        long balance = Long.parseLong(amount);
-        if (balance <= 0
-                || !Long.toString(balance).equals(amount)
-                || !Set.of("true", "false").contains(voiding)
-                || limit != null && Long.parseLong(limit) < balance) {
+        if (!validQuantumLedger(owner.getSfId(), amount, voiding, limit)) {
             throw new IllegalStateException("Invalid Quantum balance or settings");
         }
         return new QuantumDisplayStore.Owner(
@@ -1996,7 +2005,12 @@ public class BlockDataController extends ADataController {
                 || !isCurrentBlockData(owner)
                 || owner.isPendingRemove()
                 || owner.getBlockMenu() == null
-                || uncertainInventoryBaselines.contains(key)) return false;
+                || uncertainInventoryBaselines.contains(key)
+                || !validQuantumLedger(
+                        owner.getSfId(),
+                        owner.getCacheInternal("stored_amount"),
+                        owner.getCacheInternal("void_excess"),
+                        owner.getCacheInternal("custom_max_amount"))) return false;
         var contents = owner.getMenuContents();
         if (contents == null
                 || contents.length != 54
@@ -2005,13 +2019,18 @@ public class BlockDataController extends ADataController {
         var prior = baseline.getSnapshot();
         if (prior.size() != 54 || prior.get(4).getFirstValue() == null || contents[4] == null) return false;
         ItemStack original = prior.get(4).getFirstValue();
+        // Bukkit equality can miss native changes. Check the exact display and physical output
+        // before the addon publishes either kind of change, including on an idle server.
+        if (!java.util.Arrays.equals(
+                DataUtils.serializeItemStackBytesForStorage(original),
+                DataUtils.serializeItemStackBytesForStorage(contents[4]))) return false;
+        if (!java.util.Arrays.equals(
+                DataUtils.serializeItemStackBytesForStorage(prior.get(7).getFirstValue()),
+                DataUtils.serializeItemStackBytesForStorage(contents[7]))) return false;
         if (lore) {
             return QuantumLoreRepair.matches(original, proposed, contents[7])
                     && (saved == null || matchesQuantumSlots(saved, original, contents[7]));
         }
-        if (!java.util.Arrays.equals(
-                DataUtils.serializeItemStackBytesForStorage(original),
-                DataUtils.serializeItemStackBytesForStorage(contents[4]))) return false;
         return quantumModelOnly(original, proposed, DataUtils.serializeItemStackBytesForStorage(proposed));
     }
 
@@ -2080,6 +2099,11 @@ public class BlockDataController extends ADataController {
         byte[] before = DataUtils.serializeItemStackBytesForStorage(original);
         byte[] after = DataUtils.serializeItemStackBytesForStorage(target);
         byte[] output = contents[7] == null ? null : DataUtils.serializeItemStackBytesForStorage(contents[7]);
+        var oldOutput = prior.get(7).getFirstValue();
+        if (!java.util.Arrays.equals(
+                oldOutput == null ? null : DataUtils.serializeItemStackBytesForStorage(oldOutput), output)) {
+            throw new IllegalStateException("Quantum output differs from the saved baseline");
+        }
         if (saved != null) {
             if (!QuantumLoreRepair.matches(original, target, contents[7])
                     || !QuantumLoreRepair.sameSavedItem(saved[0], before)
