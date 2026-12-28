@@ -2,6 +2,10 @@
 
 The optional SlimefunLegacyTranslation 1.0.0 plugin is display only. Its reviewed source and file hashes stay in [the existing lock](../scripts/v86-translation.json). A previous release receipt cannot qualify a new core.
 
+## Published result
+
+The [4.1.87 verification record](releases/4.1.87-verification.md) lists all six public file hashes, the server builds, the connected inventory tests and the eight-client timing results. The public core, addon ZIP and separate Translation JAR matched the qualified files byte for byte.
+
 ## Verify the candidate
 
 1. Use the exact master source commit and the core, canonical 45-addon archive and standalone Translation candidate produced for that commit. Keep the ZIP intact. Check each installed addon against the archive manifest. Record all three SHA-256 digests outside the source tree.
