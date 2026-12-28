@@ -171,8 +171,18 @@ def startup_report(text, expected, previous):
 
 def timeout_observations(text, samples):
     """Correlate second-resolution console warnings with server-thread samples, without inferring causality."""
-    markers = {"legacy": "SlimefunStartupTask.run(", "valhalla_grid": "DynamicGridRecipe.registerRecipe(",
-               "recipe_rebuild": "RecipeManager.finalizeRecipeLoading("}
+    markers = {
+        "legacy": "SlimefunStartupTask.run(",
+        "valhalla_grid": "DynamicGridRecipe.registerRecipe(",
+        "recipe_rebuild": "RecipeManager.finalizeRecipeLoading(",
+        "valhalla_registry": "me.athlaeos.valhallammo.crafting.CustomRecipeRegistry.register(",
+        "valhalla_smithing": "me.athlaeos.valhallammo.crafting.recipetypes.DynamicSmithingRecipe.registerRecipe(",
+        "item_settings": "SlimefunConfigManager.sameSection(",
+        "fastmachines": "net.guizhanss.fastmachines.core.recipes.loaders.RecipeLoader.load(",
+        "finaltech_recipes": "io.taraxacum.finaltech.util.RecipeUtil.registerRecipeByRecipeType(",
+        "finaltech_cards": "io.taraxacum.finaltech.core.interfaces.RecipeItem.registerRecipeInCard(",
+        "guide_sort": "ItemGroup.sortCategoriesByTier(",
+    }
     for line in text.splitlines():
         if SPARK_TIMEOUT not in line:
             continue
@@ -192,7 +202,8 @@ def sample_counts(recording, text):
     samples = [event for event in output.split("jdk.ExecutionSample {") if 'sampledThread = "Server thread"' in event]
     counts = {key: sum(method in entry for entry in samples) for key, method in (
         ("grid", "DynamicGridRecipe.registerRecipe"), ("slimefun_task", "SlimefunStartupTask.run"),
-        ("recipe_manager", "RecipeManager."), ("yaml", "YamlConfiguration."))}
+        ("recipe_manager", "RecipeManager."), ("yaml", "YamlConfiguration."),
+        ("guide_name", "ItemGroup.getUnlocalizedName("), ("guide_sort", "ItemGroup.sortCategoriesByTier("))}
     print(f"Main thread samples {len(samples)} (inclusive, can overlap) {counts}", flush=True)
     for observation in timeout_observations(text, samples):
         print(observation)
@@ -295,25 +306,28 @@ def main():
     names = stage_addons(plugins, args.software, version)
     cycle(folder, "first", names, bootstrap=args.software == "leaf")
     before = model_snapshot(folder)
-    control = cycle(folder, "control", names)
-    if before != model_snapshot(folder):
-        raise ValueError("Unchanged addon restart replaced or modified item-models.yml")
+
+    def restart(label, cpus=None):
+        result = cycle(folder, label, names, cpus=cpus)
+        if before != model_snapshot(folder):
+            raise ValueError(f"{label} replaced or modified item-models.yml")
+        return result
+
+    control = restart("control")
     if args.software == "folia":
         print("Folia runs declared addons only. No ValhallaMMO support is inferred.")
         return
-    if args.software == "paper":
-        limited_control = cycle(folder, "limited-control", names, cpus=2)
-        if before != model_snapshot(folder):
-            raise ValueError("Limited CPU restart changed item-models.yml")
+
+    limited_cpu = args.software in ("paper", "leaf")
+    if limited_cpu:
+        limited_control = restart("limited-control", cpus=2)
     stage_valhalla(plugins)
     names.add("ValhallaMMO")
-    cycle(folder, "install", names)
-    warm = cycle(folder, "valhalla", names)
-    if args.software == "paper":
-        limited = cycle(folder, "limited-valhalla", names, cpus=2)
-        print(f"Paper two-CPU comparison: control={limited_control} ValhallaMMO={limited}")
-    if before != model_snapshot(folder):
-        raise ValueError("Adding ValhallaMMO replaced or modified item-models.yml")
+    restart("install")
+    warm = restart("valhalla")
+    if limited_cpu:
+        limited = restart("limited-valhalla", cpus=2)
+        print(f"{args.software.title()} two-CPU comparison: control={limited_control} ValhallaMMO={limited}")
     print(f"Warm comparison {args.software} {version}: control={control} ValhallaMMO={warm}")
 
 

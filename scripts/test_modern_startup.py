@@ -47,6 +47,54 @@ jdk.ExecutionSample {
         self.assertIn("without a console timestamp",
                       next(startup.timeout_observations(startup.SPARK_TIMEOUT, [])))
 
+    def test_smithing_and_registry_samples_are_visible_outside_grid_registration(self):
+        line = f"[02:47:49 WARN]: [spark] {startup.SPARK_TIMEOUT}"
+        events = [
+            "startTime = 02:47:49.010 me.athlaeos.valhallammo.crafting.CustomRecipeRegistry.register() "
+            "me.athlaeos.valhallammo.crafting.recipetypes.DynamicSmithingRecipe.registerRecipe()",
+            "startTime = 02:47:49.032 another.plugin.CustomRecipeRegistry.register()",
+            "startTime = 02:47:49.071 SlimefunStartupTask.run() SlimefunConfigManager.sameSection()",
+            "startTime = 02:47:49.073 io.taraxacum.finaltech.util.RecipeUtil.registerRecipeByRecipeType() "
+            "io.taraxacum.finaltech.core.interfaces.RecipeItem.registerRecipeInCard()",
+        ]
+        report, = startup.timeout_observations(line, events)
+        self.assertIn("'valhalla_grid': 0", report)
+        self.assertIn("'valhalla_registry': 1", report)
+        self.assertIn("'valhalla_smithing': 1", report)
+        self.assertIn("'item_settings': 1", report)
+        self.assertIn("'finaltech_recipes': 1", report)
+        self.assertIn("'finaltech_cards': 1", report)
+
+    def leaf_boots(self, snapshots):
+        calls = []
+
+        def boot(folder, label, names, **options):
+            calls.append((label, options.get("cpus"), "ValhallaMMO" in names))
+
+        with TemporaryDirectory() as d:
+            folder = Path(d)
+            jar = folder / "test.jar"
+            jar.write_bytes(b"fixture")
+            with (patch.object(startup.sys, "argv", ["startup", "leaf", str(jar), str(folder / "server")]),
+                  patch.object(startup, "stage_addons", return_value={"Networks"}),
+                  patch.object(startup, "latest_server", return_value="26.3"),
+                  patch.object(startup, "stage_valhalla"),
+                  patch.object(startup, "cycle", side_effect=boot),
+                  patch.object(startup, "model_snapshot", side_effect=snapshots),
+                  patch("builtins.print")):
+                startup.main()
+        return calls
+
+    def test_leaf_compares_two_cpu_restarts_with_and_without_valhalla(self):
+        self.assertEqual(self.leaf_boots(["stable"] * 6), [
+            ("first", None, False), ("control", None, False), ("limited-control", 2, False),
+            ("install", None, True), ("valhalla", None, True), ("limited-valhalla", 2, True),
+        ])
+
+    def test_leaf_detects_a_model_rewrite_even_if_next_restart_would_restore_it(self):
+        with self.assertRaisesRegex(ValueError, "install .*item-models"):
+            self.leaf_boots(["stable"] * 3 + ["changed", "stable", "stable"])
+
     def test_warnings_remain_visible(self):
         log = self.log.replace("Done", startup.SPARK_TIMEOUT + "\nDone") + startup.SPARK_TIMEOUT
         self.assertEqual({"seconds": 12.125, "timeouts": 2}, startup.startup_report(log, {"Networks"}, True))

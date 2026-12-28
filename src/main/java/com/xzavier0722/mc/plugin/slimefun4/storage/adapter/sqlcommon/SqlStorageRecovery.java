@@ -77,6 +77,22 @@ final class SqlStorageRecovery {
         ORDER BY 1
         """;
 
+    // Keep every physical row as identity evidence. Group only structural fields, so even a damaged
+    // table without its primary keys cannot multiply rows or require a blob aggregate.
+    // Only duplicate keys need to be materialized for the slot join.
+    private static final String BACKPACK_ITEMS = """
+        SELECT i.b_id,i.i_slot,CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN i.i_item END,
+               b.b_size,CASE WHEN dup.b_id IS NULL THEN 1 ELSE 0 END
+          FROM %1$sbackpack_inventory i
+          LEFT JOIN (SELECT a.b_id,MIN(a.b_size) AS b_size
+                       FROM %1$splayer_backpack a
+                       LEFT JOIN %1$splayer_profile p ON a.p_uuid=p.p_uuid
+                      GROUP BY a.b_id HAVING COUNT(*)=1 AND COUNT(p.p_uuid)=1) b ON b.b_id=i.b_id
+          LEFT JOIN (SELECT b_id,i_slot FROM %1$sbackpack_inventory
+                      GROUP BY b_id,i_slot HAVING COUNT(*)>1) dup
+                 ON dup.b_id=i.b_id AND dup.i_slot=i.i_slot
+        """;
+
     // This more expensive projection runs only for the explicit links command. Exclude decorative menu slots.
     private static final String STORAGE_ITEMS = """
         SELECT r.loc,i.i_slot,r.sf_id,%3$s,
@@ -106,12 +122,12 @@ final class SqlStorageRecovery {
                         visitor.profile(rows.getString(1), rows.getString(2), number(rows.getString(3)));
                     }
                 }
-                try (var rows = statement.executeQuery(
-                        "SELECT b_id,i_slot,CASE WHEN LENGTH(i_item) BETWEEN 1 AND 1048576 THEN i_item END FROM "
-                                + prefix + "backpack_inventory")) {
+                try (var rows = statement.executeQuery(BACKPACK_ITEMS.formatted(prefix))) {
                     while (rows.next()) {
-                        visitor.slot(
-                                rows.getString(1), number(rows.getString(2)), SlotKind.BACKPACK, 0, rows.getBytes(3));
+                        int slot = number(rows.getString(2));
+                        int size = number(rows.getString(4));
+                        boolean verified = validSize(size) && slot >= 0 && slot < size && rows.getLong(5) == 1;
+                        visitor.slot(rows.getString(1), slot, SlotKind.BACKPACK, verified ? 0 : -1, rows.getBytes(3));
                     }
                 }
                 return;
@@ -185,7 +201,7 @@ final class SqlStorageRecovery {
                         else if (!uuid(owner) || !uuid(rows.getString(2))) problem = "invalid backpack or owner UUID";
                         else if (!rows.getString(2).equals(rows.getString(3)))
                             problem = "missing or mismatched player profile";
-                        else if (size < 9 || size > 54 || size % 9 != 0) problem = "invalid backpack size";
+                        else if (!validSize(size)) problem = "invalid backpack size";
                         else if (slots != rows.getLong(8)) problem = "duplicate or missing slot number";
                         else if (first < 0 || last < 0 || last >= size || slots > size)
                             problem = "slot outside backpack";
@@ -210,6 +226,10 @@ final class SqlStorageRecovery {
         } catch (NumberFormatException invalid) {
             return -1;
         }
+    }
+
+    private static boolean validSize(int size) {
+        return size >= 9 && size <= 54 && size % 9 == 0;
     }
 
     private static boolean validVoid(String flag, boolean encoded) {

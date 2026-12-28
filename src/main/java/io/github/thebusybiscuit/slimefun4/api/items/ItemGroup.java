@@ -44,6 +44,12 @@ public class ItemGroup implements Keyed {
 
     private SlimefunAddon addon;
 
+    // The icon is mutable and can also be edited directly by the addon. Keep only the latest
+    // detached comparison stack and its text together. Never use the snapshot as a guide item.
+    private record IconLabel(ItemStack snapshot, String text) {}
+
+    private volatile @Nullable IconLabel lastLabel;
+
     protected final List<SlimefunItem> items = new GroupItemList();
     protected final NamespacedKey key;
     protected final ItemStack item;
@@ -320,14 +326,34 @@ public class ItemGroup implements Keyed {
      * @return The unlocalized name of this {@link ItemGroup}
      */
     public @Nonnull String getUnlocalizedName() {
-        // Sorting visits each addon group repeatedly during startup. Read just the live custom
-        // name without copying the entire icon or converting it through legacy display text.
+        // Paper converts native names to Adventure components on every read. Its native
+        // similarity check includes the name and avoids that conversion between registrations.
+        IconLabel cached = lastLabel;
+        if (cached != null && item.isSimilar(cached.snapshot())) return cached.text();
+
         Component displayName = item.getData(DataComponentTypes.CUSTOM_NAME);
-        // Some ItemStack implementations expose a display name only through their ItemMeta.
-        if (displayName == null) displayName = item.getItemMeta().displayName();
-        return displayName == null
-                ? ""
-                : PlainTextComponentSerializer.plainText().serialize(displayName);
+        if (displayName == null) {
+            // Metadata-only wrappers may expose a name outside the native components.
+            lastLabel = null;
+            Component fallback = item.getItemMeta().displayName();
+            return fallback == null
+                    ? ""
+                    : PlainTextComponentSerializer.plainText().serialize(fallback);
+        }
+
+        String text = PlainTextComponentSerializer.plainText().serialize(displayName);
+        try {
+            // Use a plain comparison target. Paper can reject nested addon delegates passed as
+            // the argument to isSimilar, and an addon clone may rewrite its own metadata.
+            ItemStack snapshot = new ItemStack(item.getType());
+            lastLabel = snapshot.setItemMeta(item.getItemMeta()) && item.isSimilar(snapshot)
+                    ? new IconLabel(snapshot, text)
+                    : null;
+        } catch (UnsupportedOperationException unsupported) {
+            // A read-only addon icon may not support comparison.
+            lastLabel = null;
+        }
+        return text;
     }
 
     private static Component legacyText(String value) {

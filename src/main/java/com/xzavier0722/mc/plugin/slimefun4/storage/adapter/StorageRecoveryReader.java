@@ -15,7 +15,7 @@ public interface StorageRecoveryReader {
     interface LinkVisitor {
         void profile(String id, String owner, int number);
 
-        /** Negative reserve denotes unverified stock, including ambiguous physical buffer rows. */
+        /** Negative reserve denotes unverified stock, including ambiguous backpack slots and physical buffer rows. */
         void slot(String parent, int slot, SlotKind kind, long reserve, byte[] bytes);
     }
 

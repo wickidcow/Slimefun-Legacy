@@ -103,8 +103,11 @@ public final class BackpackLinkAudit implements LinkVisitor {
         } else if (kind == SlotKind.BUFFER && reserve < 0) {
             flag("ambiguous storage buffer at " + source);
             inspect(stack, null, source, -1);
+        } else if (kind == SlotKind.BACKPACK && (!validProfile(parent) || reserve < 0 || slot < 0)) {
+            flag((validProfile(parent) ? "unverified backpack slot at " : "orphaned backpack slot at ") + source);
+            // Read identities, but never add a nesting edge or a second physical copy from an uncertain row.
+            inspect(stack, null, source, -1);
         } else {
-            if (kind == SlotKind.BACKPACK && !validProfile(parent)) flag("orphaned backpack slot at " + source);
             inspect(stack, kind == SlotKind.BACKPACK ? parent : null, source, stack.getAmount());
         }
     }
