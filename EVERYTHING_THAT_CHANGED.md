@@ -1,3 +1,11 @@
+# Slimefun Legacy 4.1.88
+
+[Published December 28, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.88) · [Upgrade guide and release notes](docs/releases/4.1.88.md) · [Checksums and verification results](docs/releases/4.1.88-verification.md)
+
+- Doctor checks the target backpack's size and owner before counting a link. Damaged links from nested backpacks, Networks and InfinityExpansion2 remain visible for review.
+- Guide and recipe setup do less repeated work. Spark can still time out while gathering startup statistics.
+- The revision 177 archive contains 45 addons, including FastMachines 1.0.11, FinalTECH 3.0.23 and JustEnoughGuide 2.1.80. Translation 1.0.0 stays optional and separate.
+
 # Slimefun Legacy 4.1.87
 
 [Published December 28, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.87) · [Upgrade guide and release notes](docs/releases/4.1.87.md) · [Checksums and verification results](docs/releases/4.1.87-verification.md)
