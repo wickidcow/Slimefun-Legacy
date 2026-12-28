@@ -40,6 +40,18 @@ With Networks 1.0.75, both `networks doctor scan` and `sf doctor scan` report lo
 
 On this core, `sf doctor repair quantum` accepts the same arguments as `sf doctor update quantum`. Networks also accepts `networks doctor repair quantum` and `networks doctor quantum`. Use one command path at a time because a new preview invalidates the previous token.
 
+`sf doctor scan` checks loaded Quantum displays and physical outputs for IE2 singularities.
+The display in slot 4 is an icon. Count the reserve and the physical output in slot 7 once
+each. A zero reserve can coexist with a full output. Earlier Networks item reports omitted
+that output. A skipped cache or zero bulk candidates cannot establish that the stock matches.
+IE2 storage units have their own separate template and buffer report.
+
+Use `/sf doctor identity compare` on an existing sample and a fresh item of the same type.
+An item report marked “presentation differs” can include the name, lore or model. A numeric
+preview cannot establish which of those fields differs. Keep transfers paused if the stored
+display, output or balance is inconsistent. Paired builds can reject an unsettled display
+before publishing a live model. This check leaves the final database comparison in place.
+
 Use a Networks build that supports `networks doctor items` and the quantum commands in normal gameplay mode. The scan requires `networks.commands.doctor` or `networks.admin` in addition to Slimefun Doctor access. From the local console after the other scans finish, run `sf doctor update quantum bulk [world]` or `sf doctor update quantum <world> <x> <y> <z>`. Back up first and verify the listed items. Confirm the exact batch with `sf doctor update quantum confirm <token>` within 60 seconds. Networks owns the single-use token, limits a batch to 16 loaded caches and rechecks each owner. Only eligible numeric model corrections apply. Repeat the preview for additional batches. The server update code cannot approve quantum changes.
 
 **Keep transfers paused through a normal restart.** Back up the world, all databases and plugin data together. Record each location, template, count and output buffer before confirming. For a newly placed or recently changed store, let it save and restart normally before previewing.

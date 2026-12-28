@@ -107,6 +107,17 @@ final class DoctorCommand extends SubCommand {
                     DoctorNetworksStorage.quantum(sender, args);
                     return;
                 }
+                if (args.length >= 3
+                        && (args[2].equalsIgnoreCase("item-models")
+                                || args[2].equalsIgnoreCase("models")
+                                || args[2].equalsIgnoreCase("rp"))) {
+                    send(sender, "&eName and lore repair leaves item models unchanged.");
+                    send(sender, "&7Preview configured models with &6/sf doctor rp sync scan&7.");
+                    send(
+                            sender,
+                            "&7For loaded Networks Quantum Storage, preview in the console with &6sf doctor update quantum bulk [world]&7.");
+                    return;
+                }
                 if (args.length < 3 || !args[2].equalsIgnoreCase("confirm")) {
                     send(sender, "&eThis safely changes visible names and lore across stored items.");
                     send(sender, "&eBack up the server first, then run &6/slimefun doctor repair confirm&e.");

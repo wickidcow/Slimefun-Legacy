@@ -1091,6 +1091,19 @@ class InventoryLifecycleSafetyTest {
                 if (mode.equals("unrelated")) meta.setUnbreakable(true);
             });
             if (mode.equals("different")) display = new ItemStack(Material.EMERALD);
+            boolean eligible = !mode.equals("unrelated") && !mode.equals("different");
+            assertEquals(eligible, controller.canRepairQuantumModel(quantum, display));
+            assertArrayEquals(before, ItemStackDataCodec.serialize(menu.getItemInSlot(4)));
+            // A reload can rebuild status lore from the reserve while the saved display
+            // still shows the pre-withdrawal amount. Refuse before live publication.
+            if (eligible) {
+                var changed = menu.getItemInSlot(4).clone();
+                changed.editMeta(meta -> meta.setUnbreakable(true));
+                menu.replaceExistingItem(4, changed, false);
+                assertFalse(controller.canRepairQuantumModel(quantum, display));
+                menu.replaceExistingItem(4, new QuantumDisplay(), false);
+                assertTrue(controller.canRepairQuantumModel(quantum, display));
+            }
             menu.replaceExistingItem(4, display, false);
             if (mode.equals("buffer")) menu.replaceExistingItem(7, new ItemStack(Material.IRON_INGOT, 2));
             var future = controller.saveCurrentBlockInventoryAsync(quantum);

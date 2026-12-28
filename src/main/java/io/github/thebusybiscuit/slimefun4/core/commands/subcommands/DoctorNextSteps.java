@@ -158,7 +158,7 @@ final class DoctorNextSteps {
                     sender,
                     "&eModel ownership deferrals (encounters) | managed &f" + managed + " &e| unresolved &f"
                             + unresolved);
-            send(sender, "&7  Check shop listings and stock together before attempting further changes.");
+            send(sender, "&7  Check each storage owner separately. For shops, compare listings and stock together.");
             any = true;
         }
 

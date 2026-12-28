@@ -446,6 +446,20 @@ pack checksum comment preserves the same 2,596 rows and recognizes only the exac
 paired with the same aliases.
 Use the Java pack and model map from the same release. Test migrations on a restored copy first.
 
+IE2 infuser cards and cards placed by the SmartSpawner conversion use the generic
+`IE_MOB_DATA_CARD` ID. The mob type lives in the card's persistent data. A guide variant
+can have a different ID, extra lore and additional keys. With the chamber card in the main
+hand, `/sf doctor identity compare` checks it against its matching recipe output when the
+stored mob, carrier and enabled registration agree. A chestplate tooltip alone cannot
+establish which model the client rendered. Never rerun the spawner conversion to fix a card.
+
+Use `/sf doctor rp sync scan` for a read-only preview. A new, explicit sync can recognize
+the bundled generic icon on a matching per-mob ID when the generic mapping is still enabled
+at its official value. Old checkpoints and live upgrades retain their earlier scope. This
+changes only the first numeric model value. It preserves the card ID, mob, quantity and
+other metadata. Ordinary name and lore repair cannot do this. Rehearse on a restored copy,
+review the full preview and use a matched backup before any confirmation.
+
 IE2 crafted mob cards retain their generic Slimefun ID and exact mob-data PDC. Numeric refresh resolves
 only an exact registered per-mob template with a matching carrier and PDC. The generic inventory scan
 does not rewrite IE2 private display-marker templates; the owning storage adapter must validate and
