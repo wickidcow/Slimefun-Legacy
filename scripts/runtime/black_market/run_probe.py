@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 OWNER = "8160641d-8db8-49cc-9716-d19e4da49bfb"
 MAGIC = "wickidcow/SF_MagicExpansion"
 MAGIC_RELEASES = {
+    177: ("e640afc94a5cd724fdb52ef6b4fbf6ccbeccebf0", "SF_MagicExpansion1.1.25.jar"),
     176: ("e640afc94a5cd724fdb52ef6b4fbf6ccbeccebf0", "SF_MagicExpansion1.1.25.jar"),
     137: ("13924991a1960daa40fe221cab5a4eef95d46ecb", "SF_MagicExpansion1.1.13.jar"),
     138: ("9443393b3ef5f0982194d9084eaed91d7d820dca", "SF_MagicExpansion1.1.15.jar"),
@@ -108,6 +109,7 @@ MAGIC_VERSIONS = {
     174: "1.1.24",
     175: "1.1.24",
     176: "1.1.25",
+    177: "1.1.25",
 }
 DIRECTORIES = {
     "full-stack-1.21.11", "full-stack-26.2", "full-stack-26.3", "full-stack-26.4.1",
@@ -182,10 +184,10 @@ def validate_fixture(work: Path, bundle: Path) -> dict:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
         revision = manifest.get("bundle_revision")
         if type(revision) is not int or revision not in MAGIC_VERSIONS:
-            raise RuntimeError("This exact-source probe requires candidate r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176")
+            raise RuntimeError("This exact-source probe requires candidate r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177")
         magic_commit, magic_jar = magic_release(revision)
         rows = manifest.get("addons", [])
-        expected_addons = 45 if revision in (157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176) or revision < 153 else 44
+        expected_addons = 45 if revision in (157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177) or revision < 153 else 44
         if len(rows) != expected_addons or len({r["repository"] for r in rows}) != expected_addons:
             raise RuntimeError(f"Expected {expected_addons} unique canonical addon repositories")
         if len({r["jar"] for r in rows}) != expected_addons:

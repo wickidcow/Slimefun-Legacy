@@ -25,7 +25,7 @@ Slimefun Legacy turns a normal Minecraft server into a modpack-like experience w
 
 **Latest published release:** [Slimefun Legacy 4.1.87](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.87) was published on December 28, 2026 from `810378e1223f7a71ce11b9a035e50c38381bff36`. Use the core and 45-addon archive from the same release. Published tags and assets remain immutable.
 
-Slimefun Legacy 4.1.87 is tested primarily against Paper 26.3, with additional checks on Paper 26.4 and 26.4.1. See the [4.1.87 release notes](docs/releases/4.1.87.md), [verification results and checksums](docs/releases/4.1.87-verification.md), [inventory recovery guide](docs/doctor-inventory-recovery.md), [Translation qualification](docs/v87-translation.md) and [texture guide](docs/RESOURCE_PACK.md).
+Slimefun Legacy 4.1.88 is undergoing exact-source validation primarily against Paper 26.3, with additional checks on Paper 26.4 and 26.4.1. See the [4.1.88 release notes](docs/releases/4.1.88.md), [v87 verification results and checksums](docs/releases/4.1.87-verification.md), [inventory recovery guide](docs/doctor-inventory-recovery.md), [Translation qualification](docs/v88-translation.md) and [texture guide](docs/RESOURCE_PACK.md).
 
 [Contributing](CONTRIBUTING.md)
 
@@ -188,7 +188,7 @@ Core diagnostics correlate unknown IDs with explicitly registered replacements a
 
 ### Release lifecycle
 
-**Release status:** Slimefun Legacy 4.1.87 was verified against the published [v4.1.86 tag](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.86) at `dcfeaf082cc59df3ca2682434e1327d50d8eae76`. The [protected publisher](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/52235823822) checked the core, addon archive and optional Translation plugin together. Later changes on master are development work. The historical 4.1.15 compatibility floor stays advisory.
+**Release status:** Slimefun Legacy 4.1.88 is undergoing qualification against the published [v4.1.87 tag](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.87) at `810378e1223f7a71ce11b9a035e50c38381bff36`. See [v88 changes](docs/releases/4.1.88.md) and the [Translation qualification procedure](docs/v88-translation.md). The historical 4.1.15 compatibility floor stays advisory.
 
 **Previous release:** Slimefun Legacy **4.1.83** and its coordinated **45-addon r158 package** were published on December 2, 2026 (Eastern) from source `07999236e2a66a55fb4fb510c869afc3f19194b4`. All four GitHub assets and prior releases are immutable. The package includes SlimeTinker 2.0.8, AlchimiaVitae 1.0.7, BetterChests 1.0.5, RelicsOfCthonia 2.0.5 and the verified FastMachines 1.0.7 bootstrap successor. Its default-off, read-only Doctor identity monitor covers online player storage and separately enabled observations of recently accessed loaded containers, newly spawned drops and accessed real machine menus. The published core passed the [final exact-source reproducible builds, coordinated addon verification, native storage/full-stack and Paper/Folia monitor gates](docs/releases/4.1.83.md#required-release-integrity-and-four-assets) before protected publication. These recorded checks do not certify AlbionMC old-world migrations or all 45 addons on Folia.
 
