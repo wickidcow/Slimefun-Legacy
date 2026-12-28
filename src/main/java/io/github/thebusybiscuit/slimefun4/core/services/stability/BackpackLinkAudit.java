@@ -44,13 +44,8 @@ public final class BackpackLinkAudit implements LinkVisitor {
 
     @Override
     public void profile(String id, String owner, int number) {
-        boolean validId = canonical(id);
-        boolean validNumber = canonical(owner) && number >= 0;
-        if (!validId || !validNumber) {
-            // A damaged row can still conflict with one side of an otherwise valid binding.
-            if (validId) owners.put(id, "");
-            if (validNumber) legacy.put(owner + ":" + number, "");
-            flag("invalid backpack profile " + id);
+        if (!canonical(id) || !canonical(owner) || number < 0) {
+            unverifiedProfile(id, owner, number);
             return;
         }
         if (owners.putIfAbsent(id, owner) != null) {
@@ -62,6 +57,14 @@ public final class BackpackLinkAudit implements LinkVisitor {
             legacy.put(key, "");
             flag("ambiguous legacy number " + key);
         }
+    }
+
+    @Override
+    public void unverifiedProfile(String id, String owner, int number) {
+        // Even an unusable row can make an otherwise valid UUID or historical number ambiguous.
+        if (canonical(id)) owners.put(id, "");
+        if (canonical(owner) && number >= 0) legacy.put(owner + ":" + number, "");
+        flag("invalid backpack profile " + id);
     }
 
     @Override
@@ -238,7 +241,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
 
     /** Process each edge once. A second parent must never hide a cycle or a longer path. */
     public Summary finish() {
-        int layers = owners.isEmpty() ? 0 : 1;
+        int layers = owners.values().stream().anyMatch(owner -> !owner.isEmpty()) ? 1 : 0;
         var incoming = new HashMap<String, Integer>();
         for (var links : children.values()) {
             for (var child : links) incoming.merge(child, 1, Integer::sum);

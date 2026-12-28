@@ -77,6 +77,14 @@ final class SqlStorageRecovery {
         ORDER BY 1
         """;
 
+    // Empty bags can be link targets too. A duplicate player must not multiply profile rows.
+    private static final String BACKPACK_PROFILES = """
+        SELECT b.b_id,b.p_uuid,b.b_num,b.b_size,p.p_uuid
+          FROM %1$splayer_backpack b
+          LEFT JOIN (SELECT p_uuid FROM %1$splayer_profile
+                      GROUP BY p_uuid HAVING COUNT(*)=1) p ON p.p_uuid=b.p_uuid
+        """;
+
     // Keep every physical row as identity evidence. Group only structural fields, so even a damaged
     // table without its primary keys cannot multiply rows or require a blob aggregate.
     // Only duplicate keys need to be materialized for the slot join.
@@ -117,9 +125,17 @@ final class SqlStorageRecovery {
             statement.setFetchSize(
                     db.getMetaData().getDriverName().contains("MySQL Connector") ? Integer.MIN_VALUE : 64);
             if (packs) {
-                try (var rows = statement.executeQuery("SELECT b_id,p_uuid,b_num FROM " + prefix + "player_backpack")) {
+                try (var rows = statement.executeQuery(BACKPACK_PROFILES.formatted(prefix))) {
                     while (rows.next()) {
-                        visitor.profile(rows.getString(1), rows.getString(2), number(rows.getString(3)));
+                        String id = rows.getString(1);
+                        String owner = rows.getString(2);
+                        int index = number(rows.getString(3));
+                        // The database collation may consider two different owner strings equal.
+                        if (owner != null && owner.equals(rows.getString(5)) && validSize(number(rows.getString(4)))) {
+                            visitor.profile(id, owner, index);
+                        } else {
+                            visitor.unverifiedProfile(id, owner, index);
+                        }
                     }
                 }
                 try (var rows = statement.executeQuery(BACKPACK_ITEMS.formatted(prefix))) {
