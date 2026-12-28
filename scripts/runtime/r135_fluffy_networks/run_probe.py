@@ -104,7 +104,7 @@ NETWORK_VERSIONS = {
 
 def network_release(revision: int) -> tuple[str, str]:
     if revision == 175:
-        return "SF_Networks1.0.75.jar", "9c532a70c8c99b93b26f109887dcf545f759ed13"
+        return "SF_Networks1.0.76.jar", "e6037ef26320cf81d16523081e439367923ccef8"
     if revision == 174:
         return ("SF_Networks1.0.74.jar", "0a6cc6b5296ae0a9c17309069d8797fb42d46ce4")
     if revision in (164, 165, 166, 167, 168, 169, 170, 171, 172, 173):

@@ -1127,7 +1127,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
             probe.run(self.work, self.java, evidence, 1)
         command = self.launch.call_args.args[0]
         self.assertIn("-Dalbion.probe.fluffy.version=26.2.27", command)
-        self.assertIn("-Dalbion.probe.networks.version=1.0.75", command)
+        self.assertIn("-Dalbion.probe.networks.version=1.0.76", command)
         for repo, release in (("wickidcow/SF_NetworksExp", probe.network_release(175)),
                               ("wickidcow/SF_FluffyMachines", probe.FLUFFY_R174)):
             self.assertEqual(release, (tested[repo]["jar"], tested[repo]["commit"]))

@@ -218,7 +218,7 @@ class R158ProvenanceTest(unittest.TestCase):
         official.validate_local(previous, previous_lock, require_complete=True)
         rows = official.validate_local(self.matrix, self.lock, require_complete=True)
         previous["bundle_revision"] = previous_lock["bundle_revision"] = 175
-        updates = {"networksexp": ("v1.0.75", "SF_Networks1.0.75.jar")}
+        updates = {"networksexp": ("v1.0.76", "SF_Networks1.0.76.jar")}
         for slug, identity in updates.items():
             old = next(row for row in previous_lock["releases"] if row["slug"] == slug)
             new = next(row for row in rows if row["slug"] == slug)

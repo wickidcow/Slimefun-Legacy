@@ -6,15 +6,15 @@
   "addons": {
     "networks": {
       "repository": "wickidcow/SF_NetworksExp",
-      "source": "9c532a70c8c99b93b26f109887dcf545f759ed13",
-      "tree": "348027f06a88e1a65da19965b29293b66e07b0a5",
+      "source": "e6037ef26320cf81d16523081e439367923ccef8",
+      "tree": "237c6cce21b89a620a3a385282544e8751932cbe",
       "plugin": "Networks",
-      "version": "1.0.75",
-      "jar": "build/libs/SF_Networks1.0.75.jar",
+      "version": "1.0.76",
+      "jar": "build/libs/SF_Networks1.0.76.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.75/SF_Networks1.0.75.jar",
-        "bytes": 1990395,
-        "sha256": "31f57acd2f9c86c8a6a86122e3fdb3ccd7ec21180b3d054b4a3b01d12a898453"
+        "url": "https://github.com/wickidcow/SF_NetworksExp/releases/download/v1.0.76/SF_Networks1.0.76.jar",
+        "bytes": 1992010,
+        "sha256": "df3a195ed51b0e9fe0d56fa472a0e157a9a1adb673997257fe116290af414fa0"
       }
     },
     "ie2": {
