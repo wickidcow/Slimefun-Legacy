@@ -60,14 +60,17 @@ final class SqlStorageRecovery {
           ORDER BY r.loc
         """;
     // Start a second arm from the inventory. An inner join from profiles alone hides orphaned slots.
+    // An unused backpack has no slot rows. Count only bounded payloads without transferring or decoding blobs.
+    // The orphan arm always reports the missing profile, regardless of its contents.
     private static final String PACKS = """
-        SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot)
+        SELECT b.b_id,b.p_uuid,p.p_uuid,b.b_size,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),
+               COUNT(CASE WHEN LENGTH(i.i_item) BETWEEN 1 AND 1048576 THEN 1 END)
           FROM %1$splayer_backpack b
           LEFT JOIN %1$splayer_profile p ON p.p_uuid=b.p_uuid
           LEFT JOIN %1$sbackpack_inventory i ON i.b_id=b.b_id
           GROUP BY b.b_id,b.p_uuid,p.p_uuid,b.b_size
         UNION ALL
-        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot)
+        SELECT i.b_id,NULL,NULL,NULL,MIN(i.i_slot),MAX(i.i_slot),COUNT(i.b_id),COUNT(DISTINCT i.i_slot),0
           FROM %1$sbackpack_inventory i
           LEFT JOIN %1$splayer_backpack b ON b.b_id=i.b_id
           WHERE b.b_id IS NULL GROUP BY i.b_id
@@ -186,6 +189,7 @@ final class SqlStorageRecovery {
                         else if (slots != rows.getLong(8)) problem = "duplicate or missing slot number";
                         else if (first < 0 || last < 0 || last >= size || slots > size)
                             problem = "slot outside backpack";
+                        else if (slots != rows.getLong(9)) problem = "empty or oversized backpack item";
                         else problem = null;
                     }
                     if (problem != null) {

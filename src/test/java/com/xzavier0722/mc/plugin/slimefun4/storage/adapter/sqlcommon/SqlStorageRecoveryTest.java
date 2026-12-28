@@ -301,12 +301,40 @@ class SqlStorageRecoveryTest {
     }
 
     @Test
+    void checksPayloadBoundsWithoutTreatingAnUnusedBackpackAsCorrupt() throws Exception {
+        try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
+                var sql = db.createStatement()) {
+            sql.execute("CREATE TABLE player_profile(p_uuid TEXT PRIMARY KEY)");
+            sql.execute("CREATE TABLE player_backpack(b_id TEXT PRIMARY KEY,p_uuid TEXT,b_size INTEGER)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
+            String owner = UUID.randomUUID().toString();
+            sql.execute("INSERT INTO player_profile VALUES ('" + owner + "')");
+            for (String bytes : java.util.List.of("NULL", "x''", "zeroblob(1048577)", "zeroblob(1048576)", "unused")) {
+                String id = UUID.randomUUID().toString();
+                sql.execute("INSERT INTO player_backpack VALUES ('" + id + "','" + owner + "',9)");
+                if (!bytes.equals("unused")) {
+                    sql.execute("INSERT INTO backpack_inventory VALUES ('" + id + "',0,x'01'),('" + id + "',8," + bytes
+                            + ")");
+                }
+            }
+            sql.execute("PRAGMA query_only=ON");
+            var report = SqlStorageRecovery.inspect(db, "", DataType.PLAYER_PROFILE, false);
+            assertEquals(5, report.checked());
+            assertEquals(3, report.flagged(), report.toString());
+            assertEquals(3, report.examples().size());
+            assertTrue(
+                    report.examples().stream().allMatch(line -> line.startsWith("empty or oversized backpack item")));
+            assertEquals(report, SqlStorageRecovery.inspect(db, "", DataType.PLAYER_PROFILE, false));
+        }
+    }
+
+    @Test
     void duplicateNullAndOverflowingSlotsAreNotHealthyBackpacks() throws Exception {
         try (var db = DriverManager.getConnection("jdbc:sqlite::memory:");
                 var sql = db.createStatement()) {
             sql.execute("CREATE TABLE player_profile(p_uuid TEXT PRIMARY KEY)");
             sql.execute("CREATE TABLE player_backpack(b_id TEXT PRIMARY KEY,p_uuid TEXT,b_size INTEGER)");
-            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER)");
+            sql.execute("CREATE TABLE backpack_inventory(b_id TEXT,i_slot INTEGER,i_item BLOB)");
             String owner = UUID.randomUUID().toString();
             sql.execute("INSERT INTO player_profile VALUES ('" + owner + "')");
             for (String row : java.util.List.of("1,1", "NULL", "4294967296", "0", "empty", "size")) {
@@ -315,7 +343,7 @@ class SqlStorageRecoveryTest {
                 sql.execute("INSERT INTO player_backpack VALUES ('" + id + "','" + owner + "'," + size + ")");
                 if (size == 9 && !row.equals("empty")) {
                     for (String slot : row.split(","))
-                        sql.execute("INSERT INTO backpack_inventory VALUES ('" + id + "'," + slot + ")");
+                        sql.execute("INSERT INTO backpack_inventory VALUES ('" + id + "'," + slot + ", x'01')");
                 }
             }
             sql.execute("PRAGMA query_only=ON");
