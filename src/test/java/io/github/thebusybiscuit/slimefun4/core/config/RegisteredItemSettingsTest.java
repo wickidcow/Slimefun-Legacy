@@ -29,30 +29,30 @@ class RegisteredItemSettingsTest {
                 """;
         Files.writeString(path, contents);
         var original = new Config(path.toFile());
-        var baseline = ItemSettingsSnapshot.capture(original);
+        var baseline = SlimefunConfigManager.captureSettings(original);
         assertNotNull(baseline);
         var active = new Config(path.toFile());
         active.setDefaultValue("TOOL.enabled", true);
-        assertTrue(baseline.matches(active));
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
         assertFalse(active.getBoolean("TOOL.enabled"));
         for (String setting : List.of("TOOL.mode.cost", "TOOL.mode.choices", "TOOL.enabled", "NEW.enabled")) {
             var edited = new Config(path.toFile());
             edited.setValue(setting, "changed");
-            assertFalse(baseline.matches(edited), setting);
+            assertFalse(SlimefunConfigManager.matchesSettings(edited, baseline), setting);
             assertFalse(SlimefunConfigManager.sameItemSettings(edited, original), setting);
         }
         // Equal key counts cannot hide an added default and a removed setting.
         active.setValue("TOOL.enabled", null);
         active.setValue("TOOL.other", false);
-        assertFalse(baseline.matches(active));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
         var yaml = original.getConfiguration();
         var choices = yaml.getList("TOOL.mode.choices");
         assertNotNull(choices);
         choices.clear();
-        assertFalse(baseline.matches(original));
+        assertFalse(SlimefunConfigManager.matchesSettings(original, baseline));
         assertEquals(contents, Files.readString(path));
         Files.delete(path);
-        assertFalse(baseline.matches(new Config(path.toFile())));
+        assertFalse(SlimefunConfigManager.matchesSettings(new Config(path.toFile()), baseline));
     }
 
     @Test
@@ -62,26 +62,26 @@ class RegisteredItemSettingsTest {
         var active = new Config(path.toFile());
         var yaml = active.getConfiguration();
         yaml.setComments("TOOL.enabled", java.util.Arrays.asList("before", null, "after"));
-        var baseline = ItemSettingsSnapshot.capture(active);
+        var baseline = SlimefunConfigManager.captureSettings(active);
         assertNotNull(baseline);
-        assertTrue(baseline.matches(active));
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.setInlineComments("TOOL.enabled", List.of("owner"));
-        assertFalse(baseline.matches(active));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.setInlineComments("TOOL.enabled", List.of());
-        assertTrue(baseline.matches(active));
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.options().setFooter(List.of("footer"));
-        assertFalse(baseline.matches(active));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.options().setFooter(List.of());
         yaml.options().setHeader(List.of("header"));
-        assertFalse(baseline.matches(active));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.options().setHeader(List.of());
-        assertTrue(baseline.matches(active));
+        assertTrue(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.setComments("TOOL.enabled", List.of("revised"));
-        assertFalse(baseline.matches(active));
+        assertFalse(SlimefunConfigManager.matchesSettings(active, baseline));
         yaml.set("TOOL.custom", List.of(new java.util.ArrayList<>()));
-        assertNull(ItemSettingsSnapshot.capture(active));
+        assertNull(SlimefunConfigManager.captureSettings(active));
         yaml.set("TOOL.custom", new StringBuilder("custom value"));
-        assertNull(ItemSettingsSnapshot.capture(active));
+        assertNull(SlimefunConfigManager.captureSettings(active));
     }
 
     @BeforeEach

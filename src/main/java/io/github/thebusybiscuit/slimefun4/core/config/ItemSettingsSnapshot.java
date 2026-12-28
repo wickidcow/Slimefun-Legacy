@@ -1,11 +1,11 @@
 package io.github.thebusybiscuit.slimefun4.core.config;
 
-import io.github.bakedlibs.dough.config.Config;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import javax.annotation.Nullable;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
 
 /**
  * One-use baseline taken before addons can change Items.yml. Never retain live sections or
@@ -13,19 +13,15 @@ import org.bukkit.configuration.ConfigurationSection;
  */
 record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String> footer, Section root) {
 
-    @Nullable static ItemSettingsSnapshot capture(Config source) {
-        if (!source.getFile().isFile()) return null;
-        var yaml = source.getConfiguration();
+    @Nullable static ItemSettingsSnapshot capture(@Nullable String header, FileConfiguration yaml) {
         var root = Section.capture(yaml);
         if (root == null) return null;
         var options = yaml.options();
-        return new ItemSettingsSnapshot(source.getHeader(), copy(options.getHeader()), copy(options.getFooter()), root);
+        return new ItemSettingsSnapshot(header, copy(options.getHeader()), copy(options.getFooter()), root);
     }
 
-    boolean matches(Config registered) {
-        var yaml = registered.getConfiguration();
-        return registered.getFile().isFile()
-                && Objects.equals(header, registered.getHeader())
+    boolean matches(@Nullable String currentHeader, FileConfiguration yaml) {
+        return Objects.equals(header, currentHeader)
                 && yamlHeader.equals(yaml.options().getHeader())
                 && footer.equals(yaml.options().getFooter())
                 && root.matches(yaml);

@@ -80,7 +80,7 @@ public class SlimefunConfigManager {
         this.plugin = plugin;
         pluginConfig = getConfig(plugin, "config", () -> new Config(plugin));
         registrationItemConfig = new Config(plugin, "Items.yml");
-        initialItems = ItemSettingsSnapshot.capture(registrationItemConfig);
+        initialItems = captureSettings(registrationItemConfig);
     }
 
     @Nullable @ParametersAreNonnullByDefault
@@ -100,12 +100,21 @@ public class SlimefunConfigManager {
         }
     }
 
+    @Nullable static ItemSettingsSnapshot captureSettings(Config source) {
+        if (!source.getFile().isFile()) return null;
+        return ItemSettingsSnapshot.capture(source.getHeader(), source.getConfiguration());
+    }
+
+    static boolean matchesSettings(Config source, ItemSettingsSnapshot baseline) {
+        return source.getFile().isFile() && baseline.matches(source.getHeader(), source.getConfiguration());
+    }
+
     /** Release the startup snapshot immediately. Explicit saves and reloads never use it. */
     public void saveRegisteredItems(@Nonnull Config registered) {
         if (registered == registrationItemConfig && initialItems != null) {
             var baseline = initialItems;
             initialItems = null;
-            if (!baseline.matches(registered)) registered.save();
+            if (!matchesSettings(registered, baseline)) registered.save();
         } else {
             saveIfChanged(registered, itemsConfig);
         }
