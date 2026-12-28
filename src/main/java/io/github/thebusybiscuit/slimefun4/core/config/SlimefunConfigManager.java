@@ -31,9 +31,10 @@ public class SlimefunConfigManager {
     @Getter
     private final Config pluginConfig;
 
-    /**
-     * Hold item config named "Items.yml"
-     */
+    @Getter
+    private final Config registrationItemConfig;
+
+    private ItemSettingsSnapshot initialItems;
     private Config itemsConfig;
 
     /**
@@ -78,6 +79,8 @@ public class SlimefunConfigManager {
 
         this.plugin = plugin;
         pluginConfig = getConfig(plugin, "config", () -> new Config(plugin));
+        registrationItemConfig = new Config(plugin, "Items.yml");
+        initialItems = ItemSettingsSnapshot.capture(registrationItemConfig);
     }
 
     @Nullable @ParametersAreNonnullByDefault
@@ -97,13 +100,15 @@ public class SlimefunConfigManager {
         }
     }
 
-    /**
-     * Registration uses a separate writable Items.yml. The manager's own copy is read-only
-     * during registration, so a warm startup can skip serializing thousands of unchanged
-     * settings. Explicit saves (including ban/unban) never take this shortcut.
-     */
+    /** Release the startup snapshot immediately. Explicit saves and reloads never use it. */
     public void saveRegisteredItems(@Nonnull Config registered) {
-        saveIfChanged(registered, itemsConfig);
+        if (registered == registrationItemConfig && initialItems != null) {
+            var baseline = initialItems;
+            initialItems = null;
+            if (!baseline.matches(registered)) registered.save();
+        } else {
+            saveIfChanged(registered, itemsConfig);
+        }
     }
 
     /** Keep an independent on-disk baseline for research costs, enabled flags and addon settings. */
@@ -171,9 +176,10 @@ public class SlimefunConfigManager {
 
         try {
             pluginConfig.reload();
-            // Config reads YAML in its constructor. Take one independent snapshot at load time,
-            // including explicit reloads, instead of parsing both files again immediately.
-            itemsConfig = new Config(plugin, "Items.yml");
+            // The registration copy already parsed Items.yml. Only explicit reloads and
+            // unsupported settings need another parse of the file.
+            if (reload) initialItems = null;
+            if (initialItems == null) itemsConfig = new Config(plugin, "Items.yml");
             researchesConfig = new Config(plugin, "Researches.yml");
 
             // Only the registration copy should gain missing defaults. Keep this baseline untouched.
@@ -240,7 +246,8 @@ public class SlimefunConfigManager {
                             x,
                             () -> "An Exception was caught while (re)loading the config files for Slimefun v"
                                     + plugin.getPluginMeta().getVersion());
-            isSuccessful = false;
+            // A failed reload must not apply a missing or stale item baseline.
+            return false;
         }
 
         if (!reload) {

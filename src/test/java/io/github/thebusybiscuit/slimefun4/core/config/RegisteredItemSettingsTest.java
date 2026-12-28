@@ -14,6 +14,76 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.MockBukkit;
 
 class RegisteredItemSettingsTest {
+    @Test
+    void compareWarmStartupWithBothSettingsReaders(@TempDir Path directory) throws Exception {
+        var path = directory.resolve("Items.yml");
+        String contents = """
+                # Server settings
+
+                TOOL:
+                  enabled: false
+                  mode:
+                    # Keep custom costs
+                    cost: 42 # player price
+                    choices: [one, two]
+                """;
+        Files.writeString(path, contents);
+        var original = new Config(path.toFile());
+        var baseline = ItemSettingsSnapshot.capture(original);
+        assertNotNull(baseline);
+        var active = new Config(path.toFile());
+        active.setDefaultValue("TOOL.enabled", true);
+        assertTrue(baseline.matches(active));
+        assertFalse(active.getBoolean("TOOL.enabled"));
+        for (String setting : List.of("TOOL.mode.cost", "TOOL.mode.choices", "TOOL.enabled", "NEW.enabled")) {
+            var edited = new Config(path.toFile());
+            edited.setValue(setting, "changed");
+            assertFalse(baseline.matches(edited), setting);
+            assertFalse(SlimefunConfigManager.sameItemSettings(edited, original), setting);
+        }
+        // Equal key counts cannot hide an added default and a removed setting.
+        active.setValue("TOOL.enabled", null);
+        active.setValue("TOOL.other", false);
+        assertFalse(baseline.matches(active));
+        var yaml = original.getConfiguration();
+        var choices = yaml.getList("TOOL.mode.choices");
+        assertNotNull(choices);
+        choices.clear();
+        assertFalse(baseline.matches(original));
+        assertEquals(contents, Files.readString(path));
+        Files.delete(path);
+        assertFalse(baseline.matches(new Config(path.toFile())));
+    }
+
+    @Test
+    void startupSnapshotTracksCommentsHeadersAndUnsupportedValues(@TempDir Path directory) throws Exception {
+        var path = directory.resolve("Items.yml");
+        Files.writeString(path, "TOOL:\n  enabled: true\n");
+        var active = new Config(path.toFile());
+        var yaml = active.getConfiguration();
+        yaml.setComments("TOOL.enabled", java.util.Arrays.asList("before", null, "after"));
+        var baseline = ItemSettingsSnapshot.capture(active);
+        assertNotNull(baseline);
+        assertTrue(baseline.matches(active));
+        yaml.setInlineComments("TOOL.enabled", List.of("owner"));
+        assertFalse(baseline.matches(active));
+        yaml.setInlineComments("TOOL.enabled", List.of());
+        assertTrue(baseline.matches(active));
+        yaml.options().setFooter(List.of("footer"));
+        assertFalse(baseline.matches(active));
+        yaml.options().setFooter(List.of());
+        yaml.options().setHeader(List.of("header"));
+        assertFalse(baseline.matches(active));
+        yaml.options().setHeader(List.of());
+        assertTrue(baseline.matches(active));
+        yaml.setComments("TOOL.enabled", List.of("revised"));
+        assertFalse(baseline.matches(active));
+        yaml.set("TOOL.custom", List.of(new java.util.ArrayList<>()));
+        assertNull(ItemSettingsSnapshot.capture(active));
+        yaml.set("TOOL.custom", new StringBuilder("custom value"));
+        assertNull(ItemSettingsSnapshot.capture(active));
+    }
+
     @BeforeEach
     void setUp() {
         MockBukkit.mock();
