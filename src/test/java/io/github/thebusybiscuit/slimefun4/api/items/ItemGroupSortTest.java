@@ -5,7 +5,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestPlugin;
 import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import io.papermc.paper.datacomponent.DataComponentType;
+import io.papermc.paper.datacomponent.DataComponentTypes;
 import java.util.List;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
@@ -95,6 +98,60 @@ class ItemGroupSortTest {
             meta.displayName(null);
             assertTrue(icon.setItemMeta(meta));
             assertEquals("", group.getUnlocalizedName());
+        } finally {
+            MockBukkit.unmock();
+        }
+    }
+
+    private static final class CountingIcon extends ItemStack {
+        int reads;
+        boolean copyable = true;
+
+        @Override
+        public boolean isSimilar(ItemStack other) {
+            if (other instanceof CountingIcon) throw new ClassCastException("wrapped comparison target");
+            return super.isSimilar(other);
+        }
+
+        CountingIcon() {
+            super(Material.CHEST);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T getData(DataComponentType.Valued<T> type) {
+            if (type != DataComponentTypes.CUSTOM_NAME) return super.getData(type);
+            reads++;
+            return (T) getItemMeta().displayName();
+        }
+
+        @Override
+        public ItemStack clone() {
+            if (!copyable) throw new UnsupportedOperationException();
+            return super.clone();
+        }
+    }
+
+    @Test
+    void reusesOnlyTheCurrentNativeIconNameAndDoesNotRequireCloning() {
+        try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
+            var icon = new CountingIcon();
+            var group = new ItemGroup(new NamespacedKey("test", "cached"), icon);
+            icon.editMeta(meta -> meta.displayName(Component.text("First")));
+            var original = icon.clone();
+            icon.reads = 0;
+            for (int i = 0; i < 100; i++) assertEquals("First", group.getUnlocalizedName());
+            assertEquals(1, icon.reads);
+            assertEquals(original.getItemMeta(), icon.getItemMeta());
+            icon.editMeta(meta -> meta.displayName(Component.text("Second")));
+            assertEquals("Second", group.getUnlocalizedName());
+            assertEquals(2, icon.reads);
+            icon.editMeta(meta -> meta.displayName(null));
+            assertEquals("", group.getUnlocalizedName());
+            icon.editMeta(meta -> meta.displayName(Component.text("Read only")));
+            icon.copyable = false;
+            assertEquals("Read only", group.getUnlocalizedName());
+            assertEquals("Read only", group.getUnlocalizedName());
         } finally {
             MockBukkit.unmock();
         }
