@@ -179,6 +179,8 @@ def timeout_observations(text, samples):
         "valhalla_smithing": "me.athlaeos.valhallammo.crafting.recipetypes.DynamicSmithingRecipe.registerRecipe(",
         "item_settings": "SlimefunConfigManager.sameSection(",
         "fastmachines": "net.guizhanss.fastmachines.core.recipes.loaders.RecipeLoader.load(",
+        "finaltech_recipes": "io.taraxacum.finaltech.util.RecipeUtil.registerRecipeByRecipeType(",
+        "finaltech_cards": "io.taraxacum.finaltech.core.interfaces.RecipeItem.registerRecipeInCard(",
         "guide_sort": "ItemGroup.sortCategoriesByTier(",
     }
     for line in text.splitlines():

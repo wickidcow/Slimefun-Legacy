@@ -54,12 +54,16 @@ jdk.ExecutionSample {
             "me.athlaeos.valhallammo.crafting.recipetypes.DynamicSmithingRecipe.registerRecipe()",
             "startTime = 02:47:49.032 another.plugin.CustomRecipeRegistry.register()",
             "startTime = 02:47:49.071 SlimefunStartupTask.run() SlimefunConfigManager.sameSection()",
+            "startTime = 02:47:49.073 io.taraxacum.finaltech.util.RecipeUtil.registerRecipeByRecipeType() "
+            "io.taraxacum.finaltech.core.interfaces.RecipeItem.registerRecipeInCard()",
         ]
         report, = startup.timeout_observations(line, events)
         self.assertIn("'valhalla_grid': 0", report)
         self.assertIn("'valhalla_registry': 1", report)
         self.assertIn("'valhalla_smithing': 1", report)
         self.assertIn("'item_settings': 1", report)
+        self.assertIn("'finaltech_recipes': 1", report)
+        self.assertIn("'finaltech_cards': 1", report)
 
     def leaf_boots(self, snapshots):
         calls = []
