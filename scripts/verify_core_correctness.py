@@ -86,7 +86,10 @@ def main() -> int:
     )
     require(smeltery, "int reserved = Math.min(remainingAmounts[slot], required);", "smeltery quantity reservation")
     require(smeltery, "ItemStack output = event.getOutput();", "smeltery final event output")
-    require(smeltery, "findOutputInventory(output, possibleDispenser, inv)", "smeltery final output preflight")
+    require(smeltery, "previewConsumption(inv, recipe)", "smeltery post-event reservation")
+    require(smeltery, "findOutputInventory(output, possibleDispenser, inv, preview)", "smeltery final output preflight")
+    require(smeltery, "consumeInputs(preview, recipe)", "smeltery simulate exact input consumption")
+    require(smeltery, "if (!consumeInputs(inv, recipe))", "smeltery revalidate before producing output")
     require(smeltery, "handleCraftedItem(output, dispenser, inv);", "smeltery overflow-safe insertion")
     reject(smeltery, "j == (inv.getContents().length - 1)", "smeltery same-stack repeated ingredient matching")
 

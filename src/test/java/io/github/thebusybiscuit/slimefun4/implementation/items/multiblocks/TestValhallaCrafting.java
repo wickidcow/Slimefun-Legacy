@@ -1,5 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -176,6 +177,37 @@ class TestValhallaCrafting {
     }
 
     @Test
+    void smgCobblestoneGeneratorAcceptsFreshIronAndReturnsExactlyTwoBuckets() {
+        var stone = new ItemStack(Material.SMOOTH_STONE);
+        var lava = new ItemStack(Material.LAVA_BUCKET);
+        var water = new ItemStack(Material.WATER_BUCKET);
+        var iron = new ItemStack(Material.IRON_PICKAXE);
+        ItemStack[] recipe = {stone, stone, stone, lava, iron, water, stone, stone, stone};
+        var grid = Bukkit.createInventory(null, 9);
+        for (int slot = 0; slot < recipe.length; slot++) {
+            grid.setItem(slot, recipe[slot].clone());
+        }
+        var pick = pickaxe(Material.IRON_PICKAXE);
+        grid.setItem(4, pick.clone());
+        for (int slot = 0; slot < recipe.length; slot++) {
+            assertTrue(SlimefunUtils.isCraftingIngredient(grid.getItem(slot), recipe[slot], true, false, false));
+        }
+        when(stacks.consume(any(), eq(1), eq(true), eq(ConsumeContext.VIRTUAL_CRAFTING)))
+                .thenReturn(ItemResult.notHandled());
+        var table = mock(EnhancedCraftingTable.class, CALLS_REAL_METHODS);
+        var preview = table.createVirtualInventory(grid, recipe);
+        assertEquals(pick, grid.getItem(4));
+        assertEquals(lava, grid.getItem(3));
+        assertEquals(water, grid.getItem(5));
+        table.consumeInputs(grid, recipe);
+        assertArrayEquals(preview.getContents(), grid.getContents());
+        var leftovers = new ItemStack[9];
+        leftovers[3] = new ItemStack(Material.BUCKET);
+        leftovers[5] = new ItemStack(Material.BUCKET);
+        assertArrayEquals(leftovers, grid.getContents());
+    }
+
+    @Test
     void workbenchReturnsOneCleanBottleAndPreviewDoesNotConsumeTheInput() {
         ItemStack bottle = weakness(1200);
         ItemStack[] recipe = new ItemStack[9];
@@ -277,7 +309,11 @@ class TestValhallaCrafting {
     }
 
     private static ItemStack pickaxe() {
-        ItemStack pick = new ItemStack(Material.DIAMOND_PICKAXE);
+        return pickaxe(Material.DIAMOND_PICKAXE);
+    }
+
+    private static ItemStack pickaxe(Material type) {
+        ItemStack pick = new ItemStack(type);
         pick.editMeta(meta -> {
             var data = meta.getPersistentDataContainer();
             data.set(key("quality_smithing"), PersistentDataType.INTEGER, 0);

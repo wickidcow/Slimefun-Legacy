@@ -1,6 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks;
 
-import io.github.bakedlibs.dough.inventory.InvUtils;
+import io.github.bakedlibs.dough.items.ItemUtils;
 import io.github.thebusybiscuit.slimefun4.api.events.MultiBlockCraftEvent;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
@@ -9,7 +9,7 @@ import io.github.thebusybiscuit.slimefun4.core.multiblocks.MultiBlockMachine;
 import io.github.thebusybiscuit.slimefun4.core.services.sounds.SoundEffect;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
-import java.util.List;
+import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Bukkit;
 import org.bukkit.Effect;
@@ -18,6 +18,7 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Dispenser;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
@@ -41,39 +42,41 @@ abstract class AbstractSmeltery extends MultiBlockMachine {
 
         if (state instanceof Dispenser dispenser) {
             Inventory inv = dispenser.getInventory();
-            List<ItemStack[]> inputs = RecipeType.getRecipeInputList(this);
+            ItemStack[] contents = inv.getContents();
+            for (ItemStack[] recipe : RecipeType.getRecipeInputList(this)) {
+                if (reserve(contents, recipe) == null) {
+                    continue;
+                }
 
-            for (int i = 0; i < inputs.size(); i++) {
-                if (canCraft(inv, inputs, i)) {
-                    ItemStack defaultOutput =
-                            RecipeType.getRecipeOutputList(this, inputs.get(i)).clone();
-                    MultiBlockCraftEvent event = new MultiBlockCraftEvent(p, this, inputs.get(i), defaultOutput);
-
-                    Bukkit.getPluginManager().callEvent(event);
-                    if (!event.isCancelled()) {
-                        ItemStack output = event.getOutput();
-
-                        if (SlimefunUtils.canPlayerUseItem(p, output, true)) {
-                            Inventory outputInv = findOutputInventory(output, possibleDispenser, inv);
-
-                            if (outputInv != null) {
-                                craft(p, b, inv, inputs.get(i), output, possibleDispenser);
-                            } else {
-                                Slimefun.getLocalization().sendMessage(p, "machines.full-inventory", true);
-                            }
-                        }
-                    }
-
+                ItemStack defaultOutput =
+                        RecipeType.getRecipeOutputList(this, recipe).clone();
+                MultiBlockCraftEvent event = new MultiBlockCraftEvent(p, this, recipe, defaultOutput);
+                Bukkit.getPluginManager().callEvent(event);
+                ItemStack output = event.getOutput();
+                if (event.isCancelled() || output == null || !SlimefunUtils.canPlayerUseItem(p, output, true)) {
                     return;
                 }
+
+                // A listener may have changed the live inputs. Check the final output against
+                // the space left by this craft, including any returned buckets or bottles.
+                Inventory preview = previewConsumption(inv, recipe);
+                if (preview == null) {
+                    return;
+                }
+                if (findOutputInventory(output, possibleDispenser, inv, preview) == null) {
+                    Slimefun.getLocalization().sendMessage(p, "machines.full-inventory", true);
+                    return;
+                }
+
+                craft(p, b, inv, recipe, output, possibleDispenser);
+                return;
             }
 
             Slimefun.getLocalization().sendMessage(p, "machines.unknown-material", true);
         }
     }
 
-    private boolean canCraft(Inventory inv, List<ItemStack[]> inputs, int recipeIndex) {
-        ItemStack[] contents = inv.getContents();
+    private static @Nullable int[] reserve(ItemStack[] contents, ItemStack[] recipe) {
         int[] remainingAmounts = new int[contents.length];
 
         for (int slot = 0; slot < contents.length; slot++) {
@@ -81,12 +84,17 @@ abstract class AbstractSmeltery extends MultiBlockMachine {
             remainingAmounts[slot] = stack == null ? 0 : stack.getAmount();
         }
 
-        for (ItemStack expectedInput : inputs.get(recipeIndex)) {
+        boolean hasInput = false;
+        for (ItemStack expectedInput : recipe) {
             if (expectedInput == null) {
                 continue;
             }
 
             int required = expectedInput.getAmount();
+            if (required <= 0 || expectedInput.getType().isAir()) {
+                return null;
+            }
+            hasInput = true;
 
             for (int slot = 0; slot < contents.length && required > 0; slot++) {
                 ItemStack stack = contents[slot];
@@ -101,19 +109,55 @@ abstract class AbstractSmeltery extends MultiBlockMachine {
             }
 
             if (required > 0) {
-                return false;
+                return null;
             }
         }
 
+        return hasInput ? remainingAmounts : null;
+    }
+
+    static @Nullable Inventory previewConsumption(Inventory inv, ItemStack[] recipe) {
+        Inventory preview = Bukkit.createInventory(null, InventoryType.DISPENSER);
+        preview.setMaxStackSize(inv.getMaxStackSize());
+        preview.setContents(inv.getContents());
+        return consumeInputs(preview, recipe) ? preview : null;
+    }
+
+    // Use the same slot reservations for simulation and live consumption. In particular,
+    // a multi-item ingredient can be split across several smaller stacks.
+    static boolean consumeInputs(Inventory inv, ItemStack[] recipe) {
+        ItemStack[] contents = inv.getContents();
+        int[] remaining = reserve(contents, recipe);
+        if (remaining == null) {
+            return false;
+        }
+
+        // Stage every changed slot first. A stacked filled container cannot leave both
+        // the unused contents and an empty container in the same slot.
+        ItemStack[] changes = new ItemStack[contents.length];
+        for (int slot = 0; slot < contents.length; slot++) {
+            ItemStack stack = contents[slot];
+            if (stack != null && remaining[slot] < stack.getAmount()) {
+                ItemStack result = stack.clone();
+                ItemUtils.consumeItem(result, stack.getAmount() - remaining[slot], true);
+                if (result.getType() != stack.getType() && !result.getType().isAir() && stack.getAmount() > 1) {
+                    return false;
+                }
+                changes[slot] = result;
+            }
+        }
+        for (int slot = 0; slot < changes.length; slot++) {
+            ItemStack result = changes[slot];
+            if (result != null) {
+                inv.setItem(slot, result.getAmount() > 0 && !result.getType().isAir() ? result : null);
+            }
+        }
         return true;
     }
 
     protected void craft(Player p, Block b, Inventory inv, ItemStack[] recipe, ItemStack output, Block dispenser) {
-        for (ItemStack removing : recipe) {
-            if (removing != null) {
-                InvUtils.removeItem(
-                        inv, removing.getAmount(), true, stack -> SlimefunUtils.isItemSimilar(stack, removing, true));
-            }
+        if (!consumeInputs(inv, recipe)) {
+            return;
         }
 
         handleCraftedItem(output, dispenser, inv);

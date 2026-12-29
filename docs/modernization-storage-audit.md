@@ -46,6 +46,15 @@ pickaxe. One craft should produce one generator and leave two clean buckets.
 Repeat with the guide, the Auto Crafter and an addon workbench. Verify that a
 renamed, worn or foreign-tagged pickaxe remains in its original slot.
 
+For the SMG Smooth Stone Generator, use the Smeltery. Put one broken Smooth Stone
+Generator, four smooth stone, two steel ingots and two iron bars in its dispenser.
+Test the nine separate slots shown in the guide and then the same costs in four
+stacks. Both layouts must yield one generator. With five items in every slot and
+no output chest, all nine slots stay occupied after payment. The machine must
+refuse the craft and leave every stack untouched. Also test removing an ingredient
+during the craft event and cancelling the event. Compare item bytes before and
+after each rejected operation.
+
 The Ancient Altar checks both the catalyst and rotated pedestal ingredients.
 The comparison reads cached metadata without changing the snapshot. Stock
 flint and steel, shears, shields and elytra have separate durability checks
