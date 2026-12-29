@@ -36,6 +36,7 @@ on:
       - 'compatibility/r175-official-addon-releases.json'
       - 'compatibility/r176-official-addon-releases.json'
       - 'compatibility/r177-official-addon-releases.json'
+      - 'compatibility/r178-official-addon-releases.json'
       - 'scripts/runtime/r135_fluffy_networks/**'
       - 'scripts/test_native_storage_probe_contracts.py'
       - 'scripts/test_failed_runtime_retention.py'
