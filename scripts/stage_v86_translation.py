@@ -1,4 +1,4 @@
-"""Build the separately installable Translation asset for Slimefun Legacy 4.1.86, 4.1.87 and 4.1.88."""
+"""Build the separately installable Translation asset for Slimefun Legacy 4.1.86 through 4.1.89."""
 import argparse
 import hashlib
 import io
@@ -93,7 +93,7 @@ def verify_pair(approval, core_bytes, bundle):
             "Addon archive differs from the tested release candidate")
 
 
-CORE_VERSIONS = ("4.1.86", "4.1.87", "4.1.88")
+CORE_VERSIONS = ("4.1.86", "4.1.87", "4.1.88", "4.1.89")
 
 
 def verify_core(core_bytes, preview=False, core_version=CORE_VERSIONS[0]):
