@@ -28,6 +28,8 @@ class AutoCrafterGridTest {
             when(item.getRecipe()).thenReturn(grid);
             assertNotNull(AbstractRecipe.of(item, table));
             assertNull(AbstractRecipe.of(item, RecipeType.MAGIC_WORKBENCH));
+        } finally {
+            MockBukkit.unmock();
         }
     }
 }
