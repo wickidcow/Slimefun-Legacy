@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 177,
+  "bundle_revision": 178,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -117,12 +117,12 @@
     {
       "repository": "wickidcow/SF_FastMachines",
       "slug": "fastmachines",
-      "source_commit": "1590b9e8d678c7db0be65f07414632a44acbafd7"
+      "source_commit": "1bd4bfd1bd6d0119ccd6a568441fdb439285c2b6"
     },
     {
       "repository": "wickidcow/SF_FinalTECH",
       "slug": "finaltech",
-      "source_commit": "8c6351d513d8c99477258f41315c2de8482d880a"
+      "source_commit": "7768d38ff060ab5663e79ad8b3df126b5aa4cadc"
     },
     {
       "repository": "wickidcow/SF_FlowerPower",
@@ -194,7 +194,7 @@
       "repository": "wickidcow/SF_JustEnoughGuide",
       "slug": "justenoughguide",
       "artifact_base": "JustEnoughGuide",
-      "source_commit": "3afe0726aacb1e1a3d1f81f2e6b358cd1d59c8c3"
+      "source_commit": "f96ded59dd50a09b3a1a91e5c60a679f5ac90ab8"
     },
     {
       "repository": "wickidcow/SF_MagicExpansion",
