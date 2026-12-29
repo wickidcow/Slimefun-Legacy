@@ -1,3 +1,11 @@
+# Slimefun Legacy 4.1.89
+
+[Published December 29, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.89) · [Upgrade guide and release notes](docs/releases/4.1.89.md) · [Checksums and verification results](docs/releases/4.1.89-verification.md)
+
+- SimpleMaterialGenerators accepts fresh ValhallaMMO iron pickaxes through the guide. Full-grid Smooth Stone Generator recipes work in the Smeltery.
+- Doctor checks storage owners, damaged slots and empty backpack profiles. Legacy reuses item settings during startup. Spark timeouts remain intermittent.
+- The revision 178 archive includes 45 addons with FastMachines 1.0.12, FinalTECH 3.0.24 and JustEnoughGuide 2.1.81. Translation 1.0.0 remains optional.
+
 # Slimefun Legacy 4.1.88
 
 [Published December 28, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.88) · [Upgrade guide and release notes](docs/releases/4.1.88.md) · [Checksums and verification results](docs/releases/4.1.88-verification.md)
