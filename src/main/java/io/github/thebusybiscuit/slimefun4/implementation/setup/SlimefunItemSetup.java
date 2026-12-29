@@ -226,6 +226,29 @@ public final class SlimefunItemSetup {
 
     private static boolean registeredItems = false;
 
+    // Both seasons can be registered together. Keep the original top row for Christmas.
+    static ItemStack[] christmasApplePieRecipe() {
+        return new ItemStack[] {
+            new ItemStack(Material.SUGAR),
+            new ItemStack(Material.APPLE),
+            new ItemStack(Material.EGG),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+        };
+    }
+
+    static ItemStack[] easterApplePieRecipe() {
+        return new ItemStack[] {
+            new ItemStack(Material.SUGAR), null, null,
+            new ItemStack(Material.APPLE), null, null,
+            new ItemStack(Material.EGG), null, null
+        };
+    }
+
     private SlimefunItemSetup() {}
 
     public static void setup(@Nonnull Slimefun plugin) {
@@ -4116,17 +4139,7 @@ public final class SlimefunItemSetup {
                         itemGroups.christmas,
                         SlimefunItems.CHRISTMAS_APPLE_PIE,
                         RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            new ItemStack(Material.SUGAR),
-                            new ItemStack(Material.APPLE),
-                            new ItemStack(Material.EGG),
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null
-                        },
+                        christmasApplePieRecipe(),
                         new SlimefunItemStack(SlimefunItems.CHRISTMAS_APPLE_PIE, 2))
                 .register(plugin);
 
@@ -4263,17 +4276,7 @@ public final class SlimefunItemSetup {
                         itemGroups.easter,
                         SlimefunItems.EASTER_APPLE_PIE,
                         RecipeType.ENHANCED_CRAFTING_TABLE,
-                        new ItemStack[] {
-                            new ItemStack(Material.SUGAR),
-                            new ItemStack(Material.APPLE),
-                            new ItemStack(Material.EGG),
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null
-                        },
+                        easterApplePieRecipe(),
                         new SlimefunItemStack(SlimefunItems.EASTER_APPLE_PIE, 2))
                 .register(plugin);
 

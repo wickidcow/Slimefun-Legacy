@@ -59,7 +59,7 @@ public class MagicWorkbench extends AbstractCraftingTable {
             List<ItemStack[]> inputs = RecipeType.getRecipeInputList(this);
 
             for (ItemStack[] input : inputs) {
-                if (isCraftable(inv, input)) {
+                if (input.length == 9 && isCraftable(inv, input)) {
                     ItemStack output =
                             RecipeType.getRecipeOutputList(this, input).clone();
                     MultiBlockCraftEvent event = new MultiBlockCraftEvent(p, this, input, output);

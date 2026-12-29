@@ -304,6 +304,56 @@ class TestValhallaCrafting {
         assertFalse(matches(base, potion(PotionType.STRONG_HEALING)));
     }
 
+    @Test
+    void acceptsOnlyStockEmpoweredSlownessForStrongSlowness() {
+        ItemStack target = potion(PotionType.STRONG_SLOWNESS);
+        for (int ticks : new int[] {599, 600, 1200, 1800, 1801}) {
+            ItemStack brew = empoweredSlowness(ticks);
+            ItemStack before = brew.clone();
+            assertEquals(ticks >= 600 && ticks <= 1800, matches(brew, target));
+            assertEquals(before, brew);
+            assertFalse(matches(brew, potion(PotionType.SLOWNESS)));
+            assertFalse(matches(brew, potion(PotionType.LONG_SLOWNESS)));
+            assertFalse(matches(brew, potion(PotionType.STRONG_STRENGTH)));
+        }
+        ItemStack base = empoweredSlowness(600);
+        assertTrue(matches(ItemStackWrapper.wrap(base), target));
+        assertFalse(base.isSimilar(target));
+        assertTrue(matches(potion(PotionType.STRONG_SLOWNESS), target));
+        assertFalse(matches(potion(PotionType.SLOWNESS), target));
+        for (String invalid : new String[] {"", "2", "4;2", "4;4"}) {
+            ItemStack modified = base.clone();
+            modified.editMeta(meta -> text(meta, "alchemy_treatments", invalid));
+            assertFalse(matches(modified, target));
+        }
+        ItemStack missing = base.clone();
+        missing.editMeta(meta -> meta.getPersistentDataContainer().remove(key("alchemy_treatments")));
+        assertFalse(matches(missing, target));
+        ItemStack mismatch = base.clone();
+        mismatch.editMeta(meta -> text(meta, "stored_effects", "SLOW:1.0:601"));
+        assertFalse(matches(mismatch, target));
+        ItemStack foreign = base.clone();
+        foreign.editMeta(meta -> text(meta, "other", "tag"));
+        assertFalse(matches(foreign, target));
+        ItemStack extra = base.clone();
+        extra.editMeta(
+                PotionMeta.class, meta -> meta.addCustomEffect(new PotionEffect(PotionEffectType.SPEED, 600, 0), true));
+        assertFalse(matches(extra, target));
+    }
+
+    private static ItemStack empoweredSlowness(int duration) {
+        ItemStack brew = weakness(duration);
+        brew.editMeta(PotionMeta.class, meta -> {
+            text(meta, "default_stored_effects", "SLOW:0.1:600");
+            text(meta, "stored_effects", "SLOW:1.0:" + duration);
+            text(meta, "alchemy_treatments", "4");
+            meta.clearCustomEffects();
+            meta.addCustomEffect(new PotionEffect(PotionEffectType.SLOWNESS, duration, 1), true);
+            meta.displayName(Component.text("Potion of Slowness"));
+        });
+        return brew;
+    }
+
     private static boolean matches(ItemStack actual, ItemStack expected) {
         return SlimefunUtils.isCraftingIngredient(actual, expected, true, true, true);
     }
