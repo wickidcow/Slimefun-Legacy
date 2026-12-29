@@ -1,4 +1,4 @@
-"""Static fail-closed checks for the optional v4.1.86, v4.1.87 and v4.1.88 Translation release route."""
+"""Static fail-closed checks for the optional v4.1.86 through v4.1.89 Translation release route."""
 from pathlib import Path
 import unittest
 
@@ -46,7 +46,7 @@ class TranslationWorkflowTest(unittest.TestCase):
         self.assertEqual(5, len(calls))
         for line in calls:
             self.assertIn('--core-version "$LEGACY_ARTIFACT_VERSION"', line)
-        condition = ("(env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88')"
+        condition = ("(env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')"
                      " && github.event_name == 'workflow_dispatch' && inputs.publish == true")
         self.assertIn("if: " + condition, WORKFLOW)
 
