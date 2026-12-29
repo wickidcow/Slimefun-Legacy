@@ -389,6 +389,7 @@ public class Slimefun extends JavaPlugin implements SlimefunAddon, ICompatibleSl
             logger.warning("====================================================");
         }
 
+        worldSettingsService.beginRegistration();
         lifecycleService.enterPhase(CoreLifecyclePhase.CONFIGURATION);
 
         // If the server has no "data-storage" folder, it's _probably_ a new install. So mark it for

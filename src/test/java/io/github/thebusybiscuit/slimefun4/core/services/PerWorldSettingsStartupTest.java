@@ -7,6 +7,7 @@ import com.xzavier0722.mc.plugin.slimefun4.storage.controller.InventoryReadTestP
 import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.MinecraftVersion;
 import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
+import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.nio.file.Files;
@@ -54,6 +55,157 @@ class PerWorldSettingsStartupTest {
         if (fixture != null) fixture.close();
         MockBukkit.unmock();
         if (file != null) Files.deleteIfExists(file);
+    }
+
+    @Test
+    void registrationChecksUseActualOwnersAndResolveUnregisteredDefinitionsById() throws Exception {
+        Files.writeString(file, "slimefun:\n  TEST_ITEM: false\n");
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.beginRegistration();
+        var unknown = mock(SlimefunAddon.class);
+        when(unknown.getName()).thenReturn(Slimefun.instance().getName());
+        assertFalse(service.isAddonEnabled(world, unknown));
+        assertTrue(service.isAddonEnabled(world, Slimefun.instance()));
+
+        var template = mock(SlimefunItem.class);
+        when(template.getState()).thenReturn(ItemState.UNREGISTERED);
+        when(template.getId()).thenReturn("TEST_ITEM");
+        assertFalse(service.isEnabled(world, template));
+        verify(template, never()).getAddon();
+        service.finishRegistration(List.of(world));
+        assertFalse(service.isAddonEnabled(world, unknown));
+        assertFalse(service.isEnabled(world, template));
+    }
+
+    @Test
+    void freshWorldsReceiveAllDefaultsWithoutSharingLaterEdits() throws Exception {
+        var other = mock(World.class);
+        when(other.getUID()).thenReturn(UUID.randomUUID());
+        when(other.getName()).thenReturn(world.getName() + "-other");
+        var second = file.resolveSibling(other.getName() + ".yml");
+        try {
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            service.beginRegistration();
+            assertTrue(service.isWorldEnabled(world));
+            assertTrue(service.isAddonEnabled(other, Slimefun.instance()));
+            assertFalse(Files.exists(file));
+            assertFalse(Files.exists(second));
+
+            service.finishRegistration(List.of(world, other));
+            String defaults = Files.readString(file);
+            assertFalse(defaults.contains(other.getName()));
+            for (var path : List.of(file, second)) {
+                var saved = YamlConfiguration.loadConfiguration(path.toFile());
+                assertTrue(saved.getBoolean("slimefun.TEST_ITEM"));
+                assertTrue(saved.getBoolean("slimefun.enabled"));
+                assertTrue(saved.getBoolean("enabled"));
+            }
+            service.setEnabled(other, item, false);
+            service.save(other);
+            assertEquals(defaults, Files.readString(file));
+            assertEquals(
+                    Boolean.FALSE,
+                    YamlConfiguration.loadConfiguration(second.toFile()).get("slimefun.TEST_ITEM"));
+            assertTrue(service.isEnabled(world, item));
+        } finally {
+            Files.deleteIfExists(second);
+        }
+    }
+
+    @Test
+    void earlyQueriesRespectOwnerRulesAndWaitForLateItemsBeforeWriting() throws Exception {
+        String original = "enabled: true\nslimefun:\n  enabled: false\nother: preserved\n";
+        Files.writeString(file, original);
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.beginRegistration();
+        assertTrue(service.isWorldEnabled(world));
+        assertFalse(service.isAddonEnabled(world, Slimefun.instance()));
+        assertFalse(service.isEnabled(world, item));
+
+        var late = mock(SlimefunItem.class);
+        when(late.getId()).thenReturn("LATE");
+        when(late.getAddon()).thenReturn(Slimefun.instance());
+        Slimefun.getRegistry().getEnabledSlimefunItems().add(late);
+        assertFalse(service.isEnabled(world, late));
+        assertEquals(original, Files.readString(file));
+
+        service.finishRegistration(List.of(world));
+        assertFalse(service.isEnabled(world, late));
+        var saved = YamlConfiguration.loadConfiguration(file.toFile());
+        assertTrue(saved.getBoolean("slimefun.LATE"));
+        assertTrue(saved.getBoolean("slimefun.TEST_ITEM"));
+        assertEquals(Boolean.FALSE, saved.get("slimefun.enabled"));
+        assertEquals("preserved", saved.getString("other"));
+    }
+
+    @Test
+    void missingWorldWaitsForFinalRegistryAndSeesPolicyEditsBeforeCompletion() throws Exception {
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.beginRegistration();
+        assertTrue(service.isEnabled(world, item));
+        assertFalse(Files.exists(file));
+        String policy = "enabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: false\n";
+        Files.writeString(file, policy);
+        service.finishRegistration(List.of(world));
+        assertFalse(service.isEnabled(world, item));
+        assertEquals(policy, Files.readString(file));
+    }
+
+    @Test
+    void earlyReadsFailClosedOnMalformedAndNonBooleanRules() throws Exception {
+        for (var original : List.of(
+                "enabled: false\n",
+                "enabled: true\nslimefun: [bad\n",
+                "enabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: 'true'\n")) {
+            Files.writeString(file, original);
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            service.beginRegistration();
+            assertFalse(service.isEnabled(world, item));
+            service.finishRegistration(List.of(world));
+            assertFalse(service.isEnabled(world, item));
+            assertEquals(original, Files.readString(file));
+        }
+    }
+
+    @Test
+    void explicitInMemoryEditsSurviveRegistration() throws Exception {
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.beginRegistration();
+        assertTrue(service.isEnabled(world, item));
+        service.setEnabled(world, item, false);
+        assertFalse(service.isEnabled(world, item));
+        service.finishRegistration(List.of(world));
+        assertFalse(service.isEnabled(world, item));
+    }
+
+    @Test
+    void identicalIncompleteFilesAreCompletedOnceAndEachWorldGetsItsOwnCopy() throws Exception {
+        var other = mock(World.class);
+        when(other.getUID()).thenReturn(UUID.randomUUID());
+        when(other.getName()).thenReturn(world.getName() + "-other");
+        var second = file.resolveSibling(other.getName() + ".yml");
+        try {
+            String policy = "slimefun:\n  TEST_ITEM: false\nother: kept\n";
+            Files.writeString(file, policy);
+            Files.writeString(second, policy);
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            clearInvocations(item);
+            service.load(List.of(world, other));
+            verify(item, times(1)).getAddon();
+            for (var path : List.of(file, second)) {
+                var saved = YamlConfiguration.loadConfiguration(path.toFile());
+                assertTrue(saved.getBoolean("enabled"));
+                assertTrue(saved.getBoolean("slimefun.enabled"));
+                assertEquals(Boolean.FALSE, saved.get("slimefun.TEST_ITEM"));
+                assertEquals("kept", saved.getString("other"));
+            }
+            service.setEnabled(world, item, true);
+            assertTrue(service.isEnabled(world, item));
+            assertFalse(service.isEnabled(other, item));
+            assertTrue(service.isAddonEnabled(other, Slimefun.instance()));
+        } finally {
+            Files.deleteIfExists(second);
+        }
     }
 
     @Test
