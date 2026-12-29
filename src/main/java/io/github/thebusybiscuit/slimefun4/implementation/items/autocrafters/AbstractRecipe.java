@@ -153,7 +153,8 @@ public abstract class AbstractRecipe {
      * @return The wrapped {@link AbstractRecipe} or null
      */
     @Nullable public static AbstractRecipe of(@Nullable SlimefunItem item, @Nonnull RecipeType recipeType) {
-        if (item != null && item.getRecipeType().equals(recipeType)) {
+        // SlimefunItemRecipe reads nine slots. A larger addon grid would silently drop costs.
+        if (item != null && item.getRecipeType().equals(recipeType) && item.getRecipe().length == 9) {
             return new SlimefunItemRecipe(item);
         } else {
             return null;

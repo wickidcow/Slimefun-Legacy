@@ -252,6 +252,9 @@ final class ValhallaCrafting {
                         PotionType.SLOWNESS,
                         new Brew(PotionEffectType.SLOWNESS, "SLOW:0.1:600", "SLOW:0.0:", 1200, 3600, 0)),
                 Map.entry(
+                        PotionType.STRONG_SLOWNESS,
+                        new Brew(PotionEffectType.SLOWNESS, "SLOW:0.1:600", "SLOW:1.0:", 600, 1800, 1)),
+                Map.entry(
                         PotionType.STRONG_HEALING,
                         new Brew(PotionEffectType.INSTANT_HEALTH, "HEAL:0.01:0", "HEAL:1.0:", 0, 0, 1)),
                 Map.entry(
