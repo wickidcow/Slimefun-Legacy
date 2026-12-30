@@ -44,6 +44,7 @@ GENERATED_CORE_INPUTS = (
     "compatibility/r177-official-addon-releases.json",
     "compatibility/r178-official-addon-releases.json",
     "compatibility/r179-official-addon-releases.json",
+    "compatibility/r180-official-addon-releases.json",
 )
 CORE_BUILD_INPUTS = (
     "src/**",
@@ -102,6 +103,7 @@ RELEASE_INPUTS = (
     "compatibility/r177-official-addon-releases.json",
     "compatibility/r178-official-addon-releases.json",
     "compatibility/r179-official-addon-releases.json",
+    "compatibility/r180-official-addon-releases.json",
     "scripts/r158_official_addons.py",
     "scripts/stage_r158_official_addons.py",
     "scripts/test_r158_official_addons.py",
@@ -127,6 +129,7 @@ RELEASE_INPUTS = (
     "scripts/fixtures/r176-addon-release-matrix.json",
     "scripts/fixtures/r177-addon-release-matrix.json",
     "scripts/fixtures/r178-addon-release-matrix.json",
+    "scripts/fixtures/r179-addon-release-matrix.json",
     "compatibility/release-baselines.json",
     "compatibility/support-contract.json",
     "compatibility/resource-pack-release.json",
