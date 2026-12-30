@@ -84,6 +84,77 @@ class RegisteredItemSettingsTest {
         assertNull(SlimefunConfigManager.captureSettings(active));
     }
 
+    @Test
+    void registrationUsesBukkitPathsAndPreservesCustomSettings(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("Items.yml");
+        String original = """
+                # Albion
+
+                # Keep this section
+                TOOL:
+                  # Player setting
+                  enabled: false # intentional
+                  list: [one, two]
+                  nested:
+                    delay: 17
+                OTHER:
+                  enabled: true
+                """;
+        Files.writeString(file, original);
+        var config = new RegistrationItemYaml();
+        config.read(file.toFile());
+        var registered = new Config(file.toFile(), config);
+        var independent = new Config(file.toFile());
+        var baseline = SlimefunConfigManager.captureSettings(registered);
+        assertNotNull(baseline);
+        var tool = config.getConfigurationSection("TOOL");
+        assertNotNull(tool);
+        assertNotNull(RegistrationItemYaml.localKeys(config));
+        assertNotNull(RegistrationItemYaml.localKeys(tool));
+        assertNull(RegistrationItemYaml.localKeys(tool.getConfigurationSection("nested")));
+        assertEquals(independent.getConfiguration().saveToString(), config.saveToString());
+        assertTrue(SlimefunConfigManager.matchesSettings(independent, baseline));
+        assertTrue(
+                SlimefunConfigManager.matchesSettings(registered, SlimefunConfigManager.captureSettings(independent)));
+        registered.setDefaultValue("TOOL.enabled", true);
+        assertFalse(registered.getBoolean("TOOL.enabled"));
+        assertTrue(SlimefunConfigManager.matchesSettings(registered, baseline));
+        tool.setInlineComments("enabled", List.of("edited"));
+        assertFalse(SlimefunConfigManager.matchesSettings(registered, baseline));
+        tool.setInlineComments("enabled", List.of("intentional"));
+        assertTrue(SlimefunConfigManager.matchesSettings(registered, baseline));
+        tool.set("nested.delay", 18);
+        assertFalse(SlimefunConfigManager.matchesSettings(registered, baseline));
+        tool.set("nested.delay", 17);
+        tool.set("enabled", null);
+        tool.set("replacement", false);
+        assertFalse(SlimefunConfigManager.matchesSettings(registered, baseline));
+        assertEquals(original, Files.readString(file));
+    }
+
+    @Test
+    void directIterationNeverHidesListsCommentsDefaultsOrReplacedSections(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("Items.yml").toFile();
+        Files.writeString(file.toPath(), "TOOL:\n  list: [one, two]\n");
+        var yaml = new RegistrationItemYaml();
+        yaml.read(file);
+        var registered = new Config(file, yaml);
+        var baseline = SlimefunConfigManager.captureSettings(registered);
+        assertNotNull(baseline);
+        yaml.setComments("TOOL.list", List.of("new"));
+        assertFalse(SlimefunConfigManager.matchesSettings(registered, baseline));
+        yaml.setComments("TOOL.list", List.of());
+        yaml.getList("TOOL.list").clear();
+        assertFalse(SlimefunConfigManager.matchesSettings(registered, baseline));
+        var replaced = yaml.createSection("TOOL");
+        assertNull(RegistrationItemYaml.localKeys(replaced));
+        replaced.set("list", List.of("one", "two"));
+        assertTrue(SlimefunConfigManager.matchesSettings(registered, baseline));
+        yaml.addDefault("TOOL.extra", true);
+        assertNull(RegistrationItemYaml.localKeys(yaml));
+        assertFalse(SlimefunConfigManager.matchesSettings(registered, baseline));
+    }
+
     @BeforeEach
     void setUp() {
         MockBukkit.mock();
