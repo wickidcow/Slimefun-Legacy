@@ -20,6 +20,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -311,10 +312,25 @@ public class PlayerProfile {
         dirty = true;
     }
 
+    /**
+     * @throws IllegalStateException if the saved counter is negative or no further number fits
+     */
     public int nextBackpackNum() {
+        return tryNextBackpackNum().orElseThrow(() -> new IllegalStateException("No safe backpack number available"));
+    }
+
+    /**
+     * Allocates and queues the next owner-specific number. An empty result leaves the counter untouched.
+     * Never wrap to a negative value or restart numbering on a damaged profile.
+     */
+    public @Nonnull OptionalInt tryNextBackpackNum() {
+        if (backpackNum < 0 || backpackNum == Integer.MAX_VALUE) {
+            return OptionalInt.empty();
+        }
+
         backpackNum++;
         Slimefun.getDatabaseManager().getProfileDataController().saveProfileBackpackCount(this);
-        return backpackNum;
+        return OptionalInt.of(backpackNum);
     }
 
     public int getBackpackCount() {
