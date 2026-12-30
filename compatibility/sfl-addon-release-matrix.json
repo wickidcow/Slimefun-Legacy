@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 178,
+  "bundle_revision": 179,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -97,7 +97,7 @@
     {
       "repository": "wickidcow/SF_DynaTech",
       "slug": "dynatech",
-      "source_commit": "7bef7a5a91da11e6315cbfe029f67d277c475854"
+      "source_commit": "5c0ae5fedf8a4666d6814e5628cc40d7327346e3"
     },
     {
       "repository": "wickidcow/SF_ElectricSpawners",
@@ -127,7 +127,7 @@
     {
       "repository": "wickidcow/SF_FlowerPower",
       "slug": "flowerpower",
-      "source_commit": "aba728b07a53e6cae4c4c555cabdadfddbc60ab1"
+      "source_commit": "5c975255e4598fd563b5798c406ddd1ce80e0383"
     },
     {
       "repository": "wickidcow/SF_FluffyMachines",
@@ -167,7 +167,7 @@
     {
       "repository": "wickidcow/SF_IDreamOfEasy",
       "slug": "idreamofeasy",
-      "source_commit": "da51753bc9aca3339f38bb8b5e5cec89bb7f455b"
+      "source_commit": "4a1a8102d67ad30cef83a11da6d03a00e4c78467"
     },
     {
       "repository": "wickidcow/SF_InfernalExpansion",
@@ -199,12 +199,12 @@
     {
       "repository": "wickidcow/SF_MagicExpansion",
       "slug": "magicexpansion",
-      "source_commit": "e640afc94a5cd724fdb52ef6b4fbf6ccbeccebf0"
+      "source_commit": "61728054b213bf2f5fd4deafced794cbf4427a7f"
     },
     {
       "repository": "wickidcow/SF_MilitaryArsenal",
       "slug": "militaryarsenal",
-      "source_commit": "2377a9123a7a29c483226dea2a550697eea30176"
+      "source_commit": "af04cb7c23803063de96907cc565b0eaba486859"
     },
     {
       "repository": "wickidcow/SF_MobCapturer",
