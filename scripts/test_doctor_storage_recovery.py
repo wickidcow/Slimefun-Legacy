@@ -119,6 +119,47 @@ class StorageRecoveryTest(unittest.TestCase):
         tool.recover(self.current, self.baseline, action, keys or self.pair, True, token, self.out)
         self.assertEqual(before, [p.read_bytes() for p in (self.current, self.baseline)])
 
+    def test_ie2_barrier_placeholder_is_never_a_storage_template(self):
+        # IE2 treats its marked barrier as empty or ambiguous regardless of the ledger.
+        for path in (self.baseline, self.current):
+            with self.open(path) as db:
+                db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=4",
+                           (quantum(material=b"minecraft:barrier"),))
+                db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=13",
+                           (native(material=b"minecraft:barrier", extra=IE_MARKER),))
+                db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16",
+                           (native(1, material=b"minecraft:barrier"), self.pair[1]))
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_data SET data_val='730' WHERE loc=? AND data_key='stored_amount'",
+                       (self.pair[1],))
+        with self.assertRaisesRegex(ValueError, "barrier"):
+            self.preview()
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_data SET data_val='731' WHERE loc=? AND data_key='stored_amount'",
+                       (self.pair[1],))
+            db.execute("DELETE FROM block_inventory WHERE i_slot=13")
+        with self.assertRaisesRegex(ValueError, "barrier"):
+            self.preview("unit", self.pair[1:])
+        self.assertFalse(self.out.exists())
+
+    def test_nonphysical_air_items_never_prove_a_pending_deposit(self):
+        for material in (b"minecraft:air", b"minecraft:void_air", b"minecraft:cave_air"):
+            for index, slot in enumerate((1, 10)):
+                with self.subTest(material=material, slot=slot):
+                    loc = self.pair[index]
+                    for path in (self.baseline, self.current):
+                        with self.open(path) as db:
+                            db.execute("INSERT OR REPLACE INTO block_inventory VALUES(?,?,?)",
+                                       (loc, slot, native(material=material)))
+                    with self.open(self.current) as db:
+                        db.execute("UPDATE block_data SET data_val='730' WHERE loc=? AND data_key='stored_amount'",
+                                   (self.pair[1],))
+                    with self.assertRaisesRegex(ValueError, "material"):
+                        self.preview()
+                    for path in (self.baseline, self.current):
+                        with self.open(path) as db:
+                            db.execute("DELETE FROM block_inventory WHERE loc=? AND i_slot=?", (loc, slot))
+
     def test_private_templates_in_pending_inputs_block_pair_and_missing_display(self):
         for index, slot in enumerate((1, 10)):
             with self.subTest(slot=slot):
@@ -506,6 +547,35 @@ class StorageRecoveryTest(unittest.TestCase):
                 db.execute("DELETE FROM block_inventory WHERE loc='w_;2:2:3'")
                 db.execute("INSERT INTO block_record VALUES('w;5:2:3','w;0:0','CHEST')")
         return paths
+
+    def test_ordinary_stack_can_shadow_a_link_in_a_damaged_parent_table(self):
+        root, leaf = self.make_chain(2, empty_leaf=True)
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (leaf,))
+            db.execute("ALTER TABLE backpack_inventory RENAME TO saved_slots")
+            db.execute("CREATE TABLE backpack_inventory AS SELECT * FROM saved_slots")
+            db.execute("INSERT INTO backpack_inventory VALUES(?,4,?)", (root, native()))
+        original = self.current.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Ambiguous.*slot"):
+            self.preview("chain", [leaf])
+        self.assertEqual(original, self.current.read_bytes())
+        self.assertFalse(self.out.exists())
+
+    def test_damaged_block_checkpoint_cannot_hide_a_second_row_in_the_same_slot(self):
+        keys = self.make_chain()
+        blocks = self.block_copies()
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (keys[-1],))
+        for path in blocks:
+            with self.open(path) as db:
+                db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',9,?)", (bag(keys[0], self.owner),))
+        with self.open(blocks[1]) as db:
+            db.execute("ALTER TABLE block_inventory RENAME TO saved_slots")
+            db.execute("CREATE TABLE block_inventory AS SELECT * FROM saved_slots")
+            db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',9,?)", (native(),))
+        with self.assertRaisesRegex(ValueError, "Ambiguous.*slot"):
+            tool.recover(self.current, self.baseline, "chain", keys[-1:], blocks=blocks)
+        self.assertFalse(self.out.exists())
 
     def test_block_snapshot_check_binds_every_input_and_preserves_the_root(self):
         keys = self.make_chain()

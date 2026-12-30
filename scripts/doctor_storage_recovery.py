@@ -107,6 +107,15 @@ def links(db, *, blocks=False):
     return incoming, children, legacy
 
 
+def verify_link_slot(databases, parent, slot, *, block=False):
+    # The reference scan can see one bag even when a second ordinary stack shadows it.
+    # Check only the selected parent slots. Healthy snapshots index both columns.
+    table, column = ("block_inventory", "loc") if block else ("backpack_inventory", "b_id")
+    for db in databases:
+        rows = db.execute(f"SELECT 1 FROM {table} WHERE {column}=? AND i_slot=? LIMIT 2", (parent, slot))
+        require(len(rows.fetchall()) == 1, "Ambiguous backpack link slot")
+
+
 def check_block_links(databases, profiles, parents):
     """An unchanged outer reference is evidence only. Never change a block or count a template as a bag."""
     (current, _, current_aliases), (before, _, old_aliases) = [links(db, blocks=True) for db in databases]
@@ -120,6 +129,7 @@ def check_block_links(databases, profiles, parents):
             continue
         require(not parents[key], "Nested backpack also referenced in block storage")
         location, slot, owner, sha, private = current[key][0]
+        verify_link_slot(databases, location, slot, block=True)
         require(not private, "Block reference inside a private IE2 display needs separate review")
         require(owner == profile[1], "Backpack owner mismatch in block storage")
         records = [one(db, "SELECT loc,chunk,sf_id FROM block_record WHERE loc=?", location) for db in databases]
@@ -156,7 +166,8 @@ def plan_backpacks(current, backup, keys, expand, block_databases):
         require(current_in[key] == old_in[key] and current_out[key] == old_out[key],
                 "Nested backpack link or parent slot changed")
         if old_in[key]:
-            parent, _, owner, _, private = old_in[key][0]
+            parent, slot, owner, _, private = old_in[key][0]
+            verify_link_slot((current, backup), parent, slot)
             require(not private, "Backpack link inside a private IE2 display needs separate review")
             require(owner == profile[1], "Nested backpack owner mismatch")
             pending.append(parent)
