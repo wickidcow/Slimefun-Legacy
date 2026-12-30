@@ -4,13 +4,17 @@ import io.github.bakedlibs.dough.items.ItemUtils;
 import io.github.thebusybiscuit.slimefun4.api.items.ItemGroup;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
+import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ComparisonResult;
 import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.ConsumeContext;
+import io.github.thebusybiscuit.slimefun4.api.items.virtual.VirtualItemHandler.MatchContext;
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
 import io.github.thebusybiscuit.slimefun4.core.multiblocks.MultiBlockMachine;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.backpacks.SlimefunBackpack;
 import io.github.thebusybiscuit.slimefun4.utils.SlimefunUtils;
 import io.github.thebusybiscuit.slimefun4.utils.ThreadUtils;
+import java.util.List;
+import java.util.function.BiPredicate;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
@@ -39,6 +43,61 @@ abstract class AbstractCraftingTable extends MultiBlockMachine {
     @ParametersAreNonnullByDefault
     AbstractCraftingTable(ItemGroup itemGroup, SlimefunItemStack item, ItemStack[] recipe, BlockFace trigger) {
         super(itemGroup, item, recipe, trigger);
+    }
+
+    /**
+     * Prefer a normal match anywhere in the registry before spending a custom tool as
+     * vanilla equipment. Only a player-activated grid gets this second pass. Guide fill,
+     * autocrafters and storage must never select a valuable tool on the player's behalf.
+     */
+    static @Nullable ItemStack[] findManualRecipe(
+            Inventory grid, List<ItemStack[]> recipes, BiPredicate<Inventory, ItemStack[]> exact) {
+        for (var recipe : recipes) {
+            if (recipe.length == 9 && exact.test(grid, recipe)) {
+                return recipe;
+            }
+        }
+
+        var contents = grid.getContents();
+        if (contents.length != 9) return null;
+        for (var item : contents) {
+            if (item != null && item.getType().getMaxDurability() > 0) {
+                for (var recipe : recipes) {
+                    if (recipe.length == 9 && matchesEquipmentGrid(contents, recipe)) {
+                        return recipe;
+                    }
+                }
+                break;
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchesEquipmentGrid(ItemStack[] contents, ItemStack[] recipe) {
+        boolean substituted = false;
+        for (int i = 0; i < contents.length; i++) {
+            var actual = contents[i];
+            var expected = recipe[i];
+            if (expected == null || expected.getType().isAir()) {
+                if (actual != null && !actual.getType().isAir()) return false;
+                continue;
+            }
+            if (actual == null || actual.getType() != expected.getType() || actual.getAmount() < expected.getAmount())
+                return false;
+            if (SlimefunUtils.isCraftingIngredient(actual, expected, true, true, true)) {
+                continue;
+            }
+            if (expected.getType().getMaxDurability() <= 0
+                    || expected instanceof SlimefunItemStack
+                    || expected.hasItemMeta()
+                    || SlimefunItem.getByItem(actual) instanceof SlimefunBackpack
+                    || Slimefun.getItemStackService().matches(actual, expected, MatchContext.GENERIC)
+                            == ComparisonResult.NO_MATCH) {
+                return false;
+            }
+            substituted = true;
+        }
+        return substituted;
     }
 
     protected @Nonnull Inventory createVirtualInventory(@Nonnull Inventory inv, @Nonnull ItemStack[] recipe) {

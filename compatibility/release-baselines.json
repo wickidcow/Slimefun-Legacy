@@ -2,16 +2,16 @@
   "schema": 1,
   "project": "Slimefun Legacy",
   "candidate": {
-    "version": "4.1.89"
+    "version": "4.1.90"
   },
   "previous_stable": {
-    "version": "4.1.88",
+    "version": "4.1.89",
     "source": {
       "mode": "git-ref",
-      "ref": "10c67f0f4fc1776a7cda24781a23a4777b6ff939"
+      "ref": "4d47fadf4cdc485cb284cc96ad87e8cc67d63bcd"
     },
     "release_blocking": true,
-    "purpose": "Primary release-blocking regression baseline is the exact published Slimefun Legacy v4.1.88 tag source (10c67f0f4fc1776a7cda24781a23a4777b6ff939). Candidate v4.1.89 must pass exact source, addon compatibility, Doctor/storage, native runtime and optional Translation qualification checks. Passing these tests does not certify historical AlbionMC player-world data. Historical v4.1.15 remains an advisory read-compatibility floor. All published tags and assets are immutable."
+    "purpose": "Primary release-blocking regression baseline is the exact published Slimefun Legacy v4.1.89 tag source (4d47fadf4cdc485cb284cc96ad87e8cc67d63bcd). Candidate v4.1.90 must pass exact source, addon compatibility, Doctor/storage, native runtime and optional Translation qualification checks. Passing these tests does not certify historical AlbionMC player-world data. Historical v4.1.15 remains an advisory read-compatibility floor. All published tags and assets are immutable."
   },
   "legacy_floor": {
     "version": "4.1.15",
