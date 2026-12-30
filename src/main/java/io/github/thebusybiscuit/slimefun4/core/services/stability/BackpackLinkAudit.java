@@ -102,7 +102,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
                 reserve = -1;
             }
             // Only the ledger owns stock. A GUI stack may show an arbitrary amount.
-            inspect(stack, null, source, reserve);
+            walk(stack, null, source, reserve, 0, slot == 13);
         } else if (kind == SlotKind.BUFFER && reserve < 0) {
             flag("ambiguous storage buffer at " + source);
             inspect(stack, null, source, -1);
@@ -120,11 +120,11 @@ public final class BackpackLinkAudit implements LinkVisitor {
     }
 
     void inspect(ItemStack stack, String parent, String source, long copies) {
-        remaining = 512;
-        walk(stack, parent, source, copies, 0);
+        walk(stack, parent, source, copies, 0, false);
     }
 
-    private void walk(ItemStack stack, String parent, String source, long copies, int depth) {
+    private void walk(ItemStack stack, String parent, String source, long copies, int depth, boolean ie2Display) {
+        if (depth == 0) remaining = 512;
         if (stack == null || stack.getType().isAir()) return;
         if (--remaining < 0) {
             if (remaining == -1) flag("nested item budget exceeded at " + source);
@@ -132,6 +132,12 @@ public final class BackpackLinkAudit implements LinkVisitor {
         }
         if (!stack.hasItemMeta()) return;
         var meta = stack.getItemMeta();
+        // A private template outside the owning display can still identify a missing bag.
+        // Its contents cannot establish physical copies or links, even with a mistyped marker.
+        if (!ie2Display && meta.getPersistentDataContainer().has(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY)) {
+            flag("misplaced private IE2 display at " + source);
+            copies = -1;
+        }
         if (depth > 0 && copies == 1 && stack.getAmount() > 1) copies = stack.getAmount();
         link(meta, parent, source, copies);
         if (meta instanceof BundleMeta bundle && bundle.hasItems()) {
@@ -142,7 +148,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
             int index = 0;
             for (var child : bundle.getItems()) {
                 if (remaining < 0) break;
-                walk(child, parent, source + "/" + index++, copies, depth + 1);
+                walk(child, parent, source + "/" + index++, copies, depth + 1, false);
             }
         } else if (meta instanceof BlockStateMeta state
                 && state.hasBlockState()
@@ -157,7 +163,7 @@ public final class BackpackLinkAudit implements LinkVisitor {
                 return;
             }
             for (int i = 0; remaining >= 0 && i < inventory.getSize(); i++) {
-                walk(inventory.getItem(i), parent, source + "/" + i, copies, depth + 1);
+                walk(inventory.getItem(i), parent, source + "/" + i, copies, depth + 1, false);
             }
         }
     }

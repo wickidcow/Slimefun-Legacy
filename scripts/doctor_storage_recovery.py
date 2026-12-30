@@ -101,8 +101,8 @@ def links(db, *, blocks=False):
         except (TypeError, ValueError) as error:
             raise ValueError(f"Cannot verify backpack links in {table} at {parent} slot {slot}: {error}") from error
         legacy.update(aliases)
-        for child, owner in references:
-            incoming[child].append((parent, slot, owner, item_digest(blob)))
+        for child, owner, private in references:
+            incoming[child].append((parent, slot, owner, item_digest(blob), private))
             children[parent].add(child)
     return incoming, children, legacy
 
@@ -119,7 +119,8 @@ def check_block_links(databases, profiles, parents):
         if not current[key]:
             continue
         require(not parents[key], "Nested backpack also referenced in block storage")
-        location, slot, owner, sha = current[key][0]
+        location, slot, owner, sha, private = current[key][0]
+        require(not private, "Block reference inside a private IE2 display needs separate review")
         require(owner == profile[1], "Backpack owner mismatch in block storage")
         records = [one(db, "SELECT loc,chunk,sf_id FROM block_record WHERE loc=?", location) for db in databases]
         loc, chunk, item_id = records[0]
@@ -155,7 +156,8 @@ def plan_backpacks(current, backup, keys, expand, block_databases):
         require(current_in[key] == old_in[key] and current_out[key] == old_out[key],
                 "Nested backpack link or parent slot changed")
         if old_in[key]:
-            parent, _, owner, _ = old_in[key][0]
+            parent, _, owner, _, private = old_in[key][0]
+            require(not private, "Backpack link inside a private IE2 display needs separate review")
             require(owner == profile[1], "Nested backpack owner mismatch")
             pending.append(parent)
         pending.extend(old_out[key])
@@ -166,7 +168,7 @@ def plan_backpacks(current, backup, keys, expand, block_databases):
     for key in profiles:
         path, node = {key}, key
         while old_in[node]:
-            parent, slot, _, _ = old_in[node][0]
+            parent, slot, _, _, _ = old_in[node][0]
             require(slot < profiles[parent][4], "Link outside parent inventory")
             require(parent not in path, "Backpack cycle requires manual review")
             path.add(parent)
@@ -277,7 +279,11 @@ def plan_units(current, backup, locations, plain):
         proof = {}
         altered = {k for k in data.keys() | live[1].keys() if k not in data or k not in live[1] or data[k] != live[1][k]}
         different = {k for k in items.keys() | live[2].keys() if items.get(k) != live[2].get(k)}
-        output = buffers[-1]
+        pending, output = buffers
+        if pending in items and pending not in different:
+            # An unrelated pending deposit may be valid. Read it without treating it as
+            # a template witness or letting a private display pass as physical stock.
+            stock_item(items[pending])
         if output in items and output not in different:
             require(stock_item(items[output])[2] == template, "Physical output disagrees with checkpoint template")
         if paired:
