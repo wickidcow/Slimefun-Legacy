@@ -168,9 +168,10 @@ def backpack_links(blob):
     root = NativeTags(raw).root()
     links = []
 
-    def inspect(item, depth, single):
+    def inspect(item, depth, single, private):
         _, count, components, _, pdc = item_fields(item, nested=depth > 0)
         single = single and count == 1
+        private = private or IE_MARKER in pdc
         if BAG in pdc:
             require(single and depth <= 4, "Stacked or deeply wrapped backpack link")
             sf_id = tag(pdc, SF_ID, STRING)
@@ -178,7 +179,7 @@ def backpack_links(blob):
             target = tag(pdc, BAG, STRING).decode("ascii")
             owner = tag(pdc, OWNER, STRING).decode("ascii")
             require(str(uuid.UUID(target)) == target and str(uuid.UUID(owner)) == owner, "Malformed backpack link")
-            links.append((target, owner))
+            links.append((target, owner, private))
         for name in (b"minecraft:bundle_contents", b"minecraft:container"):
             if name in components:
                 subtype, contents = tag(components, name, LIST)
@@ -186,9 +187,9 @@ def backpack_links(blob):
                 for child in contents:
                     if name == b"minecraft:container":
                         child = tag(child, b"item", COMPOUND)
-                    inspect(child, depth + 1, single)
+                    inspect(child, depth + 1, single, private)
 
-    inspect(root, 0, True)
+    inspect(root, 0, True, False)
     require(raw.count(BAG) == len(links), "Unresolved nested backpack reference")
     # An old owner#number reference is ambiguous without the server's historical lore reader.
     aliases = {(str(uuid.UUID(owner.decode("ascii"))), int(number))

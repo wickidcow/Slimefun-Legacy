@@ -216,6 +216,62 @@ class BackpackLinkAuditTest {
     }
 
     @Test
+    void privateDisplaysOutsideIe2DoNotCreatePhysicalCopies() {
+        var display = bag(2);
+        var meta = display.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(new NamespacedKey("infinityexpansion2", "display_item"), PersistentDataType.BYTE, (byte) -17);
+        assertTrue(display.setItemMeta(meta));
+        var original = display.clone();
+        audit.inspectSlot(display, "ie", 13, SlotKind.DISPLAY, 1, "valid");
+        for (int slot : new int[] {1, 7, 10, 16}) {
+            audit.inspectSlot(display, "unit", slot, SlotKind.BUFFER, 0, "buffer " + slot);
+        }
+        audit.inspectSlot(display, "q", 4, SlotKind.DISPLAY, 32, "quantum");
+        audit.inspectSlot(display, id(1), 0, SlotKind.BACKPACK, 0, "bag");
+        var result = audit.finish();
+        assertEquals(7, result.references());
+        assertEquals(1, result.layers());
+        var issues = result.report().examples();
+        assertEquals(6, issues.size(), issues.toString());
+        assertTrue(issues.stream().allMatch(row -> row.contains("private IE2 display")), issues.toString());
+        assertEquals(original, display);
+    }
+
+    @Test
+    void misplacedMarkerWithTheWrongTypeDoesNotHideChildrenOrAffectSiblings() {
+        var marker = new NamespacedKey("infinityexpansion2", "display_item");
+        var wrong = bag(9);
+        var badMeta = wrong.getItemMeta();
+        badMeta.getPersistentDataContainer().set(marker, PersistentDataType.STRING, "unknown");
+        assertTrue(wrong.setItemMeta(badMeta));
+        var nested = new ItemStack(Material.BUNDLE);
+        var inner = (BundleMeta) nested.getItemMeta();
+        inner.setItems(List.of(bag(3), wrong));
+        inner.getPersistentDataContainer().set(marker, PersistentDataType.BYTE, (byte) 0);
+        assertTrue(nested.setItemMeta(inner));
+        var outer = new ItemStack(Material.BUNDLE);
+        var meta = (BundleMeta) outer.getItemMeta();
+        meta.setItems(List.of(nested, bag(2)));
+        assertTrue(outer.setItemMeta(meta));
+        var original = outer.clone();
+        audit.inspectSlot(outer, id(1), 0, SlotKind.BACKPACK, 0, "outer");
+        audit.inspectSlot(bag(3), "unit", 7, SlotKind.BUFFER, 0, "real");
+        var result = audit.finish();
+        assertEquals(4, result.references());
+        assertEquals(2, result.layers());
+        var issues = result.report().examples();
+        assertEquals(3, issues.size(), issues.toString());
+        assertEquals(
+                2,
+                issues.stream()
+                        .filter(row -> row.contains("private IE2 display"))
+                        .count());
+        assertTrue(issues.stream().anyMatch(row -> row.contains("missing profile")));
+        assertEquals(original, outer);
+    }
+
+    @Test
     void physicalBuffersCountStacksWhileDisplaysUseOnlyVerifiedReserves() {
         var quantum = bag(1);
         quantum.setAmount(64);

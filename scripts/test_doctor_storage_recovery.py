@@ -109,6 +109,77 @@ class StorageRecoveryTest(unittest.TestCase):
         tool.recover(self.current, self.baseline, action, keys or self.pair, True, token, self.out)
         self.assertEqual(before, [p.read_bytes() for p in (self.current, self.baseline)])
 
+    def test_private_templates_in_pending_inputs_block_pair_and_missing_display(self):
+        for index, slot in enumerate((1, 10)):
+            with self.subTest(slot=slot):
+                key = self.pair[index]
+                with self.open(self.baseline) as db:
+                    db.execute("INSERT INTO block_inventory VALUES(?,?,?)", (key, slot, native(extra=IE_MARKER)))
+                    if not index:
+                        db.execute("INSERT INTO block_inventory VALUES(?,7,?)", (key, native(5)))
+                shutil.copyfile(self.baseline, self.current)
+                with self.open(self.current) as db:
+                    db.execute("UPDATE block_data SET data_val='729' WHERE loc=? AND data_key='stored_amount'",
+                               (self.pair[1],))
+                with self.assertRaisesRegex(ValueError, "private IE2 display"):
+                    self.preview()
+                shutil.copyfile(self.baseline, self.current)
+                with self.open(self.current) as db:
+                    db.execute("DELETE FROM block_inventory WHERE loc=? AND i_slot=?", (key, (4, 13)[index]))
+                with self.assertRaisesRegex(ValueError, "private IE2 display"):
+                    self.preview("unit", [key])
+                self.assertFalse(self.out.exists())
+                with self.open(self.baseline) as db:
+                    db.execute("DELETE FROM block_inventory WHERE loc=? AND i_slot=?", (key, slot))
+
+    def test_unrelated_readable_pending_input_stays_byte_identical(self):
+        pending = native(7, b"minecraft:emerald", text(b"custom:test", b"keep"))
+        for path in (self.current, self.baseline):
+            with self.open(path) as db:
+                db.execute("INSERT INTO block_inventory VALUES(?,1,?)", (self.pair[0], pending))
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_data SET data_val='729' WHERE loc=? AND data_key='stored_amount'",
+                       (self.pair[1],))
+        self.stage()
+        with self.open(self.out) as db:
+            self.assertEqual(tool.unit(db, self.pair[0])[2][1], pending)
+
+    def test_private_display_cannot_authenticate_an_empty_orphan_in_a_bundle(self):
+        root, leaf = self.make_chain(2, empty_leaf=True)
+        child = gzip.decompress(bag(leaf, self.owner)[4:])[3:]
+        wrapped = native(material=b"minecraft:bundle", extra=IE_MARKER,
+                         components=compound_list(b"minecraft:bundle_contents", [child]))
+        for path in (self.current, self.baseline):
+            with self.open(path) as db:
+                db.execute("UPDATE backpack_inventory SET i_item=? WHERE b_id=? AND i_slot=4", (wrapped, root))
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (leaf,))
+        with self.assertRaisesRegex(ValueError, "private IE2 display"):
+            self.preview("chain", [leaf])
+        self.assertFalse(self.out.exists())
+
+    def test_unrelated_private_display_does_not_block_a_separate_tree(self):
+        blocks = self.block_copies()
+        other = str(uuid.uuid4())
+        marked = native(material=b"minecraft:player_head", extra=IE_MARKER +
+                        text(b"slimefun:slimefun_item", b"BOUND_BACKPACK") +
+                        text(b"slimefun:b_uuid", other.encode()) + text(b"slimefun:owner_uuid", self.owner.encode()))
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        for path in blocks:
+            with self.open(path) as db:
+                db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=13", (marked,))
+        result = tool.recover(self.current, self.baseline, "chain", [self.pack], blocks=blocks)
+        self.assertEqual(result["backpacks"][0]["backpack"], self.pack)
+        for path in blocks:
+            with self.open(path) as db:
+                db.execute("INSERT INTO block_inventory VALUES('w;5:2:3',7,?)",
+                           (native(material=b"minecraft:bundle", extra=IE_MARKER,
+                                   components=compound_list(b"minecraft:bundle_contents",
+                                                            [gzip.decompress(bag(self.pack, self.owner)[4:])[3:]])),))
+        with self.assertRaisesRegex(ValueError, "private IE2 display"):
+            tool.recover(self.current, self.baseline, "chain", [self.pack], blocks=blocks)
+
     def test_debit_without_credit_and_unrelated_owner(self):
         with self.open(self.current) as db:
             db.execute("UPDATE block_data SET data_val='5000000036' WHERE loc=? AND data_key='stored_amount'",
