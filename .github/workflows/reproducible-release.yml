@@ -9,15 +9,15 @@ on:
         required: false
         default: false
       translation_jar_sha256:
-        description: "v4.1.86 through v4.1.89 SHA-256 of the externally qualified Slimefun Legacy Translation 1.0.0 candidate."
+        description: "v4.1.86 through v4.1.90 SHA-256 of the externally qualified Slimefun Legacy Translation 1.0.0 candidate."
         type: string
         required: false
       translation_core_sha256:
-        description: "v4.1.86 through v4.1.89 SHA-256 of the exact externally qualified Slimefun Legacy core candidate."
+        description: "v4.1.86 through v4.1.90 SHA-256 of the exact externally qualified Slimefun Legacy core candidate."
         type: string
         required: false
       translation_bundle_sha256:
-        description: "v4.1.86 through v4.1.89 SHA-256 of the exact externally qualified addon bundle."
+        description: "v4.1.86 through v4.1.90 SHA-256 of the exact externally qualified addon bundle."
         type: string
         required: false
   push:
@@ -167,12 +167,12 @@ jobs:
           VERSION="$(sed -n 's/^projectVersion=//p' gradle.properties | head -n 1 | tr -d '\r')"
           test -n "$VERSION"
           # Do not silently carry old pack bytes into an unreviewed future release.
-          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and (tuple(map(int,v.split("."))) < (4,1,84) or v in ("4.1.84", "4.1.85", "4.1.86", "4.1.87", "4.1.88", "4.1.89")) else "New version requires a reviewed resource-pack contract")' "$VERSION"
+          python3 -c 'import re, sys; v=sys.argv[1]; sys.exit(0 if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) and (tuple(map(int,v.split("."))) < (4,1,84) or v in ("4.1.84", "4.1.85", "4.1.86", "4.1.87", "4.1.88", "4.1.89", "4.1.90")) else "New version requires a reviewed resource-pack contract")' "$VERSION"
           echo "LEGACY_ARTIFACT_VERSION=$VERSION" >> "$GITHUB_ENV"
-          if [[ "$VERSION" == "4.1.85" || "$VERSION" == "4.1.86" || "$VERSION" == "4.1.87" || "$VERSION" == "4.1.88" || "$VERSION" == "4.1.89" ]]; then
+          if [[ "$VERSION" == "4.1.85" || "$VERSION" == "4.1.86" || "$VERSION" == "4.1.87" || "$VERSION" == "4.1.88" || "$VERSION" == "4.1.89" || "$VERSION" == "4.1.90" ]]; then
             echo "CANONICAL_ADDON_BUNDLE=SFLAddons_1.21.11-26.4.1.zip" >> "$GITHUB_ENV"
           fi
-          if [[ "$VERSION" == "4.1.86" || "$VERSION" == "4.1.87" || "$VERSION" == "4.1.88" || "$VERSION" == "4.1.89" ]]; then
+          if [[ "$VERSION" == "4.1.86" || "$VERSION" == "4.1.87" || "$VERSION" == "4.1.88" || "$VERSION" == "4.1.89" || "$VERSION" == "4.1.90" ]]; then
             test "$(jq -r '.version' scripts/v86-translation.json)" = "1.0.0"
             TRANSLATION_REPOSITORY="$(jq -er '.repository | select(. == "wickidcow/SFL_SlimefunTranslation")' scripts/v86-translation.json)"
             TRANSLATION_REVISION="$(jq -er '.revision | select(test("^[0-9a-f]{40}$"))' scripts/v86-translation.json)"
@@ -187,7 +187,7 @@ jobs:
           python3 -O -m unittest discover -s scripts -p 'test_*_v84_*.py' -v
 
       - name: Refuse unqualified v84 pack acceptance before expensive release builds
-        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85' || (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85' || (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         run: python3 scripts/stage_v84_pack_set.py --root . --preflight
 
       - name: Pin reproducible source identity
@@ -438,7 +438,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Require pinned official resource pack
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86' && env.LEGACY_ARTIFACT_VERSION != '4.1.87' && env.LEGACY_ARTIFACT_VERSION != '4.1.88' && env.LEGACY_ARTIFACT_VERSION != '4.1.89'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86' && env.LEGACY_ARTIFACT_VERSION != '4.1.87' && env.LEGACY_ARTIFACT_VERSION != '4.1.88' && env.LEGACY_ARTIFACT_VERSION != '4.1.89' && env.LEGACY_ARTIFACT_VERSION != '4.1.90'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -475,7 +475,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require coordinated v4.1.84 texture coverage
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86' && env.LEGACY_ARTIFACT_VERSION != '4.1.87' && env.LEGACY_ARTIFACT_VERSION != '4.1.88' && env.LEGACY_ARTIFACT_VERSION != '4.1.89'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86' && env.LEGACY_ARTIFACT_VERSION != '4.1.87' && env.LEGACY_ARTIFACT_VERSION != '4.1.88' && env.LEGACY_ARTIFACT_VERSION != '4.1.89' && env.LEGACY_ARTIFACT_VERSION != '4.1.90'
         run: |
           set -euo pipefail
           python3 -m unittest scripts.test_verify_v84_texture_bundle -v
@@ -486,7 +486,7 @@ jobs:
             --jar "dist/${OUTPUT_NAME}" --pack "dist/${CANONICAL_RESOURCE_PACK}"
 
       - name: Carry unchanged optional server-side resource ZIP
-        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86' && env.LEGACY_ARTIFACT_VERSION != '4.1.87' && env.LEGACY_ARTIFACT_VERSION != '4.1.88' && env.LEGACY_ARTIFACT_VERSION != '4.1.89'
+        if: env.LEGACY_ARTIFACT_VERSION != '4.1.84' && env.LEGACY_ARTIFACT_VERSION != '4.1.85' && env.LEGACY_ARTIFACT_VERSION != '4.1.86' && env.LEGACY_ARTIFACT_VERSION != '4.1.87' && env.LEGACY_ARTIFACT_VERSION != '4.1.88' && env.LEGACY_ARTIFACT_VERSION != '4.1.89' && env.LEGACY_ARTIFACT_VERSION != '4.1.90'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -519,7 +519,7 @@ jobs:
           echo "Optional server drop-in carried unchanged from $SOURCE; SHA-256 $GEYSER_SOURCE_SHA256" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require qualified v84 pack set from exact official source
-        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85' || (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: env.LEGACY_ARTIFACT_VERSION == '4.1.84' || env.LEGACY_ARTIFACT_VERSION == '4.1.85' || (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -530,7 +530,7 @@ jobs:
             --source "$GITHUB_SHA" --core "dist/${OUTPUT_NAME}" --bundle "dist/${CANONICAL_ADDON_BUNDLE}"
 
       - name: Check out pinned Slimefun Legacy Translation source
-        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         uses: actions/checkout@v6
         with:
           repository: ${{ env.TRANSLATION_REPOSITORY }}
@@ -540,7 +540,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify pinned Slimefun Legacy Translation checkout
-        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         shell: bash
         run: |
           set -euo pipefail
@@ -550,7 +550,7 @@ jobs:
           python3 -O -m unittest scripts.test_stage_v86_translation scripts.test_verify_v86_translation_release scripts.test_v86_translation_workflow -v
 
       - name: Prepare pinned Paper compiler inputs for Translation
-        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         shell: bash
         run: |
           set -euo pipefail
@@ -570,7 +570,7 @@ jobs:
           test -d build/translation-paper/libraries
 
       - name: Build isolated Translation candidate from pinned source
-        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         shell: bash
         run: |
           set -euo pipefail
@@ -587,7 +587,7 @@ jobs:
           echo 'This Actions artifact is an unqualified exact-source candidate, not a release asset.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require external Translation qualification before final staging
-        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89') && github.event_name == 'workflow_dispatch' && inputs.publish == true
+        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90') && github.event_name == 'workflow_dispatch' && inputs.publish == true
         env:
           APPROVED_TRANSLATION_SHA256: ${{ inputs.translation_jar_sha256 }}
           APPROVED_CORE_SHA256: ${{ inputs.translation_core_sha256 }}
@@ -635,7 +635,7 @@ jobs:
             --approval-file "$APPROVAL_FILE" --source-commit "$GITHUB_SHA" --preflight dist
 
       - name: Preserve unqualified Translation candidate for exact-pair testing
-        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89')
+        if: (env.LEGACY_ARTIFACT_VERSION == '4.1.86' || env.LEGACY_ARTIFACT_VERSION == '4.1.87' || env.LEGACY_ARTIFACT_VERSION == '4.1.88' || env.LEGACY_ARTIFACT_VERSION == '4.1.89' || env.LEGACY_ARTIFACT_VERSION == '4.1.90')
         uses: actions/upload-artifact@v7
         with:
           name: Slimefun-Legacy-Translation-1.0.0-unqualified-candidate
@@ -691,11 +691,11 @@ jobs:
           RESOURCE_PACK="dist/${CANONICAL_RESOURCE_PACK}"
           GEYSER_RESOURCE_PACK="dist/${CANONICAL_GEYSER_PACK}"
           TRANSLATION_JAR="dist/${TRANSLATION_OUTPUT_NAME}"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             RESOURCE_PACK="dist/$V84_JAVA_PACK"
             MODELS_PACK="dist/$V84_MODEL_PACK"
             PACK_RELEASE_DIR=dist
-            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
               PACK_RELEASE_DIR=build/v86-pack-recheck
               rm -rf "$PACK_RELEASE_DIR"
               mkdir -p "$PACK_RELEASE_DIR"
@@ -716,7 +716,7 @@ jobs:
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
           test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
           test -s "$JAR" && test -s "$BUNDLE" && test -s "$RESOURCE_PACK" && test -s "$GEYSER_RESOURCE_PACK"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             test -s "$TRANSLATION_JAR"
             test -s build/release-verification/v86-translation-qualification.json
             python3 scripts/verify_v86_translation_release.py --core-version "$LEGACY_ARTIFACT_VERSION" \
@@ -739,14 +739,14 @@ jobs:
               exit 1
             }
           fi
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             python3 scripts/stage_v84_pack_set.py --root . --dist "$PACK_RELEASE_DIR" --core-version "$LEGACY_ARTIFACT_VERSION" \
               --verify-receipt build/release-verification/v84-pack-set.json
             python3 scripts/verify_v84_staged_receipt.py \
               --runtime-receipt build/release-runtime-evidence/release-runtime-evidence.json \
               --source "$GITHUB_SHA" --core "$JAR" --bundle "$BUNDLE"
             test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)"
-            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
               RELEASE_NOTES="$RUNNER_TEMP/v${LEGACY_ARTIFACT_VERSION}-release-notes.md"
               cp "$NOTES_FILE" "$RELEASE_NOTES"
               {
@@ -794,11 +794,11 @@ jobs:
           BUNDLE="$CANONICAL_ADDON_BUNDLE"
           RESOURCE_PACK="$CANONICAL_RESOURCE_PACK"
           GEYSER_PACK="$CANONICAL_GEYSER_PACK"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             RESOURCE_PACK="$V84_JAVA_PACK"
             MODELS_PACK="$V84_MODEL_PACK"
             FILES=("$CORE_JAR" "$BUNDLE" "$RESOURCE_PACK" "$MODELS_PACK" "$GEYSER_PACK")
-            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
               FILES+=("$TRANSLATION_OUTPUT_NAME")
             fi
           else
@@ -809,7 +809,7 @@ jobs:
           # Validate and fail closed; never delete, replace or normalize assets.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort > assets-after.txt
           ASSET_COUNT="$(wc -l < assets-after.txt | tr -d ' ')"
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             if [[ "$ASSET_COUNT" -ne 6 ]]; then
               echo "Expected exactly six v${LEGACY_ARTIFACT_VERSION} release assets, found ${ASSET_COUNT}." >&2
               cat assets-after.txt >&2
@@ -832,10 +832,10 @@ jobs:
           grep -Fxq "$BUNDLE" assets-after.txt
           grep -Fxq "$RESOURCE_PACK" assets-after.txt
           grep -Fxq "$GEYSER_PACK" assets-after.txt
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             grep -Fxq "$MODELS_PACK" assets-after.txt
           fi
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             grep -Fxq "$TRANSLATION_OUTPUT_NAME" assets-after.txt
           fi
           printf '%s\n' "${FILES[@]}" | sort > expected-assets.txt
@@ -862,7 +862,7 @@ jobs:
               exit 1
             }
           done
-          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+          if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
             python3 scripts/verify_v86_translation_release.py --core-version "$LEGACY_ARTIFACT_VERSION" \
               --approval-file build/release-verification/v86-translation-qualification.json \
               --source-commit "$GITHUB_SHA" \
@@ -887,10 +887,10 @@ jobs:
             echo "- Core: ${CORE_JAR}"
             echo "- Addon bundle: ${BUNDLE}"
             echo "- Resource pack: ${RESOURCE_PACK}"
-            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+            if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.84" || "$LEGACY_ARTIFACT_VERSION" == "4.1.85" || "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
               echo "- Item-models configuration: ${MODELS_PACK}"
               echo "- Updated optional Geyser pack: ${GEYSER_PACK}"
-              if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" ]]; then
+              if [[ "$LEGACY_ARTIFACT_VERSION" == "4.1.86" || "$LEGACY_ARTIFACT_VERSION" == "4.1.87" || "$LEGACY_ARTIFACT_VERSION" == "4.1.88" || "$LEGACY_ARTIFACT_VERSION" == "4.1.89" || "$LEGACY_ARTIFACT_VERSION" == "4.1.90" ]]; then
                 echo "- Optional Slimefun Legacy Translation: ${TRANSLATION_OUTPUT_NAME}"
                 echo '- Release assets: exactly six verified files'
               else
