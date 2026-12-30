@@ -6,6 +6,8 @@ import io.github.thebusybiscuit.slimefun4.api.items.ItemState;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.researches.Research;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -18,6 +20,7 @@ import org.apache.commons.lang.Validate;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Server;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 
 public class SlimefunConfigManager {
     /**
@@ -79,7 +82,7 @@ public class SlimefunConfigManager {
 
         this.plugin = plugin;
         pluginConfig = getConfig(plugin, "config", () -> new Config(plugin));
-        registrationItemConfig = new Config(plugin, "Items.yml");
+        registrationItemConfig = openRegistrationItems(plugin);
         initialItems = captureSettings(registrationItemConfig);
     }
 
@@ -98,6 +101,28 @@ public class SlimefunConfigManager {
                                     + plugin.getPluginMeta().getVersion());
             return null;
         }
+    }
+
+    private static Config openRegistrationItems(Slimefun plugin) {
+        File file = new File(plugin.getDataFolder(), "Items.yml");
+        // Dough uses plugins/<name>. Keep its behavior for alternate layouts and first starts.
+        File doughFile = new File("plugins/" + plugin.getName().replace(' ', '_'), "Items.yml");
+        if (file.toPath()
+                        .toAbsolutePath()
+                        .normalize()
+                        .equals(doughFile.toPath().toAbsolutePath().normalize())
+                && file.isFile()) {
+            var yaml = new RegistrationItemYaml();
+            try {
+                yaml.read(doughFile);
+                var config = new Config(doughFile, yaml);
+                config.setLogger(plugin.getLogger());
+                return config;
+            } catch (IOException | InvalidConfigurationException ignored) {
+                // Leave diagnostics and malformed file handling to the standard loader.
+            }
+        }
+        return new Config(plugin, "Items.yml");
     }
 
     @Nullable static ItemSettingsSnapshot captureSettings(Config source) {

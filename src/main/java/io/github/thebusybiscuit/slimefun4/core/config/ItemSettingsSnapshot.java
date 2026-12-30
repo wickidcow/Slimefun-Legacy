@@ -32,15 +32,22 @@ record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String>
         return lines.isEmpty() ? List.of() : new ArrayList<>(lines);
     }
 
+    private static boolean sameComments(List<String> expected, List<String> actual) {
+        // Bukkit returns an empty list for almost every key. Avoid allocating an iterator per comparison.
+        return expected.isEmpty() ? actual.isEmpty() : expected.equals(actual);
+    }
+
     private record Setting(String key, Object value, List<String> comments, List<String> inline) {}
 
     private record Section(List<Setting> settings) {
         @Nullable static Section capture(ConfigurationSection source) {
-            var values = source.getValues(false);
-            var settings = new ArrayList<Setting>(values.size());
-            for (var entry : values.entrySet()) {
-                String key = entry.getKey();
-                Object value = entry.getValue();
+            var direct = RegistrationItemYaml.localKeys(source);
+            var values = direct == null ? source.getValues(false) : null;
+            var keys = direct == null ? values.keySet() : direct;
+            var settings = new ArrayList<Setting>(keys.size());
+            for (String key : keys) {
+                if (direct != null && (key.isEmpty() || key.indexOf('.') >= 0)) return null;
+                Object value = values == null ? source.get(key, null) : values.get(key);
                 if (value instanceof ConfigurationSection child) {
                     value = capture(child);
                     if (value == null) return null;
@@ -66,18 +73,20 @@ record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String>
         }
 
         boolean matches(ConfigurationSection current) {
-            var values = current.getValues(false);
-            if (settings.size() != values.size()) return false;
+            var direct = RegistrationItemYaml.localKeys(current);
+            var values = direct == null ? current.getValues(false) : null;
+            var keys = direct == null ? values.keySet() : direct;
+            if (settings.size() != keys.size()) return false;
             for (var setting : settings) {
                 String key = setting.key();
-                Object value = values.get(key);
+                Object value = values == null ? current.get(key, null) : values.get(key);
                 if (setting.value() instanceof Section child) {
                     if (!(value instanceof ConfigurationSection section) || !child.matches(section)) return false;
-                } else if (!Objects.equals(setting.value(), value) || (value == null && !values.containsKey(key))) {
+                } else if (!Objects.equals(setting.value(), value) || (value == null && !keys.contains(key))) {
                     return false;
                 }
-                if (!setting.comments().equals(current.getComments(key))
-                        || !setting.inline().equals(current.getInlineComments(key))) return false;
+                if (!sameComments(setting.comments(), current.getComments(key))
+                        || !sameComments(setting.inline(), current.getInlineComments(key))) return false;
             }
             return true;
         }
