@@ -446,6 +446,45 @@ class StorageRecoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, reason):
                 tool.recover(*args, blocks=blocks)
 
+    def test_chain_rejects_a_checkpoint_number_outside_the_java_int_range(self):
+        keys = self.make_chain()
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (keys[-1],))
+        for path in (self.current, self.baseline):
+            with self.open(path) as db:
+                db.execute("UPDATE player_profile SET b_num=4294967298")
+        with self.open(self.baseline) as db:
+            db.execute("UPDATE player_backpack SET b_num=4294967298 WHERE b_id=?", (keys[-1],))
+        for action, selected in (("chain", keys[:1]), ("backpack", keys[-1:])):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "backpack number|owner counter"):
+                self.preview(action, selected)
+        self.assertFalse(self.out.exists())
+
+    def test_owner_counter_must_fit_java_in_both_copies(self):
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        for path in (self.current, self.baseline):
+            with self.open(path) as db:
+                db.execute("UPDATE player_profile SET b_num=2147483648")
+            with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "owner counter"):
+                self.preview("backpack", [self.pack])
+            with self.open(path) as db:
+                db.execute("UPDATE player_profile SET b_num=4")
+        self.assertFalse(self.out.exists())
+
+    def test_largest_java_backpack_number_is_preserved(self):
+        for path in (self.current, self.baseline):
+            with self.open(path) as db:
+                db.execute("UPDATE player_profile SET b_num=2147483647")
+        with self.open(self.baseline) as db:
+            db.execute("UPDATE player_backpack SET b_num=2147483647")
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        self.stage("backpack", [self.pack])
+        with self.open(self.out) as db:
+            self.assertEqual(db.execute("SELECT b_num FROM player_backpack").fetchall(), [(2147483647,)])
+            self.assertEqual(tool.slots(db, "backpack_inventory", "b_id", self.pack), {35: native(3)})
+
     def test_chain_from_inside_restores_four_profiles_and_no_items(self):
         keys = self.make_chain(wrapped=True)
         with self.open(self.current) as db:

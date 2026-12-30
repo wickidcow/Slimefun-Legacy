@@ -1,6 +1,7 @@
 package checks;
 
 import io.github.thebusybiscuit.slimefun4.api.player.PlayerBackpack;
+import io.github.thebusybiscuit.slimefun4.api.player.PlayerProfile;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.SlimefunItems;
 import java.nio.file.Files;
@@ -78,7 +79,10 @@ public final class BackpackDoctorProbe extends JavaPlugin {
         var saves = new ArrayList<CompletableFuture<Void>>();
         ItemStack previous = null;
         for (int level = 0; level < 4; level++) {
-            var pack = db.createBackpack(owner, "Fixture " + level, profile.nextBackpackNum(), 36);
+            int number = level == 0 ? profile.nextBackpackNum()
+                    : PlayerProfile.find(owner).orElseThrow().tryNextBackpackNum().orElseThrow();
+            require(number == level + 1 && number == profile.getBackpackCount(), "Owner counter");
+            var pack = db.createBackpack(owner, "Fixture " + level, number, 36);
             ids.add(pack.getUniqueId().toString());
             var inv = pack.getInventory();
             inv.setItem(2, new ItemStack(Material.EMERALD, 37 + level));
@@ -117,6 +121,7 @@ public final class BackpackDoctorProbe extends JavaPlugin {
                 try {
                     require(pack.getUniqueId().toString().equals(ids.get(level)), "Profile identity");
                     require(OWNER.equals(pack.getOwner().getUniqueId()), "Profile owner");
+                    require(pack.getId() == level + 1, "Backpack number");
                     var inv = pack.getInventory();
                     require(new ItemStack(Material.EMERALD, 37 + level).equals(inv.getItem(2)), "Count");
                     require(payload(repaired).equals(inv.getItem(35)), "Steel at layer " + level);

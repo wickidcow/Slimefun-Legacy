@@ -11,6 +11,7 @@ import io.github.thebusybiscuit.slimefun4.implementation.items.backpacks.Slimefu
 import io.github.thebusybiscuit.slimefun4.utils.ThreadUtils;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -494,8 +495,8 @@ public class BackpackListener implements Listener {
                 ItemStack itemCopy = item.clone();
                 Slimefun.getChatCatcher().scheduleCatcher(puuid, name -> {
                     Player player = Bukkit.getPlayer(puuid);
-                    // Don't let player quit server during the input
-                    if (player == null) return;
+                    // A new session for the same UUID cannot finish an earlier naming request.
+                    if (player != p) return;
                     var pInv = player.getInventory();
                     // Check if the player changed the amount of item
                     if (item.getAmount() != 1) {
@@ -512,18 +513,21 @@ public class BackpackListener implements Listener {
                         Slimefun.getLocalization().sendMessage(player, "backpack.not-original-item", true);
                         return;
                     }
-                    // Create the backpack, and bind
-                    PlayerProfile.get(player, profile -> {
-                        PlayerBackpack.bindItem(
-                                item,
-                                Slimefun.getDatabaseManager()
-                                        .getProfileDataController()
-                                        .createBackpack(
-                                                player,
-                                                formatBackpackName(name),
-                                                profile.nextBackpackNum(),
-                                                backpackItem.getSize()));
-                    });
+                    // The open request already loaded this profile. A second asynchronous lookup
+                    // could finish after the player moved the item we just validated.
+                    String formatted = formatBackpackName(name);
+                    var number = PlayerProfile.find(player)
+                            .map(PlayerProfile::tryNextBackpackNum)
+                            .orElseGet(OptionalInt::empty);
+                    if (number.isEmpty()) {
+                        Slimefun.getLocalization().sendMessage(player, "backpack.number-unavailable", true);
+                        return;
+                    }
+                    PlayerBackpack.bindItem(
+                            item,
+                            Slimefun.getDatabaseManager()
+                                    .getProfileDataController()
+                                    .createBackpack(player, formatted, number.getAsInt(), backpackItem.getSize()));
                 });
                 return;
             }

@@ -12,7 +12,7 @@ jar cf "$SERVER/plugins/BackpackDoctorProbe.jar" -C classes . plugin.yml
 
 Start three JVMs in order from the same server directory. Use `java -Dprobe.disposable=true -Dprobe.phase=PHASE -jar server.jar --nogui`. Replace `PHASE` with the phase name below. Require the matching `BACKPACK PASS` log line before stopping normally after each phase.
 
-1. `seed` creates four linked database backpacks for one synthetic player, four steel stacks with historical names, two trees of embedded bundles and distinct emerald counts.
+1. `seed` creates four linked database backpacks with consecutive owner numbers using both allocation methods for one synthetic player, four steel stacks with historical names, two trees of embedded bundles and distinct emerald counts.
 2. `doctor` reads each UUID from the database, runs the migration-aware preview, checks that nothing changed, then runs presentation repair. Exactly five stacks must be repaired. The fifth embedded layer must be left alone.
 3. `verify` reopens the four profiles after restart and performs the resource-pack sync preview. It rechecks ownership, links, slots, counts and exact stacks. No persisted rows may be rewritten by the preview.
 

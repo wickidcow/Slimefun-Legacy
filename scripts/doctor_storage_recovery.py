@@ -14,6 +14,9 @@ from collections import defaultdict
 
 from doctor_saved_items import backpack_links, require, stock_item
 
+# RecordSet.getInt reads both b_num columns with Integer.parseInt. SQLite also accepts wider integers.
+MAX_BACKPACK_NUMBER = 2**31 - 1
+
 # Indexed by persisted ID, not the Networks registration order.
 QUANTUM = (64, 4096, 32768, 262144, 2097152, 16777216, 134217728, 1073741824,
            2147483647, 256, 1024, 2147483647 * 16, 2147483647 * 256, 2147483647 * 4096, 2147483647 * 65536)
@@ -70,11 +73,14 @@ def checked_profile(current, backup, key):
     profile = one(backup, PROFILE, key)
     identity, owner, number, _, size = profile
     require(identity == key and isinstance(owner, str) and str(uuid.UUID(owner)) == owner
-            and isinstance(number, int) and number >= 0 and isinstance(size, int) and size in range(9, 55, 9),
+            and isinstance(size, int) and size in range(9, 55, 9),
             "Invalid checkpoint profile")
+    require(isinstance(number, int) and 0 <= number <= MAX_BACKPACK_NUMBER,
+            "Invalid checkpoint backpack number")
     for db in (current, backup):
         player, counter = one(db, "SELECT p_uuid,b_num FROM player_profile WHERE p_uuid=? COLLATE NOCASE", owner)
-        require(player == owner and isinstance(counter, int) and counter >= number, "Missing or stale owner profile")
+        require(player == owner and isinstance(counter, int) and number <= counter <= MAX_BACKPACK_NUMBER,
+                "Invalid or stale backpack owner counter")
         require(not db.execute("SELECT 1 FROM player_backpack WHERE b_id=? COLLATE NOCASE AND b_id<>? COLLATE BINARY",
                                (key, key)).fetchone(), "Noncanonical backpack UUID alias")
         require(not db.execute("SELECT 1 FROM player_backpack WHERE p_uuid=? COLLATE NOCASE AND b_num=? AND b_id<>?",

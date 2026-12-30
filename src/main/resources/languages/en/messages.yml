@@ -399,6 +399,7 @@ backpack:
   already-open: '&cSorry, this Backpack is open somewhere else!'
   no-stack: '&cYou cannot stack Backpacks'
   set-name: '&eHold this backpack and type a name in chat.'
+  number-unavailable: '&cCould not assign a backpack number. Your item is unchanged. Ask an admin to check your profile.'
   not-backpack-owner: '&cThe owner of this Backpack must be online before it can be opened.'
   not-original-item: '&cThe Backpack changed or moved while you were naming it. Hold the original Backpack and try again.'
 
