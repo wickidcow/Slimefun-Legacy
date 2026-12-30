@@ -10,7 +10,11 @@ import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +30,7 @@ import javax.annotation.Nullable;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Server;
 import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -83,7 +88,29 @@ public class PerWorldSettingsService {
     }
 
     private static boolean allowed(FileConfiguration rules, String path) {
-        return Boolean.TRUE.equals(rules.get(path, Boolean.TRUE));
+        Object value = rules.get(path);
+        return value == null ? validParents(rules, path) : Boolean.TRUE.equals(value);
+    }
+
+    // Bukkit returns null for both a missing path and a path below a scalar. Setting the
+    // latter silently replaces the original rule with a new section.
+    private static boolean validParents(ConfigurationSection rules, String path) {
+        for (int dot = path.indexOf('.'); dot >= 0; dot = path.indexOf('.', dot + 1)) {
+            Object parent = rules.get(path.substring(0, dot));
+            if (parent == null) return true;
+            if (!(parent instanceof ConfigurationSection)) return false;
+        }
+        return true;
+    }
+
+    private static void setRule(ConfigurationSection rules, String path, boolean enabled)
+            throws InvalidConfigurationException {
+        Object previous = rules.get(path);
+        boolean writable = previous == null ? validParents(rules, path) : previous instanceof Boolean;
+        if (!writable) {
+            throw new InvalidConfigurationException("Cannot safely write world setting " + path);
+        }
+        rules.set(path, enabled);
     }
 
     private void logReadFailure(File file, World world, Exception error) {
@@ -266,16 +293,15 @@ public class PerWorldSettingsService {
         try {
             File file = worldFile(world);
             config = readConfig(file, readContents(file));
+            for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
+                if (item != null) {
+                    String key = item.getAddon().getName().toLowerCase(Locale.ROOT) + '.' + item.getId();
+                    setRule(config.getConfiguration(), key, !items.contains(item.getId()));
+                }
+            }
         } catch (IOException | InvalidConfigurationException e) {
             plugin.getLogger().log(Level.SEVERE, "Cannot safely update world settings for " + world.getName(), e);
             return;
-        }
-
-        for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
-            if (item != null) {
-                String addon = item.getAddon().getName().toLowerCase(Locale.ROOT);
-                config.setValue(addon + '.' + item.getId(), !items.contains(item.getId()));
-            }
         }
 
         config.save();
@@ -294,13 +320,20 @@ public class PerWorldSettingsService {
         return new File("plugins/" + plugin.getName().replace(' ', '_'), "world-settings/" + world.getName() + ".yml");
     }
 
-    private static String readContents(File file) throws IOException {
-        return Files.notExists(file.toPath()) ? "" : Files.readString(file.toPath());
+    private static byte[] readContents(File file) throws IOException {
+        return Files.notExists(file.toPath()) ? new byte[0] : Files.readAllBytes(file.toPath());
     }
 
-    private static Config readConfig(File file, String yaml) throws InvalidConfigurationException {
+    private static Config readConfig(File file, byte[] yaml)
+            throws InvalidConfigurationException, CharacterCodingException {
+        // Keep Files.readString's strict decoding. Replacing malformed bytes could enable an item
+        // or write a damaged policy back to disk.
+        String contents = StandardCharsets.UTF_8
+                .newDecoder()
+                .decode(ByteBuffer.wrap(yaml))
+                .toString();
         var configuration = new YamlConfiguration();
-        configuration.loadFromString(yaml);
+        configuration.loadFromString(contents);
         return new Config(file, (FileConfiguration) configuration);
     }
 
@@ -323,7 +356,7 @@ public class PerWorldSettingsService {
     }
 
     private final class WorldLoader {
-        private String previous;
+        private byte[] previous;
         private Set<String> exclusions;
         private Set<SlimefunAddon> owners;
         private Config completed;
@@ -331,33 +364,29 @@ public class PerWorldSettingsService {
         private Set<String> load(World world) {
             File file = worldFile(world);
             String name = world.getName();
-            String yaml;
-            Config config;
             try {
-                yaml = readContents(file);
-                if (yaml.equals(previous)) {
+                byte[] yaml = readContents(file);
+                // Many worlds use identical policies. Compare before decoding and only reuse a successful read.
+                if (Arrays.equals(yaml, previous)) {
                     rememberOwners(name, owners);
                     if (completed != null) {
                         saveDefaults(completed, file, name);
                     }
                     return new LinkedHashSet<>(exclusions);
                 }
-                config = yaml.isEmpty()
+                Config config = yaml.length == 0
                         ? new Config(file, (FileConfiguration) new WorldDefaults())
                         : readConfig(file, yaml);
-            } catch (IOException | InvalidConfigurationException e) {
-                // A parse failure is not an empty policy. Never write defaults over it.
-                logReadFailure(file, world, e);
-                disabledWorlds.add(world.getUID());
-                return new LinkedHashSet<>();
-            }
+                Set<String> items = new LinkedHashSet<>();
+                var rules = config.getConfiguration();
+                boolean changed = enableIfMissing(rules, "enabled");
+                if (!rules.getBoolean("enabled")) {
+                    disabledWorlds.add(world.getUID());
+                    return items;
+                }
 
-            Set<String> items = new LinkedHashSet<>();
-            boolean changed = enableIfMissing(config, "enabled");
-
-            if (config.getBoolean("enabled")) {
                 Set<SlimefunAddon> enabled = new HashSet<>();
-                changed |= loadItemsFromWorldConfig(config, items, enabled);
+                changed |= loadItemsFromWorldConfig(rules, items, enabled);
                 rememberOwners(name, enabled);
                 previous = yaml;
                 exclusions = Set.copyOf(items);
@@ -366,11 +395,13 @@ public class PerWorldSettingsService {
                 if (changed) {
                     saveDefaults(config, file, name);
                 }
-            } else {
+                return items;
+            } catch (IOException | InvalidConfigurationException e) {
+                // A malformed policy must never be saved or become another world's baseline.
+                logReadFailure(file, world, e);
                 disabledWorlds.add(world.getUID());
+                return new LinkedHashSet<>();
             }
-
-            return items;
         }
 
         private void saveDefaults(Config config, File file, String name) {
@@ -401,41 +432,45 @@ public class PerWorldSettingsService {
         }
     }
 
-    private static boolean enableIfMissing(Config config, String path) {
-        if (config.contains(path)) {
-            return false;
-        }
-        config.setValue(path, true);
+    private static boolean enableIfMissing(ConfigurationSection rules, String path)
+            throws InvalidConfigurationException {
+        if (rules.contains(path)) return false;
+        setRule(rules, path, true);
         return true;
     }
 
-    private boolean loadItemsFromWorldConfig(Config config, Set<String> items, Set<SlimefunAddon> enabled) {
+    private boolean loadItemsFromWorldConfig(ConfigurationSection rules, Set<String> items, Set<SlimefunAddon> enabled)
+            throws InvalidConfigurationException {
         boolean changed = false;
-        Map<SlimefunAddon, String> prefixes = new HashMap<>();
+        Map<SlimefunAddon, ConfigurationSection> sections = new HashMap<>();
         for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
             if (item == null) {
                 continue;
             }
             SlimefunAddon owner = item.getAddon();
-            String prefix = prefixes.get(owner);
-            if (prefix == null) {
-                prefix = owner.getName().toLowerCase(Locale.ROOT) + '.';
-                prefixes.put(owner, prefix);
-                changed |= enableIfMissing(config, prefix + "enabled");
-                if (config.getBoolean(prefix + "enabled")) {
+            ConfigurationSection section = sections.get(owner);
+            if (section == null) {
+                String name = owner.getName().toLowerCase(Locale.ROOT);
+                changed |= enableIfMissing(rules, name + ".enabled");
+                section = rules.getConfigurationSection(name);
+                if (section == null) {
+                    throw new InvalidConfigurationException("Missing world settings section for " + name);
+                }
+                sections.put(owner, section);
+                if (section.getBoolean("enabled")) {
                     enabled.add(owner);
                 }
             }
 
-            String itemKey = prefix + item.getId();
-            Object value = config.getValue(itemKey);
+            String id = item.getId();
+            Object value = section.get(id);
             if (value == null) {
-                config.setValue(itemKey, true);
+                setRule(section, id, true);
                 value = Boolean.TRUE;
                 changed = true;
             }
             if (!enabled.contains(owner) || !Boolean.TRUE.equals(value)) {
-                items.add(item.getId());
+                items.add(id);
             }
         }
         return changed;
