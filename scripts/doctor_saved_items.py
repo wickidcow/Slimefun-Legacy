@@ -103,6 +103,10 @@ def item_fields(root, nested=False):
     count = tag(root, b"count", INT, 1 if nested else None)
     require(1 <= count <= 99, "Invalid physical stack count")
     components = tag(root, b"components", COMPOUND, {})
+    # A written component can lower or raise the normal material limit. Do not infer a
+    # material default from an offline snapshot when the component is absent.
+    limit = tag(components, b"minecraft:max_stack_size", INT, 99)
+    require(count <= limit <= 99, "Invalid explicit stack limit or overfull physical stack")
     custom = tag(components, CUSTOM, COMPOUND, {})
     return material, count, components, custom, tag(custom, PDC, COMPOUND, {})
 
@@ -184,8 +188,14 @@ def backpack_links(blob):
             if name in components:
                 subtype, contents = tag(components, name, LIST)
                 require(subtype == COMPOUND or not contents, "Unsupported container contents")
+                slots = set()
                 for child in contents:
                     if name == b"minecraft:container":
+                        # A second entry can shadow the only surviving link when the game
+                        # rebuilds a container. Slot numbers are local to each container.
+                        slot = tag(child, b"slot", INT)
+                        require(0 <= slot <= 255 and slot not in slots, "Invalid or duplicate native container slot")
+                        slots.add(slot)
                         child = tag(child, b"item", COMPOUND)
                     inspect(child, depth + 1, single, private)
 

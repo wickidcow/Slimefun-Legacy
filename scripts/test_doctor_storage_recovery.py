@@ -23,6 +23,16 @@ def text(name, value):
     return b"\x08" + string(name) + string(value)
 
 
+def integer(name, value):
+    return b"\x03" + string(name) + value.to_bytes(4, "big", signed=True)
+
+
+def container(entries):
+    contents = [slot + b"\x0a" + string(b"item") + gzip.decompress(item[4:])[3:] + b"\0"
+                for slot, item in entries]
+    return native(material=b"minecraft:shulker_box", components=compound_list(b"minecraft:container", contents))
+
+
 def compound_list(name, items):
     return b"\x09" + string(name) + b"\x0a" + len(items).to_bytes(4, "big") + b"".join(items)
 
@@ -37,7 +47,7 @@ def native(count=1, material=b"minecraft:diamond", extra=b"", components=b""):
     return b"SF2\0" + gzip.compress(raw + b"\0", mtime=0)
 
 
-def quantum(amount=5000000043, limit=6000000000, custom=True, **kwargs):
+def quantum(amount=5000000043, limit=6000000000, custom=True, components=b"", **kwargs):
     def part(color, message):
         return text(b"color", color) + text(b"text", message) + b"\0"
 
@@ -52,7 +62,7 @@ def quantum(amount=5000000043, limit=6000000000, custom=True, **kwargs):
     ]
     if custom:
         footer.append(line(b"Capacity limit: ", [part(b"aqua", maximum)]))
-    return native(components=compound_list(b"minecraft:lore", footer), **kwargs)
+    return native(components=components + compound_list(b"minecraft:lore", footer), **kwargs)
 
 
 def bag(key, owner, count=1):
@@ -143,6 +153,75 @@ class StorageRecoveryTest(unittest.TestCase):
         self.stage()
         with self.open(self.out) as db:
             self.assertEqual(tool.unit(db, self.pair[0])[2][1], pending)
+
+    def test_only_unambiguous_native_container_slots_can_link_an_empty_orphan(self):
+        root, leaf = self.make_chain(2, empty_leaf=True)
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (leaf,))
+        child = bag(leaf, self.owner)
+        first = integer(b"slot", 0)
+
+        def install(item):
+            for path in (self.current, self.baseline):
+                with self.open(path) as db:
+                    db.execute("UPDATE backpack_inventory SET i_item=? WHERE b_id=? AND i_slot=4", (item, root))
+
+        for bad in (first, integer(b"slot", -1), integer(b"slot", 256), text(b"slot", b"4"), b""):
+            with self.subTest(bad=bad):
+                install(container([(first, child), (bad, native())]))
+                with self.assertRaisesRegex(ValueError, "container slot|mistyped"):
+                    self.preview("chain", [leaf])
+                self.assertFalse(self.out.exists())
+
+        # Container slot numbers are local, independent of backpack slot limits.
+        wrapped = container([(first, container([(first, native()), (integer(b"slot", 255), child)]))])
+        install(wrapped)
+        self.stage("chain", [leaf])
+        with self.open(self.out) as db:
+            self.assertEqual(tool.slots(db, "backpack_inventory", "b_id", root)[4], wrapped)
+            self.assertFalse(tool.slots(db, "backpack_inventory", "b_id", leaf))
+
+    def test_explicit_native_stack_limit_protects_quantum_and_ie2_pending_inputs(self):
+        for key, slot in zip(self.pair, (1, 10)):
+            for limit in (integer(b"minecraft:max_stack_size", 0), integer(b"minecraft:max_stack_size", 1),
+                          integer(b"minecraft:max_stack_size", 100), text(b"minecraft:max_stack_size", b"4")):
+                with self.subTest(slot=slot, limit=limit):
+                    with self.open(self.baseline) as db:
+                        db.execute("INSERT OR REPLACE INTO block_inventory VALUES(?,?,?)",
+                                   (key, slot, native(2, components=limit)))
+                    shutil.copyfile(self.baseline, self.current)
+                    with self.open(self.current) as db:
+                        db.execute("DELETE FROM block_data WHERE loc=? AND data_key='stored_amount'", (key,))
+                    with self.assertRaisesRegex(ValueError, "stack limit|mistyped"):
+                        self.preview("unit", [key])
+                    with self.open(self.current) as db:
+                        db.execute("INSERT INTO block_data VALUES(?, 'stored_amount', '42')", (key,))
+                    with self.assertRaisesRegex(ValueError, "stack limit|mistyped"):
+                        self.preview()
+            with self.open(self.baseline) as db:
+                db.execute("DELETE FROM block_inventory WHERE loc=? AND i_slot=?", (key, slot))
+        self.assertFalse(self.out.exists())
+
+    def test_count_at_explicit_limit_survives_a_real_buffer_delta(self):
+        limit = integer(b"minecraft:max_stack_size", 16)
+        with self.open(self.baseline) as db:
+            db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=4", (quantum(components=limit),))
+            db.execute("UPDATE block_inventory SET i_item=? WHERE i_slot=13", (native(extra=IE_MARKER, components=limit),))
+            db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16",
+                       (native(16, components=limit), self.pair[1]))
+        shutil.copyfile(self.baseline, self.current)
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16",
+                       (native(17, components=limit), self.pair[1]))
+        with self.assertRaisesRegex(ValueError, "stack limit"):
+            self.preview()
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16",
+                       (native(15, components=limit), self.pair[1]))
+        self.stage()
+        with self.open(self.out) as db, self.open(self.baseline) as baseline:
+            for location in self.pair:
+                self.assertEqual(tool.unit(db, location), tool.unit(baseline, location))
 
     def test_private_display_cannot_authenticate_an_empty_orphan_in_a_bundle(self):
         root, leaf = self.make_chain(2, empty_leaf=True)

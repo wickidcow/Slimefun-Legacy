@@ -82,10 +82,13 @@ python3 scripts/doctor_storage_recovery.py current/profile.db before/profile.db 
   --backpack '2d40ff02-5c1d-4cf6-bc31-aafecef310fa' 'f7f1ce79-13f7-47e2-a53a-0015413f95e8'
 ```
 
+Doctor checks stored stack counts against any explicit `minecraft:max_stack_size` component. Check the material's normal stack limit separately if that component is absent. A malformed limit or an overfull stack stops recovery.
+
 **Backpack profiles**
 
 - The saved backpack number and its owner's counter must be whole numbers from 0 to 2,147,483,647. Both owner counters must cover the number in the checkpoint. SQLite can store larger values that Legacy cannot read. If either copy fails this check, compare the owner with a trusted backup. Do not reset or renumber backpacks.
 - Existing bags can retain the last valid number. If a loaded counter is negative or has reached the maximum, Legacy refuses to bind a new bag and leaves the item unchanged. If the player profile became unavailable while naming the bag, retry after the profile loads.
+- When tracing backpack links, Doctor requires every `minecraft:container` entry to have a unique integer slot from 0 through 255 within its own container. Two entries for one slot could hide a backpack link when the container loads. Bundle contents are ordered lists and have no slot field.
 - Start with `--chain` and one known backpack UUID. Doctor follows saved links in both directions, including links inside bundles and container items. It reports the number of profiles checked, the deepest backpack layer and each proposed insert with its owner, number, parent slot, parent item hash and surviving slot count. Check the whole tree, including siblings. The outer backpack is layer one. A fifth layer stops recovery.
 - Use `--backpack` to name the missing profiles explicitly. Include every missing profile in each selected tree. Both modes restore only missing profiles in one transaction. They preserve all existing profiles, UUIDs and item bytes. Every orphan slot must match the checkpoint byte for byte. An empty inventory qualifies only if it was also empty before and its original parent link survives.
 - Doctor checks every saved backpack inventory in both copies for competing references. An unreadable item anywhere in those inventories can block recovery. A changed or stacked link, conflicting owner or number, ambiguous legacy reference, duplicate or cycle requires manual review. Never issue a replacement bag or remove orphan slots to make a check pass.
