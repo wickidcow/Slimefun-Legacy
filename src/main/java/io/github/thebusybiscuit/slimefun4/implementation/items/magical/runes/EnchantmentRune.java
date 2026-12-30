@@ -13,13 +13,14 @@ import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.registry.RegistryKey;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.EnumMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import javax.annotation.ParametersAreNonnullByDefault;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -43,40 +44,49 @@ import org.bukkit.inventory.ItemStack;
 public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
 
     private static final double RANGE = 1.5;
-    private final Map<Material, List<Enchantment>> applicableEnchantments = new EnumMap<>(Material.class);
+
+    @Nullable private volatile EnchantmentChoices applicableEnchantments;
 
     @ParametersAreNonnullByDefault
     public EnchantmentRune(ItemGroup itemGroup, SlimefunItemStack item, RecipeType recipeType, ItemStack[] recipe) {
         super(itemGroup, item, recipeType, recipe);
 
-        Slimefun.runSync(() -> {
-            // Fix: Resolves race condition with third-party enchantment plugins that register custom enchantments
-            // asynchronously during server startup.
-            // By running this code synchronously after server startup, we ensure all enchantments (including those from
-            // other plugins) are registered before populating applicableEnchantments.
-            // This prevents missing enchantments due to late registration by other plugins.
-            for (Material mat : Material.values()) {
-                if (!mat.isItem()) {
-                    continue;
+        // Keep the delayed registry snapshot so enchantments added during plugin startup participate.
+        // Publish a complete snapshot before any region can start selecting enchantments.
+        Slimefun.runSync(() -> applicableEnchantments =
+                new EnchantmentChoices(RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT)));
+    }
+
+    static final class EnchantmentChoices {
+        private final List<Enchantment> registered;
+        private final Map<Material, List<Enchantment>> byMaterial = new ConcurrentHashMap<>();
+
+        EnchantmentChoices(Iterable<Enchantment> registry) {
+            var choices = new ArrayList<Enchantment>();
+            for (Enchantment enchantment : registry) {
+                if (!enchantment.equals(Enchantment.BINDING_CURSE)
+                        && !enchantment.equals(Enchantment.VANISHING_CURSE)) {
+                    choices.add(enchantment);
                 }
-
-                List<Enchantment> enchantments = new ArrayList<>();
-
-                for (Enchantment enchantment : RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT)) {
-
-                    if (enchantment.equals(Enchantment.BINDING_CURSE)
-                            || enchantment.equals(Enchantment.VANISHING_CURSE)) {
-                        continue;
-                    }
-
-                    if (enchantment.canEnchantItem(new ItemStack(mat))) {
-                        enchantments.add(enchantment);
-                    }
-                }
-
-                applicableEnchantments.put(mat, enchantments);
             }
-        });
+            registered = List.copyOf(choices);
+        }
+
+        List<Enchantment> candidates(Material material) {
+            // Conflict filtering is specific to the live target. Never remove entries from the shared list.
+            return new ArrayList<>(byMaterial.computeIfAbsent(material, this::findApplicable));
+        }
+
+        private List<Enchantment> findApplicable(Material material) {
+            var choices = new ArrayList<Enchantment>();
+            for (Enchantment enchantment : registered) {
+                // Even a custom predicate that edits its argument only sees its own plain probe.
+                if (enchantment.canEnchantItem(new ItemStack(material))) {
+                    choices.add(enchantment);
+                }
+            }
+            return List.copyOf(choices);
+        }
     }
 
     @Override
@@ -117,13 +127,11 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
             Item item = (Item) optional.get();
             ItemStack itemStack = item.getItemStack();
 
-            List<Enchantment> potentialEnchantments = applicableEnchantments.get(itemStack.getType());
-
-            if (potentialEnchantments == null) {
+            EnchantmentChoices choices = applicableEnchantments;
+            Material material = itemStack.getType();
+            if (choices == null || !material.isItem()) {
                 sendMessage(p, "messages.enchantment-rune.fail");
                 return;
-            } else {
-                potentialEnchantments = new ArrayList<>(potentialEnchantments);
             }
 
             SlimefunItem slimefunItem = SlimefunItem.getByItem(itemStack);
@@ -138,6 +146,7 @@ public class EnchantmentRune extends SimpleSlimefunItem<ItemDropHandler> {
              * Removing the enchantments that the item already has from enchantmentSet.
              * This also removes any conflicting enchantments
              */
+            List<Enchantment> potentialEnchantments = choices.candidates(material);
             removeIllegalEnchantments(itemStack, potentialEnchantments);
 
             if (potentialEnchantments.isEmpty()) {
