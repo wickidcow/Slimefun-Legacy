@@ -126,13 +126,29 @@ their own metadata when resolving IDs.
 During registration, addons such as DynaTech and Galactifun can create worlds before
 all items exist. Early permission checks read the world's policy without saving partial
 defaults. Once registry listeners finish, startup reads the current files again and
-fills missing defaults for enabled worlds. Explicit loads, edits and saves retain their
-existing behavior. Malformed policies block use in that world and stay untouched.
+fills missing defaults for enabled worlds. A malformed file blocks use in that world
+until you repair and reload it. Startup and explicit saves leave the file intact.
 
-Within a single load, worlds with identical YAML can share the work of checking
-registered items. Each world keeps its own exclusions and save destination. Complete
-files stay untouched. For new worlds, reuse Bukkit's serialized defaults only when
-the output omits the world-specific header.
+In `plugins/Slimefun/world-settings/<world>.yml`, keep each addon under a YAML section.
+To disable Slimefun's own items while keeping the world enabled, use this form.
+
+```yaml
+enabled: true
+slimefun:
+  enabled: false
+```
+
+A value such as `slimefun: false` occupies the path where Bukkit needs a section.
+Writing defaults below that value used to replace it and enable the items. Early
+queries now deny the affected rule. The final load reports the conflicting path,
+blocks the world and skips the write. Correct the section and restart the server.
+Check a backup first if an earlier build already replaced the rule.
+
+Within a single load, startup compares each world's file bytes with the last successfully
+loaded enabled policy before decoding UTF-8. Only an exact match can reuse its results.
+Each world keeps its own exclusions and save destination. Complete files stay untouched.
+For new worlds, reuse Bukkit's serialized defaults only when the output omits the
+world-specific header.
 
 To check a fresh installation, compare the world settings after a clean shutdown and
 the first restart with the same plugins. Check the item model map and item and research

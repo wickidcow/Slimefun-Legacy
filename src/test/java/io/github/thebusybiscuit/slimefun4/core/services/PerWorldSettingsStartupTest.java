@@ -294,6 +294,103 @@ class PerWorldSettingsStartupTest {
     }
 
     @Test
+    void aScalarOrListAtTheAddonPathCannotBecomeAnEnabledSection() throws Exception {
+        for (String value : List.of("false", "[preserve, these]", "'custom rule'")) {
+            String original = "# Keep manual settings\nenabled: true\nslimefun: " + value + "\n";
+            Files.writeString(file, original);
+            Files.setLastModifiedTime(file, OLD_TIME);
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            service.beginRegistration();
+            boolean early = service.isEnabled(world, item);
+            service.finishRegistration(List.of(world));
+            assertEquals(original, Files.readString(file));
+            assertFalse(early);
+            assertFalse(service.isEnabled(world, item));
+            assertFalse(service.isAddonEnabled(world, Slimefun.instance()));
+            service.save(world);
+            assertEquals(original, Files.readString(file));
+            assertEquals(OLD_TIME, Files.getLastModifiedTime(file));
+        }
+    }
+
+    @Test
+    void manualSaveProtectsAnOwnerPolicyDamagedAfterStartup() throws Exception {
+        Files.writeString(file, "enabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: false\n");
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.load(world);
+        for (String edited : List.of(
+                "enabled: true\nslimefun: false\n",
+                "enabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: [keep, me]\n")) {
+            Files.writeString(file, edited);
+            service.save(world);
+            assertEquals(edited, Files.readString(file));
+        }
+    }
+
+    @Test
+    void invalidUtf8BetweenMatchingWorldsIsNeitherReusedNorRewritten() throws Exception {
+        var second = mock(World.class);
+        var third = mock(World.class);
+        when(second.getUID()).thenReturn(UUID.randomUUID());
+        when(third.getUID()).thenReturn(UUID.randomUUID());
+        when(second.getName()).thenReturn(world.getName() + "-bad");
+        when(third.getName()).thenReturn(world.getName() + "-third");
+        var bad = file.resolveSibling(second.getName() + ".yml");
+        var good = file.resolveSibling(third.getName() + ".yml");
+        String original = "# Café\nenabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: false\n";
+        try {
+            Files.writeString(file, original);
+            Files.writeString(good, original);
+            byte[] damaged = Files.readAllBytes(file);
+            damaged[2] = (byte) 0xff;
+            Files.write(bad, damaged);
+            for (Path path : List.of(file, bad, good)) Files.setLastModifiedTime(path, OLD_TIME);
+
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            service.beginRegistration();
+            assertFalse(service.isWorldEnabled(second));
+            service.finishRegistration(List.of(world, second, third));
+            assertTrue(service.isWorldEnabled(world));
+            assertFalse(service.isWorldEnabled(second));
+            assertFalse(service.isEnabled(second, item));
+            assertTrue(service.isWorldEnabled(third));
+            assertFalse(service.isEnabled(third, item));
+            service.save(second);
+            assertArrayEquals(damaged, Files.readAllBytes(bad));
+            for (Path path : List.of(file, good)) assertEquals(original, Files.readString(path));
+            for (Path path : List.of(file, bad, good)) assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
+        } finally {
+            Files.deleteIfExists(bad);
+            Files.deleteIfExists(good);
+        }
+    }
+
+    @Test
+    void dottedRulesPreserveBlockedParentsAndStillRespectNestedFlags() throws Exception {
+        when(item.getId()).thenReturn("TOOL.AUTO");
+        String blocked = "enabled: true\nslimefun:\n  enabled: true\n  TOOL: false\n";
+        Files.writeString(file, blocked);
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        service.beginRegistration();
+        assertFalse(service.isEnabled(world, item));
+        service.finishRegistration(List.of(world));
+        assertFalse(service.isEnabled(world, item));
+        service.save(world);
+        assertEquals(blocked, Files.readString(file));
+
+        String nested = "enabled: true\nslimefun:\n  enabled: true\n  TOOL:\n    AUTO: false\n";
+        Files.writeString(file, nested);
+        var reloaded = new PerWorldSettingsService(Slimefun.instance());
+        reloaded.load(world);
+        assertTrue(reloaded.isWorldEnabled(world));
+        assertFalse(reloaded.isEnabled(world, item));
+        assertEquals(nested, Files.readString(file));
+        reloaded.setEnabled(world, item, true);
+        reloaded.save(world);
+        assertTrue(YamlConfiguration.loadConfiguration(file.toFile()).getBoolean("slimefun.TOOL.AUTO"));
+    }
+
+    @Test
     void malformedPolicyIsNeverOverwrittenByStartupOrAnExplicitSave() throws Exception {
         String original = "# Owner rule\nenabled: true\nslimefun: [invalid\n";
         Files.writeString(file, original);
