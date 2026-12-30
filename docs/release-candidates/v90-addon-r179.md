@@ -22,3 +22,18 @@ The local test used Paper 26.4.1 build 93, Java 25, all 45 maintained addons and
 | Without ValhallaMMO | 2,906 | 166 | 5,596 | 0 |
 
 The output count combines station checks and recipe lookups across 38 recipe owners. The ValhallaMMO run also exercised 117 ingredient variants. Both runs covered the SMG Cobblestone Generator and Magic Workbench Soulbound Bow. The ValhallaMMO run produced a Spark world statistics timeout during startup. These results cover recipes only.
+
+## ToolStats and the SMG Cobblestone Generator
+
+The published 4.1.89 core rejected the observed ToolStats crafting stamp. In a reproduction with the same lore and three typed fields, the correctly filled dispenser retained all nine inputs. The plain and ValhallaMMO-only controls crafted normally.
+
+The candidate recognizes the default ToolStats 2.0.8-fix crafting stamp when a recipe asks for plain equipment. Only the detached crafting comparison ignores the stamp. This leaves item identity, inventory stacking, storage and Doctor unchanged. Existing fresh tools with the same stamp can be used directly.
+
+To verify with the live plugin, use the Enhanced Crafting Table with SMG 1.0.8. Fill the top and bottom rows with smooth stone. Put a lava bucket on the left, a freshly crafted iron pickaxe in the center and a water bucket on the right.
+
+| Paper 26.4.1 build 93 | Normal workbench pickup | Shift-click pickup |
+| --- | --- | --- |
+| ToolStats 2.0.8-fix | 1 generator, 2 empty buckets | 1 generator, 2 empty buckets |
+| ToolStats 2.0.8-fix and ValhallaMMO 1.10.5 | 1 generator, 2 empty buckets | 1 generator, 2 empty buckets |
+
+Both runs used the published r179 addon JARs and verified that the received pickaxes carried the ToolStats keys. The combined run verified the ValhallaMMO keys as well. Regular stone, wear, a custom name or an additional mined-block counter prevented crafting and left all nine slots unchanged. Customized lore formats were outside the test. The isolated servers could not reach the plugins' version services and logged Spark world-statistics timeouts.

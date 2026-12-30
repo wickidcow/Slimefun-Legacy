@@ -18,7 +18,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.potion.PotionType;
 
-/** Recognizes ValhallaMMO's stock crafting outputs without linking to the optional plugin. */
+/** Matches stock ValhallaMMO and ToolStats crafting metadata without linking to either plugin. */
 final class ValhallaCrafting {
     private static final NamespacedKey SMITHING = key("quality_smithing");
     private static final NamespacedKey NEUTRAL = key("neutral_quality");
@@ -63,7 +63,7 @@ final class ValhallaCrafting {
                         || data.has(TREATMENTS)
                         || data.has(EFFECTS)
                         || data.has(DEFAULT_EFFECTS)
-                : data.has(SMITHING);
+                : data.has(SMITHING) || data.has(ToolStatsCrafting.ORIGIN);
     }
 
     // Work exclusively on detached meta. A foreign key, Slimefun identity, treatment or
@@ -94,6 +94,15 @@ final class ValhallaCrafting {
         }
         if (!isPlainEquipment(targetMeta, expected.getType())) {
             return Bukkit.getItemFactory().equals(meta, targetMeta);
+        }
+        if (data.has(ToolStatsCrafting.ORIGIN)) {
+            boolean smithing = data.has(SMITHING);
+            if (actual.getAmount() != 1 || !ToolStatsCrafting.removeStamp(meta, data, smithing)) {
+                return false;
+            }
+            if (!smithing) {
+                return data.isEmpty() && isPlainEquipment(meta, actual.getType());
+            }
         }
         return matchesEquipment(meta, data, expected.getType());
     }

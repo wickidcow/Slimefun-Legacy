@@ -176,8 +176,79 @@ class TestValhallaCrafting {
         assertFalse(matches(pick, target));
     }
 
+    private static ItemStack stamp(ItemStack tool) {
+        tool.editMeta(meta -> {
+            var data = meta.getPersistentDataContainer();
+            data.set(new NamespacedKey("toolstats", "origin"), PersistentDataType.INTEGER, 0);
+            data.set(new NamespacedKey("toolstats", "time-created"), PersistentDataType.LONG, 1798588955634L);
+            data.set(new NamespacedKey("toolstats", "owner"), PersistentDataType.BYTE_ARRAY, new byte[16]);
+            var lore = new java.util.ArrayList<Component>();
+            if (meta.hasLore()) lore.addAll(meta.lore());
+            lore.add(Component.text("Crafted on: ").append(Component.text("12/29/2026")));
+            lore.add(Component.text("Crafted by: ").append(Component.text("Player_1")));
+            meta.lore(lore);
+        });
+        return tool;
+    }
+
+    @Test
+    void toolStatsIsCraftingOnlyAndLeavesTheOriginalUntouched() {
+        for (Material type : List.of(Material.IRON_PICKAXE, Material.BOW)) {
+            var target = new ItemStack(type);
+            for (var input : List.of(stamp(target.clone()), stamp(pickaxe(type)))) {
+                var before = input.clone();
+                assertTrue(matches(input, target));
+                assertEquals(before, input);
+                assertFalse(input.isSimilar(target));
+                assertFalse(SlimefunUtils.isItemSimilar(input, target, true));
+                assertFalse(matches(input, new ItemStack(type, 2)));
+                assertFalse(matches(input, new ItemStack(Material.STONE)));
+            }
+        }
+    }
+
+    @Test
+    void rejectsIncompleteOrEditedToolStatsEquipment() {
+        var target = new ItemStack(Material.IRON_PICKAXE);
+        for (String key : List.of("owner", "origin", "time-created")) {
+            var pick = stamp(target.clone());
+            pick.editMeta(meta -> meta.getPersistentDataContainer().remove(new NamespacedKey("toolstats", key)));
+            assertFalse(matches(pick, target), key);
+        }
+        var malformed = stamp(target.clone());
+        malformed.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("toolstats", "owner"), PersistentDataType.BYTE_ARRAY, new byte[15]));
+        assertFalse(matches(malformed, target));
+        var extra = stamp(target.clone());
+        extra.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("toolstats", "blocks-mined"), PersistentDataType.INTEGER, 1));
+        assertFalse(matches(extra, target));
+        var foreign = stamp(target.clone());
+        foreign.editMeta(meta -> meta.getPersistentDataContainer()
+                .set(new NamespacedKey("other", "id"), PersistentDataType.STRING, "custom"));
+        assertFalse(matches(foreign, target));
+        var worn = stamp(target.clone());
+        worn.editMeta(Damageable.class, meta -> meta.setDamage(1));
+        assertFalse(matches(worn, target));
+        var named = stamp(target.clone());
+        named.editMeta(meta -> meta.displayName(Component.text("Keep")));
+        assertFalse(matches(named, target));
+        var enchanted = stamp(target.clone());
+        enchanted.addEnchantment(Enchantment.EFFICIENCY, 1);
+        assertFalse(matches(enchanted, target));
+        var changed = stamp(target.clone());
+        changed.editMeta(meta -> meta.lore(List.of(Component.text("Keep"), Component.text("Crafted by: Player_1"))));
+        assertFalse(matches(changed, target));
+    }
+
     @Test
     void smgCobblestoneGeneratorAcceptsFreshIronAndReturnsExactlyTwoBuckets() {
+        verifyCobblestoneCraft(pickaxe(Material.IRON_PICKAXE));
+        verifyCobblestoneCraft(stamp(new ItemStack(Material.IRON_PICKAXE)));
+        verifyCobblestoneCraft(stamp(pickaxe(Material.IRON_PICKAXE)));
+    }
+
+    private void verifyCobblestoneCraft(ItemStack pick) {
         var stone = new ItemStack(Material.SMOOTH_STONE);
         var lava = new ItemStack(Material.LAVA_BUCKET);
         var water = new ItemStack(Material.WATER_BUCKET);
@@ -187,7 +258,6 @@ class TestValhallaCrafting {
         for (int slot = 0; slot < recipe.length; slot++) {
             grid.setItem(slot, recipe[slot].clone());
         }
-        var pick = pickaxe(Material.IRON_PICKAXE);
         grid.setItem(4, pick.clone());
         for (int slot = 0; slot < recipe.length; slot++) {
             assertTrue(SlimefunUtils.isCraftingIngredient(grid.getItem(slot), recipe[slot], true, false, false));
