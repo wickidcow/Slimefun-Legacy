@@ -58,19 +58,17 @@ public class MagicWorkbench extends AbstractCraftingTable {
             Inventory inv = dispenser.getInventory();
             List<ItemStack[]> inputs = RecipeType.getRecipeInputList(this);
 
-            for (ItemStack[] input : inputs) {
-                if (input.length == 9 && isCraftable(inv, input)) {
-                    ItemStack output =
-                            RecipeType.getRecipeOutputList(this, input).clone();
-                    MultiBlockCraftEvent event = new MultiBlockCraftEvent(p, this, input, output);
+            ItemStack[] input = findManualRecipe(inv, inputs, this::isCraftable);
+            if (input != null) {
+                ItemStack output = RecipeType.getRecipeOutputList(this, input).clone();
+                MultiBlockCraftEvent event = new MultiBlockCraftEvent(p, this, input, output);
 
-                    Bukkit.getPluginManager().callEvent(event);
-                    if (!event.isCancelled() && SlimefunUtils.canPlayerUseItem(p, output, true)) {
-                        craft(inv, possibleDispener, p, b, event.getOutput(), input);
-                    }
-
-                    return;
+                Bukkit.getPluginManager().callEvent(event);
+                if (!event.isCancelled() && SlimefunUtils.canPlayerUseItem(p, output, true)) {
+                    craft(inv, possibleDispener, p, b, event.getOutput(), input);
                 }
+
+                return;
             }
 
             if (inv.isEmpty()) {

@@ -3,6 +3,7 @@ package io.github.thebusybiscuit.slimefun4.implementation.items.multiblocks;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -239,6 +240,77 @@ class TestValhallaCrafting {
         var changed = stamp(target.clone());
         changed.editMeta(meta -> meta.lore(List.of(Component.text("Keep"), Component.text("Crafted by: Player_1"))));
         assertFalse(matches(changed, target));
+    }
+
+    // MockBukkit attaches a default meta object even to a bare bow or pickaxe.
+    // Use the same no-meta ingredient view that Paper exposes for these recipes.
+    private static ItemStack plainIngredient(Material material) {
+        var item = mock(ItemStack.class);
+        when(item.getType()).thenReturn(material);
+        when(item.getAmount()).thenReturn(1);
+        when(item.hasItemMeta()).thenReturn(false);
+        return item;
+    }
+
+    @Test
+    void manualCraftAcceptsAnEnchantedCustomPickOnlyForPlainEquipment() {
+        var iron = new ItemStack(Material.IRON_PICKAXE);
+        var pick = stamp(pickaxe(Material.IRON_PICKAXE));
+        pick.addEnchantment(Enchantment.EFFICIENCY, 1);
+        pick.editMeta(Damageable.class, meta -> {
+            meta.setDamage(5);
+            meta.displayName(Component.text("Custom pickaxe"));
+            meta.getPersistentDataContainer()
+                    .set(new NamespacedKey("slimefun", "slimefun_item"), PersistentDataType.STRING, "EXAMPLE_PICK");
+        });
+        var grid = Bukkit.createInventory(null, 9);
+        grid.setItem(4, pick.clone());
+        var basic = new ItemStack[9];
+        basic[4] = plainIngredient(Material.IRON_PICKAXE);
+        var special = basic.clone();
+        special[4] = pick.clone();
+
+        assertFalse(matches(pick, iron));
+        assertFalse(pick.isSimilar(iron));
+        assertArrayEquals(
+                basic,
+                AbstractCraftingTable.findManualRecipe(
+                        grid, List.<ItemStack[]>of(basic), (inventory, recipe) -> false));
+        assertArrayEquals(
+                special,
+                AbstractCraftingTable.findManualRecipe(
+                        grid, List.of(basic, special), (inventory, recipe) -> recipe == special));
+        assertEquals(pick, grid.getItem(4));
+        grid.setItem(4, iron);
+        assertNull(AbstractCraftingTable.findManualRecipe(
+                grid, List.<ItemStack[]>of(special), (inventory, recipe) -> false));
+        grid.setItem(4, pick);
+        when(stacks.matches(any(), any(), eq(MatchContext.GENERIC))).thenReturn(ComparisonResult.NO_MATCH);
+        assertNull(AbstractCraftingTable.findManualRecipe(
+                grid, List.<ItemStack[]>of(basic), (inventory, recipe) -> false));
+    }
+
+    @Test
+    void materialFallbackStillRequiresTheWholeGridAndCorrectAmounts() {
+        var grid = Bukkit.createInventory(null, 9);
+        var bow = new ItemStack(Material.BOW);
+        bow.addEnchantment(Enchantment.POWER, 1);
+        grid.setItem(4, bow);
+        var recipe = new ItemStack[9];
+        recipe[4] = plainIngredient(Material.BOW);
+        var choices = List.<ItemStack[]>of(recipe);
+        assertArrayEquals(recipe, AbstractCraftingTable.findManualRecipe(grid, choices, (inv, input) -> false));
+        recipe[4] = new ItemStack(Material.CROSSBOW);
+        assertNull(AbstractCraftingTable.findManualRecipe(grid, choices, (inv, input) -> false));
+        recipe[4] = new ItemStack(Material.BOW, 2);
+        assertNull(AbstractCraftingTable.findManualRecipe(grid, choices, (inv, input) -> false));
+        recipe[4] = plainIngredient(Material.BOW);
+        recipe[1] = new ItemStack(Material.SMOOTH_STONE);
+        assertNull(AbstractCraftingTable.findManualRecipe(grid, choices, (inv, input) -> false));
+        grid.setItem(1, new ItemStack(Material.STONE));
+        assertNull(AbstractCraftingTable.findManualRecipe(grid, choices, (inv, input) -> false));
+        grid.setItem(1, new ItemStack(Material.SMOOTH_STONE));
+        assertArrayEquals(recipe, AbstractCraftingTable.findManualRecipe(grid, choices, (inv, input) -> false));
     }
 
     @Test
