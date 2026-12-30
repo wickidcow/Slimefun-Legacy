@@ -21,6 +21,7 @@ import javax.annotation.ParametersAreNonnullByDefault;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
@@ -40,6 +41,8 @@ import org.bukkit.inventory.ItemStack;
  */
 abstract class AbstractCraftingTable extends MultiBlockMachine {
 
+    private static final NamespacedKey REBAR_ITEM_KEY = new NamespacedKey("rebar", "rebar_item_key");
+
     @ParametersAreNonnullByDefault
     AbstractCraftingTable(ItemGroup itemGroup, SlimefunItemStack item, ItemStack[] recipe, BlockFace trigger) {
         super(itemGroup, item, recipe, trigger);
@@ -52,18 +55,20 @@ abstract class AbstractCraftingTable extends MultiBlockMachine {
      */
     static @Nullable ItemStack[] findManualRecipe(
             Inventory grid, List<ItemStack[]> recipes, BiPredicate<Inventory, ItemStack[]> exact) {
+        var contents = grid.getContents();
+        if (contents.length != 9) return null;
         for (var recipe : recipes) {
-            if (recipe.length == 9 && exact.test(grid, recipe)) {
+            if (recipe.length == 9 && exact.test(grid, recipe) && preservesRebarItems(contents, recipe)) {
                 return recipe;
             }
         }
 
-        var contents = grid.getContents();
-        if (contents.length != 9) return null;
         for (var item : contents) {
             if (item != null && item.getType().getMaxDurability() > 0) {
                 for (var recipe : recipes) {
-                    if (recipe.length == 9 && matchesEquipmentGrid(contents, recipe)) {
+                    if (recipe.length == 9
+                            && matchesEquipmentGrid(contents, recipe)
+                            && preservesRebarItems(contents, recipe)) {
                         return recipe;
                     }
                 }
@@ -71,6 +76,20 @@ abstract class AbstractCraftingTable extends MultiBlockMachine {
             }
         }
         return null;
+    }
+
+    // Check only candidate matches. Rebar stores Pylon and other addon identities in this key,
+    // even on servers where Rebar is no longer installed. Only an explicit matching stack may spend one.
+    private static boolean preservesRebarItems(ItemStack[] contents, ItemStack[] recipe) {
+        for (int slot = 0; slot < contents.length; slot++) {
+            ItemStack item = contents[slot];
+            if (item != null
+                    && item.getPersistentDataContainer().has(REBAR_ITEM_KEY)
+                    && !item.isSimilar(recipe[slot])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean matchesEquipmentGrid(ItemStack[] contents, ItemStack[] recipe) {

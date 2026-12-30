@@ -47,3 +47,20 @@ Normal recipes are checked first. The material match runs only when the grid has
 For SMG, the Cobalt Pickaxe and Pickaxe of Containment both count as iron pickaxes. A diamond pickaxe fails the material check. The six smooth stone blocks and both filled buckets remain required.
 
 The [manual crafting build](https://github.com/wickidcow/Slimefun-Legacy/pull/838) was tested on Paper 26.4.1 build 93 with all 45 addons and ToolStats 2.0.8-fix, with and without ValhallaMMO 1.10.5. Each setup passed 16 generator crafts, two Soulbound Bow crafts and five rejection or cancellation checks. The Icy Bow and a damaged, enchanted bow with a custom model each produced one Soulbound Bow. The crossbow and cancelled craft retained all inputs. The server with ValhallaMMO logged a Spark world statistics timeout before the crafting tests.
+
+## Protecting items across crafting stations
+
+Run `TestRebarCrafting` and `VanillaCrafterListenerTest` with the normal Gradle test suite. They use the saved identity key `rebar:rebar_item_key` without installing either plugin. The tests cover normal matches, manual equipment substitutions, explicit custom ingredients, preloaded Crafter slots and the workbench opt-in.
+
+For a live check, use an isolated Paper 26.3 server with SMG 1.0.8, [Rebar 0.48.1](https://github.com/pylonmc/rebar/releases/tag/0.48.1-26.3) and [Pylon 0.46.1](https://github.com/pylonmc/pylon/releases/tag/0.46.1-26.3). Use a survival player with research unlocked or disabled. Test a real result pickup and a single redstone pulse into a Crafter facing an empty chest. Preload the Crafter directly so the insertion listeners cannot mask the result.
+
+| Station | Input to check | Expected result |
+| --- | --- | --- |
+| Enhanced Crafting Table | Freshly crafted Pylon Iron Hammer in the SMG generator grid | No generator. All nine slots unchanged. |
+| Enhanced Crafting Table | Rebar Guide instead of the book in Portable Crafter | No output or change to the inputs. |
+| Magic Workbench and Armor Forge | Pylon Steel Pickaxe in Soulbound Pickaxe or Bronze Helmet in Elytra Cap | No output or change to the inputs after the animation interval. |
+| Player workbench and powered Crafter | Slimefun tin replacing iron in Pylon Iron Hammer, Weighted Shaft and Water Pump | Reject the substitution. The normal Pylon ingredients must still work. |
+| Powered Crafter | Slimefun tin in an iron block recipe, Auto Anvil alone or Cobalt Pickaxe with an iron pickaxe | No output or change to the inputs, including with Rebar and Pylon removed. |
+| Player workbench and powered Crafter | Nine Pylon tin ingots, then the resulting tin block | One Pylon tin block, then nine Pylon tin ingots. |
+
+Check the full input stacks, output identity and quantities. Pylon's own Ingot Mold in a Water Pump recipe behaved differently between the player workbench and the Crafter even with Slimefun absent. Legacy leaves Pylon's own recipes to Rebar.
