@@ -86,6 +86,8 @@ Doctor checks stored stack counts against any explicit `minecraft:max_stack_size
 
 **Backpack profiles**
 
+- Each parent slot used as evidence must contain exactly one saved row in each snapshot. If an ordinary item and a backpack share a damaged slot, preserve both rows for manual review. The same check applies to block references when you supply block snapshots.
+
 - The saved backpack number and its owner's counter must be whole numbers from 0 to 2,147,483,647. Both owner counters must cover the number in the checkpoint. SQLite can store larger values that Legacy cannot read. If either copy fails this check, compare the owner with a trusted backup. Do not reset or renumber backpacks.
 - Existing bags can retain the last valid number. If a loaded counter is negative or has reached the maximum, Legacy refuses to bind a new bag and leaves the item unchanged. If the player profile became unavailable while naming the bag, retry after the profile loads.
 - When tracing backpack links, Doctor requires every `minecraft:container` entry to have a unique integer slot from 0 through 255 within its own container. Two entries for one slot could hide a backpack link when the container loads. Bundle contents are ordered lists and have no slot field.
@@ -96,6 +98,8 @@ Doctor checks stored stack counts against any explicit `minecraft:max_stack_size
 - If `block_snapshots_checked` is false, check block storage separately. Always check player inventories, dropped items, unsaved changes and third-party stores before restoring access. The absence of a saved reference cannot establish that a bag is unique across the server.
 
 **Networks Quantum Storage and InfinityExpansion2 storage units**
+
+- IE2 uses a barrier as its empty menu icon. A marked barrier cannot establish a positive reserve, even when the marker has the expected type. Doctor leaves a zero-balance placeholder alone. Offline recovery also rejects air, cave air and void air as physical items.
 
 - `--unit` can restore a missing private display from the checkpoint only when it is the sole change, the reserve is positive and unchanged, and the physical output still matches the template. Check the unchanged output hash and zero balance difference. The tool never replaces an occupied display in this mode. An input alone cannot prove the stored item type.
 - `--unit` can also restore one missing or malformed ledger setting when the entire inventory and every other setting match. A readable, different nonnegative quantity blocks recovery even if it exceeds capacity. An unreadable balance cannot establish how much stock was present. Verify the quantity independently before confirming.

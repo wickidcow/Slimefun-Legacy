@@ -272,6 +272,24 @@ class BackpackLinkAuditTest {
     }
 
     @Test
+    void markedIe2BarrierCannotBackAPositiveReserveButIsExpectedWhenEmpty() {
+        var placeholder = new ItemStack(Material.BARRIER);
+        var meta = placeholder.getItemMeta();
+        meta.getPersistentDataContainer()
+                .set(new NamespacedKey("infinityexpansion2", "display_item"), PersistentDataType.BYTE, (byte) -7);
+        assertTrue(placeholder.setItemMeta(meta));
+        var copy = placeholder.clone();
+        audit.inspectSlot(placeholder, "ie", 13, SlotKind.DISPLAY, 0, "empty");
+        audit.inspectSlot(placeholder, "ie", 13, SlotKind.DISPLAY, 32, "positive");
+        var summary = audit.finish();
+        assertEquals(
+                List.of("unverified storage display at positive"),
+                summary.report().examples());
+        assertEquals(0, summary.references());
+        assertEquals(copy, placeholder);
+    }
+
+    @Test
     void physicalBuffersCountStacksWhileDisplaysUseOnlyVerifiedReserves() {
         var quantum = bag(1);
         quantum.setAmount(64);

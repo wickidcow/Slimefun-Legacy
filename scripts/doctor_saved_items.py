@@ -98,7 +98,8 @@ def tag(fields, name, kind, default=None):
 
 def item_fields(root, nested=False):
     material = tag(root, b"id", STRING)
-    require(material != b"minecraft:air" and re.fullmatch(rb"minecraft:[a-z0-9_./-]+", material),
+    require(material not in (b"minecraft:air", b"minecraft:cave_air", b"minecraft:void_air")
+            and re.fullmatch(rb"minecraft:[a-z0-9_./-]+", material),
             "Unrecognized native material")
     count = tag(root, b"count", INT, 1 if nested else None)
     require(1 <= count <= 99, "Invalid physical stack count")
@@ -150,6 +151,8 @@ def stock_item(blob, display=None, settings=None):
     if display is not None:
         require(count == 1, "Expected exactly one display item")
     if display == 13:
+        # StorageUnit decodes its barrier as empty or ambiguous, even with a valid private byte.
+        require(material != b"minecraft:barrier", "IE2 barrier cannot establish a storage template")
         require(IE_MARKER in pdc and pdc[IE_MARKER][0] == BYTE, "Missing typed IE2 display marker")
         del pdc[IE_MARKER]
         if not pdc:

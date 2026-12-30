@@ -1,5 +1,6 @@
 package com.xzavier0722.mc.plugin.slimefun4.storage.util;
 
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
@@ -14,15 +15,19 @@ public final class Ie2DisplayCheck {
         if (bytes == null) return "oversized IE2 display needs review";
         if (ItemStackDataCodec.isLegacy(bytes)) return "legacy IE2 display needs review";
         try {
-            return valid(ItemStackDataCodec.deserialize(bytes)) ? null : "invalid IE2 display count or marker";
+            return valid(ItemStackDataCodec.deserialize(bytes))
+                    ? null
+                    : "invalid IE2 stock item, count or display marker";
         } catch (Exception unreadable) {
             return "unreadable IE2 display";
         }
     }
 
+    /** IE2 decodes a marked barrier as an empty menu or rejects it as ambiguous. It never proves stock. */
     public static boolean valid(ItemStack item) {
         return item != null
                 && !item.getType().isAir()
+                && item.getType() != Material.BARRIER
                 && item.getAmount() == 1
                 && item.hasItemMeta()
                 && item.getItemMeta().getPersistentDataContainer().has(MARKER, PersistentDataType.BYTE);
