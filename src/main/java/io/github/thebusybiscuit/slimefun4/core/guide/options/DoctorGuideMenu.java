@@ -1509,10 +1509,10 @@ final class DoctorGuideMenu {
                 12,
                 menuItem(
                         Material.NAME_TAG,
-                        "&6Repair Names & Lore",
+                        "&6Repair Lore & Models",
                         "",
-                        "&7Repairs safely recoverable Slimefun display",
-                        "&7names/lore while preserving item identity/data.",
+                        "&7Checks names, lore and enabled models.",
+                        "&7Preserves protected identity and item data.",
                         "&cServer-wide item change. Full backup first.",
                         "&eClick for confirmation"));
         menu.addMenuClickHandler(12, (clickedPlayer, slot, item, action) -> {
@@ -1710,18 +1710,18 @@ final class DoctorGuideMenu {
     }
 
     private static void openGeneralRepairConfirmation(@Nonnull Player player, @Nonnull ItemStack returnGuide) {
-        ChestMenu menu = confirmationMenu("&6&lConfirm Names & Lore Repair");
+        ChestMenu menu = confirmationMenu("&6&lConfirm Lore & Model Repair");
         menu.addItem(
                 11,
                 menuItem(
                         Material.LIME_CONCRETE,
-                        "&aConfirm Names & Lore Repair",
+                        "&aConfirm Lore & Model Repair",
                         "",
                         "&7Runs:",
                         "&f/sf doctor repair confirm",
                         "",
-                        "&7Repairs only safely recoverable Slimefun",
-                        "&7presentation data across reachable storage.",
+                        "&7Repairs verified names, lore and models.",
+                        "&7Pause trading and automation first.",
                         "&cOnly continue after a full backup."));
         menu.addMenuClickHandler(11, (clickedPlayer, slot, item, action) -> {
             runCommand(clickedPlayer, "slimefun doctor repair confirm");

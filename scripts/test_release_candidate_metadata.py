@@ -1,4 +1,4 @@
-"""Release candidate and baseline checks for Slimefun Legacy 4.1.90."""
+"""Release candidate and baseline checks for Slimefun Legacy 4.1.91."""
 import json
 import io
 import zipfile
@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED_V4182_SOURCE = "497c7659d244bba203a90e030e9054990924590f"
-PUBLISHED_V4189_SOURCE = "4d47fadf4cdc485cb284cc96ad87e8cc67d63bcd"
+PUBLISHED_V4190_SOURCE = "36aa939361c8e7cf409b05b15f9f04ad7d203947"
 PUBLISHED_V4183_SOURCE = "07999236e2a66a55fb4fb510c869afc3f19194b4"
 
 
@@ -26,7 +26,7 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
     def test_candidate_version_matches_both_release_registries(self):
         match = re.search(r"^projectVersion=(\d+\.\d+\.\d+)$", self.properties, re.M)
         self.assertIsNotNone(match)
-        self.assertEqual("4.1.90", match.group(1))
+        self.assertEqual("4.1.91", match.group(1))
         self.assertEqual(match.group(1), self.support["release"])
         self.assertEqual(match.group(1), self.baselines["candidate"]["version"])
         for name in ("addon-compatibility-matrix.json", "cross-fork-api-matrix.json", "core-api-registry.json"):
@@ -89,19 +89,35 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
                 name = "Networks"
             self.assertIn(f"| {name} | {shipped[repo]} | {development[repo]} | {current[repo]} |", notes)
 
-    def test_published_v89_points_to_the_qualified_release(self):
+    def test_v91_upgrade_notes_match_pinned_addons_and_separate_assets(self):
+        notes = (ROOT / "docs/releases/4.1.91.md").read_text(encoding="utf-8")
+        lock = json.loads((ROOT / "compatibility/r183-official-addon-releases.json").read_text(encoding="utf-8"))
+        jars = {entry["jar"] for entry in lock["releases"]}
+        self.assertEqual(45, len(jars))
+        listed = set(re.findall(r"`(SF_[^`]+[.]jar)`", notes))
+        self.assertEqual({"SF_SlimeGlue1.0.8.jar", "SF_Networks1.0.78.jar", "SF_JustEnoughGuide2.1.82.jar",
+                          "SF_RykenSlimeCustomizer3.1.14.jar", "SF_FinalTECH3.0.24.jar"}, listed)
+        self.assertTrue(listed <= jars)
+        for asset in ("Slimefun-Legacy4.1.91.jar", "SFLAddons_1.21.11-26.4.1.zip",
+                      "SlimefunLegacyTranslation-1.0.0.jar", "SlimefunLegacyRPv2.zip",
+                      "SlimefunLegacyRP_Geyser.zip", "SlimefunRP-item-models-yml.zip"):
+            self.assertIn(asset, notes)
+        self.assertIn("between towns", notes)
+        self.assertIn("ValhallaMMO", notes)
+
+    def test_published_v90_points_to_the_qualified_release(self):
         published = next(line for line in self.readme.splitlines() if line.startswith("**Latest published release:**"))
-        self.assertIn("Slimefun Legacy 4.1.89", published)
-        self.assertIn("/releases/tag/v4.1.89", published)
-        self.assertIn(PUBLISHED_V4189_SOURCE, published)
-        self.assertNotIn("4.1.88", published)
-        self.assertNotIn("Slimefun Legacy 4.1.89 is undergoing", self.readme)
-        notes = (ROOT / "docs/releases/4.1.89.md").read_text(encoding="utf-8")
+        self.assertIn("Slimefun Legacy 4.1.90", published)
+        self.assertIn("/releases/tag/v4.1.90", published)
+        self.assertIn(PUBLISHED_V4190_SOURCE, published)
+        self.assertNotIn("4.1.89", published)
+        self.assertNotIn("Slimefun Legacy 4.1.90 is undergoing", self.readme)
+        notes = (ROOT / "docs/releases/4.1.90.md").read_text(encoding="utf-8")
         self.assertIn("SlimefunLegacyTranslation-1.0.0.jar", notes)
-        self.assertIn("exact 4.1.89 core", notes)
-        record = "docs/releases/4.1.89-verification.md"
+        self.assertIn("exact 4.1.90 core", notes)
+        record = "docs/releases/4.1.90-verification.md"
         self.assertIn(record, self.readme)
-        self.assertIn(PUBLISHED_V4189_SOURCE, (ROOT / record).read_text(encoding="utf-8"))
+        self.assertIn(PUBLISHED_V4190_SOURCE, (ROOT / record).read_text(encoding="utf-8"))
 
     def test_paused_ultimategenerators_does_not_enter_v84_bundle_or_untracked_coverage(self):
         exclusions = json.loads((ROOT / "compatibility/addon-compatibility-exclusions.json").read_text(encoding="utf-8"))
@@ -167,30 +183,30 @@ class ReleaseCandidateMetadataTest(unittest.TestCase):
                 self.assertIn("is undergoing exact-source validation primarily", source)
                 self.assertIn("was published on", source)
 
-    def test_previous_stable_is_exact_published_v4189_source(self):
+    def test_previous_stable_is_exact_published_v4190_source(self):
         previous = self.baselines["previous_stable"]
-        self.assertEqual("4.1.89", previous["version"])
+        self.assertEqual("4.1.90", previous["version"])
         self.assertEqual("git-ref", previous["source"]["mode"])
-        self.assertEqual(PUBLISHED_V4189_SOURCE, previous["source"]["ref"])
+        self.assertEqual(PUBLISHED_V4190_SOURCE, previous["source"]["ref"])
         self.assertIs(True, previous["release_blocking"])
         self.assertEqual("4.1.15", self.baselines["legacy_floor"]["version"])
         self.assertIs(False, self.baselines["legacy_floor"]["release_blocking"])
 
     def test_published_readme_and_protected_publisher_notes_are_distinct(self):
         # The current release and its regression baseline must stay distinct.
-        # Archived 4.1.79 notes below remain immutable and are not v90 proof.
-        self.assertIn("Latest published release:** [Slimefun Legacy 4.1.89]", self.readme)
+        # Archived 4.1.79 notes below remain immutable and are not v91 proof.
+        self.assertIn("Latest published release:** [Slimefun Legacy 4.1.90]", self.readme)
         self.assertIn(PUBLISHED_V4182_SOURCE, self.readme)
         self.assertIn("/releases/tag/v4.1.82", self.readme)
         self.assertIn("/releases/tag/v4.1.83", self.readme)
         self.assertNotIn("v4.1.83 is a separate, unpublished candidate", self.readme)
         self.assertIn("Slimefun Legacy 4.1.83 was published", self.readme)
         baseline = next(line for line in self.readme.splitlines() if line.startswith("**Release status:**"))
-        self.assertIn("Slimefun Legacy 4.1.89 is tested primarily against Paper 26.3", self.readme)
-        self.assertIn("Slimefun Legacy 4.1.90", baseline)
-        self.assertIn("docs/releases/4.1.90.md", baseline)
-        self.assertIn(PUBLISHED_V4189_SOURCE, baseline)
-        self.assertIn("/releases/tag/v4.1.89", baseline)
+        self.assertIn("Slimefun Legacy 4.1.90 is tested primarily against Paper 26.3", self.readme)
+        self.assertIn("Slimefun Legacy 4.1.91", baseline)
+        self.assertIn("docs/releases/4.1.91.md", baseline)
+        self.assertIn(PUBLISHED_V4190_SOURCE, baseline)
+        self.assertIn("/releases/tag/v4.1.90", baseline)
         self.assertIn(PUBLISHED_V4183_SOURCE, self.readme)
         self.assertNotIn("4.1.79 was published", self.notes)
         self.assertNotIn("unreleased candidate", self.notes)

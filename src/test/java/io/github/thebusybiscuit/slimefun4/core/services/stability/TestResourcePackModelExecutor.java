@@ -3365,6 +3365,153 @@ class TestResourcePackModelExecutor {
         }
     }
 
+    @Test
+    void onlyAbsentAndExactZeroGenericSettingsAllowOscillatorRecipeDefaults() {
+        var textures = Slimefun.getItemTextureService();
+        var key = OscillatorModels.GENERIC;
+        for (var value : new Object[] {null, 0, "0", 0.0, -1, false, 2302148, 4294967296L}) {
+            mappings.getConfiguration().set(key, value);
+            Assertions.assertEquals(
+                    value == null || Integer.valueOf(0).equals(value), textures.hasNoModelOverride(key));
+        }
+    }
+
+    private ItemStack oscillator(String id, String target, float value) {
+        var item = new ItemStack(Material.COAL, 17);
+        var meta = item.getItemMeta();
+        Slimefun.getItemDataService().setItemData(meta, id);
+        meta.getPersistentDataContainer().set(OscillatorModels.TARGET, PersistentDataType.STRING, target);
+        item.setItemMeta(meta);
+        return modeled(item, value);
+    }
+
+    private SlimefunItem oscillatorDefinition(String id, float value) throws Exception {
+        mappings.setValue(id, (int) value);
+        var template = oscillator(id, "COAL", value);
+        var def =
+                new SlimefunItem(
+                        new ItemGroup(new NamespacedKey(plugin, "oscillator_test"), new ItemStack(Material.CHEST)),
+                        new SlimefunItemStack(id, template),
+                        RecipeType.ENHANCED_CRAFTING_TABLE,
+                        new ItemStack[9]) {
+                    @Override
+                    public ItemStack getItem() {
+                        return template;
+                    }
+                };
+        Field owner = SlimefunItem.class.getDeclaredField("addon");
+        owner.setAccessible(true);
+        owner.set(def, plugin);
+        setDefinitionState(def, ItemState.ENABLED);
+        Slimefun.getRegistry().getSlimefunItemIds().put(id, def);
+        return def;
+    }
+
+    @Test
+    void stackPassAndFreshSyncPreserveOscillatorTargetAndCount() throws Exception {
+        String generic = OscillatorModels.GENERIC;
+        String coal = generic + "_COAL";
+        oscillatorDefinition(generic, 0F);
+        var variant = oscillatorDefinition(coal, 2302148F);
+        var plan = NumericPackRefreshPlan.load().forConfiguredModels(Map.of(coal, 2302148));
+        var source = oscillator(generic, "COAL", 0F);
+        Assertions.assertSame(variant, OscillatorModels.resolve(source));
+        var before = source.clone();
+        var auto = ServerItemUpdate.automatic(directory);
+        var scan = new ItemDoctorReport(false);
+        Assertions.assertFalse(
+                ItemModelEnableExecutor.stackPass(false, plan, auto).inspectItem(source, scan));
+        Assertions.assertEquals(Map.of(coal, 1L), scan.getItemModelCandidateCounts());
+        Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(before, source));
+        Assertions.assertFalse(new ItemModelEnableExecutor(true, plan).inspectItem(source, new ItemDoctorReport(true)));
+        for (var executor : List.of(
+                ItemModelEnableExecutor.explicitPass(true, plan),
+                ItemModelEnableExecutor.stackPass(true, plan, auto))) {
+            var copy = source.clone();
+            var report = new ItemDoctorReport(true);
+            Assertions.assertTrue(executor.inspectItem(copy, report));
+            Assertions.assertTrue(
+                    ResourcePackModelExecutor.sameNumericSlot(oscillator(generic, "COAL", 2302148F), copy));
+            Assertions.assertEquals(17, copy.getAmount());
+            Assertions.assertFalse(executor.inspectItem(copy, report));
+            Assertions.assertEquals(1, report.getItemModelRepairs());
+            Assertions.assertEquals(0, report.getFailures());
+        }
+    }
+
+    @Test
+    void oscillatorModelsPreserveOverridesAndRejectUnprovenTargets() throws Exception {
+        String generic = OscillatorModels.GENERIC;
+        String coal = generic + "_COAL";
+        oscillatorDefinition(generic, 0F);
+        var variant = oscillatorDefinition(coal, 2302148F);
+        var plan = NumericPackRefreshPlan.load().forConfiguredModels(Map.of(coal, 2302148));
+        var enabled = ItemModelEnableExecutor.stackPass(true, plan, ServerItemUpdate.automatic(directory));
+        var typed = oscillator(generic, "COAL", 0F);
+        var meta = typed.getItemMeta();
+        meta.getPersistentDataContainer().set(OscillatorModels.TARGET, PersistentDataType.INTEGER, 1);
+        typed.setItemMeta(meta);
+        var artwork = oscillator(generic, "COAL", 0F);
+        meta = artwork.getItemMeta();
+        meta.setItemModel(NamespacedKey.fromString("custom:art"));
+        artwork.setItemMeta(meta);
+        var over = oscillator(generic, "COAL", 0F);
+        over.setAmount(65);
+        for (var item : List.of(
+                typed,
+                artwork,
+                over,
+                oscillator(generic, "DIAMOND", 0F),
+                oscillator(generic, "coal", 0F),
+                oscillator(generic, "COAL", 89001F),
+                oscillator(generic, "EMERALD", 2302152F))) {
+            var snapshot = item.clone();
+            var report = new ItemDoctorReport(true);
+            Assertions.assertFalse(enabled.inspectItem(item, report));
+            Assertions.assertEquals(0, report.getFailures());
+            Assertions.assertNull(OscillatorModels.recipeOutput(variant, item));
+            Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(snapshot, item));
+        }
+        var valid = oscillator(generic, "COAL", 0F);
+        mappings.setValue(generic, 76543);
+        Assertions.assertNull(OscillatorModels.recipeOutput(variant, valid));
+        Assertions.assertFalse(enabled.inspectItem(valid, new ItemDoctorReport(true)));
+        mappings.setValue(generic, 0);
+        setDefinitionState(variant, ItemState.DISABLED);
+        Assertions.assertNull(OscillatorModels.resolve(valid));
+    }
+
+    @Test
+    void generalDoctorUsesExactCardVariantAndKeepsDisabledMappingsOff() throws Exception {
+        var cow = infuserCow();
+        String generic = MobCardModels.GENERIC;
+        var plan = NumericPackRefreshPlan.load().forConfiguredModels(Map.of(generic, 2303000, cow.getId(), 2302106));
+        var rules = ServerItemUpdate.automatic(directory);
+        var source = card(generic, "cow", 2303000F);
+        source.setAmount(1);
+        var scan = new ItemDoctorReport(false);
+        Assertions.assertFalse(
+                ItemModelEnableExecutor.stackPass(false, plan, rules).inspectItem(source, scan));
+        Assertions.assertEquals(Map.of(cow.getId(), 1L), scan.getItemModelCandidateCounts());
+        var repair = ItemModelEnableExecutor.stackPass(true, plan, rules);
+        var report = new ItemDoctorReport(true);
+        Assertions.assertTrue(repair.inspectItem(source, report));
+        Assertions.assertEquals(
+                List.of(2302106F),
+                source.getItemMeta().getCustomModelDataComponent().getFloats());
+        Assertions.assertEquals(
+                generic, Slimefun.getItemDataService().getItemData(source).orElseThrow());
+        Assertions.assertFalse(repair.inspectItem(source, report));
+        var foreign = card(generic, "cow", 459812F);
+        foreign.setAmount(1);
+        Assertions.assertFalse(repair.inspectItem(foreign, report));
+        mappings.setValue(cow.getId(), 0);
+        var disabled = card(generic, "cow", 2303000F);
+        disabled.setAmount(1);
+        Assertions.assertFalse(repair.inspectItem(disabled, report));
+        Assertions.assertEquals(0, report.getFailures());
+    }
+
     private ItemStack card(String id, String mob, float model) {
         ItemStack stack = new ItemStack(Material.IRON_CHESTPLATE, 16);
         ItemMeta meta = stack.getItemMeta();

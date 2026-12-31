@@ -7,6 +7,19 @@ import org.junit.jupiter.api.Test;
 
 class TestResourcePackPassProgress {
     @Test
+    void stackPhaseUsesSeparateStatusWithoutReplacingMigrationEvidence() {
+        for (boolean repair : new boolean[] {false, true}) {
+            var pass = new ResourcePackPassProgress("stack", repair, 0L);
+            assertTrue(pass.stackCheck);
+            assertEquals(repair, pass.loaded.isRepairMode());
+            assertEquals(repair, pass.beginDatabase(0).report.isRepairMode());
+            assertTrue(pass.running(0L).getFirst().contains(repair ? "stack repair" : "stack preview"));
+            assertFalse(new ResourcePackPassProgress("update", repair, 0L).stackCheck);
+            assertFalse(new ResourcePackPassProgress("sync", repair, 0L).stackCheck);
+        }
+    }
+
+    @Test
     void showsWorkWithoutTreatingDispatchedSourcesAsFinishedInventories() {
         var pass = new ResourcePackPassProgress("sync", false, 0L);
         assertTrue(pass.running(0L).getFirst().contains("sync preview | Inventories and backpacks"));

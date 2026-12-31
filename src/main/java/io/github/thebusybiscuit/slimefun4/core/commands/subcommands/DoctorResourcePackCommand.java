@@ -45,7 +45,13 @@ final class DoctorResourcePackCommand {
             } else {
                 send(
                         sender,
-                        "&eTemporary join/load repair for an existing upgrade only. Use /sf doctor rp live confirm.");
+                        "&eNo changes. Live repair only covers deferred join/load items after a completed sync or refresh.");
+                send(
+                        sender,
+                        "&7For existing items use /sf doctor rp sync scan. If new items look wrong, check the client pack and item-models.yml.");
+                send(
+                        sender,
+                        "&7Live repair does not send textures. Without Networks, use /sf doctor rp live confirm after the pass.");
                 send(sender, "&7/sf doctor rp off stops live repair and keeps the backup. Restart also turns it off.");
             }
             return;

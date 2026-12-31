@@ -21,6 +21,7 @@ import io.github.thebusybiscuit.slimefun4.core.attributes.Placeable;
 import io.github.thebusybiscuit.slimefun4.core.attributes.Radioactive;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuide;
 import io.github.thebusybiscuit.slimefun4.core.handlers.GlobalItemHandler;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.OscillatorModels;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.implementation.items.VanillaItem;
 import io.github.thebusybiscuit.slimefun4.implementation.items.electric.machines.enchanting.AutoDisenchanter;
@@ -255,6 +256,13 @@ public class SlimefunItem implements Placeable {
     public @Nonnull ItemStack getRecipeOutput() {
         if (recipeOutput == null) {
             return itemStackTemplate.clone();
+        }
+
+        if (id.startsWith("IE_OSCILLATOR_")
+                && recipeType == RecipeType.ENHANCED_CRAFTING_TABLE
+                && state == ItemState.ENABLED) {
+            var result = OscillatorModels.recipeOutput(this, recipeOutput);
+            if (result != null) return result;
         }
 
         // IE2 registers the infuser recipe after enabling the variant. Its output has a separate,

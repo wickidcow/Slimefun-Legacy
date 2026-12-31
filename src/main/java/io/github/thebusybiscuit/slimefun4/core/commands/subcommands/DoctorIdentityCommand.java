@@ -2,6 +2,7 @@ package io.github.thebusybiscuit.slimefun4.core.commands.subcommands;
 
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.core.services.stability.MobCardModels;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.OscillatorModels;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import java.util.Objects;
 import java.util.Set;
@@ -123,7 +124,14 @@ final class DoctorIdentityCommand {
             return;
         }
         ItemStack template;
-        if ("IE_MOB_DATA_CARD".equals(item.getId())) {
+        if (OscillatorModels.GENERIC.equals(item.getId())) {
+            template = OscillatorModels.craftedReference(actual);
+            if (template == null) {
+                send(sender, "&e" + label + " IE2 oscillator recipe unavailable. Check the target and material.");
+                return;
+            }
+            send(sender, "&6" + label + " vs matching IE2 oscillator recipe output:");
+        } else if ("IE_MOB_DATA_CARD".equals(item.getId())) {
             template = MobCardModels.craftedReference(actual, item.getId());
             if (template == null) {
                 send(sender, "&e" + label + " IE2 card recipe unavailable. Check the stored mob variant and carrier.");

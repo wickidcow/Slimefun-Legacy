@@ -23,9 +23,9 @@ Slimefun Legacy turns a normal Minecraft server into a modpack-like experience w
 [Report a Bug](https://github.com/wickidcow/Slimefun-Legacy/issues) ·
 [Release History](EVERYTHING_THAT_CHANGED.md)
 
-**Latest published release:** [Slimefun Legacy 4.1.89](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.89) was published on December 29, 2026 from `4d47fadf4cdc485cb284cc96ad87e8cc67d63bcd`. Use the core and 45-addon archive from the same release. Published tags and assets remain immutable.
+**Latest published release:** [Slimefun Legacy 4.1.90](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.90) was published on December 30, 2026 from `36aa939361c8e7cf409b05b15f9f04ad7d203947`. Use the core and 45-addon archive from the same release. Published tags and assets remain immutable.
 
-Slimefun Legacy 4.1.89 is tested primarily against Paper 26.3, with additional checks on Paper 26.4 and 26.4.1. See the [4.1.89 release notes](docs/releases/4.1.89.md), [verification results and checksums](docs/releases/4.1.89-verification.md), [inventory recovery guide](docs/doctor-inventory-recovery.md), [Translation qualification](docs/v89-translation.md) and [texture guide](docs/RESOURCE_PACK.md).
+Slimefun Legacy 4.1.90 is tested primarily against Paper 26.3, with additional checks on Paper 26.4 and 26.4.1. See the [4.1.90 release notes](docs/releases/4.1.90.md), [verification results and checksums](docs/releases/4.1.90-verification.md), [inventory recovery guide](docs/doctor-inventory-recovery.md), [Translation qualification](docs/v90-translation.md) and [texture guide](docs/RESOURCE_PACK.md).
 
 [Contributing](CONTRIBUTING.md)
 
@@ -188,7 +188,7 @@ Core diagnostics correlate unknown IDs with explicitly registered replacements a
 
 ### Release lifecycle
 
-**Release status:** Slimefun Legacy 4.1.90 is undergoing exact-source validation primarily against Paper 26.3. The regression baseline is the published [v4.1.89 tag](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.89) at `4d47fadf4cdc485cb284cc96ad87e8cc67d63bcd`. Read the [crafting changes and upgrade instructions](docs/releases/4.1.90.md) and [Translation qualification procedure](docs/v90-translation.md). The historical 4.1.15 compatibility floor stays advisory.
+**Release status:** Slimefun Legacy 4.1.91 is undergoing exact-source validation primarily against Paper 26.3. The regression baseline is the published [v4.1.90 tag](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.90) at `36aa939361c8e7cf409b05b15f9f04ad7d203947`. Read the [Cargo changes and upgrade instructions](docs/releases/4.1.91.md) and [Translation qualification procedure](docs/v91-translation.md). The historical 4.1.15 compatibility floor stays advisory.
 
 **Previous release:** Slimefun Legacy **4.1.83** and its coordinated **45-addon r158 package** were published on December 2, 2026 (Eastern) from source `07999236e2a66a55fb4fb510c869afc3f19194b4`. All four GitHub assets and prior releases are immutable. The package includes SlimeTinker 2.0.8, AlchimiaVitae 1.0.7, BetterChests 1.0.5, RelicsOfCthonia 2.0.5 and the verified FastMachines 1.0.7 bootstrap successor. Its default-off, read-only Doctor identity monitor covers online player storage and separately enabled observations of recently accessed loaded containers, newly spawned drops and accessed real machine menus. The published core passed the [final exact-source reproducible builds, coordinated addon verification, native storage/full-stack and Paper/Folia monitor gates](docs/releases/4.1.83.md#required-release-integrity-and-four-assets) before protected publication. These recorded checks do not certify AlbionMC old-world migrations or all 45 addons on Folia.
 
@@ -212,8 +212,8 @@ Items created by an older translated build can retain translated names or lore b
 | `/sf doctor status` | Shows shutdown state, pending writes, paused machine circuits, and repair status |
 | `/sf doctor hand` | Repairs the recognized Slimefun item in your hand |
 | `/sf doctor inventory [player]` | Repairs an online player's inventory and ender chest |
-| `/sf doctor scan` | Performs a batched server-wide dry run without changing items |
-| `/sf doctor repair confirm` | Starts the confirmed batched server-wide repair |
+| `/sf doctor scan` | Checks reachable items, then compares lore, loaded models and stack metadata without changing items |
+| `/sf doctor repair confirm` | Repairs recognized presentation and eligible stack differences in two batched phases |
 Permission: `slimefun.command.doctor`
 Default access: server operators
 
@@ -225,7 +225,7 @@ For existing translated servers, use:
 /sf doctor repair confirm
 ```
 
-Always review the dry-run results before confirming a repair. Unknown IDs, malformed state, and ambiguous dynamic lore are reported and skipped rather than guessed.
+Wait for both phases and review the protected items before confirming. Back up worlds, plugins and databases together and pause trading and automation. The [stack check](docs/doctor-server-update.md#general-doctor-scan-and-repair) uses the server’s loaded mappings. It never forces distinct item identities to merge. Private storage has separate maintenance commands. Use `/sf doctor update status` during phase two and wait for zero pending database writes before stopping normally.
 
 ---
 ## Texture upgrades in v4.1.84

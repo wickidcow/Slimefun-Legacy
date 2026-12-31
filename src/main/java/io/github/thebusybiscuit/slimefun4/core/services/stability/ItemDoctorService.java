@@ -1441,7 +1441,7 @@ public final class ItemDoctorService implements Listener {
                 report.markComplete();
             }
             currentReport = null;
-            lastReport = report;
+            if (pass == null || !pass.stackCheck) lastReport = report;
             activeRun = null;
             serverRunActive.set(false);
         }
@@ -1456,7 +1456,8 @@ public final class ItemDoctorService implements Listener {
             }
             this.report.markComplete();
             ItemDoctorService.this.currentReport = null;
-            ItemDoctorService.this.lastReport = this.report;
+            // Keep the first phase's schema and migration evidence available for Doctor follow-ups.
+            if (pass == null || !pass.stackCheck) ItemDoctorService.this.lastReport = this.report;
             ItemDoctorService.this.activeRun = null;
             ItemDoctorService.this.serverRunActive.set(false);
             ItemDoctorService.this.logCompletion(this.report);

@@ -2,6 +2,16 @@
 
 Use this one-time operation on a restored test server first. It requires the Slimefun Doctor permission. Keep the existing addon versions, language and model configuration loaded for both passes. Do not enable database-only maintenance just for this command.
 
+## General Doctor scan and repair
+
+Run `/sf doctor scan` and wait for both phases. The first phase checks existing presentation, block and storage issues. If it finishes without failures, a second batched pass compares reachable stacks with the loaded item definitions, recipe results and enabled mappings in `plugins/Slimefun/item-models.yml`. The scan writes no items and issues no review code. It leaves existing review files alone.
+
+Review the totals and protected reasons. Back up worlds, player data, databases and plugins together. Pause trading and automation. Run `/sf doctor repair confirm` during maintenance. The second phase uses the automatic rules below. It keeps a before-image journal and checks each item again. With all numeric mappings disabled, verified lore and style corrections can still run. Check `/sf doctor update status` for phase two and `/sf doctor status` for pending writes. Run a fresh scan to verify the result.
+
+Doctor never combines stacks or deletes an unknown component to force a match. Different IDs, charge, custom lore, enchantments, private data or a stack limit of one can still keep items separate. Stored IE2 oscillator and mob cards get only a verified numeric correction in this phase. Their target, material and enabled registration must agree. This preserves the generic crafted ID. A guide variant can have a different ID from the crafted item. Missing, disabled and conflicting mappings remain protected.
+
+The second phase skips offline players, unloaded vanilla containers, managed shops and private storage templates. Loaded inventory items, nested containers and saved backpack contents use the existing guarded traversal. Review the separate Networks report and use the relevant storage owner’s commands below. An active migration or live repair can block phase two. Resolve the reported condition before scanning again.
+
 ## Automatic one-time repair
 
 On a restored server copy, install the updated Slimefun core while stopped. The English buffer fix for newly generated FluffyMachines items requires the matching updated addon. Keep only one jar per plugin. Retain your existing data and configuration. Allow registration to finish and keep an enabled numeric model map. Back up worlds, databases and plugins together. Pause trading and automation during maintenance. Use the console command
