@@ -175,10 +175,16 @@ def backpack_links(blob):
     root = NativeTags(raw).root()
     links = []
 
-    def inspect(item, depth, single, private):
+    def inspect(item, depth, single, hold):
         _, count, components, _, pdc = item_fields(item, nested=depth > 0)
         single = single and count == 1
-        private = private or IE_MARKER in pdc
+        # Match the live link audit. Keep the link visible as a competing
+        # reference, but never use a pending loot roll to establish ownership.
+        if IE_MARKER in pdc:
+            hold = "a private IE2 display"
+        if b"minecraft:container_loot" in components or b"LootTable" in tag(
+                components, b"minecraft:block_entity_data", COMPOUND, {}):
+            hold = "a container with unresolved loot"
         if BAG in pdc:
             require(single and depth <= 4, "Stacked or deeply wrapped backpack link")
             sf_id = tag(pdc, SF_ID, STRING)
@@ -186,7 +192,7 @@ def backpack_links(blob):
             target = tag(pdc, BAG, STRING).decode("ascii")
             owner = tag(pdc, OWNER, STRING).decode("ascii")
             require(str(uuid.UUID(target)) == target and str(uuid.UUID(owner)) == owner, "Malformed backpack link")
-            links.append((target, owner, private))
+            links.append((target, owner, hold))
         for name in (b"minecraft:bundle_contents", b"minecraft:container"):
             if name in components:
                 subtype, contents = tag(components, name, LIST)
@@ -200,9 +206,9 @@ def backpack_links(blob):
                         require(0 <= slot <= 255 and slot not in slots, "Invalid or duplicate native container slot")
                         slots.add(slot)
                         child = tag(child, b"item", COMPOUND)
-                    inspect(child, depth + 1, single, private)
+                    inspect(child, depth + 1, single, hold)
 
-    inspect(root, 0, True, False)
+    inspect(root, 0, True, None)
     require(raw.count(BAG) == len(links), "Unresolved nested backpack reference")
     # An old owner#number reference is ambiguous without the server's historical lore reader.
     aliases = {(str(uuid.UUID(owner.decode("ascii"))), int(number))

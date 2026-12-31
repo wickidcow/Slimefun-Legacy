@@ -86,6 +86,7 @@ Doctor checks stored stack counts against any explicit `minecraft:max_stack_size
 
 **Backpack profiles**
 
+- A container with unresolved loot cannot prove a parent or block link. Doctor keeps the reference visible when checking for conflicts. Leave the container closed and review the two snapshots before attempting recovery.
 - Each parent slot used as evidence must contain exactly one saved row in each snapshot. If an ordinary item and a backpack share a damaged slot, preserve both rows for manual review. The same check applies to block references when you supply block snapshots.
 
 - The saved backpack number and its owner's counter must be whole numbers from 0 to 2,147,483,647. Both owner counters must cover the number in the checkpoint. SQLite can store larger values that Legacy cannot read. If either copy fails this check, compare the owner with a trusted backup. Do not reset or renumber backpacks.
@@ -102,7 +103,7 @@ Doctor checks stored stack counts against any explicit `minecraft:max_stack_size
 - IE2 uses a barrier as its empty menu icon. A marked barrier cannot establish a positive reserve, even when the marker has the expected type. Doctor leaves a zero-balance placeholder alone. Offline recovery also rejects air, cave air and void air as physical items.
 
 - `--unit` can restore a missing private display from the checkpoint only when it is the sole change, the reserve is positive and unchanged, and the physical output still matches the template. Check the unchanged output hash and zero balance difference. The tool never replaces an occupied display in this mode. An input alone cannot prove the stored item type.
-- `--unit` can also restore one missing or malformed ledger setting when the entire inventory and every other setting match. A readable, different nonnegative quantity blocks recovery even if it exceeds capacity. An unreadable balance cannot establish how much stock was present. Verify the quantity independently before confirming.
+- `--unit` can also restore one missing or malformed ledger setting when the entire inventory and every other setting match. A readable, different nonnegative quantity blocks recovery even if it exceeds capacity. Doctor recognizes Base64 balances with or without the final padding accepted by Java. An unreadable balance cannot establish how much stock was present. Verify the quantity independently before confirming.
 - `--pair` takes Quantum first and IE2 second in either transfer direction. It stages a rollback of a single reserve or input/output change on exactly one side. A Quantum reserve change may also update its generated counter. Inspect balances, fields and slot hashes. A null hash means no slot row. A positive `current_minus_checkpoint` means the affected copy has extra stock. A negative value means it has less. A one-sided difference alone cannot establish that an interrupted transfer caused it.
 
 Recovery checks the pending input even if it is identical in both snapshots. A readable unrelated deposit can stay in place. Private display markers, unreadable inputs and items that require separate container recovery block automatic staging. A link inside a private IE2 display cannot establish a parent or block root for the selected backpack tree. Unrelated private displays do not block other trees.
