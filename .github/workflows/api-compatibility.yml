@@ -36,6 +36,7 @@ on:
       - 'compatibility/r180-official-addon-releases.json'
       - 'compatibility/r181-official-addon-releases.json'
       - 'compatibility/r182-official-addon-releases.json'
+      - 'compatibility/r183-official-addon-releases.json'
       - 'settings.gradle.kts'
       - 'gradlew'
       - 'gradlew.bat'
