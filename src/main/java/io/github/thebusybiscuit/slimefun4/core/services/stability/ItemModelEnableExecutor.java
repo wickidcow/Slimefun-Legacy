@@ -83,6 +83,11 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         return new ItemModelEnableExecutor(repair, plan, null, plan.configuredOnly());
     }
 
+    // Explicit general scans and repairs use the same guarded metadata policy in both modes.
+    static ItemModelEnableExecutor stackPass(boolean repair, NumericPackRefreshPlan plan, ServerItemUpdate update) {
+        return new ItemModelEnableExecutor(repair, plan, update, true);
+    }
+
     private ItemModelEnableExecutor(
             boolean repair, NumericPackRefreshPlan refresh, ServerItemUpdate update, boolean explicitSync) {
         this.explicitSync = explicitSync;
@@ -144,7 +149,19 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             }
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
-                if (update != null) return update.inspect(item, storedId.get(), report, refresh, repair);
+                if (update != null) {
+                    String id = storedId.get();
+                    // A card's hidden registration is not its physical template. Only the proven
+                    // variant may supply a numeric correction. Never replace the card or its lore.
+                    if (explicitSync && (OscillatorModels.GENERIC.equals(id) || MobCardModels.isCard(id))) {
+                        if (item.getAmount() < 1 || item.getAmount() > item.getMaxStackSize()) {
+                            report.itemModelConflictFound(id);
+                            return false;
+                        }
+                        return inspectCandidate(item, id, report);
+                    }
+                    return update.inspect(item, id, report, refresh, repair);
+                }
                 changed = inspectCandidate(item, storedId.get(), report);
             } else if (update == null && refresh != null && guideMode(item) != null) {
                 report.slimefunStackFound();
@@ -245,7 +262,18 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
 
         String modelId = slimefunId;
         boolean genericCard = false;
-        if (MobCardModels.isCard(slimefunId)) {
+        if (OscillatorModels.GENERIC.equals(slimefunId)) {
+            // Old journals, catch-up and unrelated pack operations never inherit permission
+            // to touch an oscillator. Only a fresh sync or a general stack check qualifies.
+            if (!explicitSync) return false;
+            var oscillator = OscillatorModels.resolve(item);
+            if (oscillator == null || !Slimefun.getItemTextureService().hasExactModelData(slimefunId, 0)) {
+                report.itemModelConflictFound(slimefunId);
+                return false;
+            }
+            definition = oscillator;
+            modelId = oscillator.getId();
+        } else if (MobCardModels.isCard(slimefunId)) {
             var variant = MobCardModels.resolve(item, slimefunId);
             genericCard = MobCardModels.GENERIC.equals(slimefunId);
             if (variant == null || (genericCard && !allowsMapping(slimefunId))) {

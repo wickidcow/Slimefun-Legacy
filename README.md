@@ -212,8 +212,8 @@ Items created by an older translated build can retain translated names or lore b
 | `/sf doctor status` | Shows shutdown state, pending writes, paused machine circuits, and repair status |
 | `/sf doctor hand` | Repairs the recognized Slimefun item in your hand |
 | `/sf doctor inventory [player]` | Repairs an online player's inventory and ender chest |
-| `/sf doctor scan` | Performs a batched server-wide dry run without changing items |
-| `/sf doctor repair confirm` | Starts the confirmed batched server-wide repair |
+| `/sf doctor scan` | Checks reachable items, then compares lore, loaded models and stack metadata without changing items |
+| `/sf doctor repair confirm` | Repairs recognized presentation and eligible stack differences in two batched phases |
 Permission: `slimefun.command.doctor`
 Default access: server operators
 
@@ -225,7 +225,7 @@ For existing translated servers, use:
 /sf doctor repair confirm
 ```
 
-Always review the dry-run results before confirming a repair. Unknown IDs, malformed state, and ambiguous dynamic lore are reported and skipped rather than guessed.
+Wait for both phases and review the protected items before confirming. Back up worlds, plugins and databases together and pause trading and automation. The [stack check](docs/doctor-server-update.md#general-doctor-scan-and-repair) uses the server’s loaded mappings. It never forces distinct item identities to merge. Private storage has separate maintenance commands. Use `/sf doctor update status` during phase two and wait for zero pending database writes before stopping normally.
 
 ---
 ## Texture upgrades in v4.1.84

@@ -572,6 +572,12 @@ public class CustomTextureService {
         }
     }
 
+    /** IE2 can register recipes before the hidden generic ID receives its initial zero. */
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public boolean hasNoModelOverride(String id) {
+        return !config.contains(id) || hasExactModelData(id, 0);
+    }
+
     /** Match an exact integer setting without treating missing, string or fractional values as zero. */
     public boolean hasExactModelData(@Nonnull String id, int expected) {
         return Integer.valueOf(expected).equals(config.getConfiguration().get(id));

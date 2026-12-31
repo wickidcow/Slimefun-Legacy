@@ -111,15 +111,16 @@ final class DoctorCommand extends SubCommand {
                         && (args[2].equalsIgnoreCase("item-models")
                                 || args[2].equalsIgnoreCase("models")
                                 || args[2].equalsIgnoreCase("rp"))) {
-                    send(sender, "&eName and lore repair leaves item models unchanged.");
+                    send(sender, "&eFor model-only work, use the separate commands below.");
                     send(sender, "&7Preview configured models with &6/sf doctor rp sync scan&7.");
                     send(
                             sender,
                             "&7For loaded Networks Quantum Storage, preview in the console with &6sf doctor update quantum bulk [world]&7.");
                     return;
                 }
-                if (args.length < 3 || !args[2].equalsIgnoreCase("confirm")) {
-                    send(sender, "&eThis safely changes visible names and lore across stored items.");
+                if (args.length != 3 || !args[2].equalsIgnoreCase("confirm")) {
+                    send(sender, "&eRepairs verified names, lore and enabled models on reachable items.");
+                    send(sender, "&ePause automation and trading. Private storage needs its own confirmation.");
                     send(sender, "&eBack up the server first, then run &6/slimefun doctor repair confirm&e.");
                     return;
                 }
@@ -707,7 +708,7 @@ final class DoctorCommand extends SubCommand {
         }
 
         boolean started = service.startServerRun(repair, report -> {
-            send(sender, "&aSlimefun item doctor " + report.getModeName() + " completed.");
+            send(sender, "&aSlimefun item doctor " + report.getModeName() + " completed. Phase 1 of 2.");
             sendProgress(sender, report);
             if (report.getUnknownIds() > 0 || report.getUnresolvedTemplates() > 0) {
                 send(
@@ -715,10 +716,10 @@ final class DoctorCommand extends SubCommand {
                         "&eSome lore remains protected because Doctor cannot prove a full English rewrite is safe.");
             }
             DoctorNextSteps.send(sender, report);
+            DoctorScanWithLegacyCorrelation.checkStacks(sender, service, report);
             if (report.isRepairMode()) {
                 DoctorNetworksStorage.preview(sender);
-                send(sender, "&eBackpack database changes are queued. Keep the server running until");
-                send(sender, "&e/slimefun doctor status shows 0 pending database writes, then stop normally.");
+                send(sender, "&eWait for both phases and zero pending writes in /sf doctor status before stopping.");
             }
         });
 
@@ -734,7 +735,7 @@ final class DoctorCommand extends SubCommand {
             send(sender, "&7It also tests for stale bundled item-model values from item-models.yml.");
         }
         send(sender, "&7It covers online inventories, loaded chests/machines, nested containers, and all backpacks.");
-        send(sender, "&7Offline player inventories and unloaded chests are repaired automatically when loaded.");
+        send(sender, "&7Stack checks exclude offline players, unloaded vanilla chests and private storage templates.");
     }
 
     private void sendRuntimeFailures(CommandSender sender, String[] args) {

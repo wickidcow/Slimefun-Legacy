@@ -49,7 +49,7 @@ final class DoctorNextSteps {
 
         boolean presentationFound = report.getCjkStacks() > 0 || report.getCjkBlocks() > 0;
         if (!report.isRepairMode() && presentationFound) {
-            send(sender, "&eCore-safe name/lore cleanup is available:");
+            send(sender, "&eVerified name, lore and model repair is available:");
             send(sender, "&6  /sf doctor repair confirm");
             send(
                     sender,
@@ -65,7 +65,7 @@ final class DoctorNextSteps {
             send(sender, "&8  Use a genuine old item in main hand and a current item in offhand.");
             send(sender, "&6  /sf doctor identity repair scan");
             send(sender, "&8  Single held-stack preview only. Confirm requires an exact backup and unchanged items.");
-            send(sender, "&8  Bulk Doctor repair does NOT convert historical stacking mismatches.");
+            send(sender, "&8  Stack repair only updates verified differences. Compare any remaining mismatches.");
             any = true;
         }
 

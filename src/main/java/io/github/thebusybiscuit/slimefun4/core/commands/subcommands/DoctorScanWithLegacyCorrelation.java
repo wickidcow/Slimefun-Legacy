@@ -40,11 +40,12 @@ final class DoctorScanWithLegacyCorrelation {
                                             sender,
                                             "&cSchema validation ended unexpectedly. Treat validation-required candidates as manual-only.");
                                 }
-                                send(sender, "&aSlimefun item doctor migration scan completed.");
+                                send(sender, "&aSlimefun item doctor migration scan completed. Phase 1 of 2.");
                                 sendProgress(sender, report);
                                 DoctorLegacyIdCorrelation.send(sender, report);
                                 DoctorSchemaMigrationCorrelation.send(sender, report);
                                 DoctorNextSteps.send(sender, report);
+                                if (error == null) checkStacks(sender, service, report);
                                 if (report.getUnknownIds() > 0
                                         || report.getUnresolvedTemplates() > 0
                                         || report.getUnknownBlockIds() > 0) {
@@ -80,6 +81,23 @@ final class DoctorScanWithLegacyCorrelation {
         send(
                 sender,
                 "&7The scan does not force-load the world. Offline/unloaded data is handled only when loaded normally.");
+    }
+
+    static void checkStacks(CommandSender sender, ItemDoctorService service, ItemDoctorReport report) {
+        if (report.getFailures() != 0) {
+            send(sender, "&cStack comparison skipped after failures. Resolve them before scanning again.");
+            return;
+        }
+        Slimefun.getSchedulerService().run(() -> {
+            if (!service.isEnabled() || service.getLastReport() != report) {
+                send(sender, "&eStack comparison skipped. The Doctor run changed or Doctor is disabled.");
+                return;
+            }
+            send(
+                    sender,
+                    "&6Phase 2 of 2. Checking lore, loaded models and stack metadata. See /sf doctor update status.");
+            service.getResourcePackDoctor().checkStackCompatibility(report.isRepairMode(), line -> send(sender, line));
+        });
     }
 
     private static void sendProgress(CommandSender sender, ItemDoctorReport report) {

@@ -1304,15 +1304,44 @@ public final class ResourcePackDoctorService {
                         && args[4].equalsIgnoreCase("storage"))
                 || (args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("storage"));
         if (storage) args = java.util.Arrays.copyOf(args, args.length - 1);
-        boolean later = args.length == 3 && args[2].equalsIgnoreCase("catchup");
-        boolean combined = args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("catchup");
-        boolean automatic = combined || later || (args.length == 3 && args[2].equalsIgnoreCase("auto"));
-        boolean repair = automatic || (args.length == 4 && args[2].equalsIgnoreCase("confirm"));
-        if (!repair && !(args.length == 3 && args[2].equalsIgnoreCase("scan"))) {
+        UpdateMode mode;
+        if (args.length == 3 && args[2].equalsIgnoreCase("scan")) mode = UpdateMode.REVIEW;
+        else if (args.length == 4 && args[2].equalsIgnoreCase("confirm")) mode = UpdateMode.APPROVED;
+        else if (args.length == 3 && args[2].equalsIgnoreCase("auto")) mode = UpdateMode.AUTO;
+        else if (args.length == 3 && args[2].equalsIgnoreCase("catchup")) mode = UpdateMode.CATCHUP;
+        else if (args.length == 4 && args[2].equalsIgnoreCase("auto") && args[3].equalsIgnoreCase("catchup"))
+            mode = UpdateMode.AUTO_CATCHUP;
+        else {
             send.accept(
                     "Use /sf doctor update auto [storage], catchup, off, status, scan, confirm <code> [storage], quantum bulk [world] or networks [resume].");
             return;
         }
+        beginUpdate(mode, storage, mode == UpdateMode.APPROVED ? args[3] : "", send, previewNetworks);
+    }
+
+    private enum UpdateMode {
+        REVIEW,
+        APPROVED,
+        AUTO,
+        CATCHUP,
+        AUTO_CATCHUP,
+        STACK_SCAN,
+        STACK_REPAIR
+    }
+
+    /** General Doctor uses its own read-only preview or a journaled, one-time automatic pass. */
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public synchronized void checkStackCompatibility(boolean repair, Consumer<String> send) {
+        beginUpdate(repair ? UpdateMode.STACK_REPAIR : UpdateMode.STACK_SCAN, false, "", send, () -> {});
+    }
+
+    private void beginUpdate(
+            UpdateMode mode, boolean storage, String code, Consumer<String> send, Runnable previewNetworks) {
+        boolean general = mode == UpdateMode.STACK_SCAN || mode == UpdateMode.STACK_REPAIR;
+        boolean repair = mode != UpdateMode.STACK_SCAN && mode != UpdateMode.REVIEW;
+        boolean automatic = mode != UpdateMode.REVIEW && mode != UpdateMode.APPROVED;
+        boolean later = mode == UpdateMode.CATCHUP;
+        boolean combined = mode == UpdateMode.AUTO_CATCHUP;
         if (catchup != null) {
             send.accept("Catch-up is already active. Use /sf doctor update off before another pass.");
             return;
@@ -1329,29 +1358,31 @@ public final class ResourcePackDoctorService {
         }
         Path directory = plugin.getDataFolder().toPath();
         try {
-            var plan = numericPlan("sync");
+            var plan = general ? stackPlan() : numericPlan("sync");
             var update = automatic
                     ? ServerItemUpdate.automatic(directory)
                     : repair ? pendingUpdate : new ServerItemUpdate(directory.resolve("doctor-updates"));
-            if (repair && !automatic && (update == null || !update.authorize(args[3]))) {
+            if (mode == UpdateMode.APPROVED && (update == null || !update.authorize(code))) {
                 send.accept(
                         "No matching approved preview. Check the code and review file or run /sf doctor update scan.");
                 return;
             }
-            pendingUpdate = null;
-            var models = new ItemModelEnableExecutor(repair, plan, update);
+            if (!general || repair) pendingUpdate = null;
+            var models = general
+                    ? ItemModelEnableExecutor.stackPass(repair, plan, update)
+                    : new ItemModelEnableExecutor(repair, plan, update);
             var journal = repair ? ResourcePackDoctorBackup.create(directory, "server-update") : null;
             var executor = repair
                     ? new ResourcePackModelExecutor(journal, models)
                     : new ResourcePackModelExecutor(false, (id, item) -> {}, models);
-            if (storage || !repair) executor.includeStorageTemplates();
+            if (storage || mode == UpdateMode.REVIEW) executor.includeStorageTemplates();
             if (later) {
                 startCatchup(executor, send);
                 return;
             }
             long requested = catchupGeneration;
-            if (!startSweep("update", repair, executor, result -> {
-                finishUpdate(update, result, repair, send);
+            if (!startSweep(general ? "stack" : "update", repair, executor, result -> {
+                finishUpdate(update, result, repair, general, send);
                 if (combined) {
                     synchronized (this) {
                         if (requested == catchupGeneration
@@ -1371,10 +1402,10 @@ public final class ResourcePackDoctorService {
                         "Catch-up requested after the sweep. Use /sf doctor update off to cancel pending catch-up.");
             send.accept("Started item update "
                     + (repair ? "repair. Journal " + journal.directory() : "preview. No items will be written."));
-            if (!repair) previewNetworks.run();
+            if (mode == UpdateMode.REVIEW) previewNetworks.run();
             send.accept(
                     "Offline players, unloaded vanilla storage and shops are excluded. Networks has its own report and authorization.");
-            if (storage || !repair)
+            if (storage || mode == UpdateMode.REVIEW)
                 send.accept(
                         "Loaded barrel and drawer templates require an idle, supported owner. Portable storage and BetterChests IE caches are never rewritten.");
         } catch (IOException | RuntimeException failure) {
@@ -1383,8 +1414,16 @@ public final class ResourcePackDoctorService {
         }
     }
 
+    private static NumericPackRefreshPlan stackPlan() throws IOException {
+        var models = Slimefun.getItemTextureService().snapshotConfiguredModels();
+        // A server with all mappings disabled can still check lore. No bundled target is enabled.
+        return models.isEmpty()
+                ? new NumericPackRefreshPlan(java.util.Map.of(), java.util.Map.of(), "presentation-only")
+                : NumericPackRefreshPlan.load().forConfiguredModels(models);
+    }
+
     private synchronized void finishUpdate(
-            ServerItemUpdate update, SweepResult result, boolean repair, Consumer<String> send) {
+            ServerItemUpdate update, SweepResult result, boolean repair, boolean general, Consumer<String> send) {
         var live = result.loaded();
         var saved = result.persisted();
         live.storageSummary().forEach(send);
@@ -1409,7 +1448,18 @@ public final class ResourcePackDoctorService {
                 .sorted(java.util.Map.Entry.<String, Long>comparingByValue().reversed())
                 .limit(10)
                 .forEach(entry -> send.accept("Protected " + entry.getKey() + " x " + entry.getValue()));
-        if (repair && failures == 0 && !result.storageBusy()) {
+        if (general) {
+            if (failures != 0 || result.storageBusy()) {
+                send.accept(
+                        "Stack check incomplete. Resolve the errors or busy storage and run /sf doctor scan again.");
+            } else if (repair) {
+                send.accept(
+                        "Stack repair finished. Protected and deferred items were skipped. Check /sf doctor status for pending writes.");
+            } else {
+                send.accept(
+                        "Stack scan finished. No changes. Back up first and pause automation before /sf doctor repair confirm.");
+            }
+        } else if (repair && failures == 0 && !result.storageBusy()) {
             send.accept(
                     "One-time update finished. Protected and deferred storage was skipped. Check /sf doctor update status for catch-up.");
         } else if (failures != 0 || result.storageBusy()) {

@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class ResourcePackPassProgress {
     private final String label;
     private final boolean numeric;
+    final boolean stackCheck;
     private final long started;
     final ItemDoctorReport loaded;
     final AtomicInteger pending = new AtomicInteger();
@@ -28,7 +29,8 @@ final class ResourcePackPassProgress {
 
     ResourcePackPassProgress(String operation, boolean repair, long now) {
         label = operation + (repair ? " repair" : " preview");
-        numeric = operation.equals("sync") || operation.equals("refresh") || operation.equals("update");
+        stackCheck = operation.equals("stack");
+        numeric = stackCheck || operation.equals("sync") || operation.equals("refresh") || operation.equals("update");
         loaded = new ItemDoctorReport(repair);
         started = now;
     }

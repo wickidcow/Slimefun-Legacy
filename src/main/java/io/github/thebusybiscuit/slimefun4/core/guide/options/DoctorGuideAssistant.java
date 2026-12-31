@@ -184,7 +184,7 @@ final class DoctorGuideAssistant {
         if (!last.isRepairMode() && presentationFindings > 0) {
             return new Recommendation(
                     Action.REPAIR_PRESENTATION,
-                    "Repair Names & Lore",
+                    "Repair Lore & Models",
                     presentationFindings
                             + " safely classifiable presentation finding(s) are available for the confirmed Doctor repair.",
                     presentationFindings);
