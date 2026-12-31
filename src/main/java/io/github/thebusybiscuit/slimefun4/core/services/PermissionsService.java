@@ -64,19 +64,22 @@ public class PermissionsService {
     public void update(@Nonnull SlimefunItem item, boolean save) {
         Validate.notNull(item, "The Item should not be null!");
 
-        String path = item.getId() + ".permission";
-
-        if (!config.contains(path)) {
+        String id = item.getId();
+        String path = id + ".permission";
+        // Existing permissions need only one traversal of the YAML path per item.
+        String permission = config.getString(path);
+        if (permission == null && !config.contains(path)) {
             config.setValue(path, "none");
+            permission = config.getString(path);
             pendingDefaults = true;
         }
-        String lore = item.getId() + ".lore";
+        String lore = id + ".lore";
         if (!config.contains(lore)) {
             config.setValue(lore, new String[] {"&rYou do not have the permission", "&rto access this item."});
             pendingDefaults = true;
         }
 
-        permissions.put(item.getId(), config.getString(path));
+        permissions.put(id, permission);
 
         if (save) {
             saveDefaults();

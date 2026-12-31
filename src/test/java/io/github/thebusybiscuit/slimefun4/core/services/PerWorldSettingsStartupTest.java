@@ -410,14 +410,19 @@ class PerWorldSettingsStartupTest {
         Files.writeString(path, "# Keep this comment\nTEST_ITEM:\n  permission: server.custom\n  lore: [Message]\n");
         var field = PermissionsService.class.getDeclaredField("config");
         field.setAccessible(true);
-        field.set(service, new Config(path.toFile()));
+        var config = spy(new Config(path.toFile()));
+        field.set(service, config);
         Files.setLastModifiedTime(path, OLD_TIME);
         service.update(List.of(item), true);
+        assertEquals("server.custom", service.getPermission(item).orElseThrow());
+        verify(config).getString("TEST_ITEM.permission");
+        verify(config, never()).contains("TEST_ITEM.permission");
         assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
 
         var extra = mock(SlimefunItem.class);
         when(extra.getId()).thenReturn("EXTRA");
         service.update(extra, false);
+        assertTrue(service.getPermission(extra).isEmpty());
         assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
         service.update(List.of(item), true);
         var saved = YamlConfiguration.loadConfiguration(path.toFile());
@@ -427,5 +432,9 @@ class PerWorldSettingsStartupTest {
         Files.setLastModifiedTime(path, OLD_TIME);
         service.update(extra, true);
         assertEquals(OLD_TIME, Files.getLastModifiedTime(path));
+
+        config.setValue("EXTRA.permission", "other.permission");
+        service.update(extra, false);
+        assertEquals("other.permission", service.getPermission(extra).orElseThrow());
     }
 }

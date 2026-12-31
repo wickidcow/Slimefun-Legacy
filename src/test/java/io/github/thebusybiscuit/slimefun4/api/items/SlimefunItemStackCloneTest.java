@@ -9,6 +9,7 @@ import io.github.thebusybiscuit.slimefun4.core.services.CustomTextureService;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
 import io.github.thebusybiscuit.slimefun4.utils.itemstack.ItemStackWrapper;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Material;
@@ -16,6 +17,7 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -100,6 +102,39 @@ class SlimefunItemStackCloneTest {
         assertEquals(List.of(Component.text("Original")), source.getItemMeta().lore());
         assertEquals(37, source.getAmount());
         assertThrows(WrongItemStackException.class, () -> source.setAmount(1));
+    }
+
+    @Test
+    void companionCopiesKeepOnlyTheFinalSnapshotAndTheirOwnIdentity() throws Exception {
+        var source = original();
+        var before = source.getItemMeta();
+        var field = SlimefunItemStack.class.getDeclaredField("itemMetaSnapshot");
+        field.setAccessible(true);
+        var captured = new ArrayList<Boolean>();
+        var companion = new SlimefunItemStack("COMPANION", source) {
+            @Override
+            public boolean setItemMeta(ItemMeta meta) {
+                boolean accepted = super.setItemMeta(meta);
+                try {
+                    captured.add(field.get(this) != null);
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+                return accepted;
+            }
+        };
+        assertEquals(List.of(false, true), captured);
+        var key = Slimefun.getItemDataService().getKey();
+        assertEquals("COMPANION", companion.getPersistentDataContainer().get(key, PersistentDataType.STRING));
+        assertEquals(Long.MAX_VALUE, companion.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+        assertEquals(
+                source.getItemMetaSnapshot().getLore(),
+                companion.getItemMetaSnapshot().getLore());
+        assertEquals(
+                source.getItemMetaSnapshot().getDisplayName(),
+                companion.getItemMetaSnapshot().getDisplayName());
+        assertEquals(source.getAmount(), companion.getAmount());
+        assertEquals(before, source.getItemMeta());
     }
 
     @Test
