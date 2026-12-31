@@ -267,7 +267,10 @@ public class SlimefunItemStack extends ItemStack {
         validate();
         // Bukkit can reject incompatible metadata. Keep comparisons in sync with
         // the actual item and leave the previous snapshot intact on failure.
-        var next = new ItemMetaSnapshot(meta);
+        // The constructor first copies the source meta before assigning the new ID.
+        // Only the second write carries this definition's ID and model. A subclass
+        // reading the intermediate state can still request its snapshot on demand.
+        var next = id == null ? null : new ItemMetaSnapshot(meta);
         if (!super.setItemMeta(meta)) {
             return false;
         }

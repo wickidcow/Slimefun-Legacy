@@ -101,8 +101,8 @@ def links(db, *, blocks=False):
         except (TypeError, ValueError) as error:
             raise ValueError(f"Cannot verify backpack links in {table} at {parent} slot {slot}: {error}") from error
         legacy.update(aliases)
-        for child, owner, private in references:
-            incoming[child].append((parent, slot, owner, item_digest(blob), private))
+        for child, owner, hold in references:
+            incoming[child].append((parent, slot, owner, item_digest(blob), hold))
             children[parent].add(child)
     return incoming, children, legacy
 
@@ -128,9 +128,9 @@ def check_block_links(databases, profiles, parents):
         if not current[key]:
             continue
         require(not parents[key], "Nested backpack also referenced in block storage")
-        location, slot, owner, sha, private = current[key][0]
+        location, slot, owner, sha, hold = current[key][0]
         verify_link_slot(databases, location, slot, block=True)
-        require(not private, "Block reference inside a private IE2 display needs separate review")
+        require(not hold, f"Block reference inside {hold} needs separate review")
         require(owner == profile[1], "Backpack owner mismatch in block storage")
         records = [one(db, "SELECT loc,chunk,sf_id FROM block_record WHERE loc=?", location) for db in databases]
         loc, chunk, item_id = records[0]
@@ -166,9 +166,9 @@ def plan_backpacks(current, backup, keys, expand, block_databases):
         require(current_in[key] == old_in[key] and current_out[key] == old_out[key],
                 "Nested backpack link or parent slot changed")
         if old_in[key]:
-            parent, slot, owner, _, private = old_in[key][0]
+            parent, slot, owner, _, hold = old_in[key][0]
             verify_link_slot((current, backup), parent, slot)
-            require(not private, "Backpack link inside a private IE2 display needs separate review")
+            require(not hold, f"Backpack link inside {hold} needs separate review")
             require(owner == profile[1], "Nested backpack owner mismatch")
             pending.append(parent)
         pending.extend(old_out[key])
@@ -217,7 +217,15 @@ def unit(db, location):
 
 def setting(raw, plain):
     require(isinstance(raw, str) and len(raw) <= 64, "Missing or oversized setting")
-    return raw if plain else base64.b64decode(raw, validate=True).decode("ascii")
+    if plain:
+        return raw
+    # Java's Base64.getDecoder() accepts a final group of two or three characters
+    # with no padding. A readable balance must never look like a damaged setting.
+    if "=" in raw:
+        require(len(raw) % 4 == 0 and not raw.endswith("==="), "Invalid storage setting padding")
+    elif len(raw) % 4 in (2, 3):
+        raw += "=" * (-len(raw) % 4)
+    return base64.b64decode(raw, validate=True).decode("utf-8")
 
 
 def check_damaged_reserve(raw, before):
@@ -226,7 +234,9 @@ def check_damaged_reserve(raw, before):
     require(isinstance(raw, str) and len(raw) <= 64, "Unsupported damaged reserve")
     for plain in (True, False):
         try:
-            amount = int(setting(raw, plain))
+            # Partial or excessive trailing padding is invalid for a checkpoint,
+            # but still leaves evidence of the current quantity.
+            amount = int(setting(raw if plain else raw.rstrip("="), plain))
         except ValueError:
             continue
         require(amount < 0 or amount == before, "Readable reserve differs from checkpoint")

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 180,
+  "bundle_revision": 181,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -250,7 +250,7 @@
     {
       "repository": "wickidcow/SF_SlimeGlue",
       "slug": "slimeglue",
-      "source_commit": "418f63cb274991d2ee8452951511d4050f91f3c4"
+      "source_commit": "f5d2f2d3d957db1291b37da5059ce9922a6f71a8"
     },
     {
       "repository": "wickidcow/SF_SlimeHUD",

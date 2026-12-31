@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import gzip
 from pathlib import Path
@@ -264,6 +265,44 @@ class StorageRecoveryTest(unittest.TestCase):
             for location in self.pair:
                 self.assertEqual(tool.unit(db, location), tool.unit(baseline, location))
 
+    def test_unresolved_container_loot_cannot_prove_an_empty_nested_backpack(self):
+        parent, leaf = self.make_chain(2, empty_leaf=True)
+        child = container([(integer(b"slot", 4), bag(leaf, self.owner))])
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack WHERE b_id=?", (leaf,))
+        for name, field in ((b"minecraft:container_loot", b"loot_table"), (b"minecraft:block_entity_data", b"LootTable")):
+            with self.subTest(component=name):
+                loot = b"\x0a" + string(name) + text(field, b"minecraft:chests/simple_dungeon") + b"\0"
+                content = integer(b"slot", 2) + b"\x0a" + string(b"item") + gzip.decompress(child[4:])[3:] + b"\0"
+                wrapped = native(material=b"minecraft:chest", components=loot +
+                                 compound_list(b"minecraft:container", [content]))
+                for path in (self.current, self.baseline):
+                    with self.open(path) as db:
+                        db.execute("UPDATE backpack_inventory SET i_item=? WHERE b_id=? AND i_slot=4", (wrapped, parent))
+                with self.assertRaisesRegex(ValueError, "unresolved loot"):
+                    self.preview("chain", [leaf])
+                self.assertFalse(self.out.exists())
+
+    def test_pending_loot_in_a_block_holds_only_the_affected_tree(self):
+        blocks = self.block_copies()
+        with self.open(self.current) as db:
+            db.execute("DELETE FROM player_backpack")
+        for key in (str(uuid.uuid4()), self.pack):
+            child = gzip.decompress(bag(key, self.owner)[4:])[3:]
+            loot = b"\x0a" + string(b"minecraft:container_loot") + text(b"loot_table", b"minecraft:empty") + b"\0"
+            entry = integer(b"slot", 1) + b"\x0a" + string(b"item") + child + b"\0"
+            chest = native(material=b"minecraft:chest", components=loot + compound_list(b"minecraft:container", [entry]))
+            for path in blocks:
+                with self.open(path) as db:
+                    db.execute("INSERT OR REPLACE INTO block_inventory VALUES('w;5:2:3',3,?)", (chest,))
+            args = self.current, self.baseline, "chain", [self.pack]
+            if key != self.pack:
+                self.assertEqual([], tool.recover(*args, blocks=blocks)["saved_block_references"])
+            else:
+                with self.assertRaisesRegex(ValueError, "Block reference.*unresolved loot"):
+                    tool.recover(*args, blocks=blocks)
+                self.assertFalse(self.out.exists())
+
     def test_private_display_cannot_authenticate_an_empty_orphan_in_a_bundle(self):
         root, leaf = self.make_chain(2, empty_leaf=True)
         child = gzip.decompress(bag(leaf, self.owner)[4:])[3:]
@@ -460,8 +499,43 @@ class StorageRecoveryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.preview("unit", [loc])
 
+    def test_unpadded_java_balances_cannot_be_replaced_as_damaged(self):
+        for loc in self.pair:
+            for value in (b"0", b"42", b"1025", b"5000000044"):
+                with self.subTest(loc=loc, balance=value):
+                    encoded = base64.b64encode(value).decode("ascii").rstrip("=")
+                    with self.open(self.current) as db:
+                        db.execute("UPDATE block_data SET data_val=? WHERE loc=? AND data_key='stored_amount'",
+                                   (encoded, loc))
+                    with self.assertRaisesRegex(ValueError, "Readable reserve"):
+                        self.preview("unit", [loc])
+                    self.assertFalse(self.out.exists())
+
+    def test_invalid_padding_cannot_validate_a_storage_checkpoint(self):
+        for malformed in ("MQ=", "MQ===", "MQ======", "MTIz====", "M=Q=", "M", "M Q"):
+            with self.subTest(value=malformed), self.assertRaises(ValueError):
+                tool.setting(malformed, False)
+
+    def test_encoded_ledger_preserves_unpadded_quantities_and_flags(self):
+        for path in (self.current, self.baseline):
+            with self.open(path) as db:
+                for loc, key, value in db.execute("SELECT * FROM block_data").fetchall():
+                    encoded = base64.b64encode(value.encode("ascii")).decode("ascii").rstrip("=")
+                    db.execute("UPDATE block_data SET data_val=? WHERE loc=? AND data_key=?", (encoded, loc, key))
+        # Java's decoder accepts these intact ledgers. A real output change is still recoverable.
+        with self.open(self.current) as db:
+            db.execute("UPDATE block_inventory SET i_item=? WHERE loc=? AND i_slot=16", (native(12), self.pair[1]))
+        args = self.current, self.baseline, "pair", self.pair
+        before = self.current.read_bytes()
+        token = tool.recover(*args)["fingerprint"]
+        tool.recover(*args, confirm=token, output=self.out)
+        self.assertEqual(before, self.current.read_bytes())
+        with self.open(self.out) as db, self.open(self.baseline) as ref:
+            for loc in self.pair:
+                self.assertEqual(tool.unit(ref, loc), tool.unit(db, loc))
+
     def test_readable_over_capacity_or_noncanonical_quantities_are_preserved(self):
-        for value in ("1025", "0001", "+730", "MTAyNQ==", "9" * 65):
+        for value in ("1025", "0001", "+730", "MTAyNQ==", "MTAyNQ=", "MTAyNQ===", "9" * 65):
             with self.open(self.current) as db:
                 db.execute("UPDATE block_data SET data_val=? WHERE loc=? AND data_key='stored_amount'",
                            (value, self.pair[1]))
