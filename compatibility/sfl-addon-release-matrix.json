@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 181,
+  "bundle_revision": 182,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -194,7 +194,7 @@
       "repository": "wickidcow/SF_JustEnoughGuide",
       "slug": "justenoughguide",
       "artifact_base": "JustEnoughGuide",
-      "source_commit": "f96ded59dd50a09b3a1a91e5c60a679f5ac90ab8"
+      "source_commit": "711a406b9aa6087bc7a4314017a496c0ed2c48f8"
     },
     {
       "repository": "wickidcow/SF_MagicExpansion",
@@ -230,7 +230,7 @@
     {
       "repository": "wickidcow/SF_RykenSlimeCustomizer",
       "slug": "rykenslimecustomizer",
-      "source_commit": "173ad115f5aca58e75815c7995d229e88533920c"
+      "source_commit": "6f19f9bce4688e52237b5cea430391a011be1417"
     },
     {
       "repository": "wickidcow/SF_SlimeEasy",
