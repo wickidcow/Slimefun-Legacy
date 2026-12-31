@@ -85,7 +85,7 @@ class TranslationReleaseTest(unittest.TestCase):
         verify_release(self.lock, self.approval, self.release, self.root, version)
         self.check_commands("--core-version", version)
         with self.assertRaisesRegex(SystemExit, "Unreviewed"):
-            preflight(self.lock, self.approval, self.root, "4.1.91")
+            preflight(self.lock, self.approval, self.root, "4.1.92")
 
     def test_v88_requires_its_own_tag_descriptor_and_downloads(self):
         version = "4.1.88"
@@ -106,7 +106,7 @@ class TranslationReleaseTest(unittest.TestCase):
         verify_release(self.lock, self.approval, self.release, self.root, version)
         self.check_commands("--core-version", version)
         with self.assertRaisesRegex(SystemExit, "Unreviewed"):
-            preflight(self.lock, self.approval, self.root, "4.1.91")
+            preflight(self.lock, self.approval, self.root, "4.1.92")
 
     def test_v89_requires_its_own_tag_descriptor_and_downloads(self):
         version = "4.1.89"
@@ -127,7 +127,7 @@ class TranslationReleaseTest(unittest.TestCase):
         verify_release(self.lock, self.approval, self.release, self.root, version)
         self.check_commands("--core-version", version)
         with self.assertRaisesRegex(SystemExit, "Unreviewed"):
-            preflight(self.lock, self.approval, self.root, "4.1.91")
+            preflight(self.lock, self.approval, self.root, "4.1.92")
 
     def test_v90_requires_its_own_tag_descriptor_and_downloads(self):
         version = "4.1.90"
@@ -148,7 +148,28 @@ class TranslationReleaseTest(unittest.TestCase):
         verify_release(self.lock, self.approval, self.release, self.root, version)
         self.check_commands("--core-version", version)
         with self.assertRaisesRegex(SystemExit, "Unreviewed"):
-            preflight(self.lock, self.approval, self.root, "4.1.91")
+            preflight(self.lock, self.approval, self.root, "4.1.92")
+
+    def test_v91_requires_its_own_tag_descriptor_and_downloads(self):
+        version = "4.1.91"
+        name = "Slimefun-Legacy4.1.91.jar"
+        with self.assertRaisesRegex(SystemExit, "exact core"):
+            preflight(self.lock, self.approval, self.root, version)
+        with self.assertRaisesRegex(SystemExit, "stable Legacy"):
+            verify_release(self.lock, self.approval, self.release, self.root, version)
+        (self.root / CORE).rename(self.root / name)
+        with self.assertRaisesRegex(SystemExit, "Unexpected Legacy version"):
+            preflight(self.lock, self.approval, self.root, version)
+        data = core_jar(version)
+        (self.root / name).write_bytes(data)
+        self.approval["approved_core_sha256"] = digest(data)
+        self.release.update(tag_name="v4.1.91", html_url=RELEASE.replace(TAG, "v4.1.91"))
+        self.release["assets"][0].update(name=name, size=len(data), digest="sha256:" + digest(data))
+        preflight(self.lock, self.approval, self.root, version)
+        verify_release(self.lock, self.approval, self.release, self.root, version)
+        self.check_commands("--core-version", version)
+        with self.assertRaisesRegex(SystemExit, "Unreviewed"):
+            preflight(self.lock, self.approval, self.root, "4.1.92")
 
     def test_offline_commands(self):
         self.check_commands()

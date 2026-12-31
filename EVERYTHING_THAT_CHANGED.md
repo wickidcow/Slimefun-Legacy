@@ -1,3 +1,11 @@
+# Slimefun Legacy 4.1.90
+
+[Published December 30, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.90) · [Upgrade guide and release notes](docs/releases/4.1.90.md) · [Checksums and verification results](docs/releases/4.1.90-verification.md)
+
+- Plain equipment ingredients accept crafted tools with ToolStats or ValhallaMMO metadata. Check the grid before crafting because enchanted and custom equipment of the same material can be consumed.
+- Networks 1.0.77 restores the Slimefun drops from Bridges, Cells, Grids and other affected nodes, including when using Silk Touch.
+- The revision 180 archive contains 45 addons. Translation 1.0.0 stays separate and changes only the display.
+
 # Slimefun Legacy 4.1.89
 
 [Published December 29, 2026](https://github.com/wickidcow/Slimefun-Legacy/releases/tag/v4.1.89) · [Upgrade guide and release notes](docs/releases/4.1.89.md) · [Checksums and verification results](docs/releases/4.1.89-verification.md)
