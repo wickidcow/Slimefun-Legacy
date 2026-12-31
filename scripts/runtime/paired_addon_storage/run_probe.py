@@ -126,6 +126,7 @@ def release_fixture_sources(historical: dict, networks: dict) -> list[dict]:
         "9c532a70c8c99b93b26f109887dcf545f759ed13",  # 1.0.75
         "e6037ef26320cf81d16523081e439367923ccef8",  # 1.0.76
         "e36eeeb902bab9cef131ba1c461409692ad22e38",  # 1.0.77
+        "2ff3482b9b2766c594d1180378cf09a12ea4c2a6",  # 1.0.78
     }:
         return sources
     # Only the storage probe changed. The topology and original test lane stay intact.
