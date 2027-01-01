@@ -103,7 +103,7 @@ NETWORK_VERSIONS = {
 
 
 def network_release(revision: int) -> tuple[str, str]:
-    if revision == 183:
+    if revision in (183, 184):
         return "SF_Networks1.0.78.jar", "2ff3482b9b2766c594d1180378cf09a12ea4c2a6"
     if revision in (180, 181, 182):
         return "SF_Networks1.0.77.jar", "e36eeeb902bab9cef131ba1c461409692ad22e38"
@@ -148,12 +148,12 @@ def prepare(work: Path, bundle: Path, java: Path, runtime_core_version: str | No
     with zipfile.ZipFile(bundle) as archive:
         manifest = json.loads(archive.read("SF_ADDON_MANIFEST.json"))
     revision = manifest.get("bundle_revision")
-    if type(revision) is not int or (revision not in (161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183) and revision not in NETWORK_VERSIONS):
-        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177 or r178 or r179 or r180 or r181 or r182 or r183; found bundle revision {revision!r}")
+    if type(revision) is not int or (revision not in (161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184) and revision not in NETWORK_VERSIONS):
+        raise RuntimeError(f"Native conservation test requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177 or r178 or r179 or r180 or r181 or r182 or r183 or r184; found bundle revision {revision!r}")
     expected_versions = dict(EXPECTED_VERSIONS)
-    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183):
+    if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184):
         expected_versions["wickidcow/SF_FluffyMachines"] = (
-            FLUFFY_R174 if revision in (174, 175, 176, 177, 178, 179, 180, 181, 182, 183)
+            FLUFFY_R174 if revision in (174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184)
             else FLUFFY_R159 if revision in (159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173)
             else FLUFFY_R158 if revision == 158
             else FLUFFY_R157 if revision == 157

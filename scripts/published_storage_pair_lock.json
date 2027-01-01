@@ -19,15 +19,15 @@
     },
     "ie2": {
       "repository": "wickidcow/SF_InfinityExpansion2",
-      "source": "9aed0dc98af62ddcddad2d49894a94fe110d9ed0",
-      "tree": "1ded3678f1cd94bd5f03f4f43ecb9eb802c8d36f",
+      "source": "015fea5e550ee1785b8ea8926c70ff55ea28d3e0",
+      "tree": "acf3a742dc481266f0152dc33791be88f76aff87",
       "plugin": "InfinityExpansion2",
-      "version": "2.0.26",
-      "jar": "build/libs/SF_InfinityExpansion2.0.26.jar",
+      "version": "2.0.27",
+      "jar": "build/libs/SF_InfinityExpansion2.0.27.jar",
       "published_artifact": {
-        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.26/SF_InfinityExpansion2.0.26.jar",
-        "bytes": 1814813,
-        "sha256": "9a2928670a0b23d8e22ed5014a20598eea5f6794a22d18fd7e26a3c3cdfee072"
+        "url": "https://github.com/wickidcow/SF_InfinityExpansion2/releases/download/v2.0.27/SF_InfinityExpansion2.0.27.jar",
+        "bytes": 1801855,
+        "sha256": "6d4db6a4c5433630fbfebb658cf8cf578e27c5245a5c5325312c33a344036c48"
       }
     }
   }
