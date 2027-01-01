@@ -43,6 +43,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 public class ItemGroup implements Keyed {
 
     private SlimefunAddon addon;
+    private int registrationIndex = -1;
 
     // The icon is mutable and can also be edited directly by the addon. Keep only the latest
     // detached comparison stack and its text together. Never use the snapshot as a guide item.
@@ -137,7 +138,21 @@ public class ItemGroup implements Keyed {
      * @return Whether this {@link ItemGroup} has been registered
      */
     public boolean isRegistered() {
-        return this.addon != null && Slimefun.getRegistry().getAllItemGroups().contains(this);
+        if (addon == null) {
+            return false;
+        }
+
+        // Registration and loading both ask once per item. Addons may reorder or edit the live list,
+        // so remember only a position and verify the key there on every hit. Never cache absence.
+        var groups = Slimefun.getRegistry().getAllItemGroups();
+        int index = registrationIndex;
+        if (index >= 0 && index < groups.size() && equals(groups.get(index))) {
+            return true;
+        }
+
+        int found = groups.indexOf(this);
+        registrationIndex = found;
+        return found >= 0;
     }
 
     /**
