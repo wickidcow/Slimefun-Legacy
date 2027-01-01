@@ -34,6 +34,39 @@ class ItemGroupSortTest {
     }
 
     @Test
+    void registrationFollowsLiveGroupKeysAfterReorderingRemovalAndReplacement() {
+        try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
+            var groups = Slimefun.getRegistry().getAllItemGroups();
+            var first = new Group("first", "First");
+            var second = new Group("second", "Second");
+            var alias = new Group("second", "Same key");
+
+            first.register(Slimefun.instance());
+            second.register(Slimefun.instance());
+            assertTrue(second.isRegistered());
+            assertTrue(second.isRegistered());
+            assertFalse(alias.isRegistered());
+
+            second.setTier(first.getTier() - 1);
+            assertSame(second, groups.getFirst());
+            assertTrue(second.isRegistered());
+            groups.set(0, alias);
+            assertTrue(second.isRegistered());
+            assertFalse(alias.isRegistered());
+            assertThrows(UnsupportedOperationException.class, () -> second.register(Slimefun.instance()));
+
+            groups.subList(0, 1).clear();
+            assertFalse(second.isRegistered());
+            groups.add(second);
+            assertTrue(second.isRegistered());
+            groups.clear();
+            assertFalse(second.isRegistered());
+        } finally {
+            MockBukkit.unmock();
+        }
+    }
+
+    @Test
     void largeGroupsKeepIdEqualityAndOrderAfterAddonEdits() {
         try (var fixture = new InventoryReadTestPlugin(MockBukkit.mock())) {
             var group = new Group("large", "Large");
