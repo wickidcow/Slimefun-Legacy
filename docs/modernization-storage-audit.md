@@ -10,6 +10,11 @@ Keep data-sensitive compatibility bridges until their replacements have behavior
 
 GuGu is the sole active upstream maintenance and future interchange target. Historical data readers, addon contracts and prior fork-validation evidence remain intact; United is no longer an ongoing validation goal. Pin the exact GuGu and Legacy commits, Minecraft version and addons before claiming interoperability. Test switching Slimefun implementations on the same Minecraft version separately from changing Minecraft versions. Do not infer Minecraft downgrade safety from successful plugin rollback. See [ADR 0003](adr/0003-gugu-only-upstream-maintenance.md).
 
+## Current development
+
+Follow the [4.1.92 roadmap and verification checkpoint](release-candidates/v92-roadmap.md)
+for Cargo tick work, startup profiling, Doctor preservation and release gates.
+
 ## 4.1.87 development checks
 
 For a suspected item problem, take a backup and start with the read-only
