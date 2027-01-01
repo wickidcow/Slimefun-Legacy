@@ -11,6 +11,7 @@ from copy import deepcopy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -423,6 +424,18 @@ class DoctorIe2GeoProbeTest(unittest.TestCase):
                 probe.run_native_harness(inputs, command)
         launch.assert_not_called()
         self.assert_no_accepted_report()
+
+    def test_native_harness_imports_storage_helper_without_dirtying_checkout(self):
+        runner = self.source / probe.SOURCE_FILES[0]
+        runner.write_text("import storage_transport\n")
+        runner.with_name("storage_transport.py").write_text("VALUE = 27\n")
+        commit, tree = commit_fixture(self.source)
+        inputs = SimpleNamespace(row={"source_commit": commit, "source_tree": tree})
+        with patch.dict(os.environ):
+            os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+            os.environ.pop("PYTHONPYCACHEPREFIX", None)
+            probe.run_native_harness(inputs, [sys.executable, str(runner)])
+        probe.verify_checkout(self.source, inputs.row)
 
     def test_success_executes_original_harness_and_actual_coverage_cli(self):
         report = self.execute()
