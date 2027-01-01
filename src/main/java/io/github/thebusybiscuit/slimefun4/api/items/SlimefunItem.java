@@ -47,6 +47,8 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.inventory.Inventory;
@@ -72,6 +74,19 @@ import org.bukkit.permissions.Permission;
 @SlimefunAPI
 public class SlimefunItem implements Placeable {
     private static final Set<String> COMPATIBILITY_MODE_ADDONS = ConcurrentHashMap.newKeySet();
+
+    // Addons can use getRecipeOutput() as a hook even when a recipe has no machine.
+    // Resolve only the public accessor and let the result expire with the addon class.
+    private static final ClassValue<Boolean> DEFAULT_OUTPUT = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getRecipeOutput").getDeclaringClass() == SlimefunItem.class;
+            } catch (ReflectiveOperationException | SecurityException | LinkageError unavailable) {
+                return false;
+            }
+        }
+    };
 
     /**
      * This is our item id.
@@ -439,6 +454,36 @@ public class SlimefunItem implements Placeable {
         return blockTicker;
     }
 
+    // This includes items added by registry listeners. Never cache a section across registrations.
+    record RegistrationFlags(boolean enabled, boolean workbench, boolean hidden, boolean enchant, boolean disenchant) {
+        static RegistrationFlags load(String id) {
+            var config = Slimefun.getItemCfg();
+            if (!config.getBoolean(id + ".enabled")) return new RegistrationFlags(false, false, false, false, false);
+            return new RegistrationFlags(
+                    true,
+                    config.getBoolean(id + ".can-be-used-in-workbenches"),
+                    config.getBoolean(id + ".hide-in-guide"),
+                    config.getBoolean(id + ".allow-enchanting"),
+                    config.getBoolean(id + ".allow-disenchanting"));
+        }
+
+        static @Nullable RegistrationFlags read(FileConfiguration yaml, String id) {
+            if (id.isEmpty() || id.indexOf('.') >= 0) return null;
+            if (yaml.getDefaults() == null
+                    && yaml.options().pathSeparator() == '.'
+                    && yaml.get(id, null) instanceof ConfigurationSection section
+                    && section.getParent() == yaml
+                    && section.get("enabled", null) instanceof Boolean enabled
+                    && section.get("can-be-used-in-workbenches", null) instanceof Boolean workbench
+                    && section.get("hide-in-guide", null) instanceof Boolean hidden
+                    && section.get("allow-enchanting", null) instanceof Boolean enchant
+                    && section.get("allow-disenchanting", null) instanceof Boolean disenchant) {
+                return new RegistrationFlags(enabled, workbench, hidden, enchant, disenchant);
+            }
+            return null;
+        }
+    }
+
     /**
      * This method registers this {@link SlimefunItem}.
      * Always call this method after your {@link SlimefunItem} has been initialized.
@@ -467,8 +512,13 @@ public class SlimefunItem implements Placeable {
             Slimefun.getRegistry().getAllSlimefunItems().add(this);
             Slimefun.getRegistry().getSlimefunItemIds().put(id, this);
 
-            // Items that are "not-configurable" cannot be configured.
-            if (!(this instanceof NotConfigurable)) {
+            // Custom settings can change the item section during reload. Always let those hooks
+            // see the defaults first, then read the values they left in the live configuration.
+            boolean configurable = !(this instanceof NotConfigurable);
+            var flags = configurable && itemSettings.isEmpty()
+                    ? RegistrationFlags.read(Slimefun.getItemCfg().getConfiguration(), id)
+                    : null;
+            if (configurable && flags == null) {
                 Slimefun.getItemCfg().setDefaultValue(id + ".enabled", true);
                 Slimefun.getItemCfg().setDefaultValue(id + ".can-be-used-in-workbenches", useableInWorkbench);
                 Slimefun.getItemCfg().setDefaultValue(id + ".hide-in-guide", hidden);
@@ -486,19 +536,17 @@ public class SlimefunItem implements Placeable {
                 return;
             }
 
-            if (this instanceof NotConfigurable) {
-                /*
-                 * Not-configurable items will be enabled.
-                 * Any other settings will remain as default.
-                 */
+            if (configurable && flags == null) {
+                flags = RegistrationFlags.load(id);
+            }
+            if (!configurable) {
                 state = ItemState.ENABLED;
-            } else if (Slimefun.getItemCfg().getBoolean(id + ".enabled")) {
-                // The item has been enabled.
+            } else if (flags.enabled()) {
                 state = ItemState.ENABLED;
-                useableInWorkbench = Slimefun.getItemCfg().getBoolean(id + ".can-be-used-in-workbenches");
-                hidden = Slimefun.getItemCfg().getBoolean(id + ".hide-in-guide");
-                enchantable = Slimefun.getItemCfg().getBoolean(id + ".allow-enchanting");
-                disenchantable = Slimefun.getItemCfg().getBoolean(id + ".allow-disenchanting");
+                useableInWorkbench = flags.workbench();
+                hidden = flags.hidden();
+                enchantable = flags.enchant();
+                disenchantable = flags.disenchant();
             } else if (this instanceof VanillaItem) {
                 // This item is a vanilla "mock" but was disabled.
                 state = ItemState.VANILLA_FALLBACK;
@@ -865,6 +913,14 @@ public class SlimefunItem implements Placeable {
             itemGroup.add(this);
         }
 
+        // Only an ordinary template copy can be elided. Preserve custom outputs, stack
+        // subclasses, recipe callbacks and virtual accessors in their original order.
+        if (recipeOutput == null
+                && itemStackTemplate.getClass() == SlimefunItemStack.class
+                && RecipeType.isDisplayOnly(recipeType)
+                && DEFAULT_OUTPUT.get(getClass())) {
+            return;
+        }
         recipeType.register(recipe, getRecipeOutput());
     }
 

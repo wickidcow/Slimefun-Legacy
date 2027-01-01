@@ -209,6 +209,15 @@ public class RecipeType implements Keyed {
                 recipe.getRecipeClass().getSimpleName().toLowerCase(Locale.ROOT).replace("recipe", ""));
     }
 
+    // Recheck the live machine map on every load. An addon can install a machine between
+    // registrations, and a custom RecipeType may implement its own registration protocol.
+    @org.jetbrains.annotations.ApiStatus.Internal
+    public static boolean isDisplayOnly(RecipeType type) {
+        return type.getClass() == RecipeType.class
+                && type.registerConsumer == null
+                && !(SlimefunItem.getById(type.machine) instanceof MultiBlockMachine);
+    }
+
     public void register(ItemStack[] recipe, ItemStack result) {
         if (registerConsumer != null) {
             registerConsumer.accept(recipe, result);

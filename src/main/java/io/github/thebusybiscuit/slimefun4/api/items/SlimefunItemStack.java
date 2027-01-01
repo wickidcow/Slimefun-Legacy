@@ -13,6 +13,7 @@ import io.github.thebusybiscuit.slimefun4.utils.HeadTexture;
 import io.github.thebusybiscuit.slimefun4.utils.compatibility.VersionedItemFlag;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.CustomModelData;
+import io.papermc.paper.persistence.PersistentDataContainerView;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -28,6 +29,7 @@ import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.apache.commons.lang.Validate;
 import org.bukkit.Color;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
@@ -386,8 +388,7 @@ public class SlimefunItemStack extends ItemStack {
         // Read and repair only the two fields owned by the definition. Rebuilding an entire ItemMeta
         // here also decodes skulls, lore and nested inventories on every recipe copy.
         var key = Slimefun.getItemDataService().getKey();
-        var data = detached.getPersistentDataContainer();
-        if (!data.has(key, PersistentDataType.STRING) || !id.equals(data.get(key, PersistentDataType.STRING))) {
+        if (!hasDefinitionId(detached.getPersistentDataContainer(), key)) {
             if (!detached.editPersistentDataContainer(pdc -> pdc.set(key, PersistentDataType.STRING, id))) {
                 return new SlimefunItemStack(id, detached);
             }
@@ -398,6 +399,17 @@ public class SlimefunItemStack extends ItemStack {
             refreshModel(detached, model);
         }
         return new SlimefunItemStack(detached, id);
+    }
+
+    private boolean hasDefinitionId(PersistentDataContainerView data, NamespacedKey key) {
+        // Both has() and get() traverse the native custom data. A valid or missing ID needs just one read.
+        try {
+            return id.equals(data.get(key, PersistentDataType.STRING));
+        } catch (IllegalArgumentException failure) {
+            // Bukkit rejects a key stored with the wrong primitive. Only that case is repairable.
+            if (data.has(key) && !data.has(key, PersistentDataType.STRING)) return false;
+            throw failure;
+        }
     }
 
     private static void refreshModel(ItemStack detached, int model) {

@@ -284,4 +284,18 @@ class SlimefunItemStackCloneTest {
                     copy.getItemMeta().getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
         }
     }
+
+    @Test
+    void wrongPrimitiveIdIsRepairedOnDetachedCopyOnly() {
+        var source = original();
+        var key = Slimefun.getItemDataService().getKey();
+        var meta = source.getItemMeta();
+        meta.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 17);
+        assertTrue(source.setItemMeta(meta));
+        var copy = source.clone();
+        assertEquals(ID, copy.getPersistentDataContainer().get(key, PersistentDataType.STRING));
+        assertEquals(17, source.getPersistentDataContainer().get(key, PersistentDataType.INTEGER));
+        assertEquals(Long.MAX_VALUE, copy.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+        assertEquals(37, copy.getAmount());
+    }
 }
