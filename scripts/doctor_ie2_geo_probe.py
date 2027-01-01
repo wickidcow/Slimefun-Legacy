@@ -374,7 +374,9 @@ def run_native_harness(inputs: Inputs, command: list[str]) -> None:
     # Preserve the exact official checkout and binary for every release row.
     # Only the historical Java test and its exact addon-owned world runner are overlaid.
     if inputs.row["source_commit"] != HISTORICAL_CARD_COMMIT:
-        subprocess.run(command, check=True)
+        # IE2 2.0.27 imports storage_transport from the locked checkout.
+        # Keep the import and child runners from creating untracked .pyc files.
+        subprocess.run(command, check=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         return
     if digest(inputs.addon) != HISTORICAL_CARD_JAR_SHA:
         raise ValueError("Historical fixture overlay requires the exact published IE2 binary")
