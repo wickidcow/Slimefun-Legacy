@@ -228,6 +228,27 @@ class ItemDoctorPreservationTest {
     }
 
     @Test
+    void stackedBundleInsideAnotherContainerCannotPublishSharedBackpackChanges() {
+        register(new CanonicalItem("DOCTOR_BOUND_BACKPACK", Material.CHEST));
+        var leaf = oldItem("DOCTOR_BOUND_BACKPACK", Material.CHEST, 1, true);
+        PlayerBackpack.setItemPdc(leaf, BACKPACK, OWNER);
+        var shared = bundle(leaf);
+        shared.setAmount(2);
+        var tree = bundle(shared);
+        var before = tree.clone();
+        for (boolean repair : List.of(false, true)) {
+            var report = new ItemDoctorReport(repair);
+            assertFalse(doctor.inspectItem(tree, repair, report));
+            assertEquals(1, report.getItemModelReadinessDeferrals());
+            assertEquals(2, report.getScannedStacks());
+            assertEquals(0, report.getRepairedStacks());
+            assertEquals(0, report.getFailures());
+            assertComplete(before, tree);
+            assertComplete(leaf, firstChild(firstChild(tree)));
+        }
+    }
+
+    @Test
     void fourLayersKeepBackpackIdentityAndNeverTouchTheFifthLayer() {
         register(new CanonicalItem("DOCTOR_BOUND_BACKPACK", Material.CHEST));
         ItemStack leaf = oldItem("DOCTOR_BOUND_BACKPACK", Material.CHEST, 1, true);

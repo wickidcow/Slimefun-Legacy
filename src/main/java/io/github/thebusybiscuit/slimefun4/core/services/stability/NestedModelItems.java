@@ -16,6 +16,24 @@ import org.bukkit.inventory.meta.ItemMeta;
 final class NestedModelItems {
     private NestedModelItems() {}
 
+    // A stacked container has one shared component for every physical copy. Do not
+    // apply a child edit to all copies, even if a custom maximum makes the stack legal.
+    static boolean deferSharedContents(ItemStack item, @Nullable ItemMeta meta, ItemDoctorReport report) {
+        if (item.getAmount() == 1) return false;
+        if (meta instanceof BundleMeta bundle && bundle.hasItems()
+                || meta instanceof BlockStateMeta block
+                        && block.hasBlockState()
+                        && block.getBlockState() instanceof Container) {
+            report.itemModelReadinessDeferred("stacked container requires individual inspection");
+            return true;
+        }
+        return false;
+    }
+
+    static boolean canContainItems(@Nullable ItemMeta meta) {
+        return meta instanceof BundleMeta || meta instanceof BlockStateMeta;
+    }
+
     @FunctionalInterface
     interface ChildInspector {
         boolean inspect(@Nullable ItemStack child, ItemDoctorReport report, int depth);

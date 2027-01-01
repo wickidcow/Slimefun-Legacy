@@ -185,17 +185,21 @@ class PerWorldSettingsStartupTest {
         when(other.getName()).thenReturn(world.getName() + "-other");
         var second = file.resolveSibling(other.getName() + ".yml");
         try {
-            String policy = "slimefun:\n  TEST_ITEM: false\nother: kept\n";
+            String policy = "# Staff rules\n\nslimefun:\n  # local policy\n  TEST_ITEM: false # denied\nother: kept\n";
             Files.writeString(file, policy);
             Files.writeString(second, policy);
             var service = new PerWorldSettingsService(Slimefun.instance());
             clearInvocations(item);
             service.load(List.of(world, other));
             verify(item, times(1)).getAddon();
+            assertArrayEquals(Files.readAllBytes(file), Files.readAllBytes(second));
             for (var path : List.of(file, second)) {
                 var saved = YamlConfiguration.loadConfiguration(path.toFile());
                 assertTrue(saved.getBoolean("enabled"));
                 assertTrue(saved.getBoolean("slimefun.enabled"));
+                assertTrue(Files.readString(path).contains("# Staff rules"));
+                assertEquals(List.of("local policy"), saved.getComments("slimefun.TEST_ITEM"));
+                assertEquals(List.of("denied"), saved.getInlineComments("slimefun.TEST_ITEM"));
                 assertEquals(Boolean.FALSE, saved.get("slimefun.TEST_ITEM"));
                 assertEquals("kept", saved.getString("other"));
             }
@@ -203,6 +207,30 @@ class PerWorldSettingsStartupTest {
             assertTrue(service.isEnabled(world, item));
             assertFalse(service.isEnabled(other, item));
             assertTrue(service.isAddonEnabled(other, Slimefun.instance()));
+        } finally {
+            Files.deleteIfExists(second);
+        }
+    }
+
+    @Test
+    void differentWorldCommentsSurviveRegistrationAndExplicitSaves() throws Exception {
+        var other = mock(World.class);
+        when(other.getUID()).thenReturn(UUID.randomUUID());
+        when(other.getName()).thenReturn(world.getName() + "-other");
+        var second = file.resolveSibling(other.getName() + ".yml");
+        try {
+            Files.writeString(file, "slimefun:\n  TEST_ITEM: false # first\n");
+            Files.writeString(second, "slimefun:\n  TEST_ITEM: false # second\n");
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            service.load(List.of(world, other));
+            service.setEnabled(world, item, true);
+            service.save(world);
+            var first = YamlConfiguration.loadConfiguration(file.toFile());
+            var next = YamlConfiguration.loadConfiguration(second.toFile());
+            assertEquals(List.of("first"), first.getInlineComments("slimefun.TEST_ITEM"));
+            assertEquals(List.of("second"), next.getInlineComments("slimefun.TEST_ITEM"));
+            assertTrue(first.getBoolean("slimefun.TEST_ITEM"));
+            assertFalse(next.getBoolean("slimefun.TEST_ITEM"));
         } finally {
             Files.deleteIfExists(second);
         }

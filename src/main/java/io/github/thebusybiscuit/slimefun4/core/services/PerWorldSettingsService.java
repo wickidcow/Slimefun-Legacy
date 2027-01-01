@@ -1,7 +1,6 @@
 package io.github.thebusybiscuit.slimefun4.core.services;
 
 import io.github.bakedlibs.dough.collections.OptionalMap;
-import io.github.bakedlibs.dough.config.Config;
 import io.github.thebusybiscuit.slimefun4.api.MinecraftVersion;
 import io.github.thebusybiscuit.slimefun4.api.SlimefunAddon;
 import io.github.thebusybiscuit.slimefun4.api.annotations.SlimefunInternal;
@@ -19,7 +18,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -77,7 +75,7 @@ public class PerWorldSettingsService {
         return registrationReads.computeIfAbsent(world.getUID(), id -> {
             File file = worldFile(world);
             try {
-                return readConfig(file, readContents(file)).getConfiguration();
+                return readConfig(readContents(file));
             } catch (IOException | InvalidConfigurationException e) {
                 logReadFailure(file, world, e);
                 var blocked = new YamlConfiguration();
@@ -289,22 +287,19 @@ public class PerWorldSettingsService {
         Validate.notNull(world, "Cannot save a World that does not exist");
         Set<String> items = disabledItems.computeIfAbsent(world.getUID(), id -> loadWorldFromConfig(world));
 
-        Config config;
         try {
             File file = worldFile(world);
-            config = readConfig(file, readContents(file));
+            var config = readConfig(readContents(file));
             for (SlimefunItem item : Slimefun.getRegistry().getEnabledSlimefunItems()) {
                 if (item != null) {
                     String key = item.getAddon().getName().toLowerCase(Locale.ROOT) + '.' + item.getId();
-                    setRule(config.getConfiguration(), key, !items.contains(item.getId()));
+                    setRule(config, key, !items.contains(item.getId()));
                 }
             }
+            config.save(file);
         } catch (IOException | InvalidConfigurationException e) {
             plugin.getLogger().log(Level.SEVERE, "Cannot safely update world settings for " + world.getName(), e);
-            return;
         }
-
-        config.save();
     }
 
     @Nonnull
@@ -324,7 +319,7 @@ public class PerWorldSettingsService {
         return Files.notExists(file.toPath()) ? new byte[0] : Files.readAllBytes(file.toPath());
     }
 
-    private static Config readConfig(File file, byte[] yaml)
+    private static YamlConfiguration readConfig(byte[] yaml)
             throws InvalidConfigurationException, CharacterCodingException {
         // Keep Files.readString's strict decoding. Replacing malformed bytes could enable an item
         // or write a damaged policy back to disk.
@@ -334,32 +329,15 @@ public class PerWorldSettingsService {
                 .toString();
         var configuration = new YamlConfiguration();
         configuration.loadFromString(contents);
-        return new Config(file, (FileConfiguration) configuration);
-    }
-
-    // Only used for empty files within one batch. After the first save the tree is
-    // complete and never edited. If the serializer includes the world-specific
-    // header, let it render a fresh document for each destination.
-    private static final class WorldDefaults extends YamlConfiguration {
-        private String rendered;
-
-        @Override
-        public @Nonnull String saveToString() {
-            if (options().parseComments()) {
-                return super.saveToString();
-            }
-            if (rendered == null) {
-                rendered = super.saveToString();
-            }
-            return rendered;
-        }
+        return configuration;
     }
 
     private final class WorldLoader {
         private byte[] previous;
         private Set<String> exclusions;
         private Set<SlimefunAddon> owners;
-        private Config completed;
+        // Retain only the rendered document for this batch. Each world's mutable rules stay separate.
+        private String completed;
 
         private Set<String> load(World world) {
             File file = worldFile(world);
@@ -368,17 +346,14 @@ public class PerWorldSettingsService {
                 byte[] yaml = readContents(file);
                 // Many worlds use identical policies. Compare before decoding and only reuse a successful read.
                 if (Arrays.equals(yaml, previous)) {
-                    rememberOwners(name, owners);
                     if (completed != null) {
-                        saveDefaults(completed, file, name);
+                        saveDefaults(file, completed);
                     }
+                    rememberOwners(name, owners);
                     return new LinkedHashSet<>(exclusions);
                 }
-                Config config = yaml.length == 0
-                        ? new Config(file, (FileConfiguration) new WorldDefaults())
-                        : readConfig(file, yaml);
+                var rules = yaml.length == 0 ? new YamlConfiguration() : readConfig(yaml);
                 Set<String> items = new LinkedHashSet<>();
-                var rules = config.getConfiguration();
                 boolean changed = enableIfMissing(rules, "enabled");
                 if (!rules.getBoolean("enabled")) {
                     disabledWorlds.add(world.getUID());
@@ -387,14 +362,18 @@ public class PerWorldSettingsService {
 
                 Set<SlimefunAddon> enabled = new HashSet<>();
                 changed |= loadItemsFromWorldConfig(rules, items, enabled);
+                // Keep comments from the source, including per-world headers. Files with
+                // different comments cannot match the byte comparison above.
+                String rendered = null;
+                if (changed && Slimefun.getMinecraftVersion() != MinecraftVersion.UNIT_TEST) {
+                    rendered = rules.saveToString();
+                    saveDefaults(file, rendered);
+                }
                 rememberOwners(name, enabled);
                 previous = yaml;
                 exclusions = Set.copyOf(items);
                 owners = enabled;
-                completed = changed ? config : null;
-                if (changed) {
-                    saveDefaults(config, file, name);
-                }
+                completed = rendered;
                 return items;
             } catch (IOException | InvalidConfigurationException e) {
                 // A malformed policy must never be saved or become another world's baseline.
@@ -404,25 +383,9 @@ public class PerWorldSettingsService {
             }
         }
 
-        private void saveDefaults(Config config, File file, String name) {
-            if (Slimefun.getMinecraftVersion() == MinecraftVersion.UNIT_TEST) {
-                return;
-            }
-            // The same incomplete document may appear in several worlds. Always save
-            // through Bukkit with the current world's header and destination.
-            config.getConfiguration()
-                    .options()
-                    .setHeader(
-                            List.of(
-                                    "This file is used to disable certain items in a particular world.",
-                                    "You can set any item to 'false' to disable it in the world '" + name + "'.",
-                                    "You can also disable an entire addon from Slimefun by setting the respective",
-                                    "value of 'enabled' for that Addon.",
-                                    "",
-                                    "Items which are disabled in this world will not show up in the Slimefun Guide.",
-                                    "You won't be able to use these items either. Using them will result in a warning message."))
-                    .parseComments(true);
-            config.save(file);
+        private static void saveDefaults(File file, String yaml) throws IOException {
+            Files.createDirectories(file.toPath().getParent());
+            Files.writeString(file.toPath(), yaml, StandardCharsets.UTF_8);
         }
 
         private void rememberOwners(String name, Set<SlimefunAddon> enabled) {

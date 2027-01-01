@@ -127,8 +127,9 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
         report.stackScanned();
         boolean changed = false;
         try {
-            if (item.hasItemMeta()) {
-                var data = item.getItemMeta().getPersistentDataContainer();
+            ItemMeta meta = item.getItemMeta();
+            if (meta != null && item.hasItemMeta()) {
+                var data = meta.getPersistentDataContainer();
                 String privateReason = refresh == null ? genericStorageHold(data) : BackpackLinkAudit.repairHold(data);
                 if (privateReason == null && refresh != null) privateReason = privateStorageReason(data);
                 if (privateReason != null) {
@@ -141,12 +142,13 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             // dedicated adapter must update the reserve identity and buffers
             // together, not a generic inventory traversal.
             if (refresh != null
-                    && item.hasItemMeta()
-                    && (item.getItemMeta().getPersistentDataContainer().has(IE2_STORAGE_DISPLAY)
-                            || item.getItemMeta().getPersistentDataContainer().has(FLUFFY_STORAGE_DISPLAY))) {
+                    && meta != null
+                    && (meta.getPersistentDataContainer().has(IE2_STORAGE_DISPLAY)
+                            || meta.getPersistentDataContainer().has(FLUFFY_STORAGE_DISPLAY))) {
                 storedId.filter(bundledModels::containsKey).ifPresent(report::itemModelConflictFound);
                 return false;
             }
+            if (NestedModelItems.deferSharedContents(item, meta, report)) return false;
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
                 if (update != null) {
@@ -168,6 +170,7 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
                 changed = inspectCandidate(item, "SLIMEFUN_GUIDE", report);
             }
 
+            if (!NestedModelItems.canContainItems(meta)) return changed;
             if (depth < MAX_CONTAINER_DEPTH) {
                 changed |= NestedModelItems.inspect(item, report, depth + 1, this::inspectItem);
             } else if (refresh != null && hasStorageBeyondDepthLimit(item.getItemMeta())) {
@@ -179,6 +182,17 @@ final class ItemModelEnableExecutor extends ItemDoctorTraversalExecutor {
             Slimefun.logger().log(Level.WARNING, "Hosted-pack Doctor skipped a failing ItemStack.", exception);
             return changed;
         }
+    }
+
+    static boolean deferGenericInspection(ItemStack item, @Nullable ItemMeta meta, ItemDoctorReport report) {
+        if (meta != null && item.hasItemMeta()) {
+            String reason = genericStorageHold(meta.getPersistentDataContainer());
+            if (reason != null) {
+                report.itemModelReadinessDeferred(reason);
+                return true;
+            }
+        }
+        return NestedModelItems.deferSharedContents(item, meta, report);
     }
 
     // Exact owner keys, including malformed/partial records: do not invoke an addon
