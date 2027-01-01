@@ -133,6 +133,33 @@ class RegisteredItemSettingsTest {
     }
 
     @Test
+    void commentFreeSnapshotStillDetectsRootAndChildCommentEdits(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("Items.yml").toFile();
+        Files.writeString(file.toPath(), "TOOL:\n  enabled: false\n  nested:\n    speed: 3\n");
+        for (int kind = 0; kind < 5; kind++) {
+            var yaml = new RegistrationItemYaml();
+            yaml.read(file);
+            var tool = yaml.getConfigurationSection("TOOL");
+            assertTrue(RegistrationItemYaml.withoutComments(yaml));
+            assertTrue(RegistrationItemYaml.withoutComments(tool));
+            var baseline = ItemSettingsSnapshot.capture(null, yaml);
+            assertTrue(baseline.matches(null, yaml));
+            switch (kind) {
+                case 0 -> yaml.setInlineComments("TOOL.enabled", List.of("inline"));
+                case 1 -> yaml.setComments("TOOL", List.of("owner"));
+                case 2 -> tool.setInlineComments("enabled", List.of("inline"));
+                case 3 -> tool.setComments("enabled", java.util.Arrays.asList(null, "blank before"));
+                case 4 -> tool.getConfigurationSection("nested").setComments("speed", List.of("nested"));
+            }
+            assertFalse(baseline.matches(null, yaml));
+            var commented = ItemSettingsSnapshot.capture(null, yaml);
+            var clean = new RegistrationItemYaml();
+            clean.read(file);
+            assertFalse(commented.matches(null, clean));
+        }
+    }
+
+    @Test
     void directIterationNeverHidesListsCommentsDefaultsOrReplacedSections(@TempDir Path directory) throws Exception {
         var file = directory.resolve("Items.yml").toFile();
         Files.writeString(file.toPath(), "TOOL:\n  list: [one, two]\n");

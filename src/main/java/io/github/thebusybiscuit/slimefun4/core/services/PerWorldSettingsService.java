@@ -48,6 +48,11 @@ public class PerWorldSettingsService {
     private final Set<UUID> disabledWorlds = new HashSet<>();
 
     private Map<UUID, FileConfiguration> registrationReads;
+    private WorldDocument registrationDocument;
+
+    // During registration the parsed YAML is private and read-only. Keep at most one source
+    // document for byte comparisons, even on servers with many different world policies.
+    private record WorldDocument(byte[] bytes, YamlConfiguration rules) {}
 
     public PerWorldSettingsService(@Nonnull Slimefun plugin) {
         this.plugin = plugin;
@@ -58,12 +63,15 @@ public class PerWorldSettingsService {
     @SlimefunInternal
     public void beginRegistration() {
         registrationReads = new HashMap<>();
+        registrationDocument = null;
     }
 
     @SlimefunInternal
     public void finishRegistration(@Nonnull Iterable<World> worlds) {
+        WorldDocument document = registrationDocument;
         registrationReads = null;
-        load(worlds);
+        registrationDocument = null;
+        load(worlds, document);
     }
 
     @Nullable private FileConfiguration registrationRules(World world) {
@@ -75,7 +83,11 @@ public class PerWorldSettingsService {
         return registrationReads.computeIfAbsent(world.getUID(), id -> {
             File file = worldFile(world);
             try {
-                return readConfig(readContents(file));
+                byte[] bytes = readContents(file);
+                if (registrationDocument == null || !Arrays.equals(bytes, registrationDocument.bytes())) {
+                    registrationDocument = new WorldDocument(bytes, readConfig(bytes));
+                }
+                return registrationDocument.rules();
             } catch (IOException | InvalidConfigurationException e) {
                 logReadFailure(file, world, e);
                 var blocked = new YamlConfiguration();
@@ -127,8 +139,11 @@ public class PerWorldSettingsService {
      *            An {@link Iterable} of {@link World Worlds} to load
      */
     public void load(@Nonnull Iterable<World> worlds) {
-        // Only reuse identical input within this registry pass. World state stays independent.
-        var batch = new WorldLoader();
+        load(worlds, null);
+    }
+
+    private void load(Iterable<World> worlds, @Nullable WorldDocument document) {
+        var batch = new WorldLoader(document);
         for (World world : worlds) {
             Validate.notNull(world, "Cannot load a world that is null");
             disabledItems.computeIfAbsent(world.getUID(), id -> batch.load(world));
@@ -306,7 +321,7 @@ public class PerWorldSettingsService {
     private Set<String> loadWorldFromConfig(@Nonnull World world) {
         Validate.notNull(world, "Cannot load a World that does not exist");
 
-        return new WorldLoader().load(world);
+        return new WorldLoader(null).load(world);
     }
 
     // Use the same location as Dough's Config(plugin, relativeName), including on
@@ -338,6 +353,22 @@ public class PerWorldSettingsService {
         private Set<SlimefunAddon> owners;
         // Retain only the rendered document for this batch. Each world's mutable rules stay separate.
         private String completed;
+        private WorldDocument document;
+
+        WorldLoader(@Nullable WorldDocument document) {
+            this.document = document;
+        }
+
+        private YamlConfiguration parse(byte[] bytes) throws InvalidConfigurationException, CharacterCodingException {
+            // Re-read the file first. An operator may have changed even a single rule since the
+            // early queries. Consume the parsed copy before adding defaults, including on failure.
+            if (document != null && Arrays.equals(bytes, document.bytes())) {
+                var rules = document.rules();
+                document = null;
+                return rules;
+            }
+            return bytes.length == 0 ? new YamlConfiguration() : readConfig(bytes);
+        }
 
         private Set<String> load(World world) {
             File file = worldFile(world);
@@ -352,7 +383,7 @@ public class PerWorldSettingsService {
                     rememberOwners(name, owners);
                     return new LinkedHashSet<>(exclusions);
                 }
-                var rules = yaml.length == 0 ? new YamlConfiguration() : readConfig(yaml);
+                var rules = parse(yaml);
                 Set<String> items = new LinkedHashSet<>();
                 boolean changed = enableIfMissing(rules, "enabled");
                 if (!rules.getBoolean("enabled")) {

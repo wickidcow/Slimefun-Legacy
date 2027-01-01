@@ -42,6 +42,7 @@ record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String>
     private record Section(List<Setting> settings) {
         @Nullable static Section capture(ConfigurationSection source) {
             var direct = RegistrationItemYaml.localKeys(source);
+            boolean noComments = RegistrationItemYaml.withoutComments(source);
             var values = direct == null ? source.getValues(false) : null;
             var keys = direct == null ? values.keySet() : direct;
             var settings = new ArrayList<Setting>(keys.size());
@@ -57,8 +58,11 @@ record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String>
                 } else if (!scalar(value)) {
                     return null;
                 }
-                settings.add(
-                        new Setting(key, value, copy(source.getComments(key)), copy(source.getInlineComments(key))));
+                settings.add(new Setting(
+                        key,
+                        value,
+                        noComments ? List.of() : copy(source.getComments(key)),
+                        noComments ? List.of() : copy(source.getInlineComments(key))));
             }
             return new Section(settings);
         }
@@ -74,6 +78,7 @@ record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String>
 
         boolean matches(ConfigurationSection current) {
             var direct = RegistrationItemYaml.localKeys(current);
+            boolean noComments = RegistrationItemYaml.withoutComments(current);
             var values = direct == null ? current.getValues(false) : null;
             var keys = direct == null ? values.keySet() : direct;
             if (settings.size() != keys.size()) return false;
@@ -85,7 +90,9 @@ record ItemSettingsSnapshot(String header, List<String> yamlHeader, List<String>
                 } else if (!Objects.equals(setting.value(), value) || (value == null && !keys.contains(key))) {
                     return false;
                 }
-                if (!sameComments(setting.comments(), current.getComments(key))
+                if (noComments) {
+                    if (!setting.comments().isEmpty() || !setting.inline().isEmpty()) return false;
+                } else if (!sameComments(setting.comments(), current.getComments(key))
                         || !sameComments(setting.inline(), current.getInlineComments(key))) return false;
             }
             return true;
