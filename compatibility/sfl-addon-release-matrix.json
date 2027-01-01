@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "bundle_revision": 184,
+  "bundle_revision": 185,
   "bundle_name": "SF_Addons_1.21.11-26.3.zip",
   "artifact_naming": {
     "format": "SF_<AddonName><Version>.jar",
@@ -178,7 +178,7 @@
       "repository": "wickidcow/SF_InfinityExpansion2",
       "slug": "infinityexpansion2",
       "artifact_base": "InfinityExpansion",
-      "source_commit": "015fea5e550ee1785b8ea8926c70ff55ea28d3e0"
+      "source_commit": "f2ae3f634e2a8bf161bfe277e126cfa9bb5c3a8f"
     },
     {
       "repository": "wickidcow/SF_LiteXpansion",
