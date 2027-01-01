@@ -66,10 +66,17 @@ class CargoNetworkTask implements Runnable {
         try {
             SlimefunItem inputNode = SlimefunItems.CARGO_INPUT_NODE.getItem();
             for (Map.Entry<Location, Integer> entry : inputs.entrySet()) {
+                // The post-event snapshot cannot gain a destination mid-task. Leave idle
+                // sources (including virtual storage) untouched until the next tick.
+                List<Location> destinations = outputs.get(entry.getValue());
+                if (destinations == null || destinations.isEmpty()) {
+                    continue;
+                }
+
                 long nodeTimestamp = Slimefun.getProfiler().newEntry();
                 try {
                     Location input = entry.getKey();
-                    getAttachedBlock(input).ifPresent(block -> routeItems(input, block, entry.getValue(), outputs));
+                    getAttachedBlock(input).ifPresent(block -> routeItems(input, block, destinations));
                 } catch (Exception | LinkageError ex) {
                     Slimefun.logger()
                             .log(
@@ -98,8 +105,7 @@ class CargoNetworkTask implements Runnable {
     }
 
     @ParametersAreNonnullByDefault
-    private void routeItems(
-            Location inputNode, Block inputTarget, int frequency, Map<Integer, List<Location>> outputNodes) {
+    private void routeItems(Location inputNode, Block inputTarget, List<Location> destinations) {
         ItemStackAndInteger slot = CargoUtils.withdraw(network, inventories, inputNode.getBlock(), inputTarget);
 
         if (slot == null) {
@@ -110,10 +116,7 @@ class CargoNetworkTask implements Runnable {
         int previousSlot = slot.getInt();
 
         try {
-            List<Location> destinations = outputNodes.get(frequency);
-            if (destinations != null) {
-                stack = distributeItem(stack, inputNode, destinations);
-            }
+            stack = distributeItem(stack, inputNode, destinations);
 
             if (stack != null) {
                 insertItem(inputTarget, previousSlot, stack);
@@ -270,10 +273,6 @@ class CargoNetworkTask implements Runnable {
 
     @Nullable @ParametersAreNonnullByDefault
     private ItemStack distributeItem(ItemStack stack, Location inputNode, List<Location> outputNodes) {
-        if (outputNodes.isEmpty()) {
-            return stack;
-        }
-
         ItemStack item = stack;
         var blockData = StorageCacheUtils.getBlock(inputNode);
         boolean roundRobin = blockData != null && Objects.equals(blockData.getData("round-robin"), "true");
