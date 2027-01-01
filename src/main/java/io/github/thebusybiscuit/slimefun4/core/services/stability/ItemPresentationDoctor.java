@@ -29,8 +29,6 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.EntityType;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.BlockStateMeta;
-import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -69,7 +67,7 @@ public final class ItemPresentationDoctor {
         try {
             var pass = new PresentationPass(repair);
             ItemMeta original = repair ? item.getItemMeta() : null;
-            boolean container = original instanceof BundleMeta || original instanceof BlockStateMeta;
+            boolean container = NestedModelItems.canContainItems(original);
             ItemStack staged = container ? item.clone() : item;
             if (container && (staged == item || !ResourcePackModelExecutor.sameNumericSlot(item, staged))) {
                 throw new IllegalStateException("Could not isolate the original container");
@@ -113,16 +111,11 @@ public final class ItemPresentationDoctor {
         public boolean inspect(@Nullable ItemStack item, ItemDoctorReport report, int depth) {
             if (item == null || item.getType().isAir()) return false;
             report.stackScanned();
-            if (item.hasItemMeta()) {
-                String hold = ItemModelEnableExecutor.genericStorageHold(
-                        item.getItemMeta().getPersistentDataContainer());
-                if (hold != null) {
-                    report.itemModelReadinessDeferred(hold);
-                    return false;
-                }
-            }
+            ItemMeta meta = item.getItemMeta();
+            if (ItemModelEnableExecutor.deferGenericInspection(item, meta, report)) return false;
             boolean changed = inspectSlimefunPresentation(item, repair, report);
             if (changed) repairs++;
+            if (!NestedModelItems.canContainItems(meta)) return changed;
             if (depth < MAX_CONTAINER_DEPTH) {
                 changed |= NestedModelItems.inspect(item, report, depth + 1, this);
             } else if (ItemModelEnableExecutor.hasStorageBeyondDepthLimit(item.getItemMeta())) {

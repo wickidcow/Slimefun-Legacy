@@ -74,6 +74,8 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
         report.stackScanned();
         boolean changed = false;
         try {
+            ItemMeta meta = item.getItemMeta();
+            if (ItemModelEnableExecutor.deferGenericInspection(item, meta, report)) return false;
             Optional<String> storedId = Slimefun.getItemDataService().getItemData(item);
             if (storedId.isPresent()) {
                 report.slimefunStackFound();
@@ -82,7 +84,7 @@ final class ItemModelRepairExecutor extends ItemDoctorTraversalExecutor {
                 report.slimefunStackFound();
                 changed = this.inspectCandidate(item, "SLIMEFUN_GUIDE", report);
             }
-            if (depth < MAX_CONTAINER_DEPTH) {
+            if (NestedModelItems.canContainItems(meta) && depth < MAX_CONTAINER_DEPTH) {
                 changed |= NestedModelItems.inspect(item, report, depth + 1, this::inspectItem);
             }
             return changed;

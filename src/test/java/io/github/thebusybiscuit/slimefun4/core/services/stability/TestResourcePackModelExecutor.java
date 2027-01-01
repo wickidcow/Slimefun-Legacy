@@ -439,6 +439,51 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void stackedBundlesDoNotAuthorizeNestedModelChanges() {
+        ItemStack shared = new ItemStack(Material.BUNDLE, 2);
+        var meta = (BundleMeta) shared.getItemMeta();
+        meta.setMaxStackSize(2);
+        meta.setItems(List.of(modeled(item(), 2200080.0f)));
+        Assertions.assertTrue(shared.setItemMeta(meta));
+        var original = shared.clone();
+        var plan = new NumericPackRefreshPlan(Map.of(ID, 2200080), Map.of(ID, 2305060), "test");
+        for (boolean repair : List.of(false, true)) {
+            for (var inspector :
+                    List.of(new ItemModelRepairExecutor(repair), new ItemModelEnableExecutor(repair, plan))) {
+                var report = new ItemDoctorReport(repair);
+                Assertions.assertFalse(inspector.inspectItem(shared, report));
+                Assertions.assertEquals(1, report.getScannedStacks());
+                Assertions.assertEquals(1, report.getItemModelReadinessDeferrals());
+                Assertions.assertEquals(0, report.getItemModelCandidates());
+                Assertions.assertEquals(0, report.getFailures());
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, shared));
+            }
+        }
+    }
+
+    @Test
+    void cleanupLeavesOwnerDisplaysAloneEvenWithMistypedMarkers() {
+        for (var key :
+                List.of(ItemModelEnableExecutor.IE2_STORAGE_DISPLAY, ItemModelEnableExecutor.FLUFFY_STORAGE_DISPLAY)) {
+            var stack = modeled(item(), 2200080.0f);
+            var meta = stack.getItemMeta();
+            meta.getPersistentDataContainer().set(key, PersistentDataType.INTEGER, 99);
+            Assertions.assertTrue(stack.setItemMeta(meta));
+            var original = stack.clone();
+            for (boolean repair : List.of(false, true)) {
+                var report = new ItemDoctorReport(repair);
+                var executor = new ResourcePackModelExecutor(
+                        repair, (identity, before) -> Assertions.fail("unexpected backup"));
+                Assertions.assertFalse(executor.inspectItem(stack, report));
+                Assertions.assertEquals(1, report.getItemModelReadinessDeferrals());
+                Assertions.assertEquals(0, report.getItemModelCandidates());
+                Assertions.assertEquals(0, report.getFailures());
+                Assertions.assertTrue(ResourcePackModelExecutor.sameNumericSlot(original, stack));
+            }
+        }
+    }
+
+    @Test
     void nestedBundleRepairsAreCoveredByOriginalOuterStackBackup() {
         ItemStack bundle = new ItemStack(Material.BUNDLE);
         BundleMeta meta = (BundleMeta) bundle.getItemMeta();

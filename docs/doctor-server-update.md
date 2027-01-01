@@ -145,4 +145,11 @@ After a repair, run `/sf doctor update scan` for a fresh comparison. Use `/sf do
 
 Within a slot, Doctor can inspect four layers of ordinary bundles or shulkers. Deeper contents and unresolved loot are left alone. Presentation repairs use detached copies and verify the enclosing item before counting child repairs. A failed child prevents the prepared changes in that container from being published. Keep backups of the profile database together with the world and plugin data. This traversal does not load offline player files, invent missing backpack records or enable new backpack nesting rules.
 
+If Doctor reports `stacked container requires individual inspection`, multiple copies
+share one set of contents. Even a custom stack limit can allow this. Doctor leaves the
+container and its children untouched. Check the stack with the plugin that created it
+before splitting or moving anything. Individual containers in other slots remain eligible.
+The item-model cleanup command also leaves private InfinityExpansion2 and FluffyMachines
+display records with their storage owners.
+
 The [disposable backpack test](../scripts/runtime/backpack_doctor/README.md) verifies linked records, read-only previews, repair and restart.
