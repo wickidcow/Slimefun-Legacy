@@ -152,6 +152,55 @@ class PerWorldSettingsStartupTest {
     }
 
     @Test
+    void earlyReadsRecheckBytesEvenWithTheSameLengthAndTimestamp() throws Exception {
+        var second = mock(World.class);
+        when(second.getUID()).thenReturn(UUID.randomUUID());
+        when(second.getName()).thenReturn(world.getName() + "-other");
+        var other = file.resolveSibling(second.getName() + ".yml");
+        String enabled = "enabled: true\nslimefun:\n  enabled: true\n  TEST_ITEM: true  # owner\n";
+        String blocked = enabled.replace("true  # owner", "false # owner");
+        try {
+            for (Path path : List.of(file, other)) {
+                Files.writeString(path, enabled);
+                Files.setLastModifiedTime(path, OLD_TIME);
+            }
+            var service = new PerWorldSettingsService(Slimefun.instance());
+            service.beginRegistration();
+            assertTrue(service.isEnabled(world, item));
+            assertTrue(service.isEnabled(second, item));
+            Files.writeString(file, blocked);
+            Files.setLastModifiedTime(file, OLD_TIME);
+            assertEquals(Files.size(file), Files.size(other));
+
+            service.finishRegistration(List.of(world, second));
+            assertFalse(service.isEnabled(world, item));
+            assertTrue(service.isEnabled(second, item));
+            assertEquals(blocked, Files.readString(file));
+            assertEquals(enabled, Files.readString(other));
+            assertEquals(OLD_TIME, Files.getLastModifiedTime(file));
+            assertEquals(OLD_TIME, Files.getLastModifiedTime(other));
+        } finally {
+            Files.deleteIfExists(other);
+        }
+    }
+
+    @Test
+    void earlyValidPolicyDoesNotMaskCorruptionOrSurviveAnotherRegistration() throws Exception {
+        var service = new PerWorldSettingsService(Slimefun.instance());
+        Files.writeString(file, "enabled: true\n");
+        service.beginRegistration();
+        assertTrue(service.isWorldEnabled(world));
+        service.beginRegistration();
+        Files.writeString(file, "enabled: false\n");
+        assertFalse(service.isWorldEnabled(world));
+        byte[] corrupt = {(byte) 0xc3, 0x28};
+        Files.write(file, corrupt);
+        service.finishRegistration(List.of(world));
+        assertFalse(service.isWorldEnabled(world));
+        assertArrayEquals(corrupt, Files.readAllBytes(file));
+    }
+
+    @Test
     void earlyReadsFailClosedOnMalformedAndNonBooleanRules() throws Exception {
         for (var original : List.of(
                 "enabled: false\n",
