@@ -25,6 +25,7 @@ import java.nio.file.attribute.FileAttribute;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,7 +57,7 @@ public class CustomTextureService {
 
     private static final String MOB_CARD = "IE_MOB_DATA_CARD";
     private static final NamespacedKey MOB_ID = new NamespacedKey("infinityexpansion2", "mob_data_id");
-    private Map<String, Integer> bundledCardModels = Map.of();
+    private Set<String> bundledCardIds = Set.of();
 
     private static final String HOSTED_PACK_MODEL_MIGRATION =
             "_SLIMEFUN_LEGACY_MIGRATIONS.HOSTED_PACK_MODEL_MAP_2026_09";
@@ -196,10 +197,10 @@ public class CustomTextureService {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
             FileConfiguration cfg = YamlConfiguration.loadConfiguration(reader);
 
-            Map<String, Integer> cardModels = new HashMap<>();
+            Set<String> cardIds = new HashSet<>();
             for (String key : cfg.getKeys(false)) {
                 if ((key.equals(MOB_CARD) || key.startsWith(MOB_CARD + "_")) && cfg.isInt(key) && cfg.getInt(key) > 0) {
-                    cardModels.put(key, cfg.getInt(key));
+                    cardIds.add(key);
                 }
                 if (!config.contains(key)) {
                     int model = seedBundledModels ? cfg.getInt(key) : 0;
@@ -219,7 +220,7 @@ public class CustomTextureService {
             // migration can use /sf doctor item-models rollback-v52, which is explicit and reversible
             // through the server owner's normal config backup instead of silently changing item identity.
 
-            bundledCardModels = Map.copyOf(cardModels);
+            bundledCardIds = Set.copyOf(cardIds);
             defaultsLoaded = true;
         } catch (Exception e) {
             Logger logger = Slimefun.instance() == null
@@ -463,17 +464,19 @@ public class CustomTextureService {
 
     /**
      * Adjust only the detached result metadata of an enabled IE2 infuser recipe. The generic card
-     * remains the crafted identity. Both configured models must still be the exact bundled integers.
+     * remains the crafted identity. The bundle identifies supported cards, but the live guide and
+     * generic output must match the server's own exact numeric mappings.
      */
     public boolean applyMobCardRecipeModel(
             @Nonnull String variant, @Nonnull ItemMeta template, @Nonnull ItemMeta output) {
-        Integer genericModel = bundledCardModels.get(MOB_CARD);
-        Integer variantModel = bundledCardModels.get(variant);
-        if (genericModel == null
-                || variantModel == null
+        if (!bundledCardIds.contains(MOB_CARD)
+                || !bundledCardIds.contains(variant)
                 || variant.equals(MOB_CARD + "_EMPTY")
-                || !genericModel.equals(config.getConfiguration().get(MOB_CARD))
-                || !variantModel.equals(config.getConfiguration().get(variant))
+                || !(config.getConfiguration().get(MOB_CARD) instanceof Integer genericModel)
+                || !(config.getConfiguration().get(variant) instanceof Integer variantModel)
+                || !isUsableModel(genericModel)
+                || !isUsableModel(variantModel)
+                || genericModel.equals(variantModel)
                 || template.hasItemModel()
                 || output.hasItemModel()) {
             return false;
@@ -510,11 +513,15 @@ public class CustomTextureService {
                 && Float.compare(floats.getFirst(), (float) model) == 0;
     }
 
+    private static boolean isUsableModel(int model) {
+        return model > 0 && (float) model == (double) model;
+    }
+
     /** Snapshot for an explicit inventory sync. Never coerce fractional or string configuration values. */
     public @Nonnull Map<String, Integer> snapshotConfiguredModels() {
         Map<String, Integer> models = new HashMap<>();
         config.getConfiguration().getValues(true).forEach((id, value) -> {
-            if (value instanceof Integer model && model > 0 && (float) model == (double) model) {
+            if (value instanceof Integer model && isUsableModel(model)) {
                 models.put(id, model);
             }
         });

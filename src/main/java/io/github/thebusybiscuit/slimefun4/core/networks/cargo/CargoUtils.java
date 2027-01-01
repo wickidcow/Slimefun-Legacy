@@ -169,7 +169,6 @@ final class CargoUtils {
 
     @Nullable static ItemStack withdrawFromVanillaInventory(
             AbstractItemNetwork network, Block node, ItemStack template, Inventory inv) {
-        ItemStack[] contents = inv.getContents();
         int[] range = getOutputSlotRange(inv);
         int minSlot = range[0];
         int maxSlot = range[1];
@@ -178,7 +177,7 @@ final class CargoUtils {
 
         for (int slot = minSlot; slot < maxSlot; slot++) {
             // Changes to these ItemStacks are synchronized with the Item in the Inventory
-            ItemStack itemInSlot = contents[slot];
+            ItemStack itemInSlot = inv.getItem(slot);
             if (itemInSlot == null || itemInSlot.getType().isAir()) {
                 continue;
             }
@@ -256,13 +255,12 @@ final class CargoUtils {
 
     @Nullable private static ItemStackAndInteger withdrawFromVanillaInventory(
             AbstractItemNetwork network, Block node, Inventory inv) {
-        ItemStack[] contents = inv.getContents();
         int[] range = getOutputSlotRange(inv);
         int minSlot = range[0];
         int maxSlot = range[1];
 
         for (int slot = minSlot; slot < maxSlot; slot++) {
-            ItemStack item = contents[slot];
+            ItemStack item = inv.getItem(slot);
 
             if (matchesFilter(network, node, item)) {
                 inv.setItem(slot, null);
@@ -391,14 +389,13 @@ final class CargoUtils {
             return stack;
         }
 
-        ItemStack[] contents = inv.getContents();
         int[] range = getInputSlotRange(inv, stack);
         int minSlot = range[0];
         int maxSlot = range[1];
 
         for (int slot = minSlot; slot < maxSlot; slot++) {
             // Changes to this ItemStack are synchronized with the Item in the Inventory
-            ItemStack itemInSlot = contents[slot];
+            ItemStack itemInSlot = inv.getItem(slot);
 
             if (itemInSlot == null || itemInSlot.getType().isAir()) {
                 if (!Slimefun.getItemStackService().canInsertIntoEmptySlot(stack, InventoryContext.CARGO_INSERT)) {
