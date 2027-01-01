@@ -1087,7 +1087,16 @@ class InventoryLifecycleSafetyTest {
             controller.writeExecutor = worker;
             // Establish the real ordinary-save baseline before testing the display-only Doctor path.
             controller.saveBlockInventoryAsync(quantum).get(10, TimeUnit.SECONDS);
-            worker.submit(() -> start.await(10, TimeUnit.SECONDS));
+            // A per-entry receipt can complete while the previous queue still accepts work.
+            // Wait until the single writer has left that queue and reached our gate. The
+            // finally block always releases it, even if a preflight assertion fails.
+            var blocked = new CountDownLatch(1);
+            worker.submit(() -> {
+                blocked.countDown();
+                start.await();
+                return null;
+            });
+            assertTrue(blocked.await(10, TimeUnit.SECONDS));
             var display = menu.getItemInSlot(4).clone();
             display.editMeta(meta -> {
                 var model = meta.getCustomModelDataComponent();
