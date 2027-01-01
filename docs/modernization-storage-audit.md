@@ -129,6 +129,11 @@ defaults. Once registry listeners finish, startup reads the current files again 
 fills missing defaults for enabled worlds. A malformed file blocks use in that world
 until you repair and reload it. Startup and explicit saves leave the file intact.
 
+When several worlds start with identical settings and need the same new defaults,
+Legacy renders the updated YAML once for that batch and writes each file separately.
+Headers, inline comments and disabled settings stay with their world. Even a difference
+in comments requires a separate render. Complete files stay untouched on restart.
+
 In `plugins/Slimefun/world-settings/<world>.yml`, keep each addon under a YAML section.
 To disable Slimefun's own items while keeping the world enabled, use this form.
 
