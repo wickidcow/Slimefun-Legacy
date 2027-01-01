@@ -453,6 +453,15 @@ hand, `/sf doctor identity compare` checks it against its matching recipe output
 stored mob, carrier and enabled registration agree. A chestplate tooltip alone cannot
 establish which model the client rendered. Never rerun the spawner conversion to fix a card.
 
+For a server-specific pack, check both `IE_MOB_DATA_CARD` and the per-mob entry
+in `item-models.yml`. Starting with the 4.1.92 development build, fresh infuser recipes use the
+per-mob number when both loaded models agree with the server's exact positive
+integer settings. The generic and per-mob numbers must be distinct and representable
+as model floats. Disabled, stale or ambiguous mappings and explicit item models
+leave the recipe output alone. Restart after editing mappings so the infuser can
+register fresh recipes. A server model number still needs matching artwork in the
+player's active resource pack.
+
 Use `/sf doctor rp sync scan` for a read-only preview. A new, explicit sync can recognize
 the bundled generic icon on a matching per-mob ID when the generic mapping is still enabled
 at its official value. Old checkpoints and live upgrades retain their earlier scope. This

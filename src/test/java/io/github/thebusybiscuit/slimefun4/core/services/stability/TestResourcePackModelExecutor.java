@@ -2405,6 +2405,45 @@ class TestResourcePackModelExecutor {
     }
 
     @Test
+    void infuserUsesTheServerModelsOnlyWhenBothTemplatesAgree() throws Exception {
+        var cow = infuserCow();
+        var textures = Slimefun.getItemTextureService();
+        var variant = cow.getId();
+        var generic = MobCardModels.GENERIC;
+        var template = card(variant, "cow", 7700104F).getItemMeta();
+        var source = card(generic, "cow", 2303000F);
+        var output = source.getItemMeta();
+        mappings.setValue(variant, 7700104);
+        Assertions.assertTrue(textures.applyMobCardRecipeModel(variant, template, output));
+        Assertions.assertEquals(
+                List.of(7700104F), output.getCustomModelDataComponent().getFloats());
+        Assertions.assertEquals(source.getItemMeta().getPersistentDataContainer(), output.getPersistentDataContainer());
+
+        mappings.setValue(generic, 7700105);
+        Assertions.assertFalse(textures.applyMobCardRecipeModel(variant, template, source.getItemMeta()));
+        var configured = card(generic, "cow", 7700105F).getItemMeta();
+        Assertions.assertFalse(
+                textures.applyMobCardRecipeModel(variant, cow.getItem().getItemMeta(), configured));
+        Assertions.assertTrue(textures.applyMobCardRecipeModel(variant, template, configured));
+        Assertions.assertEquals(
+                List.of(7700104F), configured.getCustomModelDataComponent().getFloats());
+    }
+
+    @Test
+    void infuserRejectsAmbiguousAndRoundedModelNumbersEvenWhenTheFloatMatches() throws Exception {
+        var cow = infuserCow();
+        var textures = Slimefun.getItemTextureService();
+        for (int suspect : new int[] {0, -1, 16777217, 2303000}) {
+            mappings.setValue(cow.getId(), suspect);
+            var template = card(cow.getId(), "cow", suspect).getItemMeta();
+            var output = card(MobCardModels.GENERIC, "cow", 2303000F).getItemMeta();
+            Assertions.assertFalse(textures.applyMobCardRecipeModel(cow.getId(), template, output));
+            Assertions.assertEquals(
+                    List.of(2303000F), output.getCustomModelDataComponent().getFloats());
+        }
+    }
+
+    @Test
     void infuserLeavesCustomAndUnverifiedOutputsOnTheirOriginalClonePath() throws Exception {
         String generic = "IE_MOB_DATA_CARD";
         var cow = infuserCow();
