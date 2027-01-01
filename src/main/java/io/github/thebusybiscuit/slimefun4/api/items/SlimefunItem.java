@@ -75,19 +75,6 @@ import org.bukkit.permissions.Permission;
 public class SlimefunItem implements Placeable {
     private static final Set<String> COMPATIBILITY_MODE_ADDONS = ConcurrentHashMap.newKeySet();
 
-    // Addons can use getRecipeOutput() as a hook even when a recipe has no machine.
-    // Resolve only the public accessor and let the result expire with the addon class.
-    private static final ClassValue<Boolean> DEFAULT_OUTPUT = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            try {
-                return type.getMethod("getRecipeOutput").getDeclaringClass() == SlimefunItem.class;
-            } catch (ReflectiveOperationException | SecurityException | LinkageError unavailable) {
-                return false;
-            }
-        }
-    };
-
     /**
      * This is our item id.
      */
@@ -913,12 +900,12 @@ public class SlimefunItem implements Placeable {
             itemGroup.add(this);
         }
 
-        // Only an ordinary template copy can be elided. Preserve custom outputs, stack
-        // subclasses, recipe callbacks and virtual accessors in their original order.
-        if (recipeOutput == null
+        // Only an ordinary template copy can be discarded. Let subclasses run their own
+        // output and clone hooks without resolving addon methods during registration.
+        if (getClass() == SlimefunItem.class
+                && recipeOutput == null
                 && itemStackTemplate.getClass() == SlimefunItemStack.class
-                && RecipeType.isDisplayOnly(recipeType)
-                && DEFAULT_OUTPUT.get(getClass())) {
+                && RecipeType.isDisplayOnly(recipeType)) {
             return;
         }
         recipeType.register(recipe, getRecipeOutput());
