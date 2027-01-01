@@ -6,11 +6,9 @@ import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItemStack;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideImplementation;
 import io.github.thebusybiscuit.slimefun4.core.guide.SlimefunGuideMode;
+import io.github.thebusybiscuit.slimefun4.core.services.stability.BundledItemModels;
 import io.github.thebusybiscuit.slimefun4.implementation.Slimefun;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
@@ -36,7 +34,6 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.apache.commons.lang.Validate;
 import org.bukkit.NamespacedKey;
-import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -192,18 +189,16 @@ public class CustomTextureService {
             return;
         }
 
-        InputStream inputStream = Slimefun.class.getResourceAsStream("/item-models.yml");
-
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
-            FileConfiguration cfg = YamlConfiguration.loadConfiguration(reader);
-
+        try {
+            var cfg = BundledItemModels.load();
             Set<String> cardIds = new HashSet<>();
-            for (String key : cfg.getKeys(false)) {
-                if ((key.equals(MOB_CARD) || key.startsWith(MOB_CARD + "_")) && cfg.isInt(key) && cfg.getInt(key) > 0) {
+            for (var entry : cfg.entrySet()) {
+                String key = entry.getKey();
+                if ((key.equals(MOB_CARD) || key.startsWith(MOB_CARD + "_")) && entry.getValue() > 0) {
                     cardIds.add(key);
                 }
                 if (!config.contains(key)) {
-                    int model = seedBundledModels ? cfg.getInt(key) : 0;
+                    int model = seedBundledModels ? entry.getValue() : 0;
                     config.setValue(key, model);
                     pendingDefaults = true;
                     if (model != 0) {
@@ -251,10 +246,11 @@ public class CustomTextureService {
             return 0;
         }
 
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int candidates = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             if (bundledModel != 0 && config.contains(key) && hasExactModelData(key, bundledModel)) {
                 candidates++;
             }
@@ -269,10 +265,11 @@ public class CustomTextureService {
      * mappings explicitly enabled later through Doctor. Custom/non-matching non-zero values are never included.</p>
      */
     public int getHostedPackRemovalCandidateCount() {
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int candidates = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
@@ -287,10 +284,11 @@ public class CustomTextureService {
      * Counts bundled hosted-pack mappings that are currently disabled with an explicit zero.
      */
     public int getHostedPackEnableCandidateCount() {
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int candidates = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
@@ -303,10 +301,11 @@ public class CustomTextureService {
 
     /** Returns how many bundled hosted-pack mappings are already active exactly as shipped. */
     public int getHostedPackEnabledMappingCount() {
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int enabled = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
@@ -319,10 +318,11 @@ public class CustomTextureService {
 
     /** Returns how many bundled IDs currently use a custom or non-integer setting. */
     public int getHostedPackCustomMappingCount() {
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int custom = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             Object configured = config.getConfiguration().get(key);
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
@@ -345,10 +345,11 @@ public class CustomTextureService {
      * @return number of zero mappings changed to bundled values
      */
     public int enableHostedPackMappings() {
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int enabled = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
@@ -394,10 +395,11 @@ public class CustomTextureService {
      * @return number of exact bundled mappings reset to zero
      */
     public int removeHostedPackMappings() {
-        FileConfiguration bundled = loadBundledModelConfiguration();
+        var bundled = loadBundledModelConfiguration();
         int reset = 0;
-        for (String key : bundled.getKeys(false)) {
-            int bundledModel = bundled.getInt(key);
+        for (var entry : bundled.entrySet()) {
+            String key = entry.getKey();
+            int bundledModel = entry.getValue();
             if (bundledModel != 0
                     && SlimefunItem.getById(key) != null
                     && config.contains(key)
@@ -413,24 +415,15 @@ public class CustomTextureService {
         return reset;
     }
 
-    private FileConfiguration loadBundledModelConfiguration() {
-        InputStream stream = Slimefun.class.getResourceAsStream("/item-models.yml");
-        if (stream == null) {
-            Logger logger = Slimefun.instance() == null
-                    ? Logger.getLogger(CustomTextureService.class.getName())
-                    : Slimefun.logger();
-            logger.warning("Could not load bundled item-models.yml while checking v4.1.52 recovery.");
-            return new YamlConfiguration();
-        }
-
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            return YamlConfiguration.loadConfiguration(reader);
-        } catch (java.io.IOException exception) {
+    private Map<String, Integer> loadBundledModelConfiguration() {
+        try {
+            return BundledItemModels.load();
+        } catch (IOException exception) {
             Logger logger = Slimefun.instance() == null
                     ? Logger.getLogger(CustomTextureService.class.getName())
                     : Slimefun.logger();
             logger.log(Level.SEVERE, "Could not read bundled item-models.yml for v4.1.52 recovery.", exception);
-            return new YamlConfiguration();
+            return Map.of();
         }
     }
 
@@ -594,10 +587,10 @@ public class CustomTextureService {
         YamlConfiguration staged = YamlConfiguration.loadConfiguration(
                 (Reader) new StringReader(this.config.getConfiguration().saveToString()));
         this.writeAtomically(backupDirectory.resolve("item-models-current.yml"), staged.saveToString());
-        FileConfiguration bundled = this.loadBundledModelConfiguration();
+        var bundled = this.loadBundledModelConfiguration();
         ArrayList<String> reset = new ArrayList<String>();
-        for (String id2 : bundled.getKeys(false)) {
-            int model = bundled.getInt(id2);
+        for (String id2 : bundled.keySet()) {
+            int model = bundled.get(id2);
             if (model == 0
                     || !hasExactModelData(id2, model)
                     || !Integer.valueOf(model).equals(staged.get(id2))) {
@@ -674,20 +667,20 @@ public class CustomTextureService {
     }
 
     public int getHostedPackTemplateMismatchCount() {
-        FileConfiguration bundled = this.loadBundledModelConfiguration();
+        var bundled = this.loadBundledModelConfiguration();
         int mismatches = 0;
-        for (String id : bundled.getKeys(false)) {
+        for (String id : bundled.keySet()) {
             SlimefunItem definition = SlimefunItem.getById(id);
             if (definition == null
                     || !hasExactModelData(id, 0)
-                    || !this.hasBundledFloat(definition.getItem(), bundled.getInt(id))) continue;
+                    || !this.hasBundledFloat(definition.getItem(), bundled.get(id))) continue;
             ++mismatches;
         }
         for (SlimefunGuideMode mode : SlimefunGuideMode.values()) {
             SlimefunGuideImplementation guide = Slimefun.getRegistry().getSlimefunGuide(mode);
             if (guide == null
                     || !hasExactModelData("SLIMEFUN_GUIDE", 0)
-                    || !this.hasBundledFloat(guide.getItem(), bundled.getInt("SLIMEFUN_GUIDE"))) continue;
+                    || !this.hasBundledFloat(guide.getItem(), bundled.getOrDefault("SLIMEFUN_GUIDE", 0))) continue;
             ++mismatches;
         }
         return mismatches;

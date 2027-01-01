@@ -12,8 +12,6 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
-import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.configuration.file.YamlConfiguration;
 
 /** Exact, immutable numeric migration policy; never infer an old ID from a numeric range. */
 record NumericPackRefreshPlan(
@@ -45,19 +43,12 @@ record NumericPackRefreshPlan(
         if (!V84_MAP_SHA256.equals(mapHash)) {
             throw new IOException("Numeric refresh requires the exact approved v84 bundled model map.");
         }
-        YamlConfiguration yaml = new YamlConfiguration();
-        try {
-            yaml.loadFromString(new String(map, StandardCharsets.UTF_8));
-        } catch (InvalidConfigurationException e) {
-            throw new IOException("Invalid bundled numeric model map", e);
-        }
         Map<String, Integer> targets = new HashMap<>();
-        for (String id : yaml.getKeys(false)) {
-            int value = yaml.getInt(id);
+        BundledItemModels.parse(map).forEach((id, value) -> {
             if (value > 0 && (float) value == (double) value) {
                 targets.put(id, value);
             }
-        }
+        });
         Properties properties = new Properties();
         properties.load(new StringReader(new String(aliases, StandardCharsets.UTF_8)));
         Map<String, Integer> previous = new HashMap<>();

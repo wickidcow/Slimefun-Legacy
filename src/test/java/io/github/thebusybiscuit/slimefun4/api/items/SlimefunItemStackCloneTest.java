@@ -105,6 +105,37 @@ class SlimefunItemStackCloneTest {
     }
 
     @Test
+    void ordinaryCompanionMatchesTheSubclassPathWithoutSharingTheSource() {
+        var source = original();
+        var before = source.getItemMeta();
+        var snapshot = source.getItemMetaSnapshot();
+        var companion = new SlimefunItemStack("COMPANION", source);
+        var reference = new SlimefunItemStack("COMPANION", source) {};
+        assertEquals(reference.getItemMeta(), companion.getItemMeta());
+        assertEquals(37, companion.getAmount());
+        assertEquals(
+                reference.getItemMetaSnapshot().getLore(),
+                companion.getItemMetaSnapshot().getLore());
+        assertEquals(
+                reference.getItemMetaSnapshot().getDisplayName(),
+                companion.getItemMetaSnapshot().getDisplayName());
+        assertEquals(
+                "COMPANION",
+                companion
+                        .getPersistentDataContainer()
+                        .get(Slimefun.getItemDataService().getKey(), PersistentDataType.STRING));
+        assertEquals(Long.MAX_VALUE, companion.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG));
+        assertTrue(companion.editMeta(meta -> {
+            meta.lore(List.of(Component.text("Changed")));
+            meta.getPersistentDataContainer().remove(OWNER);
+        }));
+        assertNotSame(snapshot, companion.getItemMetaSnapshot());
+        assertSame(snapshot, source.getItemMetaSnapshot());
+        assertEquals(before, source.getItemMeta());
+        assertEquals(reference.getItemMeta().lore(), before.lore());
+    }
+
+    @Test
     void companionCopiesKeepOnlyTheFinalSnapshotAndTheirOwnIdentity() throws Exception {
         var source = original();
         var before = source.getItemMeta();
