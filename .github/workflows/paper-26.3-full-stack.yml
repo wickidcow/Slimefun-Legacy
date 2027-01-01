@@ -216,14 +216,21 @@ jobs:
             printf 'source=workflow-artifact\nrun_id=%s\nhead_sha=%s\n' \
               "$TRIGGER_RUN_ID" "$TRIGGER_HEAD_SHA" > bundle/bundle-source.txt
           else
-            TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false)][0].tagName')"
-            test -n "$TAG"
-            gh release download "$TAG" \
-              --repo "$GITHUB_REPOSITORY" \
-              --pattern 'SF_Addons_1.21.11-26.3.zip' \
-              --dir bundle
-            printf 'source=release\nrelease_tag=%s\nhead_sha=%s\n' \
-              "$TAG" "$GITHUB_SHA" > bundle/bundle-source.txt
+            # Scheduled and manual checks use the public release. Keep the internal
+            # filename expected by the smoke harness and never repackage the ZIP.
+            asset='SFLAddons_1.21.11-26.4.1.zip'
+            target='bundle/SF_Addons_1.21.11-26.3.zip'
+            release="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")"
+            tag="$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' <<<"$release")"
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            digest="$(jq -er --arg asset "$asset" '
+              [.assets[] | select(.name == $asset and .state == "uploaded")]
+              | select(length == 1) | .[0].digest' <<<"$release")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$target"
+            printf '%s  %s\n' "${digest#sha256:}" "$target" | sha256sum --check -
+            printf 'source=release\nrelease_tag=%s\nrelease_asset=%s\ndigest=%s\nhead_sha=%s\n' \
+              "$tag" "$asset" "$digest" "$GITHUB_SHA" > bundle/bundle-source.txt
           fi
 
           test -s bundle/SF_Addons_1.21.11-26.3.zip
