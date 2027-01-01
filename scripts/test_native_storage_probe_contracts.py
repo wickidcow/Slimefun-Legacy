@@ -119,9 +119,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
     def populate(self, revision):
         self.manifest["bundle_revision"] = revision
         expected = dict(probe.EXPECTED_VERSIONS)
-        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184):
+        if revision in (153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185):
             expected["wickidcow/SF_FluffyMachines"] = (
-                probe.FLUFFY_R174 if revision in (174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184)
+                probe.FLUFFY_R174 if revision in (174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185)
                 else probe.FLUFFY_R159 if revision in (159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173)
                 else probe.FLUFFY_R158 if revision == 158
                 else probe.FLUFFY_R157 if revision == 157
@@ -143,7 +143,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
             if revision in (158, 159) else
             ("SF_Networks1.0.70.jar", "5f1823ef3bfdf48dd7138fc8dff76f68d3062c51")
             if revision == 160 else
-            probe.network_release(revision) if revision in (162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184) else
+            probe.network_release(revision) if revision in (162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185) else
             ("SF_Networks1.0.71.jar", probe.network_release(161)[1])
             if revision == 161 else
             ("SF_Networks1.0.66.jar", "97453ab06f9ff86baf180498406500e172c9facb")
@@ -339,14 +339,14 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.reject("addon source mismatch")
 
     def test_unknown_revision_is_rejected_instead_of_skipped(self):
-        self.manifest["bundle_revision"] = 185
-        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177 or r178 or r179 or r180 or r181 or r182 or r183 or r184")
+        self.manifest["bundle_revision"] = 186
+        self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177 or r178 or r179 or r180 or r181 or r182 or r183 or r184 or r185")
 
     def test_non_integer_revisions_are_rejected(self):
-        for value in (184.0, "184", 183.0, "183", 182.0, "182", 181.0, "181", 180.0, "180", 179.0, "179", 178.0, "178", 177.0, "177", 176.0, "176", 175.0, "175", 174.0, "174", 173.0, "173", 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", 162.0, "162", 163.0, "163", 164.0, "164", True, None):
+        for value in (185.0, "185", 184.0, "184", 183.0, "183", 182.0, "182", 181.0, "181", 180.0, "180", 179.0, "179", 178.0, "178", 177.0, "177", 176.0, "176", 175.0, "175", 174.0, "174", 173.0, "173", 172.0, "172", 171.0, "171", 170.0, "170", 169.0, "169", 168.0, "168", 167.0, "167", 166.0, "166", 165.0, "165", 141.0, "141", 142.0, "142", 143.0, "143", 144.0, "144", 145.0, "145", 146.0, "146", 147.0, "147", 148.0, "148", 149.0, "149", 150.0, "150", 151.0, "151", 152.0, "152", 153.0, "153", 154.0, "154", 155.0, "155", 156.0, "156", 158.0, "158", 159.0, "159", 160.0, "160", 161.0, "161", 162.0, "162", 163.0, "163", 164.0, "164", True, None):
             with self.subTest(value=value):
                 self.manifest["bundle_revision"] = value
-                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177 or r178 or r179 or r180 or r181 or r182 or r183 or r184")
+                self.reject("requires r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152 or r153 or r154 or r155 or r156 or r157 or r158 or r159 or r160 or r161 or r162 or r163 or r164 or r165 or r166 or r167 or r168 or r169 or r170 or r171 or r172 or r173 or r174 or r175 or r176 or r177 or r178 or r179 or r180 or r181 or r182 or r183 or r184 or r185")
 
     def test_r141_requires_networks_1_0_59_and_its_exact_source(self):
         self.populate(141)
@@ -1117,6 +1117,9 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.manifest["addons"][1]["commit"] = networks["commit"]
         self.reject("addon source mismatch")
 
+    def test_r185_preserves_networks_and_fluffy_and_rejects_stale_sources(self):
+        self.check_preserved_storage_pair(185)
+
     def test_r184_preserves_networks_and_fluffy_and_rejects_stale_sources(self):
         self.check_preserved_storage_pair(184)
 
@@ -1151,7 +1154,7 @@ class NativeStorageProbeContracts(unittest.TestCase):
         self.populate(revision)
         evidence = self.prepare()
         tested = evidence["tested_addons"]
-        if revision in (183, 184):
+        if revision in (183, 184, 185):
             distribution = json.loads((SOURCE.parents[3] / "scripts/published_storage_pair_lock.json").read_bytes())
             expected = distribution["addons"]["networks"]["source"]
             version = "1.0.78"
