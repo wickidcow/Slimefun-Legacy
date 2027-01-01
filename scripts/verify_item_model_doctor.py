@@ -114,7 +114,9 @@ startup_defaults = textures[start:textures.index("public boolean wasHostedPackMo
 reject("migrateAccidentalDeepcorePaxelMappings" in textures or "DEEPCORE_PAXEL_VISUAL_SEPARATION" in textures,
        "the bundled Deepcore model is valid on partial maps and startup must preserve existing migration metadata")
 require("if (!config.contains(key))" in startup_defaults
-        and "seedBundledModels ? cfg.getInt(key) : 0" in startup_defaults,
+        and "var cfg = BundledItemModels.load();" in startup_defaults
+        and "for (var entry : cfg.entrySet())" in startup_defaults
+        and "seedBundledModels ? entry.getValue() : 0" in startup_defaults,
         "only missing mappings on verified fresh installs may receive bundled model numbers")
 require("Files.notExists(storageDirectory, LinkOption.NOFOLLOW_LINKS)" in textures
         and "entries.findAny().isEmpty()" in textures

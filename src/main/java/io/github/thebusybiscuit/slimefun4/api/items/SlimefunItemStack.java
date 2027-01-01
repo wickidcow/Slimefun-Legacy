@@ -56,7 +56,11 @@ public class SlimefunItemStack extends ItemStack {
     public SlimefunItemStack(@Nonnull String id, @Nonnull ItemStack item) {
         super(item.getType(), item.getAmount());
 
-        if (item.hasItemMeta()) {
+        // A standard companion has the same material as its source. Bukkit already
+        // returns detached metadata. Apply the new identity to that copy and write
+        // it once. Preserve both virtual calls for addon subclasses and adapters.
+        boolean companion = getClass() == SlimefunItemStack.class && item.getClass() == SlimefunItemStack.class;
+        if (!companion && item.hasItemMeta()) {
             setItemMeta(item.getItemMeta());
         }
 
@@ -71,7 +75,7 @@ public class SlimefunItemStack extends ItemStack {
 
         this.id = id;
 
-        ItemMeta meta = getItemMeta();
+        ItemMeta meta = companion ? item.getItemMeta() : getItemMeta();
 
         Slimefun.getItemDataService().setItemData(meta, id);
         Slimefun.getItemTextureService().setTexture(meta, id);
@@ -267,9 +271,8 @@ public class SlimefunItemStack extends ItemStack {
         validate();
         // Bukkit can reject incompatible metadata. Keep comparisons in sync with
         // the actual item and leave the previous snapshot intact on failure.
-        // The constructor first copies the source meta before assigning the new ID.
-        // Only the second write carries this definition's ID and model. A subclass
-        // reading the intermediate state can still request its snapshot on demand.
+        // An intermediate write for an addon subclass may precede ID assignment.
+        // That subclass can still request its snapshot on demand.
         var next = id == null ? null : new ItemMetaSnapshot(meta);
         if (!super.setItemMeta(meta)) {
             return false;
