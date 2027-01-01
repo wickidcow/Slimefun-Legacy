@@ -32,7 +32,7 @@ On a disposable upgrade of 11 identical policies, the first run added only the m
 
 The controls used the same 45 addons and removed ValhallaMMO 1.10.5. Spark also timed out with that plugin absent. On both Paper and Leaf, Java Flight Recorder sampled Minecraft recipe rebuilds during ValhallaMMO registration in multiple waits. Other waits overlapped Legacy registration. Samples overlap and do not measure exclusive time. These tests cannot establish the behavior of another ValhallaMMO build or a production TPS change.
 
-**Next measurement.** Compare the same addon set with registry listener timings enabled, starting with FastMachines and FinalTECH. Check recipe counts, ordering and outputs before adopting a change. Keep Spark, the watchdog and all protections enabled.
+**Registry and recipe checks.** The [server thread measurements](v92-server-thread.md) cover group lookups, FastMachines registration and recipe previews, item comparisons and the remaining Spark waits. The operation timings improved. Constrained startup still needs testing with a quiet host. Keep Spark, the watchdog and all protections enabled.
 
 ## 2. Doctor and storage recovery
 
@@ -46,6 +46,7 @@ On copies of a seeded database, run `/sf doctor storage recovery scan` and `/sf 
 
 ## 3. Compatibility and release readiness
 
+- Verify and pin new addon builds containing [FastMachines #28](https://github.com/wickidcow/SF_FastMachines/pull/28) and [MagicExpansion #71](https://github.com/wickidcow/SF_MagicExpansion/pull/71). Repeat the cross-restart recipe and wand comparisons against the published JARs.
 - [PR #853](https://github.com/wickidcow/Slimefun-Legacy/pull/853) fixed the scheduled full-stack download. The [corrected run](https://github.com/wickidcow/Slimefun-Legacy/actions/runs/53074793096) verified the published ZIP.
 - The #854 runtime comparison used the packaged addon set on the three servers above. Folia 26.3 #31 ran one storage check with 13 declared-compatible addons. No full-bundle Folia claim follows from that run.
 - Before publishing, check the exact release commit on the 1.21.11 floor and maintained modern builds, run the upgrade and restart fixtures again, and verify the pinned addon archive and both pack inputs. Require the release build, provenance, API compatibility and all mandatory checks to pass. Record any remaining startup warnings in the release notes. Never overwrite a published asset.
