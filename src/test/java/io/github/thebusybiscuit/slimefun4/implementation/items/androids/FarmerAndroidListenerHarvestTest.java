@@ -11,7 +11,10 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.inventory.ItemStack;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockbukkit.mockbukkit.MockBukkit;
 
 /**
  * Execute the non-Ageable listener-harvest delivery path without starting a
@@ -19,6 +22,16 @@ import org.junit.jupiter.api.Test;
  * contract; this does not prove ExoticGarden world-state or restart behavior.
  */
 class FarmerAndroidListenerHarvestTest {
+
+    @BeforeEach
+    void startServer() {
+        MockBukkit.mock();
+    }
+
+    @AfterEach
+    void stopServer() {
+        MockBukkit.unmock();
+    }
 
     @Test
     void completeListenerHarvestDeliveryDoesNotSpawnAnExtraDrop() {

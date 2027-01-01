@@ -61,6 +61,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Dispenser;
+import org.bukkit.block.Skull;
 import org.bukkit.block.data.Rotatable;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
@@ -208,8 +209,39 @@ public class ProgrammableAndroid extends SlimefunItem
                 }));
 
                 PlayerHead.setSkin(b, PlayerSkin.fromBase64(texture), true);
+
+                // The first skull packet can precede the placement acknowledgement. Give the
+                // client a full tick to reconcile its predicted block before resending the skin.
+                Slimefun.runSyncAt(b.getLocation(), () -> refreshPlacedHead(e, universalData), 2L);
             }
         };
+    }
+
+    @ParametersAreNonnullByDefault
+    static void refreshPlacedHead(BlockPlaceEvent event, SlimefunUniversalBlockData placed) {
+        if (event.isCancelled() || !event.canBuild() || placed.isPendingRemove()) {
+            return;
+        }
+
+        Block block = event.getBlock();
+        var world = block.getWorld();
+        int chunkX = block.getX() >> 4;
+        int chunkZ = block.getZ() >> 4;
+        Player player = event.getPlayer();
+        if (!world.isChunkLoaded(chunkX, chunkZ)
+                || !world.getPlayersSeeingChunk(chunkX, chunkZ).contains(player)
+                || block.getType() != Material.PLAYER_HEAD
+                || StorageCacheUtils.getUniversalBlock(block) != placed) {
+            return;
+        }
+
+        // Paper's explicit block update can include plugin data such as the universal block UUID.
+        // Strip it from a detached packet snapshot only. Never write this snapshot back to the world.
+        if (block.getState(true) instanceof Skull skull && skull.isSnapshot()) {
+            var data = skull.getPersistentDataContainer();
+            data.getKeys().forEach(data::remove);
+            player.sendBlockUpdate(block.getLocation(), skull);
+        }
     }
 
     @Nonnull
