@@ -7,12 +7,16 @@ Actual compatibility requires the separate GitHub Actions double-boot lane.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +45,65 @@ def probe(software: str, version: str) -> subprocess.CompletedProcess[str]:
         check=False,
         timeout=10,
     )
+
+
+class PublishedBundleTests(unittest.TestCase):
+    """Run the workflow's real download step against an offline release."""
+
+    ASSET = "SFLAddons_1.21.11-26.4.1.zip"
+    TARGET = Path("bundle/SF_Addons_1.21.11-26.3.zip")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        with zipfile.ZipFile(self.root / self.ASSET, "w") as bundle:
+            bundle.writestr("fixture", "release")
+        self.data = (self.root / self.ASSET).read_bytes()
+        self.asset = {"name": self.ASSET, "state": "uploaded",
+                      "digest": "sha256:" + hashlib.sha256(self.data).hexdigest()}
+        self.release = {"tag_name": "v4.1.91", "draft": False, "prerelease": False, "assets": [self.asset]}
+        source = WORKFLOW.read_text().split("- name: Download addon bundle under test", 1)[1]
+        self.step = textwrap.dedent(source.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+
+    def fetch(self, event="schedule"):
+        fake_gh = """
+        gh() {
+          case "$*" in
+            "api repos/fixture/core/releases/latest") cat release.json ;;
+            "release download v4.1.91 --repo fixture/core --pattern SFLAddons_1.21.11-26.4.1.zip --output "*)
+              cp "$7" "$9" ;;
+            *) echo "Unexpected download" >&2; return 2 ;;
+          esac
+        }
+        """
+        (self.root / "release.json").write_text(json.dumps(self.release))
+        return subprocess.run(["bash", "-c", fake_gh + self.step], cwd=self.root,
+                              env=dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY="fixture/core",
+                                       GITHUB_SHA="a" * 40), text=True, capture_output=True, timeout=10)
+
+    def test_schedule_and_dispatch_preserve_exact_public_bytes_and_provenance(self):
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                result = self.fetch(event)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.root / self.TARGET).read_bytes(), self.data)
+                source = (self.root / "bundle/bundle-source.txt").read_text().splitlines()
+                self.assertEqual(source, ["source=release", "release_tag=v4.1.91", f"release_asset={self.ASSET}",
+                                          "digest=" + self.asset["digest"], "head_sha=" + "a" * 40])
+                (self.root / self.TARGET).unlink()
+                (self.root / "bundle/bundle-source.txt").unlink()
+
+    def test_missing_ambiguous_or_changed_release_cannot_pass_as_verified(self):
+        original = self.release
+        for change in ({"draft": True}, {"prerelease": True}, {"assets": []},
+                       {"assets": [self.asset, self.asset]},
+                       {"assets": [dict(self.asset, name=self.TARGET.name)]},
+                       {"assets": [dict(self.asset, digest="sha256:" + "0" * 64)]}):
+            with self.subTest(change=change):
+                self.release = {**original, **change}
+                self.assertNotEqual(self.fetch().returncode, 0)
+                self.assertFalse((self.root / "bundle/bundle-source.txt").exists())
 
 
 class PurpurFullStackContractTests(unittest.TestCase):
