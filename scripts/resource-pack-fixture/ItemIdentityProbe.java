@@ -65,6 +65,21 @@ final class ItemIdentityProbe {
         require(Arrays.equals(before, source.serializeAsBytes()), "Editing a copy changed the registered template");
 
         var data = Slimefun.getItemDataService();
+        // The guide builds independent recipe definitions from the same locked item.
+        var companion = new SlimefunItemStack("IDENTITY_PROBE_CARD", source);
+        var sibling = new SlimefunItemStack("IDENTITY_PROBE_CARD_2", source);
+        var reference = new SlimefunItemStack("IDENTITY_PROBE_CARD", source) {};
+        require(companion.equals(reference) && companion.getAmount() == 37,
+                "Companion differs from the full metadata copy");
+        require("IDENTITY_PROBE_CARD".equals(companion.getPersistentDataContainer()
+                .get(data.getKey(), PersistentDataType.STRING)), "Companion retained the source ID");
+        require(companion.editPersistentDataContainer(pdc -> pdc.remove(OWNER))
+                && !companion.getPersistentDataContainer().has(OWNER), "Companion must be independently editable");
+        require(Long.valueOf(Long.MAX_VALUE).equals(sibling.getPersistentDataContainer()
+                        .get(OWNER, PersistentDataType.LONG))
+                && "IDENTITY_PROBE_CARD_2".equals(sibling.getPersistentDataContainer()
+                        .get(data.getKey(), PersistentDataType.STRING))
+                && java.util.Arrays.equals(before, source.serializeAsBytes()), "Companion modified source or sibling");
         var nativeItem = ItemStack.deserializeBytes(before);
         var wrapper = ItemStackWrapper.forceWrap(nativeItem);
         require(id.equals(data.getItemData(nativeItem).orElse(null)), "Native lookup lost the stored ID");
@@ -101,6 +116,8 @@ final class ItemIdentityProbe {
         require(id.equals(service.getItemData(copy).orElse(null)) && copy.getAmount() == 37
                 && Long.valueOf(Long.MAX_VALUE).equals(copy.getPersistentDataContainer().get(OWNER, PersistentDataType.LONG)),
                 "Definition repair lost typed ownership, ID or quantity");
+        var companion = new SlimefunItemStack(id, source);
+        require(companion.equals(copy), "Companion lost model channels or typed data during identity repair");
         require(copy.clone().equals(copy), "Copying a repaired definition changed it again");
         require(java.util.Arrays.equals(original, source.serializeAsBytes()), "Repair changed the locked definition");
     }

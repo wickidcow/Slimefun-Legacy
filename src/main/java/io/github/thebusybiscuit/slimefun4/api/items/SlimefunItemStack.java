@@ -82,7 +82,14 @@ public class SlimefunItemStack extends ItemStack {
         Slimefun.getItemDataService().setItemData(meta, id);
         Slimefun.getItemTextureService().setTexture(meta, id);
 
-        setItemMeta(meta);
+        // Locked templates can produce hundreds of guide companions. Like clone(), leave
+        // the snapshot lazy until a comparison needs it. Keep the virtual setter for
+        // addon subclasses and all ordinary edits, including later changes to this copy.
+        if (companion && ((SlimefunItemStack) item).locked) {
+            super.setItemMeta(meta);
+        } else {
+            setItemMeta(meta);
+        }
     }
 
     public SlimefunItemStack(@Nonnull String id, @Nonnull ItemStack item, @Nonnull Consumer<ItemMeta> consumer) {

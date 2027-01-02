@@ -136,6 +136,30 @@ class SlimefunItemStackCloneTest {
     }
 
     @Test
+    void lockedTemplateCompanionDefersItsOwnSnapshotUntilUse() throws Exception {
+        var source = original();
+        var original = source.getItemMetaSnapshot();
+        source.lock();
+        var copy = new SlimefunItemStack("COMPANION", source);
+        var reference = new SlimefunItemStack("COMPANION", source) {};
+        var snapshot = SlimefunItemStack.class.getDeclaredField("itemMetaSnapshot");
+        snapshot.setAccessible(true);
+        assertNull(snapshot.get(copy));
+        assertNotNull(snapshot.get(reference));
+        assertEquals(reference.getItemMeta(), copy.getItemMeta());
+
+        var first = copy.getItemMetaSnapshot();
+        assertNotSame(original, first);
+        assertSame(first, copy.getItemMetaSnapshot());
+        assertEquals(original.getLore(), first.getLore());
+        assertTrue(copy.editMeta(meta -> meta.lore(List.of(Component.text("Changed")))));
+        assertNotSame(first, copy.getItemMetaSnapshot());
+        assertNotEquals(first.getLore(), copy.getItemMetaSnapshot().getLore());
+        assertSame(original, source.getItemMetaSnapshot());
+        assertEquals(List.of(Component.text("Original")), source.getItemMeta().lore());
+    }
+
+    @Test
     void companionCopiesKeepOnlyTheFinalSnapshotAndTheirOwnIdentity() throws Exception {
         var source = original();
         var before = source.getItemMeta();
