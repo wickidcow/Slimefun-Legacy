@@ -133,6 +133,44 @@ class RegisteredItemSettingsTest {
     }
 
     @Test
+    void standardSwitchesKeepExactTypesAndDetectChangesAfterRegistration(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("Items.yml");
+        var names = List.of(
+                "enabled", "can-be-used-in-workbenches", "hide-in-guide", "allow-enchanting", "allow-disenchanting");
+        var content = new StringBuilder("TOOL:\n");
+        for (var name : names) content.append("  ").append(name).append(": true\n");
+        Files.writeString(file, content);
+        var yaml = new RegistrationItemYaml();
+        yaml.read(file.toFile());
+        var original = ItemSettingsSnapshot.capture(null, yaml);
+        assertNotNull(original);
+        var item = yaml.getConfigurationSection("TOOL");
+        for (var key : names) {
+            item.set(key, false);
+            assertFalse(original.matches(null, yaml));
+            item.set(key, "true");
+            assertFalse(original.matches(null, yaml));
+            item.set(key, null);
+            item.set("addon", true);
+            assertFalse(original.matches(null, yaml));
+            item.set("addon", null);
+            item.set(key, true);
+            assertTrue(original.matches(null, yaml));
+        }
+        item.set("extra", List.of(1, 2));
+        assertFalse(original.matches(null, yaml));
+        var replacement = yaml.createSection("TOOL");
+        names.forEach(key -> replacement.set(key, true));
+        assertTrue(original.matches(null, yaml));
+        replacement.setInlineComments("enabled", List.of("owner"));
+        assertFalse(original.matches(null, yaml));
+        replacement.setInlineComments("enabled", List.of());
+        replacement.setComments("allow-enchanting", List.of("explanation"));
+        assertFalse(original.matches(null, yaml));
+        assertTrue(original.matches(null, new Config(file.toFile()).getConfiguration()));
+    }
+
+    @Test
     void commentFreeSnapshotStillDetectsRootAndChildCommentEdits(@TempDir Path directory) throws Exception {
         var file = directory.resolve("Items.yml").toFile();
         Files.writeString(file.toPath(), "TOOL:\n  enabled: false\n  nested:\n    speed: 3\n");
