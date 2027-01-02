@@ -58,9 +58,7 @@ public class SlimefunItemStack extends ItemStack {
     public SlimefunItemStack(@Nonnull String id, @Nonnull ItemStack item) {
         super(item.getType(), item.getAmount());
 
-        // A standard companion has the same material as its source. Bukkit already
-        // returns detached metadata. Apply the new identity to that copy and write
-        // it once. Preserve both virtual calls for addon subclasses and adapters.
+        // Preserve both virtual metadata calls for addon subclasses and adapters.
         boolean companion = getClass() == SlimefunItemStack.class && item.getClass() == SlimefunItemStack.class;
         if (!companion && item.hasItemMeta()) {
             setItemMeta(item.getItemMeta());
@@ -76,6 +74,21 @@ public class SlimefunItemStack extends ItemStack {
         }
 
         this.id = id;
+
+        // A registered template can have hundreds of replacement-card recipes. Copy its
+        // components onto this fresh stack without decoding lore, skulls or inventories.
+        // Only the definition ID and the configured model belong to the new companion.
+        if (companion && ((SlimefunItemStack) item).locked && !item.isEmpty()) {
+            copyDataFrom(item, type -> true);
+            var key = Slimefun.getItemDataService().getKey();
+            if (editPersistentDataContainer(pdc -> pdc.set(key, PersistentDataType.STRING, id))) {
+                int model = Slimefun.getItemTextureService().getModelData(id);
+                if (model != 0) {
+                    refreshModel(this, model);
+                }
+                return;
+            }
+        }
 
         ItemMeta meta = companion ? item.getItemMeta() : getItemMeta();
 
